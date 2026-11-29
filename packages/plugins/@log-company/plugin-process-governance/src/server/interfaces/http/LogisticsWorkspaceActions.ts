@@ -8,28 +8,54 @@
  */
 
 import { createUserProvider, parseJsonTemplate } from '@nocobase/acl';
-import actions, { type Context, type Next } from '@nocobase/actions';
+import actions from '@nocobase/actions';
+import type { Context, Next } from '@nocobase/actions';
+import type { Filter } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import type { WorkspaceReadModel } from '../../application/logistics/ports/WorkspaceReadModel';
 import { LOGISTICS_COLLECTIONS, LOGISTICS_STATUS_LABELS, LOGISTICS_STATUS_VALUES } from '../../../shared/logistics';
 import { TRANSPORT_TYPES, TRANSPORT_TYPE_LABELS } from '../../../shared/transport';
 import { LOGISTICS_WORKSPACE_FIELD_SOURCES } from '../../infrastructure/read-model/LogisticsWorkspaceFields';
+import { NocoBaseWorkspaceCellWriter } from '../../infrastructure/persistence/nocobase/NocoBaseWorkspaceCellWriter';
+import { normalizeShipmentDecimal } from '../../domain/logistics/ShipmentDecimal';
+import { LogisticsError } from '../../domain/logistics/LogisticsError';
+import { asLogisticsHttpError } from '../logistics/LogisticsHttpError';
 
-interface ReadPermission {
-  params?: { fields?: string[]; appends?: string[]; filter?: Record<string, unknown> };
+interface WorkspacePermission {
+  params?: {
+    fields?: string[];
+    appends?: string[];
+    filter?: Filter;
+    whitelist?: string[];
+    blacklist?: string[];
+  };
 }
 
 type WorkspaceContext = Context & {
-  can?: (input: { resource: string; action: string }) => ReadPermission | null;
-  permission?: { can?: ReadPermission };
-  workspaceReadScope?: Record<string, unknown>;
+  can?: (input: { resource: string; action: string }) => WorkspacePermission | null;
+  permission?: { can?: WorkspacePermission };
+  workspaceReadScope?: Filter;
+  workspaceReadableFields?: ReadonlySet<string>;
 };
 
 const READ_ACTIONS = new Set(['list', 'get', 'searchCurrentCollection', 'export']);
 
-function permittedFields(permission: ReadPermission): Set<string> | null {
+function permittedFields(permission: WorkspacePermission): Set<string> | null {
   const { fields, appends } = permission.params || {};
   return Array.isArray(fields) || Array.isArray(appends) ? new Set([...(fields || []), ...(appends || [])]) : null;
+}
+
+function permitsEdit(permission: WorkspacePermission | undefined, field: string): boolean {
+  const { fields, whitelist, blacklist } = permission?.params || {};
+  return (
+    (!fields || fields.includes(field)) && (!whitelist || whitelist.includes(field)) && !blacklist?.includes(field)
+  );
+}
+
+function validCalendarDate(value: string): boolean {
+  if (!/^[0-9]{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 function objectFilter(value: unknown): Record<string, unknown> | undefined {
@@ -72,11 +98,9 @@ export class LogisticsWorkspaceActions {
       tag: 'logistics-workspace-access',
       after: 'acl',
     });
-    // A database view has no write events of its own. Query its current values
-    // instead of using an index that cannot observe the source-table updates.
     this.plugin.app.resourceManager.define({
       name: LOGISTICS_COLLECTIONS.workItems,
-      actions: { list: this.list, searchCurrentCollection: this.search },
+      actions: { list: this.list, searchCurrentCollection: this.search, update: this.update },
     });
   }
 
@@ -85,18 +109,22 @@ export class LogisticsWorkspaceActions {
       await next();
       return;
     }
-    if (!READ_ACTIONS.has(context.action.actionName)) {
-      context.throw(403, 'Рабочий список доступен только для чтения. Изменяйте исходный рейс или поставку.');
+    const isUpdate = context.action.actionName === 'update';
+    if (!READ_ACTIONS.has(context.action.actionName) && !isUpdate) {
+      context.throw(403, 'Это действие недоступно в рабочем списке.');
     }
     const runs = context.can?.({ resource: LOGISTICS_COLLECTIONS.runs, action: 'list' });
     const shipments = context.can?.({ resource: LOGISTICS_COLLECTIONS.shipments, action: 'list' });
-    if (!runs || !shipments) {
+    const workspaceReadPermission = isUpdate
+      ? context.can?.({ resource: LOGISTICS_COLLECTIONS.workItems, action: 'list' })
+      : context.permission?.can;
+    if (!runs || !shipments || (isUpdate && !workspaceReadPermission)) {
       context.throw(403, 'Для рабочего списка требуется право просмотра рейсов и поставок.');
       return;
     }
     const runFields = permittedFields(runs);
     const shipmentFields = permittedFields(shipments);
-    const workspaceFields = context.permission?.can ? permittedFields(context.permission.can) : null;
+    const workspaceFields = workspaceReadPermission ? permittedFields(workspaceReadPermission) : null;
     const allowed = new Set([
       'id',
       ...LOGISTICS_WORKSPACE_FIELD_SOURCES.filter((field) => {
@@ -107,6 +135,13 @@ export class LogisticsWorkspaceActions {
         );
       }).map((field) => field.name),
     ]);
+    const sourceFilters = await this.readScope(context, runs, shipments, workspaceReadPermission);
+    context.workspaceReadScope = { $and: sourceFilters };
+    if (isUpdate) {
+      context.workspaceReadableFields = allowed;
+      await next();
+      return;
+    }
     const params = context.action.params;
     const requested = Array.isArray(params.fields) ? [...params.fields] : Array.from(allowed);
     if (params.workspaceGroupByRun === true || params.workspaceGroupByRun === 'true') {
@@ -146,37 +181,125 @@ export class LogisticsWorkspaceActions {
       }
     }
     params.sort = normalizedSort;
-    const sourceFilters: Record<string, unknown>[] = [];
+    params.filter = { $and: [...(filter ? [clientNameFilters(filter)] : []), ...sourceFilters] };
+    await next();
+  };
+
+  private async permissionScope(
+    context: WorkspaceContext,
+    permission?: WorkspacePermission | null,
+  ): Promise<Filter | undefined> {
+    const filter = permission?.params?.filter;
+    if (!filter) return;
+    return (
+      (await parseJsonTemplate(filter, {
+        state: context.state,
+        timezone: context.get('x-timezone'),
+        userProvider: createUserProvider({ db: context.db || this.plugin.db, currentUser: context.state.currentUser }),
+      })) ?? filter
+    );
+  }
+
+  private async readScope(
+    context: WorkspaceContext,
+    runs: WorkspacePermission,
+    shipments: WorkspacePermission,
+    workspace?: WorkspacePermission | null,
+  ): Promise<Filter[]> {
+    const filters: Filter[] = [];
     for (const [relation, permission] of [
       ['run', runs],
       ['shipment', shipments],
     ] as const) {
-      if (!permission.params?.filter) continue;
-      const scope = await parseJsonTemplate(permission.params.filter, {
-        state: context.state,
-        timezone: context.get('x-timezone'),
-        userProvider: createUserProvider({ db: context.db || this.plugin.db, currentUser: context.state.currentUser }),
-      });
-      const scoped = { [relation]: scope ?? permission.params.filter };
-      sourceFilters.push(relation === 'shipment' ? { $or: [{ shipment_id: null }, scoped] } : scoped);
+      const scope = await this.permissionScope(context, permission);
+      if (!scope) continue;
+      const scoped = { [relation]: scope };
+      filters.push(relation === 'shipment' ? { $or: [{ shipment_id: null }, scoped] } : scoped);
     }
-    const workspaceScope = context.permission?.can?.params?.filter;
-    if (workspaceScope) {
-      sourceFilters.push(
-        (await parseJsonTemplate(workspaceScope, {
-          state: context.state,
-          timezone: context.get('x-timezone'),
-          userProvider: createUserProvider({
-            db: context.db || this.plugin.db,
-            currentUser: context.state.currentUser,
-          }),
-        })) || workspaceScope,
-      );
+    const workspaceScope = await this.permissionScope(context, workspace);
+    if (workspaceScope) filters.push(workspaceScope);
+    return filters;
+  }
+
+  private readonly update = async (context: WorkspaceContext, next: Next): Promise<void> => {
+    if (!context.state.currentUser) context.throw(401, 'Войдите в CRM, чтобы изменить данные.');
+    if (context.method !== 'POST') context.throw(405);
+    const { filterByTk: rowId, values } = context.action.params;
+    if (
+      typeof rowId !== 'string' ||
+      !/^[1-9]\d{0,18}:(?:0|[1-9]\d{0,18})$/.test(rowId) ||
+      !values ||
+      typeof values !== 'object' ||
+      Array.isArray(values) ||
+      Object.keys(values).length !== 1
+    ) {
+      context.throw(400, 'Для сохранения выберите одну ячейку рабочего списка.');
+      return;
     }
-    context.workspaceReadScope = { $and: sourceFilters };
-    params.filter = { $and: [...(filter ? [clientNameFilters(filter)] : []), ...sourceFilters] };
+    const [[field, rawValue]] = Object.entries<unknown>(values);
+    const source = LOGISTICS_WORKSPACE_FIELD_SOURCES.find((item) => item.name === field);
+    if (!source?.edit) {
+      context.throw(422, 'Это поле недоступно для редактирования в рабочем списке.');
+      return;
+    }
+    const sourcePermission = context.can?.({ resource: source.resource, action: 'update' });
+    const workspacePermission = context.permission?.can;
+    if (
+      !sourcePermission ||
+      !context.workspaceReadableFields?.has(field) ||
+      !permitsEdit(workspacePermission, field) ||
+      !permitsEdit(sourcePermission, source.sourceField)
+    ) {
+      context.throw(403, 'Нет прав на изменение выбранного поля.');
+      return;
+    }
+
+    const value = this.cellValue(context, source.edit, rawValue);
+    const workspaceEditScope = await this.permissionScope(context, workspacePermission);
+    const sourceScope = await this.permissionScope(context, sourcePermission);
+    const result = await new NocoBaseWorkspaceCellWriter(context.db || this.plugin.db).update(
+      {
+        rowId,
+        source,
+        value,
+        sourceScope,
+        rowScope: { $and: [context.workspaceReadScope || {}, ...(workspaceEditScope ? [workspaceEditScope] : [])] },
+      },
+      context,
+    );
+    if (result === 'row-unavailable') context.throw(404, 'Строка рабочего списка недоступна. Обновите таблицу.');
+    if (result === 'no-shipment') context.throw(422, 'В этой строке нет поставки.');
+    if (result === 'source-forbidden') context.throw(403, 'Нет прав на изменение выбранной записи.');
+    context.body = { id: rowId };
+    context.status = 200;
     await next();
   };
+
+  private cellValue(
+    context: Context,
+    field: NonNullable<(typeof LOGISTICS_WORKSPACE_FIELD_SOURCES)[number]['edit']>,
+    value: unknown,
+  ): string | number | boolean | null {
+    if (value === null && !field.required) return null;
+    if (field.type === 'double') {
+      try {
+        const amount = normalizeShipmentDecimal(value, field.label);
+        if (amount !== undefined) return amount;
+      } catch (error) {
+        if (error instanceof LogisticsError) throw asLogisticsHttpError(error);
+        throw error;
+      }
+    }
+    if (field.type === 'boolean' && typeof value === 'boolean') return value;
+    if (typeof value === 'string') {
+      if (field.choices?.includes(value)) return value;
+      if (field.type === 'dateOnly' && validCalendarDate(value)) return value;
+      if (!field.choices && ['text', 'string'].includes(field.type) && (!field.required || value.trim())) {
+        return value;
+      }
+    }
+    return context.throw(400, `Проверьте значение поля «${field.label}».`);
+  }
 
   private readonly list = async (context: WorkspaceContext, next: Next): Promise<void> => {
     const params = context.action.params;

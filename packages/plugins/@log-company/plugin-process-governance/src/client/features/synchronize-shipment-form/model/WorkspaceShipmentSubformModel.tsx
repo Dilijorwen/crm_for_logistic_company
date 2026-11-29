@@ -16,7 +16,7 @@ import { WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD, WORKSPACE_SHIPMENT_DOCUMENTS } f
 import { DEFAULT_LOGISTICS_STATUS, SHIPMENT_REFERENCE_FIELDS } from '../../../../shared/logistics';
 import { LogisticsWorkspaceShipmentFieldsGridModel } from './WorkspaceShipmentFieldsGridModel';
 import { rememberSelectedShipments, setShipmentSelectionPending } from './unifiedShipmentSave';
-import { ScopedNativeBlock } from '../../scoped-native-block';
+import { ScopedNativeBlock } from '../../../shared/ui';
 
 interface ShipmentRow extends Record<string, unknown> {
   id?: string | number;

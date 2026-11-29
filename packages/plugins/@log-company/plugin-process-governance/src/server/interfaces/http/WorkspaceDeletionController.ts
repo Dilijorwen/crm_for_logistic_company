@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { Context } from '@nocobase/actions';
+import type { Context, Next } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
 import { DeleteWorkspaceShipments, WorkspaceDeletionError } from '../../application/logistics/DeleteWorkspaceShipments';
 import { NocoBaseWorkspaceDeletion } from '../../infrastructure/persistence/nocobase/NocoBaseWorkspaceDeletion';
@@ -15,38 +15,29 @@ import { NocoBaseWorkspaceDeletion } from '../../infrastructure/persistence/noco
 export class WorkspaceDeletionController {
   constructor(private readonly plugin: Plugin) {}
 
+  private canManageSelection(context: Context): boolean {
+    return Boolean(
+      context.state.currentUser &&
+        ['shipments', 'transport_runs'].some((resource) => context.can?.({ resource, action: 'destroy' })),
+    );
+  }
+
   register(): void {
     this.plugin.app.acl.allow('logisticsWorkspace', 'destroyShipments', (context) =>
       Boolean(context.state.currentUser && context.can?.({ resource: 'shipments', action: 'destroy' })),
     );
-    this.plugin.app.acl.allow('logisticsWorkspace', 'destroySelection', (context) =>
-      Boolean(
-        context.state.currentUser &&
-          ['shipments', 'transport_runs'].some((resource) => context.can?.({ resource, action: 'destroy' })),
-      ),
-    );
+    for (const action of ['destroySelection', 'deletionAvailability', 'previewDeletion']) {
+      this.plugin.app.acl.allow('logisticsWorkspace', action, (context) => this.canManageSelection(context));
+    }
     this.plugin.app.resourceManager.define({
       name: 'logisticsWorkspace',
       actions: {
-        destroySelection: async (context: Context, next) => {
-          if (context.method !== 'POST') context.throw(405);
-          try {
-            context.body = await new DeleteWorkspaceShipments(
-              new NocoBaseWorkspaceDeletion(this.plugin.db, context),
-            ).executeSelection(context.action.params.values);
-          } catch (error) {
-            if (error instanceof WorkspaceDeletionError) {
-              context.throw(
-                error.code === 'INVALID_SELECTION' ? 400 : error.code === 'NOT_FOUND' ? 404 : 403,
-                error.message,
-              );
-              return;
-            }
-            this.plugin.app.logger.error('[logistics-workspace] Failed to delete selection', { error });
-            context.throw(500, 'Не удалось удалить выбранные записи. Изменения отменены.');
-          }
-          await next();
-        },
+        destroySelection: this.selectionAction(
+          'executeSelection',
+          'Не удалось удалить выбранные записи. Изменения отменены.',
+        ),
+        deletionAvailability: this.selectionAction('selectionAvailability', 'Не удалось проверить права на удаление.'),
+        previewDeletion: this.selectionAction('previewSelection', 'Не удалось проверить последствия удаления.'),
         destroyShipments: async (context: Context, next) => {
           try {
             const values: unknown = context.action.params.values;
@@ -70,5 +61,29 @@ export class WorkspaceDeletionController {
         },
       },
     });
+  }
+
+  private selectionAction(
+    action: 'executeSelection' | 'selectionAvailability' | 'previewSelection',
+    errorMessage: string,
+  ) {
+    return async (context: Context, next: Next) => {
+      if (context.method !== 'POST') context.throw(405);
+      if (!context.state.currentUser) context.throw(401);
+      if (!this.canManageSelection(context)) context.throw(403, 'У вас нет права удалять рейсы или поставки.');
+      try {
+        const deletion = new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(this.plugin.db, context));
+        context.body = await deletion[action](context.action.params.values);
+      } catch (error) {
+        if (error instanceof WorkspaceDeletionError) {
+          const statuses = { INVALID_SELECTION: 400, NOT_FOUND: 404, FORBIDDEN: 403, SELECTION_CHANGED: 409 };
+          context.throw(statuses[error.code], error.message);
+          return;
+        }
+        this.plugin.app.logger.error('[logistics-workspace] Failed to process deletion selection', { action, error });
+        context.throw(500, errorMessage);
+      }
+      await next();
+    };
   }
 }

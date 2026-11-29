@@ -17,14 +17,11 @@ import { isWorkspaceContext } from '../../../shared/lib';
 
 export function useWorkspaceDeletionPermissions() {
   const { allowAll, parseAction } = useACLRoleContext();
-  const can = (path: string, id?: string) =>
-    Boolean(allowAll || parseAction(path, { ignoreScope: !id, recordPkValue: id }));
+  const can = (path: string) => Boolean(allowAll || parseAction(path, { ignoreScope: true }));
   return {
     canReadRuns: can('transport_runs:list'),
     canReadShipments: can('shipments:list'),
     canOpen: can('transport_runs:destroy') || can('shipments:destroy'),
-    canDeleteRun: (id: string) => can('transport_runs:destroy', id),
-    canDeleteShipment: (id: string) => can('shipments:destroy', id),
   };
 }
 

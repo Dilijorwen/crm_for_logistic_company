@@ -7,18 +7,21 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import actions, { type Context, type Next } from '@nocobase/actions';
-import { createMockDatabase, type Database, type Model } from '@nocobase/database';
+import actions from '@nocobase/actions';
+import type { Context, Next } from '@nocobase/actions';
+import { createMockDatabase } from '@nocobase/database';
+import type { Database, Model } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import logisticsWorkItems from '../../../collections/logisticsWorkItems';
+import shipmentDefinition from '../../../collections/shipments';
 import { shipmentChineseClientsField } from '../../../infrastructure/metadata/LogisticsAssociationFields';
 import { LogisticsWorkspaceActions } from '../LogisticsWorkspaceActions';
 import { NocoBaseWorkspaceReadModel } from '../../../infrastructure/read-model/NocoBaseWorkspaceReadModel';
 
 type Handler = (context: Context, next: Next) => Promise<void>;
 interface Permission {
-  params?: { fields?: string[]; filter?: Record<string, unknown> };
+  params?: { fields?: string[]; whitelist?: string[]; blacklist?: string[]; filter?: Record<string, unknown> };
 }
 
 describe('logistics workspace authorization and live search', () => {
@@ -26,12 +29,28 @@ describe('logistics workspace authorization and live search', () => {
   let authorize: Handler;
   let search: Handler;
   let groupedList: Handler;
+  let update: Handler;
 
   beforeEach(async () => {
     db = await createMockDatabase({ dialect: 'sqlite', storage: ':memory:' });
-    db.collection({ name: 'transport_runs', fields: [{ type: 'integer', name: 'run_number' }] });
+    db.collection({
+      name: 'transport_runs',
+      fields: [
+        { type: 'integer', name: 'run_number' },
+        { type: 'string', name: 'transport_type' },
+        { type: 'string', name: 'registration_number_input' },
+      ],
+    });
     db.collection({ name: 'chinese_clients', fields: [{ type: 'string', name: 'name' }] });
-    db.collection({ name: 'shipments', fields: [{ type: 'string', name: 'status' }, shipmentChineseClientsField] });
+    db.collection({
+      name: 'shipments',
+      fields: [
+        ...(shipmentDefinition.fields || []).filter((field) =>
+          ['string', 'text', 'double', 'boolean', 'dateOnly'].includes(field.type),
+        ),
+        shipmentChineseClientsField,
+      ],
+    });
     db.collection({ ...logisticsWorkItems, view: false });
     await db.sync();
     await db.getRepository('transport_runs').create({
@@ -42,8 +61,8 @@ describe('logistics workspace authorization and live search', () => {
     });
     await db.getRepository('shipments').create({
       values: [
-        { id: 100, status: 'queue' },
-        { id: 101, status: 'released' },
+        { id: 100, status: 'queue', ntm_export_declaration_required: false },
+        { id: 101, status: 'release', ntm_export_declaration_required: false },
       ],
     });
     await db.getRepository('logistics_work_items').create({
@@ -98,9 +117,10 @@ describe('logistics workspace authorization and live search', () => {
           use(handler: Handler) {
             authorize = handler;
           },
-          define(definition: { actions: { list: Handler; searchCurrentCollection: Handler } }) {
+          define(definition: { actions: { list: Handler; searchCurrentCollection: Handler; update: Handler } }) {
             search = definition.actions.searchCurrentCollection;
             groupedList = definition.actions.list;
+            update = definition.actions.update;
           },
         },
       },
@@ -117,7 +137,10 @@ describe('logistics workspace authorization and live search', () => {
       db,
       state: {},
       get: () => '+00:00',
-      can: ({ resource }: { resource: string }) => (resource in permissions ? permissions[resource] : {}),
+      can: ({ resource, action }: { resource: string; action: string }) => {
+        const key = `${resource}:${action}`;
+        return key in permissions ? permissions[key] : resource in permissions ? permissions[resource] : {};
+      },
       permission: { can: {} },
       action: {
         resourceName: 'logistics_work_items',
@@ -197,10 +220,140 @@ describe('logistics workspace authorization and live search', () => {
     expect(permitted.every((row) => !Object.hasOwn(row, 'shipment_created_at'))).toBe(true);
   });
 
-  it('denies access without source permissions and denies writes even to a privileged caller', async () => {
+  async function edit(params: Record<string, unknown>, permissions?: Record<string, Permission | null>) {
+    const ctx = context(params, permissions);
+    ctx.state.currentUser = { id: 1 };
+    ctx.method = 'POST';
+    ctx.action.actionName = 'update';
+    ctx.permission = { can: permissions?.['logistics_work_items:update'] ?? {} };
+    await authorize(ctx, () => update(ctx, async () => undefined));
+  }
+
+  it('saves a quick-edited shipment checkbox on the underlying shipment and a run value on the underlying run', async () => {
+    const afterUpdate = vi.fn();
+    db.on('shipments.afterUpdateWithAssociations', afterUpdate);
+    await edit({ filterByTk: '10:100', values: { ntm_export_declaration_required: true } });
+    expect((await db.getRepository('shipments').findById(100))?.get('ntm_export_declaration_required')).toBe(true);
+    expect((await db.getRepository('shipments').findById(101))?.get('ntm_export_declaration_required')).toBe(false);
+    expect(
+      (await db.getRepository('logistics_work_items').findById('10:100'))?.get('ntm_export_declaration_required'),
+    ).not.toBe(true);
+    expect(afterUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 100 }),
+      expect.objectContaining({
+        context: expect.objectContaining({ state: { currentUser: { id: 1 } } }),
+        transaction: expect.anything(),
+      }),
+    );
+
+    await edit({ filterByTk: '10:0', values: { transport_type: 'sea' } });
+    expect((await db.getRepository('transport_runs').findById(10))?.get('transport_type')).toBe('sea');
+  });
+
+  it('requires permission on the visible row, source record and field', async () => {
+    const params = { filterByTk: '10:100', values: { ntm_export_declaration_required: true } };
+    await expect(edit(params, { 'shipments:update': null })).rejects.toMatchObject({ status: 403 });
+    await expect(edit(params, { 'shipments:update': { params: { whitelist: ['status'] } } })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      edit(params, { 'shipments:update': { params: { filter: { status: 'released' } } } }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(edit(params, { 'shipments:list': { params: { fields: ['status'] } } })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      edit(params, { 'transport_runs:list': { params: { filter: { run_number: 31 } } } }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      edit(params, { 'logistics_work_items:update': { params: { blacklist: ['ntm_export_declaration_required'] } } }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      edit(params, { 'logistics_work_items:update': { params: { filter: { id: '11:100' } } } }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect((await db.getRepository('shipments').findById(100))?.get('ntm_export_declaration_required')).toBe(false);
+  });
+
+  it('saves enabled business values with native types and accepts explicit clears', async () => {
+    const samples = {
+      status: 'warehouse',
+      invoice_number: 'INV-42',
+      invoice_value: '1\u202f234,50',
+      customs_scheme: 'els',
+      customs_warehouse_storage_date: '2028-02-29',
+      declaration_number: 'DT-12',
+      application_number: 'ZV-42',
+      documents_in_badis: false,
+      customs_payments_amount: '24,5',
+      eco_fee: 0,
+      ktc_amount: 500,
+      ntm_certificate_goods: '1, 2',
+      ntm_skk_goods: '3',
+      ntm_kfk_goods: '4',
+      ntm_honest_sign_goods: '5',
+      ntm_export_declaration_required: true,
+      ntm_honest_sign_sum: 7.25,
+      goods_count: '2',
+      entered_in_1c: true,
+      sent_to_client: true,
+      additional_check_response_deadline: '2026-12-10',
+      additional_check_response_deadline_60_days: '2027-01-29',
+      actual_control: true,
+      anosov_distributed: true,
+      manager_comment: 'Уточнение',
+    };
+    for (const [field, value] of Object.entries(samples)) {
+      await edit({ filterByTk: '10:100', values: { [field]: value } });
+    }
+    const shipment = await db.getRepository('shipments').findById(100);
+    expect(shipment?.toJSON()).toMatchObject({
+      ...samples,
+      invoice_value: 1234.5,
+      customs_payments_amount: 24.5,
+      goods_count: 2,
+    });
+    for (const field of ['customs_warehouse_storage_date', 'customs_scheme', 'invoice_value']) {
+      await edit({ filterByTk: '10:100', values: { [field]: null } });
+      expect((await db.getRepository('shipments').findById(100))?.get(field)).toBeNull();
+    }
+    await edit({ filterByTk: '10:100', values: { registration_number: 'AB123' } });
+    expect((await db.getRepository('transport_runs').findById(10))?.get('registration_number_input')).toBe('AB123');
+  });
+
+  it('rejects impossible dates, invalid select values and clearing required fields', async () => {
+    for (const values of [
+      { customs_warehouse_storage_date: '2026-02-29' },
+      { additional_check_response_deadline: '30.11.2026' },
+      { customs_scheme: 'unknown' },
+      { status: null },
+      { transport_type: null },
+      { registration_number: ' ' },
+    ]) {
+      await expect(edit({ filterByTk: '10:100', values })).rejects.toMatchObject({ status: 400 });
+    }
+  });
+
+  it('rejects missing or mismatched rows and invalid cell values', async () => {
+    await expect(edit({ filterByTk: '11:101', values: { status: 'queue' } })).rejects.toMatchObject({ status: 404 });
+    await expect(edit({ filterByTk: '10:0', values: { status: 'queue' } })).rejects.toMatchObject({ status: 422 });
+    await expect(edit({ filterByTk: '10:100', values: { shipment_number: 200 } })).rejects.toMatchObject({
+      status: 422,
+    });
+    await expect(edit({ filterByTk: '10:100', values: { company_name: 'Компания' } })).rejects.toMatchObject({
+      status: 422,
+    });
+    await expect(
+      edit({ filterByTk: '10:100', values: { ntm_export_declaration_required: 'false' } }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      edit({ filterByTk: '10:100', values: { status: 'queue', ntm_export_declaration_required: true } }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('denies access without source permissions and still prohibits deleting a work-list row', async () => {
     await expect(list(context({}, { shipments: null }))).rejects.toMatchObject({ status: 403 });
     const ctx = context();
-    ctx.action.actionName = 'update';
+    ctx.action.actionName = 'destroy';
     await expect(authorize(ctx, async () => undefined)).rejects.toMatchObject({ status: 403 });
   });
 

@@ -16,6 +16,8 @@ import {
   WORKSPACE_SHIPMENT_VIEW_UID,
   WORKSPACE_CREATE_SHIPMENT_VIEW_UID,
 } from '../../../../shared/workspace';
+import { WORKSPACE_DELETION_LIMIT } from '../../../../shared/workspaceDeletion';
+import { confirmWorkspaceDeletion, workspaceDeletionError } from '../../../entities/workspace-deletion';
 import { openWorkspaceView } from './openWorkspaceView';
 import { WorkspaceSharedShipmentBadge } from '../ui/WorkspaceSharedShipmentBadge';
 import {
@@ -178,14 +180,6 @@ LogisticsWorkspaceBulkDeleteActionModel.registerFlow({
   title: 'Настройки удаления',
   on: 'click',
   steps: {
-    confirm: {
-      use: 'confirm',
-      defaultParams: {
-        enable: true,
-        title: 'Удалить выбранные поставки?',
-        content: 'Выбранные поставки удалятся из CRM и всех связанных рейсов. Рейсы сохранятся.',
-      },
-    },
     delete: {
       async handler(ctx) {
         const current = resource(ctx.model as LogisticsWorkspaceBulkDeleteActionModel);
@@ -193,7 +187,7 @@ LogisticsWorkspaceBulkDeleteActionModel.registerFlow({
           ...ctx.view?.inputArgs,
           workspaceRunId: current?.getSourceId?.() || ctx.view?.inputArgs?.workspaceRunId,
         }).runId;
-        const selection = new Map<string, string>();
+        const selection = new Set<string>();
         for (const row of current?.getSelectedRows() || []) {
           const id = recordId(row);
           const key = workspaceRecordIds(id)
@@ -202,23 +196,28 @@ LogisticsWorkspaceBulkDeleteActionModel.registerFlow({
               ? `${runId}:${id}`
               : '';
           const shipmentId = workspaceRecordIds(key)?.shipmentId;
-          if (shipmentId) selection.set(shipmentId, key);
+          if (shipmentId) selection.add(shipmentId);
         }
         const shipmentIds = [...selection.keys()];
         if (!shipmentIds.length) {
           ctx.message.warning('Выберите строки с поставками.');
           return;
         }
-        const refreshEngine = ctx.model.flowEngine.previousEngine || ctx.model.flowEngine;
-        await ctx.api.request({
-          url: 'logisticsWorkspace:destroySelection',
-          method: 'post',
-          data: { runIds: [], shipmentIds },
-        });
+        if (shipmentIds.length > WORKSPACE_DELETION_LIMIT) {
+          ctx.message.warning(`Выберите не более ${WORKSPACE_DELETION_LIMIT} записей.`);
+          return;
+        }
+        try {
+          if (!(await confirmWorkspaceDeletion(ctx.api, ctx.modal, { runIds: [], shipmentIds }))) return;
+        } catch (error) {
+          ctx.message.error(workspaceDeletionError(error, 'Не удалось удалить выбранные поставки.'));
+          return;
+        }
         current?.setSelectedRows?.([]);
-        await current?.refresh();
+        const refreshEngine = ctx.model.flowEngine.previousEngine || ctx.model.flowEngine;
         notifyWorkspaceChanged(refreshEngine);
         ctx.message.success('Выбранные поставки удалены.');
+        await current?.refresh();
       },
     },
   },

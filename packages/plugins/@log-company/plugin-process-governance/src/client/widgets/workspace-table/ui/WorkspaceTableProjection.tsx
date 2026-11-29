@@ -12,6 +12,7 @@ import type { TableBlockModel } from '@nocobase/client';
 import { observer } from '@nocobase/flow-engine';
 import React from 'react';
 import type { WorkspaceRow, WorkspaceTableMeta } from '../../../../shared/workspace';
+import { WORKSPACE_QUICK_EDIT_FIELDS } from '../../../../shared/workspace';
 import { workspaceRecordIds } from '../../../shared/lib';
 import { groupedTableRows } from '../model/workspaceGroups';
 import { useWorkspaceTable } from '../model/WorkspaceTableContext';
@@ -47,7 +48,10 @@ export const WorkspaceTableProjection = observer(
               style: { padding: 0 },
             };
           }
-          return column.onCell?.(row, rowIndex) || {};
+          const cell = column.onCell?.(row, rowIndex) || {};
+          if (!('editable' in cell) || !cell.editable) return cell;
+          const field = 'dataIndex' in column ? column.dataIndex : undefined;
+          return { ...cell, editable: typeof field === 'string' && WORKSPACE_QUICK_EDIT_FIELDS.has(field) };
         },
         render: (value: unknown, row: WorkspaceRow, rowIndex: number) => {
           if (row.workspaceHeader) {

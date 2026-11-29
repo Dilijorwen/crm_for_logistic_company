@@ -24,6 +24,7 @@ import { workspaceGroups, synchronizedShipmentSelection } from '../model/workspa
 import { WorkspaceTableContext } from '../model/WorkspaceTableContext';
 import { WorkspaceTableProjection } from './WorkspaceTableProjection';
 import { WorkspaceRunSidebar } from './WorkspaceRunSidebar';
+import { preserveClearedWorkspaceCell } from '../api/preserveClearedWorkspaceCell';
 
 const WorkspaceGroupedTable = observer(
   ({ model, table }: { model: LogisticsWorkspaceTableBlockModel; table: TableBlockModel }) => {
@@ -90,6 +91,7 @@ export class LogisticsWorkspaceTableBlockModel extends BlockModel {
     collapsedRunIds: [] as string[],
   });
   private readonly initialized = new WeakSet<MultiRecordResource>();
+  private requestInterceptor?: number;
 
   private get nativeTable(): TableBlockModel {
     const table: unknown = this.subModels?.table;
@@ -108,6 +110,12 @@ export class LogisticsWorkspaceTableBlockModel extends BlockModel {
         if (table.uid !== this.nativeTable.uid || this.initialized.has(resource)) return;
         this.initialized.add(resource);
         resource.addRequestParameter('workspaceGroupByRun', true);
+        const setItem = resource.setItem.bind(resource);
+        resource.setItem = (_index, row) => {
+          // Group headers shift the native table index. Skip stale rows replaced by a refresh.
+          const currentIndex = resource.getData().indexOf(row);
+          if (currentIndex >= 0) setItem(currentIndex, row);
+        };
         const setSelected = resource.setSelectedRows.bind(resource);
         resource.setSelectedRows = (requested: WorkspaceRow[]) =>
           setSelected(synchronizedShipmentSelection(resource.getSelectedRows(), requested, resource.getData()));
@@ -134,10 +142,15 @@ export class LogisticsWorkspaceTableBlockModel extends BlockModel {
 
   onMount() {
     super.onMount();
+    this.requestInterceptor ??= this.context.api.axios.interceptors.request.use(preserveClearedWorkspaceCell);
     this.flowEngine.emitter.on(DATA_SOURCE_DIRTY_EVENT, this.refreshTable);
   }
 
   onUnmount() {
+    if (this.requestInterceptor !== undefined) {
+      this.context.api.axios.interceptors.request.eject(this.requestInterceptor);
+      this.requestInterceptor = undefined;
+    }
     this.flowEngine.emitter.off(DATA_SOURCE_DIRTY_EVENT, this.refreshTable);
     super.onUnmount();
   }

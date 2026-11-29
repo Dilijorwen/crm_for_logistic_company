@@ -12,6 +12,36 @@ export interface WorkspaceRow extends Record<string, unknown> {
   workspaceHeader?: boolean;
 }
 
+export const WORKSPACE_QUICK_EDIT_FIELDS: ReadonlySet<string> = new Set([
+  'registration_number',
+  'transport_type',
+  'status',
+  'invoice_number',
+  'invoice_value',
+  'customs_scheme',
+  'customs_warehouse_storage_date',
+  'declaration_number',
+  'application_number',
+  'documents_in_badis',
+  'customs_payments_amount',
+  'eco_fee',
+  'ktc_amount',
+  'ntm_certificate_goods',
+  'ntm_skk_goods',
+  'ntm_kfk_goods',
+  'ntm_honest_sign_goods',
+  'ntm_export_declaration_required',
+  'ntm_honest_sign_sum',
+  'goods_count',
+  'entered_in_1c',
+  'sent_to_client',
+  'additional_check_response_deadline',
+  'additional_check_response_deadline_60_days',
+  'actual_control',
+  'anosov_distributed',
+  'manager_comment',
+]);
+
 export interface WorkspaceRunLink {
   id: string;
   run_number?: number;

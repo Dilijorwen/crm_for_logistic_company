@@ -8,3 +8,4 @@
  */
 
 export { ScopedNativeBlock } from './ui/ScopedNativeBlock';
+export { LogisticsWorkspaceRunDocumentsModel } from './ui/WorkspaceRunDocumentsModel';

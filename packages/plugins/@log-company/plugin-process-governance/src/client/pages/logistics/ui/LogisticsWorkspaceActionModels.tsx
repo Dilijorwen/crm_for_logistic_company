@@ -11,6 +11,7 @@ import { DeleteOutlined, EditOutlined, LinkOutlined, PlusOutlined } from '@ant-d
 import { ActionModel, ActionSceneEnum, useAPIClient } from '@nocobase/client';
 import { App, Button, type ButtonProps } from 'antd';
 import React, { useCallback, useMemo, useState } from 'react';
+import { confirmWorkspaceDeletion, workspaceDeletionError } from '../../../entities/workspace-deletion';
 import { apiErrorMessage } from '../api/apiResponse';
 import { LogisticsService } from '../api/LogisticsService';
 import type { LogisticsReferenceData, ShipmentRecord, TransportRunRecord } from '../model/types';
@@ -247,32 +248,27 @@ function ShipmentAction({ model }: { model: LogisticsWorkspaceShipmentActionMode
 
 function DeleteRunAction({ model }: { model: LogisticsWorkspaceDeleteRunActionModel }) {
   const { message, modal } = App.useApp();
-  const { service, permissions } = useWorkspaceServices();
+  const api = useAPIClient();
+  const permissions = useLogisticsPermissions();
   const ids = workspaceIds(model);
   const { title, props } = buttonProps(model);
+  const [isDeleting, setDeleting] = useState(false);
 
-  const deleteRun = useCallback((): void => {
-    if (!ids) {
-      return;
+  const deleteRun = useCallback(async () => {
+    if (!ids || isDeleting) return;
+    setDeleting(true);
+    try {
+      if (!(await confirmWorkspaceDeletion(api, modal, { runIds: [ids.runId], shipmentIds: [] }))) return;
+      message.success('Рейс удалён');
+      await refreshWorkspace(model).catch(() => {
+        message.warning('Не удалось обновить список рейсов.');
+      });
+    } catch (reason) {
+      message.error(workspaceDeletionError(reason, 'Не удалось удалить рейс.'));
+    } finally {
+      setDeleting(false);
     }
-    modal.confirm({
-      title: 'Удалить рейс?',
-      content: 'Связанные поставки сохранятся; удалятся только рейс и его связи.',
-      okText: 'Удалить',
-      okButtonProps: { danger: true },
-      cancelText: 'Отмена',
-      async onOk() {
-        try {
-          await service.deleteRun(ids.runId);
-          await refreshWorkspace(model);
-          message.success('Рейс удалён');
-        } catch (reason) {
-          message.error(apiErrorMessage(reason, 'Не удалось удалить рейс'));
-          throw reason;
-        }
-      },
-    });
-  }, [ids, message, modal, model, service]);
+  }, [api, ids, isDeleting, message, modal, model]);
 
   return (
     <Button
@@ -280,6 +276,7 @@ function DeleteRunAction({ model }: { model: LogisticsWorkspaceDeleteRunActionMo
       type={props.type || 'link'}
       danger
       icon={<DeleteOutlined aria-hidden />}
+      loading={isDeleting}
       disabled={!ids || !permissions.canDeleteRun(ids.runId) || props.disabled}
       onClick={deleteRun}
     >

@@ -11,3 +11,7 @@ export { ShipmentSynchronizedEditFormModel } from './model/ShipmentSynchronizedE
 export { LogisticsWorkspaceCreateFormModel } from './model/WorkspaceCreateFormModel';
 export { LogisticsWorkspaceScopedSelectFieldModel } from './model/WorkspaceScopedSelectFieldModel';
 export { LogisticsWorkspaceShipmentFieldsGridModel } from './model/WorkspaceShipmentFieldsGridModel';
+export {
+  LogisticsWorkspaceShipmentFoldGridModel,
+  LogisticsWorkspaceShipmentSubformModel,
+} from './model/WorkspaceShipmentSubformModel';

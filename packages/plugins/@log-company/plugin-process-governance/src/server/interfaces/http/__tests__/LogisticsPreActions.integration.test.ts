@@ -23,6 +23,7 @@ import type { LogisticsRepository } from '../../../application/logistics/ports/L
 import { DeleteWorkspaceShipments } from '../../../application/logistics/DeleteWorkspaceShipments';
 import { NocoBaseWorkspaceDeletion } from '../../../infrastructure/persistence/nocobase/NocoBaseWorkspaceDeletion';
 import { LogisticsPreActions } from '../LogisticsPreActions';
+import { WorkspaceDeletionController } from '../WorkspaceDeletionController';
 
 type PreActionHandler = (
   context: {
@@ -349,5 +350,57 @@ describe('LogisticsPreActions database integration', () => {
     await deletion.executeSelection({ runIds: [String(secondRun.get('id'))], shipmentIds: [] });
     expect(await runs.count()).toBe(1);
     expect((await shipments.find({ filter })).map((row) => row.get('id'))).toEqual([kept.get('id')]);
+  });
+
+  it('проверяет права каждой записи и возвращает 409 при устаревшем подтверждении', async () => {
+    const shipments = db.getRepository('shipments');
+    const shipment = await shipments.create({ values: { display_name: 'Выбрана' } });
+    const otherShipment = await shipments.create({ values: { display_name: 'Остаётся' } });
+    const runs = db.getRepository('transport_runs');
+    const run = await runs.create({ values: { shipments: [shipment.get('id')] } });
+    const shipmentId = String(shipment.get('id'));
+
+    const acl = new ACL();
+    acl.define({
+      role: 'operator',
+      actions: {
+        'shipments:list': { fields: ['id'] },
+        'shipments:destroy': { filter: { id: shipment.get('id') } },
+        'transport_runs:list': { fields: ['id'] },
+      },
+    });
+    const resourcer = new Resourcer({ prefix: '/api' });
+    resourcer.use(acl.middleware(), { tag: 'acl' });
+    new WorkspaceDeletionController({ db, app: { acl, resourceManager: resourcer } } as unknown as Plugin).register();
+    const app = new Koa();
+    app.context.db = db;
+    app.use(bodyParser());
+    app.use(async (context, next) => {
+      context.state.currentUser = { id: 1 };
+      context.state.currentRole = 'operator';
+      await next();
+    });
+    app.use(resourcer.middleware());
+    const agent = supertest(app.callback());
+    const selection = { runIds: [], shipmentIds: [shipmentId] };
+    const blocked = { runIds: [], shipmentIds: [String(otherShipment.get('id'))] };
+
+    await agent.get('/api/logisticsWorkspace:previewDeletion').expect(405);
+    await agent
+      .post('/api/logisticsWorkspace:previewDeletion')
+      .send({ runIds: [], shipmentIds: [0] })
+      .expect(400);
+    await agent.post('/api/logisticsWorkspace:previewDeletion').send(blocked).expect(403);
+    const availability = await agent.post('/api/logisticsWorkspace:deletionAvailability').send(blocked).expect(200);
+    expect(availability.body).toEqual({ runs: {}, shipments: { [blocked.shipmentIds[0]]: 'forbidden' } });
+    const preview = await agent.post('/api/logisticsWorkspace:previewDeletion').send(selection).expect(200);
+    expect(preview.body.emptiedRuns).toEqual([{ id: String(run.get('id')), number: '—' }]);
+
+    await db.getRepository('transport_runs.shipments', run.get('id')).add(otherShipment.get('id'));
+    await agent
+      .post('/api/logisticsWorkspace:destroySelection')
+      .send({ ...selection, expectedRevision: preview.body.revision })
+      .expect(409);
+    expect(await shipments.count()).toBe(2);
   });
 });

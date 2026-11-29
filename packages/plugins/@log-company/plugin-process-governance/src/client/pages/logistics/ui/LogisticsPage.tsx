@@ -10,8 +10,9 @@
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useAPIClient } from '@nocobase/client';
 import { Alert, App, Button, Card, Empty, Flex, Input, Result, Select, Space, Spin, Typography } from 'antd';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LOGISTICS_STATUS_LABELS, LOGISTICS_STATUS_VALUES } from '../../../../shared/logistics';
+import { confirmWorkspaceDeletion, workspaceDeletionError } from '../../../entities/workspace-deletion';
 import { apiErrorMessage } from '../api/apiResponse';
 import { LogisticsService } from '../api/LogisticsService';
 import {
@@ -50,6 +51,7 @@ export function LogisticsPage() {
   const service = useMemo(() => new LogisticsService(api), [api]);
   const permissions = useLogisticsPermissions();
   const { message, modal } = App.useApp();
+  const isDeletingRun = useRef(false);
   const [runs, setRuns] = useState<TransportRunRecord[]>([]);
   const [referenceData, setReferenceData] = useState<LogisticsReferenceData>(EMPTY_REFERENCE_DATA);
   const [loading, setLoading] = useState(true);
@@ -115,25 +117,20 @@ export function LogisticsPage() {
   }, [closeShipment, load, message]);
 
   const deleteRun = useCallback(
-    (item: LogisticsWorkItem): void => {
-      modal.confirm({
-        title: `Удалить рейс №${item.run.runNumber}?`,
-        content: 'Связанные поставки сохранятся; удалятся только рейс и его связи.',
-        okText: 'Удалить',
-        okButtonProps: { danger: true },
-        cancelText: 'Отмена',
-        async onOk() {
-          try {
-            await service.deleteRun(item.run.id);
-            await load();
-            message.success('Рейс удалён');
-          } catch (reason) {
-            message.error(apiErrorMessage(reason, 'Не удалось удалить рейс'));
-          }
-        },
-      });
+    async (item: LogisticsWorkItem) => {
+      if (isDeletingRun.current) return;
+      isDeletingRun.current = true;
+      try {
+        if (!(await confirmWorkspaceDeletion(api, modal, { runIds: [item.run.id], shipmentIds: [] }))) return;
+        message.success('Рейс удалён');
+        await load();
+      } catch (reason) {
+        message.error(workspaceDeletionError(reason, 'Не удалось удалить рейс.'));
+      } finally {
+        isDeletingRun.current = false;
+      }
     },
-    [load, message, modal, service],
+    [api, load, message, modal],
   );
 
   if (!permissions.canViewRuns) {

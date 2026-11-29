@@ -22,6 +22,7 @@ describe('workspace deletion transaction with real repositories', () => {
     db.collection({
       name: 'transport_runs',
       fields: [
+        { name: 'run_number', type: 'integer' },
         {
           name: 'shipments',
           type: 'belongsToMany',
@@ -36,6 +37,7 @@ describe('workspace deletion transaction with real repositories', () => {
     db.collection({
       name: 'shipments',
       fields: [
+        { name: 'shipment_number', type: 'integer' },
         {
           name: 'runs',
           type: 'belongsToMany',
@@ -53,11 +55,16 @@ describe('workspace deletion transaction with real repositories', () => {
       fields: [{ name: 'id', type: 'string', primaryKey: true }],
     });
     await db.sync();
-    await db.getRepository('shipments').create({ values: [{ id: 100 }, { id: 101 }] });
+    await db.getRepository('shipments').create({
+      values: [
+        { id: 100, shipment_number: 48 },
+        { id: 101, shipment_number: 49 },
+      ],
+    });
     await db.getRepository('transport_runs').create({
       values: [
-        { id: 10, shipments: [100, 101] },
-        { id: 11, shipments: [100] },
+        { id: 10, run_number: 46, shipments: [100, 101] },
+        { id: 11, run_number: 47, shipments: [100] },
       ],
     });
     await db
@@ -77,6 +84,99 @@ describe('workspace deletion transaction with real repositories', () => {
     } as unknown as Context;
     return new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(db, context));
   }
+
+  it('различает выбранные записи и сохраняемые записи, у которых изменятся связи', async () => {
+    const selection = { runIds: ['10'], shipmentIds: ['100'] };
+    const preview = await deletion().previewSelection(selection);
+
+    expect(preview).toMatchObject({
+      runs: [{ id: '10', number: '46' }],
+      shipments: [{ id: '100', number: '48' }],
+      standaloneShipments: [{ id: '101', number: '49' }],
+      affectedRuns: [{ id: '11', number: '47' }],
+      emptiedRuns: [{ id: '11', number: '47' }],
+    });
+    expect(await db.getRepository('transport_run_shipments').count()).toBe(3);
+    await expect(deletion().executeSelection({ ...selection, expectedRevision: preview.revision })).resolves.toEqual(
+      selection,
+    );
+    expect(await db.getRepository('shipments').findById(101)).toBeTruthy();
+    expect(await db.getRepository('transport_runs').findById(11)).toBeTruthy();
+  });
+
+  it('не удаляет записи, если новая связь изменила последствия подтверждённой операции', async () => {
+    const selection = { runIds: ['10'], shipmentIds: ['100'] };
+    const preview = await deletion().previewSelection(selection);
+    await db.getRepository('transport_runs.shipments', 11).add(101);
+
+    await expect(
+      deletion().executeSelection({ ...selection, expectedRevision: preview.revision }),
+    ).rejects.toMatchObject({
+      code: 'SELECTION_CHANGED',
+    });
+    expect(await db.getRepository('transport_runs').count()).toBe(2);
+    expect(await db.getRepository('shipments').count()).toBe(2);
+    expect(await db.getRepository('transport_run_shipments').count()).toBe(4);
+  });
+
+  it('не раскрывает скрытую поставку и скрытый номер в результатах предпросмотра', async () => {
+    const context = {
+      state: {},
+      get: () => '+00:00',
+      can: ({ resource, action }: { resource: string; action: string }) => {
+        if (action !== 'list') return {};
+        return resource === 'shipments' ? { params: { filter: { id: 100 } } } : { params: { fields: ['id'] } };
+      },
+    } as unknown as Context;
+    const useCase = new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(db, context));
+    const availability = await useCase.selectionAvailability({ runIds: ['10'], shipmentIds: ['100', '101', '999'] });
+
+    expect(availability).toEqual({
+      runs: { '10': null },
+      shipments: { '100': null, '101': 'notFound', '999': 'notFound' },
+    });
+    const preview = await useCase.previewSelection({ runIds: ['10'], shipmentIds: [] });
+    expect(preview.runs).toEqual([{ id: '10', number: '—' }]);
+    expect(preview.standaloneShipments).toEqual([]);
+  });
+
+  it('не разрешает удалить поставку, если недоступен один из её рейсов', async () => {
+    const context = {
+      state: {},
+      get: () => '+00:00',
+      can: ({ resource, action }: { resource: string; action: string }) =>
+        resource === 'transport_runs' && action === 'list' ? { params: { filter: { id: 10 } } } : {},
+    } as unknown as Context;
+    const useCase = new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(db, context));
+    const selection = { runIds: [], shipmentIds: ['100'] };
+
+    await expect(useCase.selectionAvailability(selection)).resolves.toEqual({
+      runs: {},
+      shipments: { '100': 'linkedRunForbidden' },
+    });
+    await expect(useCase.previewSelection(selection)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('передаёт данные пользователя и транзакцию в обработчики только удаляемых связей', async () => {
+    const detached: { runId: string; shipmentId: string; hasUser: boolean; hasTransaction: boolean }[] = [];
+    db.on('transport_run_shipments.afterDestroy', (model, options) => {
+      detached.push({
+        runId: String(model.get('transport_run_id')),
+        shipmentId: String(model.get('shipment_id')),
+        hasUser: options.context?.state.currentUser?.id === 1,
+        hasTransaction: Boolean(options.transaction),
+      });
+    });
+    const context = { state: { currentUser: { id: 1 } }, get: () => '+00:00', can: () => ({}) } as unknown as Context;
+    const useCase = new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(db, context));
+    await useCase.executeSelection({ runIds: [], shipmentIds: ['100'] });
+
+    expect(detached.sort((left, right) => left.runId.localeCompare(right.runId))).toEqual([
+      { runId: '10', shipmentId: '100', hasUser: true, hasTransaction: true },
+      { runId: '11', shipmentId: '100', hasUser: true, hasTransaction: true },
+    ]);
+    expect(await db.getRepository('transport_run_shipments').count()).toBe(1);
+  });
 
   it.each([false, true])('deletes a shipment with a client after run deletion=%s', async (removeRunsFirst) => {
     db.collection({ name: 'chinese_clients' });

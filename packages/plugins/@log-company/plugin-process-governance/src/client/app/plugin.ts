@@ -44,7 +44,7 @@ import {
 } from '../widgets/workspace-shipment-page';
 import { WorkspaceDeletionPage } from '../pages/workspace-deletion';
 import { WORKSPACE_DELETION_PATH } from '../../shared/workspace';
-import { LogisticsWorkspaceRunDocumentsModel } from '../features/scoped-native-block/ui/WorkspaceRunDocumentsModel';
+import { LogisticsWorkspaceRunDocumentsModel } from '../features/scoped-native-block';
 import { RunTreeActionModel } from '../widgets/run-tree';
 import { RunTreeBlockModel } from '../widgets/run-tree';
 import {
@@ -52,11 +52,9 @@ import {
   LogisticsWorkspaceCreateFormModel,
   LogisticsWorkspaceScopedSelectFieldModel,
   LogisticsWorkspaceShipmentFieldsGridModel,
-} from '../features/synchronize-shipment-form';
-import {
   LogisticsWorkspaceShipmentFoldGridModel,
   LogisticsWorkspaceShipmentSubformModel,
-} from '../features/synchronize-shipment-form/model/WorkspaceShipmentSubformModel';
+} from '../features/synchronize-shipment-form';
 
 const NAMESPACE = '@log-company/plugin-process-governance';
 

@@ -9,108 +9,45 @@
 
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { DataSourceProvider, useAPIClient, useApp } from '@nocobase/client';
-import { Alert, App, Button, Card, Checkbox, Empty, Grid, Pagination, Space, Spin, Typography } from 'antd';
-import React, { useEffect, useMemo, useState } from 'react';
+import { Alert, App, Button, Card, Flex, Modal, Typography, theme } from 'antd';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { WORKSPACE_PATH } from '../../../../shared/workspace';
+import {
+  WORKSPACE_DELETION_LIMIT,
+  type WorkspaceDeletionInput,
+  type WorkspaceDeletionPreview,
+  type WorkspaceDeletionRecord,
+} from '../../../../shared/workspaceDeletion';
+import {
+  deletionRecordNumbers,
+  WorkspaceDeletionEffects,
+  workspaceDeletionError,
+} from '../../../entities/workspace-deletion';
 import { useWorkspaceDeletionPermissions } from '../../../features/workspace-actions';
 import { notifyWorkspaceChanged } from '../../../shared/lib';
-import {
-  deletionPageSize,
-  WorkspaceDeletionApi,
-  type DeletionPage,
-  type DeletionShipment,
-} from '../api/WorkspaceDeletionApi';
+import { WorkspaceDeletionApi } from '../api/WorkspaceDeletionApi';
+import { useDeletionPage } from '../model/useDeletionPage';
+import { DeletionList, type RecordSelection, RunChoice, ShipmentChoice } from './WorkspaceDeletionRecords';
+import './workspaceDeletion.less';
 
-function useDeletionPage<T>(load: ((page: number) => Promise<DeletionPage<T>>) | undefined) {
-  const [page, setPage] = useState(1);
-  const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{ page: number; data?: DeletionPage<T>; error?: true }>();
-  useEffect(() => {
-    if (!load) return;
-    let active = true;
-    setResult(undefined);
-    load(page)
-      .then((data) => {
-        if (active) setResult({ page, data });
-      })
-      .catch(() => {
-        if (active) setResult({ page, error: true });
-      });
-    return () => {
-      active = false;
-    };
-  }, [load, page, retry]);
-  const current = result?.page === page ? result : undefined;
-  return { page, setPage, current, reload: () => setRetry((value) => value + 1) };
+type Selection = Record<'runs' | 'shipments', Map<string, WorkspaceDeletionRecord>>;
+
+function emptySelection(): Selection {
+  return { runs: new Map(), shipments: new Map() };
 }
 
-function ShipmentDetails({ shipment }: { shipment: DeletionShipment }) {
+function SelectionSummary({ records, label }: { records: readonly WorkspaceDeletionRecord[]; label: string }) {
+  if (!records.length) return null;
   return (
-    <div style={{ overflowWrap: 'anywhere' }}>
-      <Typography.Text strong>Поставка №{shipment.number}</Typography.Text>
-      <div>{shipment.client}</div>
-      <Typography.Text type="secondary">
-        Инвойс {shipment.invoice} · ДТ {shipment.declaration} · ЗВ {shipment.application}
+    <Flex vertical gap={2}>
+      <Typography.Text strong>
+        {label} ({records.length})
       </Typography.Text>
-    </div>
+      <Typography.Text type="secondary">{deletionRecordNumbers(records)}</Typography.Text>
+    </Flex>
   );
 }
-
-function SelectionSection<T>({
-  title,
-  count,
-  state,
-  columns,
-  renderCards,
-}: {
-  title: string;
-  count: string;
-  state: ReturnType<typeof useDeletionPage<T>>;
-  columns: number;
-  renderCards: (rows: T[]) => React.ReactNode;
-}) {
-  const { current, page, setPage, reload } = state;
-  return (
-    <section aria-label={title} style={{ marginBottom: 28 }}>
-      <div
-        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}
-      >
-        <Typography.Title level={3}>{title}</Typography.Title>
-        <Typography.Text aria-live="polite">{count}</Typography.Text>
-      </div>
-      {!current ? (
-        <Spin aria-label="Загрузка записей" />
-      ) : current.error ? (
-        <Alert
-          type="error"
-          showIcon
-          message="Не удалось загрузить список."
-          action={<Button onClick={reload}>Повторить</Button>}
-        />
-      ) : current.data?.rows.length ? (
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: 16 }}>
-          {renderCards(current.data.rows)}
-        </div>
-      ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Записей нет" />
-      )}
-      {current?.data && (current.data.total > deletionPageSize || page > 1) && (
-        <Pagination
-          aria-label={`Страницы: ${title}`}
-          style={{ marginTop: 16, justifyContent: 'flex-end' }}
-          current={page}
-          pageSize={deletionPageSize}
-          total={current.data.total}
-          onChange={setPage}
-          showSizeChanger={false}
-        />
-      )}
-    </section>
-  );
-}
-
-type ShipmentSection = 'linked' | 'standalone';
 
 export function WorkspaceDeletionPage() {
   return (
@@ -124,172 +61,224 @@ function WorkspaceDeletionContent() {
   const client = useAPIClient();
   const api = useMemo(() => new WorkspaceDeletionApi(client), [client]);
   const { flowEngine } = useApp();
-  const { modal, message } = App.useApp();
+  const { message } = App.useApp();
   const navigate = useNavigate();
-  const { canReadRuns, canReadShipments, canOpen, canDeleteRun, canDeleteShipment } = useWorkspaceDeletionPermissions();
-  const screens = Grid.useBreakpoint();
-  const columns = screens.xl ? 3 : screens.sm ? 2 : 1;
-  const [runIds, setRunIds] = useState<Set<string>>(new Set());
-  const [shipments, setShipments] = useState<Map<string, ShipmentSection>>(new Map());
-  const [saving, setSaving] = useState(false);
-  const loadRuns = useMemo(
-    () => (canReadRuns ? (page: number) => api.runs(page, canReadShipments) : undefined),
-    [api, canReadRuns, canReadShipments],
-  );
-  const loadShipments = useMemo(
-    () => (canReadShipments ? (page: number) => api.standaloneShipments(page) : undefined),
-    [api, canReadShipments],
-  );
-  const runs = useDeletionPage(loadRuns);
-  const standalone = useDeletionPage(loadShipments);
-  const total = runIds.size + shipments.size;
-  const linkedCount = [...shipments.values()].filter((section) => section === 'linked').length;
+  const { token } = theme.useToken();
+  const { canReadRuns, canReadShipments, canOpen } = useWorkspaceDeletionPermissions();
+  const [selected, setSelected] = useState<Selection>(emptySelection);
+  const [review, setReview] = useState<{ selection: WorkspaceDeletionInput; preview: WorkspaceDeletionPreview }>();
+  const [isReviewing, setReviewing] = useState(false);
+  const [isDeleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string>();
+  const operation = useRef(false);
+  const loadRuns = useCallback((page: number) => api.runs(page), [api]);
+  const loadShipments = useCallback((page: number) => api.standaloneShipments(page), [api]);
+  const runs = useDeletionPage(canOpen && canReadRuns ? loadRuns : undefined);
+  const standalone = useDeletionPage(canOpen && canReadShipments ? loadShipments : undefined);
+  const total = selected.runs.size + selected.shipments.size;
+  const isBusy = isReviewing || Boolean(review) || isDeleting;
 
   function goBack() {
     navigate(WORKSPACE_PATH);
   }
 
-  function toggleRun(id: string, checked: boolean) {
-    setRunIds((current) => {
-      const next = new Set(current);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }
-
-  function toggleShipment(id: string, section: ShipmentSection, checked: boolean) {
-    setShipments((current) => {
-      const next = new Map(current);
-      if (checked) next.set(id, section);
-      else next.delete(id);
-      return next;
-    });
-  }
-
-  function confirmDeletion() {
-    if (!total || saving) return;
-    modal.confirm({
-      title: 'Удалить выбранные записи?',
-      content: `Рейсов: ${runIds.size}. Поставок: ${shipments.size}. Документы выбранных записей тоже будут удалены. Выбранные поставки исчезнут из всех связанных рейсов. Удаление необратимо.`,
-      okText: 'Удалить',
-      cancelText: 'Отмена',
-      autoFocusButton: 'cancel',
-      okButtonProps: { danger: true },
-      async onOk() {
-        setSaving(true);
-        try {
-          await api.remove([...runIds], [...shipments.keys()]);
-          notifyWorkspaceChanged(flowEngine);
-          message.success('Выбранные записи удалены.');
-          goBack();
-        } catch (error) {
-          const detail = (error as { response?: { data?: { errors?: Array<{ message?: string }> } } }).response?.data
-            ?.errors?.[0]?.message;
-          message.error(detail || 'Не удалось удалить записи. Проверьте права или обновите список.');
-          throw error;
-        } finally {
-          setSaving(false);
-        }
+  function recordSelection(key: keyof Selection): RecordSelection {
+    return {
+      selected: selected[key],
+      isBusy,
+      isAtLimit: total >= WORKSPACE_DELETION_LIMIT,
+      toggle(record, checked) {
+        setError(undefined);
+        setSelected((previous) => {
+          if (checked && previous.runs.size + previous.shipments.size >= WORKSPACE_DELETION_LIMIT) return previous;
+          const next = new Map(previous[key]);
+          if (checked) next.set(record.id, record);
+          else next.delete(record.id);
+          return { ...previous, [key]: next };
+        });
       },
-    });
+    };
   }
 
-  function shipmentCheckbox(row: DeletionShipment, section: ShipmentSection) {
-    return (
-      <Checkbox
-        aria-label={`Отметить поставку №${row.number}`}
-        disabled={saving || !canDeleteShipment(row.id)}
-        checked={shipments.has(row.id)}
-        onChange={(event) => toggleShipment(row.id, section, event.target.checked)}
-      />
-    );
+  async function openReview() {
+    if (!total || operation.current || review) return;
+    operation.current = true;
+    setReviewing(true);
+    setError(undefined);
+    const selection = { runIds: [...selected.runs.keys()], shipmentIds: [...selected.shipments.keys()] };
+    try {
+      setReview({ selection, preview: await api.preview(selection) });
+    } catch (reason) {
+      setError(workspaceDeletionError(reason, 'Не удалось проверить удаление. Повторите попытку.'));
+    } finally {
+      operation.current = false;
+      setReviewing(false);
+    }
   }
+
+  async function confirmDeletion() {
+    if (!review || operation.current) return;
+    operation.current = true;
+    setDeleting(true);
+    try {
+      await api.remove(review.selection, review.preview.revision);
+      notifyWorkspaceChanged(flowEngine);
+      message.success('Выбранные записи удалены.');
+      goBack();
+    } catch (reason) {
+      setError(workspaceDeletionError(reason, 'Не удалось удалить записи. Повторите попытку.'));
+    } finally {
+      operation.current = false;
+      setDeleting(false);
+      setReview(undefined);
+    }
+  }
+
+  const runSelection = recordSelection('runs');
+  const shipmentSelection = recordSelection('shipments');
+  const numberOfRuns = runs.current?.data?.total;
+  const numberOfStandalone = standalone.current?.data?.total;
 
   return (
-    <main style={{ padding: 24 }}>
-      <Space align="baseline" wrap>
-        <Button type="text" icon={<ArrowLeftOutlined />} disabled={saving} onClick={goBack}>
-          Назад
-        </Button>
-        <Typography.Title level={2}>Удаление рейсов и поставок</Typography.Title>
-      </Space>
-      {!canOpen ? (
-        <Alert type="warning" message="У вас нет права удалять рейсы или поставки." />
-      ) : (
-        <>
-          {canReadRuns && (
-            <SelectionSection
-              title="Рейсы с поставками"
-              count={`Выбрано — рейсов: ${runIds.size}, поставок: ${linkedCount}`}
-              state={runs}
-              columns={columns}
-              renderCards={(rows) =>
-                rows.map((run) => (
-                  <Card key={run.id} size="small">
-                    <Space align="start">
-                      <Checkbox
-                        aria-label={`Отметить рейс №${run.number}`}
-                        disabled={saving || !canDeleteRun(run.id)}
-                        checked={runIds.has(run.id)}
-                        onChange={(event) => toggleRun(run.id, event.target.checked)}
-                      />
-                      <div style={{ overflowWrap: 'anywhere' }}>
-                        <Typography.Text strong>Рейс №{run.number}</Typography.Text>
-                        <div>
-                          {run.transport} · {run.registration}
-                        </div>
-                        <div>Менеджеры — {run.managers}</div>
-                        <div>Декларанты — {run.declarants}</div>
-                      </div>
-                    </Space>
-                    {run.shipments.length ? (
-                      <ul style={{ padding: 0, listStyle: 'none', marginBottom: 0, maxHeight: 224, overflowY: 'auto' }}>
-                        {run.shipments.map((row) => (
-                          <li key={row.id} style={{ marginBottom: 8 }}>
-                            <Space align="start">
-                              {shipmentCheckbox(row, 'linked')}
-                              <ShipmentDetails shipment={row} />
-                            </Space>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </Card>
-                ))
-              }
-            />
-          )}
-          {canReadShipments && (
-            <SelectionSection
-              title="Поставки без рейса"
-              count={`Выбрано — поставок: ${shipments.size - linkedCount}`}
-              state={standalone}
-              columns={columns}
-              renderCards={(rows) =>
-                rows.map((row) => (
-                  <Card key={row.id} size="small">
-                    <Space align="start">
-                      {shipmentCheckbox(row, 'standalone')}
-                      <ShipmentDetails shipment={row} />
-                    </Space>
-                  </Card>
-                ))
-              }
-            />
-          )}
-          <Card size="small" style={{ position: 'sticky', bottom: 0, zIndex: 2, textAlign: 'right' }}>
-            <Space>
-              <Button disabled={saving} onClick={goBack}>
-                Отмена
-              </Button>
-              <Button type="primary" danger disabled={!total} loading={saving} onClick={confirmDeletion}>
-                Удалить выбранное ({total})
-              </Button>
-            </Space>
-          </Card>
-        </>
-      )}
+    <main
+      className="workspace-deletion"
+      style={
+        {
+          background: token.colorBgLayout,
+          '--workspace-deletion-selection': token.colorPrimaryBorder,
+          '--workspace-deletion-border': token.colorBorderSecondary,
+        } as React.CSSProperties
+      }
+    >
+      <div className="workspace-deletion__content">
+        <header className="workspace-deletion__header">
+          <Button type="text" icon={<ArrowLeftOutlined />} disabled={isBusy} onClick={goBack}>
+            К рабочему списку
+          </Button>
+          <Typography.Title level={1}>Удаление рейсов и поставок</Typography.Title>
+          <Typography.Text type="secondary">Отметьте записи и проверьте последствия перед удалением.</Typography.Text>
+        </header>
+        {error && <Alert className="workspace-deletion__error" type="error" showIcon message={error} />}
+        {!canOpen ? (
+          <Alert type="warning" showIcon message="У вас нет права удалять рейсы или поставки." />
+        ) : !canReadRuns && !canReadShipments ? (
+          <Alert type="warning" showIcon message="У вас нет права просматривать списки рейсов и поставок." />
+        ) : (
+          <div className="workspace-deletion__layout">
+            <Flex vertical gap="large">
+              {canReadRuns && (
+                <section aria-labelledby="workspace-deletion-runs">
+                  <div className="workspace-deletion__section-heading">
+                    <Typography.Title id="workspace-deletion-runs" level={4}>
+                      Рейсы
+                    </Typography.Title>
+                    {numberOfRuns !== undefined && <Typography.Text type="secondary">{numberOfRuns}</Typography.Text>}
+                  </div>
+                  <DeletionList
+                    state={runs}
+                    paginationLabel="Страницы рейсов"
+                    empty="Рейсов нет."
+                    error="Не удалось загрузить рейсы."
+                  >
+                    {(rows) =>
+                      rows.map((run) => (
+                        <RunChoice
+                          key={run.id}
+                          run={run}
+                          api={api}
+                          canReadShipments={canReadShipments}
+                          runSelection={runSelection}
+                          shipmentSelection={shipmentSelection}
+                        />
+                      ))
+                    }
+                  </DeletionList>
+                </section>
+              )}
+              {canReadShipments && (
+                <section aria-labelledby="workspace-deletion-standalone">
+                  <div className="workspace-deletion__section-heading">
+                    <Typography.Title id="workspace-deletion-standalone" level={4}>
+                      Поставки без рейса
+                    </Typography.Title>
+                    {numberOfStandalone !== undefined && (
+                      <Typography.Text type="secondary">{numberOfStandalone}</Typography.Text>
+                    )}
+                  </div>
+                  <DeletionList
+                    state={standalone}
+                    paginationLabel="Страницы поставок без рейса"
+                    empty="Поставок без рейса нет."
+                    error="Не удалось загрузить поставки без рейса."
+                  >
+                    {(rows) =>
+                      rows.map((row) => (
+                        <Card key={row.id} size="small">
+                          <ShipmentChoice row={row} selection={shipmentSelection} />
+                        </Card>
+                      ))
+                    }
+                  </DeletionList>
+                </section>
+              )}
+            </Flex>
+            <aside className="workspace-deletion__summary" aria-labelledby="workspace-deletion-selection">
+              <Card size="small" title={<span id="workspace-deletion-selection">Выбрано к удалению</span>}>
+                <Flex vertical gap="middle" aria-live="polite" className="workspace-deletion__selected">
+                  {total ? (
+                    <>
+                      <SelectionSummary records={[...selected.runs.values()]} label="Рейсы" />
+                      <SelectionSummary records={[...selected.shipments.values()]} label="Поставки" />
+                    </>
+                  ) : (
+                    <Typography.Text type="secondary">Отметьте рейс или поставку в списке.</Typography.Text>
+                  )}
+                  {total >= WORKSPACE_DELETION_LIMIT && (
+                    <Typography.Text type="secondary">
+                      Достигнут предел выбора ({WORKSPACE_DELETION_LIMIT}).
+                    </Typography.Text>
+                  )}
+                </Flex>
+                <Flex vertical gap="small">
+                  <Button type="primary" disabled={!total || isDeleting} loading={isReviewing} onClick={openReview}>
+                    Проверить удаление
+                  </Button>
+                  {total > 0 && (
+                    <Button
+                      type="text"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setSelected(emptySelection());
+                        setError(undefined);
+                      }}
+                    >
+                      Снять выбор
+                    </Button>
+                  )}
+                </Flex>
+              </Card>
+            </aside>
+          </div>
+        )}
+      </div>
+      <Modal
+        open={Boolean(review)}
+        title="Подтвердите удаление"
+        okText="Удалить выбранное"
+        cancelText="Вернуться к выбору"
+        confirmLoading={isDeleting}
+        keyboard={!isDeleting}
+        closable={!isDeleting}
+        maskClosable={!isDeleting}
+        okButtonProps={{ danger: true }}
+        cancelButtonProps={{ disabled: isDeleting, autoFocus: true }}
+        onCancel={() => {
+          if (!isDeleting) setReview(undefined);
+        }}
+        onOk={confirmDeletion}
+      >
+        {review && <WorkspaceDeletionEffects preview={review.preview} />}
+      </Modal>
     </main>
   );
 }

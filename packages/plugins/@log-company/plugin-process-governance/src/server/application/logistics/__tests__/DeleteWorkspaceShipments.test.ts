@@ -18,6 +18,9 @@ function setup(emptyRuns: string[] = []) {
   const session: WorkspaceDeletionSession = {
     select: vi.fn(async () => ({ shipmentIds: ['100'], runIds: ['10', '11'] })),
     lockSelection: vi.fn(async ({ shipmentIds }) => ({ shipmentIds, runIds: shipmentIds.length ? ['10', '11'] : [] })),
+    findLinks: vi.fn(async () => []),
+    permittedRecords: vi.fn(async () => new Map()),
+    revision: vi.fn(() => ''),
     assertShipmentDeletion: vi.fn(async () => undefined),
     assertRunDeletion: vi.fn(async () => undefined),
     findRunsEmptiedBy: vi.fn(async () => emptyRuns),
@@ -88,6 +91,18 @@ describe('DeleteWorkspaceShipments', () => {
 });
 
 describe('Удаление отмеченных записей', () => {
+  it('ограничивает размер проверки, сохраняя совместимость удаления без предпросмотра', async () => {
+    const { useCase, run } = setup();
+    const selection = { runIds: [], shipmentIds: Array.from({ length: 201 }, (_, index) => String(index + 1)) };
+    await expect(useCase.selectionAvailability(selection)).rejects.toMatchObject({ code: 'INVALID_SELECTION' });
+    await expect(useCase.previewSelection(selection)).rejects.toMatchObject({ code: 'INVALID_SELECTION' });
+    await expect(useCase.executeSelection({ ...selection, expectedRevision: 'a'.repeat(64) })).rejects.toMatchObject({
+      code: 'INVALID_SELECTION',
+    });
+    expect(run).not.toHaveBeenCalled();
+    await expect(useCase.executeSelection(selection)).resolves.toEqual(selection);
+  });
+
   it('удаляет поставку из всех связей и оставляет рейсы, даже если они опустели', async () => {
     const { useCase, session } = setup(['10', '11']);
     await expect(

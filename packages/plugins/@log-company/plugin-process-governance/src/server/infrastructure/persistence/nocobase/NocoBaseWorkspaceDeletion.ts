@@ -9,17 +9,20 @@
 
 import { createUserProvider, parseJsonTemplate } from '@nocobase/acl';
 import type { Context } from '@nocobase/actions';
-import type { Database, Transaction, Model, MultipleRelationRepository } from '@nocobase/database';
+import type { Database, Filter, Model, Transaction } from '@nocobase/database';
+import { createHash } from 'node:crypto';
 import { QueryTypes } from 'sequelize';
+import type { WorkspaceDeletionRecord } from '../../../../shared/workspaceDeletion';
 import {
   WorkspaceDeletionError,
+  type WorkspaceDeletionLink,
   type WorkspaceDeletionSession,
   type WorkspaceDeletionSelection,
   type WorkspaceDeletionUnitOfWork,
 } from '../../../application/logistics/DeleteWorkspaceShipments';
 
 interface Permission {
-  params?: { filter?: Record<string, unknown> };
+  params?: { filter?: Filter; fields?: string[] };
 }
 type AuthorizedContext = Context & { can?: (request: { resource: string; action: string }) => Permission | null };
 
@@ -45,21 +48,91 @@ class DeletionSession implements WorkspaceDeletionSession {
     return this.lockSelection({ shipmentIds, runIds: [] });
   }
 
-  async lockSelection({
-    shipmentIds,
-    runIds: selectedRuns,
-  }: WorkspaceDeletionSelection): Promise<WorkspaceDeletionSelection> {
-    await this.lockRecords('shipments', shipmentIds);
-    const links = shipmentIds.length
-      ? await this.db.getRepository('transport_run_shipments').find({
-          filter: { shipment_id: { $in: shipmentIds } },
-          transaction: this.transaction,
-        })
-      : [];
-    const runIds = Array.from(new Set<string>(links.map((link: Model) => String(link.get('transport_run_id'))))).sort();
-    await this.lockRecords('transport_runs', [...new Set([...runIds, ...selectedRuns])]);
-    for (const runId of runIds) await this.assertPermission('transport_runs', 'list', runId);
+  async lockSelection(
+    { shipmentIds, runIds: selectedRuns }: WorkspaceDeletionSelection,
+    verifyPreview = false,
+  ): Promise<WorkspaceDeletionSelection> {
+    const selectedRunLinks = verifyPreview ? await this.findLinks({ runIds: selectedRuns, shipmentIds: [] }) : [];
+    const lockedShipmentIds = new Set([...shipmentIds, ...selectedRunLinks.map((link) => link.shipmentId)]);
+    await this.lockRecords('shipments', [...lockedShipmentIds]);
+    const links = await this.findLinks({ runIds: [], shipmentIds });
+    const linkedRuns = new Set(links.map((link) => link.runId));
+    const lockedRunIds = [...new Set([...linkedRuns, ...selectedRuns])];
+    await this.lockRecords('transport_runs', lockedRunIds);
+
+    // The parent locks prevent new references. Stabilize existing links too, because foreign
+    // keys do not lock the parent when a row in the junction table is removed.
+    const currentLinks = await this.findLinks(
+      {
+        shipmentIds: [...lockedShipmentIds],
+        runIds: verifyPreview ? lockedRunIds : [],
+      },
+      true,
+    );
+    if (verifyPreview) {
+      const selected = new Set(selectedRuns);
+      if (currentLinks.some((link) => selected.has(link.runId) && !lockedShipmentIds.has(link.shipmentId))) {
+        throw new WorkspaceDeletionError('SELECTION_CHANGED', 'Связи записей изменились. Проверьте выбор ещё раз.');
+      }
+    }
+    const shipmentSelection = new Set(shipmentIds);
+    const runIds = [
+      ...new Set(currentLinks.filter((link) => shipmentSelection.has(link.shipmentId)).map((link) => link.runId)),
+    ];
+    if (!verifyPreview) {
+      for (const runId of runIds) await this.assertPermission('transport_runs', 'list', runId);
+    }
     return { shipmentIds, runIds };
+  }
+
+  async findLinks({ shipmentIds, runIds }: WorkspaceDeletionSelection, lock = false): Promise<WorkspaceDeletionLink[]> {
+    const scopes = [];
+    if (shipmentIds.length) scopes.push({ shipment_id: { $in: shipmentIds } });
+    if (runIds.length) scopes.push({ transport_run_id: { $in: runIds } });
+    if (!scopes.length) return [];
+    const rows: Model[] = await this.db.getRepository('transport_run_shipments').find({
+      filter: { $or: scopes },
+      fields: ['transport_run_id', 'shipment_id'],
+      sort: ['transport_run_id', 'shipment_id'],
+      transaction: this.transaction,
+      ...(lock ? { lock: this.transaction.LOCK.UPDATE } : {}),
+    });
+    return rows.map((row) => ({
+      runId: String(row.get('transport_run_id')),
+      shipmentId: String(row.get('shipment_id')),
+    }));
+  }
+
+  async permittedRecords(
+    kind: 'run' | 'shipment',
+    action: 'list' | 'destroy',
+    ids: string[],
+  ): Promise<Map<string, WorkspaceDeletionRecord>> {
+    if (!ids.length) return new Map();
+    const [resource, numberField] =
+      kind === 'run' ? ['transport_runs', 'run_number'] : ['shipments', 'shipment_number'];
+    const permission = this.context.can?.({ resource, action });
+    if (!permission) return new Map();
+    const scope = await this.permissionFilter(permission);
+    const selection = { id: { $in: ids } };
+    const canReadNumber =
+      action === 'list' && (!permission.params?.fields || permission.params.fields.includes(numberField));
+    const rows: Model[] = await this.db.getRepository(resource).find({
+      filter: scope ? { $and: [selection, scope] } : selection,
+      fields: canReadNumber ? ['id', numberField] : ['id'],
+      transaction: this.transaction,
+    });
+    return new Map(
+      rows.map((row) => {
+        const id = String(row.get('id'));
+        const number = canReadNumber ? row.get(numberField) : null;
+        return [id, { id, number: number == null ? '—' : String(number) }];
+      }),
+    );
+  }
+
+  revision(value: string): string {
+    return createHash('sha256').update(value).digest('hex');
   }
 
   private async lockRecords(collection: 'transport_runs' | 'shipments', ids: string[]): Promise<void> {
@@ -84,18 +157,23 @@ class DeletionSession implements WorkspaceDeletionSession {
           ? 'Нет прав на удаление выбранного рейса. Удаление отменено.'
           : 'Нет прав для удаления выбранных поставок или доступа к их рейсам.',
       );
-    const rawFilter = permission.params?.filter;
-    const filter = rawFilter
-      ? await parseJsonTemplate(rawFilter, {
-          state: this.context.state,
-          timezone: this.context.get('x-timezone'),
-          userProvider: createUserProvider({ db: this.db, currentUser: this.context.state.currentUser }),
-        })
-      : undefined;
+    const filter = await this.permissionFilter(permission);
     const row = await this.db
       .getRepository(resource)
       .findOne({ filterByTk: id, filter, transaction: this.transaction });
     if (!row) throw new WorkspaceDeletionError('FORBIDDEN', 'Выбранная запись недоступна для этого действия.');
+  }
+
+  private async permissionFilter(permission: Permission): Promise<Filter | undefined> {
+    const filter = permission.params?.filter;
+    if (!filter) return;
+    return (
+      (await parseJsonTemplate(filter, {
+        state: this.context.state,
+        timezone: this.context.get('x-timezone'),
+        userProvider: createUserProvider({ db: this.db, currentUser: this.context.state.currentUser }),
+      })) ?? filter
+    );
   }
 
   async assertShipmentDeletion(id: string): Promise<void> {
@@ -115,9 +193,12 @@ class DeletionSession implements WorkspaceDeletionSession {
   }
 
   async detachShipments(selection: WorkspaceDeletionSelection): Promise<void> {
-    for (const runId of selection.runIds) {
-      await this.db.getRepository<MultipleRelationRepository>('transport_runs.shipments', runId).remove({
-        tk: selection.shipmentIds,
+    if (selection.runIds.length && selection.shipmentIds.length) {
+      await this.db.getRepository('transport_run_shipments').destroy({
+        filter: {
+          transport_run_id: { $in: selection.runIds },
+          shipment_id: { $in: selection.shipmentIds },
+        },
         transaction: this.transaction,
         context: this.context,
       });
