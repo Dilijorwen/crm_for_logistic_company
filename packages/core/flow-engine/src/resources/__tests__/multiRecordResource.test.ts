@@ -41,4 +41,41 @@ describe('MultiRecordResource - refresh', () => {
       vi.useRealTimers();
     }
   });
+
+  it('keeps newer search rows and pagination when an older table refresh finishes last', async () => {
+    vi.useFakeTimers();
+    try {
+      const resource = createMultiRecordResource();
+      const oldRows = [{ id: 'old-table-row' }];
+      const searchRows = [{ id: 'new-search-hit' }];
+      const oldPage = { count: 31, page: 4, pageSize: 10 };
+      const searchPage = { count: 1, page: 1, pageSize: 10 };
+      let finishOldRequest!: (response: { data: typeof oldRows; meta: typeof oldPage }) => void;
+      const oldResponse = new Promise<{ data: typeof oldRows; meta: typeof oldPage }>((resolve) => {
+        finishOldRequest = resolve;
+      });
+      const request = vi.spyOn(resource, 'runAction');
+      request.mockReturnValueOnce(oldResponse).mockResolvedValueOnce({ data: searchRows, meta: searchPage });
+
+      resource.setPage(4);
+      const oldRefresh = resource.refresh();
+      await vi.runAllTimersAsync();
+      resource.setRefreshAction('searchCurrentCollection');
+      resource.addRequestParameter('searchTerm', 'инвойс');
+      resource.setPage(1);
+      const searchRefresh = resource.refresh();
+      await vi.runAllTimersAsync();
+      await searchRefresh;
+      expect(resource.getData()).toEqual(searchRows);
+
+      finishOldRequest({ data: oldRows, meta: oldPage });
+      await oldRefresh;
+
+      expect(resource.getData()).toEqual(searchRows);
+      expect(resource.getMeta()).toMatchObject(searchPage);
+      expect(resource.getRequestParameter('page')).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

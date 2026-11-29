@@ -16,7 +16,8 @@ export class MultiRecordResource<TDataItem = any> extends BaseRecordResource<TDa
   protected _data = observable.ref<TDataItem[]>([]);
   protected _meta = observable.ref<Record<string, any>>({});
   private refreshTimer: NodeJS.Timeout | null = null;
-  private refreshWaiters: Array<{ resolve: () => void; reject: (error: any) => void }> = [];
+  private refreshWaiters: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
+  private latestRefreshSequence = 0;
   protected createActionOptions = {};
   protected updateActionOptions = {};
   protected _refreshActionName = 'list';
@@ -193,7 +194,16 @@ export class MultiRecordResource<TDataItem = any> extends BaseRecordResource<TDa
    * 在同一个事件循环内多次调用 refresh 方法时，只有最后一次调用会生效。避免触发多次相同的接口请求。
    * @returns
    */
-  async refresh(): Promise<void> {
+  refresh(): Promise<void> {
+    return this.scheduleRefresh(true);
+  }
+
+  refreshSearch(): Promise<void> {
+    return this.scheduleRefresh(false);
+  }
+
+  private scheduleRefresh(showTableLoading: boolean): Promise<void> {
+    const sequence = ++this.latestRefreshSequence;
     // 清除之前的定时器，确保只有最后一次调用生效
     if (this.refreshTimer) {
       clearTimeout(this.refreshTimer);
@@ -208,11 +218,15 @@ export class MultiRecordResource<TDataItem = any> extends BaseRecordResource<TDa
         this.refreshTimer = null;
         try {
           this.clearError();
-          this.loading = true;
+          this.loading = showTableLoading;
           const { data, meta } = await this.runAction<TDataItem[], any>(this._refreshActionName, {
             method: 'get',
             ...this.getRefreshRequestOptions(),
           });
+          if (sequence !== this.latestRefreshSequence) {
+            waiters.forEach((waiter) => waiter.resolve());
+            return;
+          }
           this.setData(data).setMeta(meta);
           if (meta?.page) {
             this.setPage(meta.page);
@@ -223,11 +237,15 @@ export class MultiRecordResource<TDataItem = any> extends BaseRecordResource<TDa
           this.emit('refresh');
           waiters.forEach((w) => w.resolve());
         } catch (error) {
-          this.setError(error);
+          if (sequence !== this.latestRefreshSequence) {
+            waiters.forEach((waiter) => waiter.resolve());
+            return;
+          }
+          if (showTableLoading) this.setError(error);
           const err = error instanceof Error ? error : new Error(String(error));
           waiters.forEach((w) => w.reject(err));
         } finally {
-          this.loading = false;
+          if (sequence === this.latestRefreshSequence) this.loading = false;
         }
       });
     });
