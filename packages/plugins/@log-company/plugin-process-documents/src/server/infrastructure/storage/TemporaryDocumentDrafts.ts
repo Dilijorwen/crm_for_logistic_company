@@ -15,6 +15,12 @@ import { MAX_DOCUMENT_UPLOAD_ENTRIES, type FormDocumentBatch, type FormDocumentS
 import type { UploadedDocumentFile } from '../../application/UploadProcessDocuments';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import { renamedDocumentFileTitle, splitRelativeDocumentName } from '../../domain/documents/DocumentName';
+import {
+  readDraftManifest,
+  removeDraftManifest,
+  writeDraftManifest,
+  type PersistedDocumentDraft,
+} from './DraftManifest';
 
 const lifetime = 2 * 60 * 60 * 1_000;
 const concurrentUploads = 4;
@@ -29,12 +35,8 @@ interface DraftDestination extends DraftSelection {
   folderId?: string;
 }
 
-interface Draft extends DraftDestination {
-  files: (UploadedDocumentFile & { id: string })[];
-  actor: string;
-  form: FormDocumentSaveTarget;
+interface Draft extends PersistedDocumentDraft {
   directory: string;
-  expires: number;
   active?: boolean;
   discarded?: boolean;
 }
@@ -53,6 +55,7 @@ export class TemporaryDocumentDrafts {
     if (!directory.isDirectory() || directory.uid !== process.getuid?.() || (directory.mode & 0o077)) {
       throw new Error('Временная папка документов должна быть доступна только серверу.');
     }
+    await this.restore();
     await this.cleanExpired();
     this.timer = setInterval(() => this.cleanExpired().catch(this.reportError), 5 * 60 * 1000);
     this.timer.unref();
@@ -94,8 +97,18 @@ export class TemporaryDocumentDrafts {
         throw new ProcessDocumentsError('FORM_DRAFT_BUSY', 'Временное хранилище занято. Повторите позже.');
       }
       const token = randomUUID();
-      const draft = { actor, form, folderId, directory, files: files.map((file) => ({ ...file, id: randomUUID() })), emptyFolders, expires: Date.now() + lifetime };
+      const draft: Draft = {
+        token, actor, form, folderId, directory,
+        files: files.map((file) => ({ ...file, id: randomUUID() })),
+        emptyFolders, expires: Date.now() + lifetime,
+      };
       this.drafts.set(token, draft);
+      try {
+        await this.persist(draft);
+      } catch (error) {
+        this.drafts.delete(token);
+        throw error;
+      }
       retained = true;
       return this.describe(token, draft);
     } finally {
@@ -117,20 +130,21 @@ export class TemporaryDocumentDrafts {
     const file = draft.files.find(({ id }) => id === fileId);
     if (!file) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Временный файл не найден.');
 
-    if (title !== null) {
-      const { folders, filename } = splitRelativeDocumentName(file.originalName);
-      const nextName = [...folders, renamedDocumentFileTitle(title, filename)].join('/');
-      if (draft.files.some((other) => other.id !== fileId && other.originalName === nextName)) {
-        throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'Такое имя уже используется в этой папке.');
-      }
-      file.originalName = nextName;
-      return this.describe(token, draft);
-    }
-
     draft.active = true;
     try {
-      await rm(file.path, { force: true });
-      draft.files = draft.files.filter(({ id }) => id !== fileId);
+      const next = { ...draft, files: draft.files.filter(({ id }) => id !== fileId) };
+      if (title !== null) {
+        const { folders, filename } = splitRelativeDocumentName(file.originalName);
+        const nextName = [...folders, renamedDocumentFileTitle(title, filename)].join('/');
+        if (next.files.some((other) => other.originalName === nextName)) {
+          throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'Такое имя уже используется в этой папке.');
+        }
+        next.files = draft.files.map((item) => item.id === fileId ? { ...item, originalName: nextName } : item);
+      }
+      if (next.files.length || next.emptyFolders?.length) await this.persist(next);
+      else await removeDraftManifest(draft.directory);
+      draft.files = next.files;
+      if (title === null) await rm(file.path, { force: true }).catch(this.reportError);
     } finally {
       draft.active = false;
       if (draft.discarded || (!draft.files.length && !draft.emptyFolders?.length)) {
@@ -151,7 +165,7 @@ export class TemporaryDocumentDrafts {
   acquire(tokens: string[], actor: string, form: FormDocumentSaveTarget) {
     const drafts = tokens.map((token) => {
       const draft = this.drafts.get(token);
-      if (!draft || draft.expires <= Date.now()) throw expired();
+      if (!draft || draft.discarded || draft.expires <= Date.now()) throw expired();
       if (draft.actor !== actor || draft.form.resource !== form.resource || draft.form.recordId !== form.recordId) {
         throw new ProcessDocumentsError('DRAFT_ACCESS_DENIED', 'Временные файлы принадлежат другой форме.');
       }
@@ -168,11 +182,13 @@ export class TemporaryDocumentDrafts {
     drafts.forEach((draft) => { draft.active = true; });
     return {
       destinations: [...destinations.values()],
+      receipts: drafts.map(({ token, expires }) => ({ token, expires })),
       release: async (saved = false) => {
         await Promise.all(tokens.map(async (token, index) => {
           const draft = drafts[index];
           if (saved || draft.discarded) {
             this.drafts.delete(token);
+            await removeDraftManifest(draft.directory).catch(this.reportError);
             await this.remove(draft.directory);
           } else draft.active = false;
         }));
@@ -188,12 +204,36 @@ export class TemporaryDocumentDrafts {
     await Promise.all(tokens.map(async (token, index) => {
       const draft = batches[index];
       if (!draft) return;
-      if (draft.active) draft.discarded = true;
-      else {
-        this.drafts.delete(token);
-        await this.remove(draft.directory);
-      }
+      if (draft.active) {
+        draft.discarded = true;
+        await removeDraftManifest(draft.directory);
+      } else await this.removeDraft(token, draft);
     }));
+  }
+
+  private async restore(): Promise<void> {
+    for (const entry of await readdir(this.root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^batch-[A-Za-z0-9]{6}$/.test(entry.name)) continue;
+      const directory = path.join(this.root, entry.name);
+      try {
+        const draft = await readDraftManifest(directory);
+        if (this.drafts.has(draft.token)) throw new Error('Повторный токен временных файлов.');
+        this.drafts.set(draft.token, { ...draft, directory });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.reportError(error);
+      }
+    }
+  }
+
+  private persist(draft: Draft): Promise<void> {
+    const { token, actor, form, folderId, files, emptyFolders, expires } = draft;
+    return writeDraftManifest(draft.directory, { token, actor, form, folderId, files, emptyFolders, expires });
+  }
+
+  private async removeDraft(token: string, draft: Draft): Promise<void> {
+    await removeDraftManifest(draft.directory);
+    this.drafts.delete(token);
+    await this.remove(draft.directory);
   }
 
   private async cleanExpired(): Promise<void> {

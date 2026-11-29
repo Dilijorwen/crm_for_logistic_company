@@ -26,6 +26,7 @@ const spreadsheetFormats = new Set(['xls', 'xlsx', 'ods', 'csv']);
 const officeFormats = new Set(['docx', 'pptx', 'odt']);
 const textFormats = new Set(['txt', 'log', 'xml', 'json', 'md', 'rtf', 'html', 'svg']);
 const maxOfficeBytes = 20 * 1024 * 1024;
+const maxMediaBytes = 64 * 1024 * 1024;
 const maxUnpackedBytes = 64 * 1024 * 1024;
 const maxTextBytes = 128 * 1024;
 const maxRows = 500;
@@ -52,7 +53,13 @@ export function canPreviewDocument(name: string): boolean {
   );
 }
 
+export function previewSizeLimit(name: string): number {
+  return Object.prototype.hasOwnProperty.call(mediaTypes, fileExtension(name)) ? maxMediaBytes : maxOfficeBytes;
+}
+
 export async function readDocumentPreview(name: string, blob: Blob): Promise<PreviewContent> {
+  if (!canPreviewDocument(name)) return { kind: 'unsupported' };
+  if (blob.size > previewSizeLimit(name)) throw new Error('Файл слишком большой для предпросмотра.');
   const extension = fileExtension(name);
   const mime = Object.prototype.hasOwnProperty.call(mediaTypes, extension) ? mediaTypes[extension] : undefined;
   if (mime) {
@@ -64,8 +71,6 @@ export async function readDocumentPreview(name: string, blob: Blob): Promise<Pre
   if (textFormats.has(extension)) {
     return { kind: 'text', text: await blob.slice(0, maxTextBytes).text(), limited: blob.size > maxTextBytes };
   }
-  if (!canPreviewDocument(name)) return { kind: 'unsupported' };
-  if (blob.size > maxOfficeBytes) throw new Error('Файл слишком большой для предпросмотра.');
   const data = new Uint8Array(await blob.arrayBuffer());
   const isZip = data[0] === 0x50 && data[1] === 0x4b;
   if (isZip) {

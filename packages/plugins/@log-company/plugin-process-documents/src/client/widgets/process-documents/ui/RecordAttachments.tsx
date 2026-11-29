@@ -127,7 +127,12 @@ function AttachmentFieldDocuments({
   }
 
   const previewTarget = useMemo(
-    () => preview && { name: preview.title, load: (signal?: AbortSignal) => api.open(preview.id, signal) },
+    () =>
+      preview && {
+        name: preview.title,
+        size: preview.file_size,
+        load: (signal?: AbortSignal) => api.open(preview.id, signal),
+      },
     [api, preview],
   );
 

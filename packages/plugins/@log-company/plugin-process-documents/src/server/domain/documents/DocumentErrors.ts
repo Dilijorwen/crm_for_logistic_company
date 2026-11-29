@@ -8,6 +8,7 @@
  */
 
 export type ProcessDocumentsErrorCode =
+  | 'DOCUMENT_ACCESS_CONFLICT'
   | 'INVALID_DOCUMENT_SEARCH'
   | 'INVALID_DOCUMENT_SCOPE'
   | 'OWNER_NOT_FOUND'

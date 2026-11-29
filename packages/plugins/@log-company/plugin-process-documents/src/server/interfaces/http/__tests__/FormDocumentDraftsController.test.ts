@@ -29,11 +29,13 @@ describe('Сохранение записи с временными докуме
   let stageMultipart: (context: Context, next: Next) => Promise<void>;
   let editFile: typeof stageMultipart;
   const upload = { execute: vi.fn() };
+  const receipts = { claim: vi.fn() };
   const scopes = { assertShipmentFormAccess: vi.fn(), assertRunFormAccess: vi.fn() };
   let shipmentPermissions: typeof stageMultipart;
 
   beforeEach(async () => {
     upload.execute.mockReset();
+    receipts.claim.mockReset();
     scopes.assertShipmentFormAccess.mockReset();
     scopes.assertRunFormAccess.mockReset();
     db = new Database({ dialect: 'sqlite', storage: ':memory:', logging: false });
@@ -75,6 +77,7 @@ describe('Сохранение записи с временными докуме
       drafts,
       upload as unknown as PublishFormDocuments,
       scopes as unknown as DocumentScopeService,
+      receipts,
     ).register();
   });
 
@@ -314,6 +317,19 @@ describe('Сохранение записи с временными докуме
     );
     expect(await db.getRepository('published_documents').count()).toBe(1);
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it('прерывает повторную публикацию уже сохранённого черновика до записи файлов', async () => {
+    const { token } = await stage();
+    receipts.claim.mockRejectedValue(new ProcessDocumentsError('FORM_DRAFT_EXPIRED', 'Уже сохранён'));
+    const request = context(token);
+    await expect(
+      save(request, async () => {
+        await db.getRepository('shipments').create({ values: { title: 'Карточка' }, context: request });
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await db.getRepository('shipments').count()).toBe(0);
+    expect(upload.execute).not.toHaveBeenCalled();
   });
 
   it('откатывает запись и файлы при сбое после публикации и сохраняет возможность повторить', async () => {

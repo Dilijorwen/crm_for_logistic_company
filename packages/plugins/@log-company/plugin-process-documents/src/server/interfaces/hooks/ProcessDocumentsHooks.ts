@@ -101,7 +101,7 @@ export class ProcessDocumentsHooks {
       if (runId) await this.deleteProcessDocuments.execute({ runId, transaction: options.transaction });
     });
 
-    this.plugin.db.on(`${SHIPMENTS_COLLECTION}.afterDestroy`, async (model: NocoBaseModel, options: HookOptions) => {
+    this.plugin.db.on(`${SHIPMENTS_COLLECTION}.beforeDestroy`, async (model: NocoBaseModel, options: HookOptions) => {
       const shipmentId = parseIdentifier(model.get('id'));
       if (!shipmentId) {
         return;

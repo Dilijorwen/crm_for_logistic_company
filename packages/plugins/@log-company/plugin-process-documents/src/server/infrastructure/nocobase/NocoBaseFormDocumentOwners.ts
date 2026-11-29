@@ -46,15 +46,6 @@ export class NocoBaseFormDocumentOwners implements FormDocumentOwners {
     });
   }
 
-  async lockCompany(id: string, outer: TransactionContext): Promise<void> {
-    const transaction = outer as Transaction;
-    const company = await this.plugin.db.getCollection('our_companies').model.findByPk(id, {
-      transaction,
-      lock: transaction.LOCK.UPDATE,
-    });
-    if (!company) throw new ProcessDocumentsError('OWNER_NOT_FOUND', 'Компания не найдена.');
-  }
-
   async publishPermit(input: FormDocumentsPublication, outer: FormDocumentsTransaction): Promise<void> {
     await this.access.assertPermitUpload(input.recordId, input.actor, outer.transaction);
     await this.publishAttachment('permit_documents.documents', input, outer);

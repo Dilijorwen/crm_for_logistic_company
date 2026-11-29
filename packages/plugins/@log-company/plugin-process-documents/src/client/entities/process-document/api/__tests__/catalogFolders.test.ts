@@ -34,6 +34,11 @@ describe('Стандартные папки файлового менеджер�
     ]);
   });
 
+  it('определяет месяц рейса по календарю Владивостока', () => {
+    const [year] = runCatalogFolders([{ id: '87', shipments: [{ createdAt: '2026-10-31T14:05:00.000Z' }] }]);
+    expect(year.children?.[0]).toMatchObject({ id: '2026-11', title: 'Ноябрь' });
+  });
+
   it('создаёт подпапки только при нескольких разных типах под одним номером и статусом', () => {
     const folders = permitCatalogFolders([
       { id: '1', internal_number: '14', status: 'valid', document_type: 'declaration_of_conformity' },

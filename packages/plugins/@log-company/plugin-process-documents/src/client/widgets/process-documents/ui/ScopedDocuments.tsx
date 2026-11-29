@@ -210,7 +210,12 @@ export function ScopedDocuments({
     [apiClient, requestScope?.draftToken],
   );
   const previewTarget = useMemo(
-    () => preview && { name: preview.title, load: (signal?: AbortSignal) => loadFile(preview, signal) },
+    () =>
+      preview && {
+        name: preview.title,
+        size: preview.file_size,
+        load: (signal?: AbortSignal) => loadFile(preview, signal),
+      },
     [preview, loadFile],
   );
   const downloadFile = useCallback(
@@ -499,7 +504,8 @@ export function ScopedDocuments({
           key={String(accessFolder.id)}
           folder={accessFolder}
           api={api}
-          companyId={requestScope && 'runId' in requestScope && requestScope.runId ? requestScope.companyId : undefined}
+          companyId={requestScope && 'companyId' in requestScope ? requestScope.companyId : undefined}
+          virtualParentId={String(accessFolder.id).startsWith('virtual-folder:') ? folderId : undefined}
           path={accessPath}
           onClose={() => setAccessFolder(undefined)}
           onSave={async (grants) => {
@@ -507,13 +513,13 @@ export function ScopedDocuments({
               const parent = await api.ensureRequestFolder(requestScope, folderId, emptyTrail);
               const id = await api.ensureRequestFolder(requestScope, parent, [companyRequestFolderTypes.our_companies]);
               if (id === null) throw new Error('Папка не найдена.');
-              await api.setFolderAccess(id, grants);
+              await api.setFolderAccess(id, grants, null);
               reportChange?.();
               setEmptyTrail([]);
               if (emptyTrail.length) setFolderId(parent);
               else await load();
             } else {
-              await api.setFolderAccess(accessFolder.id, grants);
+              await api.setFolderAccess(accessFolder.id, grants, accessFolder.grants ?? null);
               reportChange?.();
               await load();
             }

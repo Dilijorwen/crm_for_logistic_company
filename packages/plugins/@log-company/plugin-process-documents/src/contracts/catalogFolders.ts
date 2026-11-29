@@ -20,7 +20,13 @@ export function runCatalogTitle(row: Record<string, unknown>, id: CatalogId): st
   return `Рейс №${row.run_number ?? id}${suffix}`;
 }
 
-const months = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: 'UTC' });
+const catalogTimeZone = 'Asia/Vladivostok';
+const calendar = new Intl.DateTimeFormat('ru-RU', {
+  timeZone: catalogTimeZone,
+  year: 'numeric',
+  month: '2-digit',
+});
+const months = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: catalogTimeZone });
 const permitStatuses: Record<string, string> = {
   valid: 'Действителен',
   suspended: 'Приостановлен',
@@ -43,7 +49,11 @@ export function runCatalogFolders(rows: Record<string, unknown>[]): CatalogFolde
         createdAt instanceof Date ? createdAt.getTime() : typeof createdAt === 'string' ? Date.parse(createdAt) : NaN;
       return Number.isFinite(time) ? [time] : [];
     });
-    const period = dates.length ? new Date(Math.min(...dates)).toISOString().slice(0, 7) : '';
+    const earliest = dates.reduce((value, date) => Math.min(value, date), Infinity);
+    const parts = Number.isFinite(earliest) ? calendar.formatToParts(earliest) : [];
+    const year = parts.find(({ type }) => type === 'year')?.value;
+    const month = parts.find(({ type }) => type === 'month')?.value;
+    const period = year && month ? `${year}-${month}` : '';
     const items = periods.get(period) || [];
     items.push({ id, title: runCatalogTitle(row, id) });
     periods.set(period, items);

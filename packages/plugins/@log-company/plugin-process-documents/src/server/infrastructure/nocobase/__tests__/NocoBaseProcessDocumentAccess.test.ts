@@ -8,6 +8,7 @@
  */
 
 import type { Plugin } from '@nocobase/server';
+import { RelationField } from '@nocobase/database';
 import { describe, expect, it, vi } from 'vitest';
 import type { DocumentAccessRule } from '../../../../contracts/processDocuments';
 import { NocoBaseProcessDocumentAccess } from '../NocoBaseProcessDocumentAccess';
@@ -23,6 +24,24 @@ function fixture() {
   const actor = { userId: '7', isRoot: false, authorizationContext: { can } };
   return { actor, can, findCompany, findRun, access: new NocoBaseProcessDocumentAccess(plugin) };
 }
+
+it('различает разрешённые колонки и вложенные поля NocoBase при просмотре', async () => {
+  const plugin = {
+    db: {
+      getCollection: () => ({
+        getField: (name: string) => (name === 'documents' ? Object.create(RelationField.prototype) : undefined),
+      }),
+    },
+  } as unknown as Plugin;
+  const access = new NocoBaseProcessDocumentAccess(plugin);
+  const can = vi.fn().mockReturnValue({ params: { fields: ['id', 'name'], appends: [] } });
+  const actor = { userId: '7', isRoot: false, authorizationContext: { can } };
+  await expect(access.permissionFilter('contracts', 'get', actor, 'documents')).resolves.toBeNull();
+  await expect(access.permissionFilter('contracts', 'get', actor, 'name')).resolves.toEqual({});
+  await expect(access.permissionFilter('contracts', 'get', actor, 'company_id')).resolves.toBeNull();
+  can.mockReturnValue({ params: { fields: ['id'], appends: ['documents'] } });
+  await expect(access.permissionFilter('contracts', 'list', actor, 'documents')).resolves.toEqual({});
+});
 
 describe('Access to shared run documents', () => {
   it('проверяет связь контракта с компанией перед доступом к дополнительным соглашениям', async () => {

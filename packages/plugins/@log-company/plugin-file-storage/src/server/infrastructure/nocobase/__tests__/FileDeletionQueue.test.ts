@@ -15,15 +15,18 @@ import { FileDeletionQueue } from '../FileDeletionQueue';
 function fixture() {
   const query = vi.fn().mockResolvedValue([[]]);
   const remove = vi.fn().mockResolvedValue(true);
-  const area = vi.fn(() => ({ delete: remove }));
+  const listKeys = vi.fn();
+  const removeLocal = vi.fn();
+  const area = vi.fn(() => ({ delete: remove, listKeys }));
   const report = vi.fn();
   const queue = new FileDeletionQueue(
     { sequelize: { query } } as unknown as Database,
     { area } as unknown as FileStorageService,
     'main',
     report,
+    removeLocal,
   );
-  return { query, remove, area, report, queue };
+  return { query, remove, area, report, queue, listKeys, removeLocal };
 }
 
 describe('FileDeletionQueue', () => {
@@ -64,5 +67,24 @@ describe('FileDeletionQueue', () => {
     query.mockResolvedValueOnce([[first]]);
     await queue.flush();
     expect(query).toHaveBeenLastCalledWith(expect.stringContaining('delete from'), { replacements: { id: '1' } });
+  });
+  it('removes only files below the queued prefix, and dispatches legacy local files separately', async () => {
+    const { query, queue, remove, removeLocal, listKeys } = fixture();
+    const transaction = {} as Transaction;
+    await queue.enqueuePrefix('process-documents', 'shipments/1/', transaction);
+    await queue.enqueueLocal('10', 'local/a.pdf', transaction);
+    await expect(queue.enqueuePrefix('process-documents', 'shipments/1', transaction)).rejects.toThrow();
+    listKeys.mockResolvedValue(['shipments/1/a.pdf', 'shipments/10/b.pdf']);
+    query.mockResolvedValueOnce([
+      [
+        { id: '1', area: 'process-documents', object_key: 'shipments/1/', match_prefix: true },
+        { id: '2', area: 'attachments', object_key: 'local/a.pdf', local_storage_id: '10' },
+      ],
+    ]);
+
+    await queue.flush();
+
+    expect(remove.mock.calls).toEqual([['shipments/1/a.pdf', true]]);
+    expect(removeLocal).toHaveBeenCalledWith('10', 'local/a.pdf');
   });
 });

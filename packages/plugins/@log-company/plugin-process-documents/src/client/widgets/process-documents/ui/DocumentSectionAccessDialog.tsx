@@ -15,6 +15,7 @@ import {
   type DocumentAccessRule,
   type DocumentFolderDto,
   type DocumentSection,
+  type FolderAccessConstraint,
   type SectionAccessResponse,
 } from '../../../../contracts/processDocuments';
 import { ProcessDocumentsApi, getDocumentErrorText } from '../../../entities/process-document';
@@ -27,6 +28,7 @@ const sections = [
   { value: 'permits', label: 'Разрешительные документы' },
   { value: 'contracts', label: 'Контракты' },
   { value: 'requests', label: 'По запросу' },
+  { value: 'corporate', label: 'По запросу / Учредительные документы' },
 ] as const satisfies readonly { value: DocumentSection; label: string }[];
 
 export function DocumentSectionAccessDialog({
@@ -47,12 +49,20 @@ export function DocumentSectionAccessDialog({
   const [retryFolders, setRetryFolders] = useState(0);
   const [result, setResult] = useState<{ target: string; access?: SectionAccessResponse; error?: string }>();
   const [draft, setDraft] = useState<DocumentAccessRule[]>();
+  const [folderConstraints, setFolderConstraints] = useState<{
+    id: DocumentFolderDto['id'];
+    value?: FolderAccessConstraint[];
+    error?: string;
+  }>();
+  const [retryConstraints, setRetryConstraints] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const folder = folders.find(({ id }) => target === 'folder:' + id);
   const section = sections.find(({ value }) => value === target)?.value;
+  const folderId = folder?.id;
+  const constraints = folderConstraints && folderConstraints.id === folderId ? folderConstraints : undefined;
   const access = folder
-    ? { rules: folderAccessRules(folder.grants), inherited: [] }
+    ? constraints?.value && { rules: folderAccessRules(folder.grants), inherited: [] }
     : result?.target === target
       ? result.access
       : undefined;
@@ -90,6 +100,26 @@ export function DocumentSectionAccessDialog({
     };
   }, [api, companyId, section]);
 
+  useEffect(() => {
+    if (folderId === undefined) return;
+    let active = true;
+    api
+      .folderConstraints(folderId)
+      .then((value) => {
+        if (active) setFolderConstraints({ id: folderId, value });
+      })
+      .catch((reason) => {
+        if (active)
+          setFolderConstraints({
+            id: folderId,
+            error: getDocumentErrorText(reason, 'Не удалось загрузить унаследованные права.'),
+          });
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, folderId, retryConstraints]);
+
   function changeTarget(value: string) {
     const apply = () => {
       setDraft(undefined);
@@ -106,16 +136,16 @@ export function DocumentSectionAccessDialog({
   }
 
   async function save() {
-    if (!draft || saving) return;
+    if (!draft || saving || !access) return;
     setSaving(true);
     setError(undefined);
     try {
       if (folder) {
         const grants = folderAccessValue(folder.grants, draft);
-        await api.setFolderAccess(folder.id, grants);
+        await api.setFolderAccess(folder.id, grants, folder.grants ?? null);
         setFolders((entries) => entries.map((entry) => (entry.id === folder.id ? { ...entry, grants } : entry)));
       } else if (section) {
-        await api.setSectionAccess(section, companyId, draft);
+        await api.setSectionAccess(section, companyId, draft, access.rules);
         setResult((previous) => previous?.access && { target, access: { ...previous.access, rules: draft } });
       }
       setDraft(undefined);
@@ -161,11 +191,19 @@ export function DocumentSectionAccessDialog({
           />
         )}
         {(sectionError || error) && <Alert type="error" message={sectionError || error} />}
+        {constraints?.error && (
+          <Alert
+            type="error"
+            message={constraints.error}
+            action={<Button onClick={() => setRetryConstraints((value) => value + 1)}>Повторить</Button>}
+          />
+        )}
         {access ? (
           <DocumentPermissionsMatrix
             key={target}
             rules={draft ?? access.rules}
             inherited={access.inherited}
+            constraints={constraints?.value}
             defaultAllow={
               section
                 ? defaultDocumentSectionRights(section)
@@ -175,7 +213,7 @@ export function DocumentSectionAccessDialog({
             onChange={setDraft}
           />
         ) : (
-          !sectionError && <Spin aria-label="Загрузка прав" />
+          !sectionError && !constraints?.error && <Spin aria-label="Загрузка прав" />
         )}
       </Space>
     </Modal>

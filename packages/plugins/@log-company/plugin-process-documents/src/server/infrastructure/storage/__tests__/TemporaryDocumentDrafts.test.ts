@@ -28,6 +28,7 @@ describe('Временные файлы формы', () => {
     drafts = new TemporaryDocumentDrafts(root, () => undefined);
   });
   afterEach(async () => {
+    drafts.stop();
     await rm(root, { recursive: true, force: true });
   });
 
@@ -81,6 +82,23 @@ describe('Временные файлы формы', () => {
     await session.release(true);
     expect(await readdir(root)).toEqual([]);
     expect(() => drafts.acquire([batch.token], '1', form)).toThrow();
+  });
+
+  it('восстанавливает файлы, права и переименования после перезапуска сервиса', async () => {
+    await drafts.start();
+    const batch = await drafts.stage('1', form, staged);
+    await drafts.editFile('1', batch.token, batch.files[0].id, 'Устав');
+    drafts.stop();
+
+    drafts = new TemporaryDocumentDrafts(root, () => undefined);
+    await drafts.start();
+    expect(() => drafts.acquire([batch.token], '2', form)).toThrow();
+    const session = drafts.acquire([batch.token], '1', form);
+    const [file] = session.destinations[0].files;
+    expect(file.originalName).toBe('Контракты/Устав.txt');
+    expect(await readFile(file.path, 'utf8')).toBe('test');
+    await session.release(true);
+    expect(await readdir(root)).toEqual([]);
   });
 
   it('автоматически удаляет забытый черновик без запроса отмены', async () => {

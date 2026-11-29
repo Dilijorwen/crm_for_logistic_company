@@ -8,9 +8,11 @@
  */
 
 import type { Plugin } from '@nocobase/server';
+import { documentRights } from '../../../contracts/processDocuments';
 import type { DocumentAccessRule, DocumentSection } from '../../../contracts/processDocuments';
 import type { DocumentSectionRulesRepository } from '../../application/DocumentSectionAccess';
 import { documentSectionRulesCollection } from '../../collections/processDocumentSectionRules';
+import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 
 export class NocoBaseDocumentSectionRules implements DocumentSectionRulesRepository {
   constructor(private readonly plugin: Plugin) {}
@@ -22,10 +24,34 @@ export class NocoBaseDocumentSectionRules implements DocumentSectionRulesReposit
     return record?.get('rules') ?? [];
   }
 
-  async save(section: DocumentSection, companyId: string | null, rules: DocumentAccessRule[]): Promise<void> {
-    await this.plugin.db.getCollection(documentSectionRulesCollection).model.upsert({
-      id: this.key(section, companyId),
-      rules,
+  async save(
+    section: DocumentSection,
+    companyId: string | null,
+    rules: DocumentAccessRule[],
+    expectedRules?: DocumentAccessRule[],
+  ): Promise<void> {
+    const id = this.key(section, companyId);
+    const db = this.plugin.db;
+    const model = db.getCollection(documentSectionRulesCollection).model;
+    await db.sequelize.transaction(async (transaction) => {
+      // The key covers both existing rules and the first write, when there is no row to lock.
+      await db.sequelize.query('select pg_advisory_xact_lock(hashtextextended(:key, 0))', {
+        replacements: { key: `log-company:document-section:${id}` },
+        transaction,
+      });
+      if (expectedRules) {
+        const record = await model.findByPk(id, { transaction });
+        const currentRules: DocumentAccessRule[] = record?.get('rules') ?? [];
+        const normalize = (values: DocumentAccessRule[]) =>
+          values.map(({ kind, subject, rights }) => [kind, subject, ...documentRights.map((right) => rights[right])]);
+        if (JSON.stringify(normalize(currentRules)) !== JSON.stringify(normalize(expectedRules))) {
+          throw new ProcessDocumentsError(
+            'DOCUMENT_ACCESS_CONFLICT',
+            'Права раздела уже изменились. Откройте окно заново.',
+          );
+        }
+      }
+      await model.upsert({ id, rules }, { transaction });
     });
   }
 

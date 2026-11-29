@@ -8,6 +8,7 @@
  */
 
 import { createUserProvider, parseJsonTemplate } from '@nocobase/acl';
+import { RelationField } from '@nocobase/database';
 import type { Context } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
 import type { BelongsToManyRepository, Filter, Model, Transaction } from '@nocobase/database';
@@ -24,6 +25,8 @@ const SHIPMENTS_COLLECTION = 'shipments';
 interface PermissionResult {
   params?: {
     filter?: Filter;
+    fields?: string[];
+    appends?: string[];
     whitelist?: string[];
     blacklist?: string[];
   };
@@ -227,6 +230,9 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     if (!(await this.canAccess(resource, id, 'get', actor))) {
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам этой записи.');
     }
+    if (!(await this.permissionFilter(resource, 'get', actor, 'documents'))) {
+      return { canRead: false, canWrite: false, canDelete: false };
+    }
     const companies =
       section === 'contracts' ? await this.contractCompanies(id) : [await this.attachmentCompany(section, id)];
     const can = async (operation: ProcessDocumentOperation) =>
@@ -239,6 +245,15 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
       ).every(Boolean);
     const [canRead, canWrite, canDelete] = await Promise.all([can('read'), can('write'), can('delete')]);
     return { canRead, canWrite, canDelete };
+  }
+
+  async assertAttachmentRead(section: 'corporate' | 'permits' | 'contracts', id: string, actor: DocumentActor) {
+    const resource =
+      section === 'corporate' ? 'our_companies' : section === 'contracts' ? 'contracts' : 'permit_documents';
+    if (!(await this.canAccess(resource, id, 'get', actor, undefined, 'documents'))) {
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам этой записи.');
+    }
+    await this.assertAttachmentSection(section, id, 'read', actor);
   }
 
   private async contractCompanies(id: string, transaction?: TransactionContext): Promise<string[]> {
@@ -309,8 +324,16 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
       actor.creatingOwner.recordId === id;
     const permission = context.can?.({ resource, action: creating ? 'create' : action });
     if (!permission) return null;
-    const { whitelist, blacklist } = permission.params ?? {};
-    if (field && ((whitelist && !whitelist.includes(field)) || blacklist?.includes(field))) return null;
+    const { fields, appends, whitelist, blacklist } = permission.params ?? {};
+    if (field) {
+      const [base] = field.split('.');
+      if ((whitelist && !whitelist.includes(base)) || blacklist?.includes(base)) return null;
+      if (action === 'get' || action === 'list') {
+        const association = this.plugin.db.getCollection?.(resource)?.getField(base) instanceof RelationField;
+        const allowed = association || field.includes('.') ? appends : fields;
+        if (allowed && !allowed.some((path) => path.split('.')[0] === base)) return null;
+      }
+    }
     const rawFilter = permission.params?.filter;
     if (!rawFilter) return {};
 

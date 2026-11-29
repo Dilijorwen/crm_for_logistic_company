@@ -115,9 +115,13 @@ export function DocumentPermissionsMatrix({
         defaultRight,
     );
   };
-  function restriction(recipient: Recipient, right: DocumentRight) {
+  function recipientActor(recipient: Recipient) {
     const roles = kind === 'role' ? [recipient.subject] : recipient.roles;
-    const actor = { roles, isRoot: roles.includes('root'), userId: kind === 'user' ? recipient.subject : null };
+    return { roles, isRoot: roles.includes('root'), userId: kind === 'user' ? recipient.subject : null };
+  }
+
+  function restriction(recipient: Recipient, right: DocumentRight) {
+    const actor = recipientActor(recipient);
     return constraints.find((constraint) => {
       if (constraint.type === 'folder') return !allowsFolderOperation(constraint.grants, right, actor);
       const allowed = ({ inherited, rules }: (typeof constraint.policies)[number]) =>
@@ -139,7 +143,10 @@ export function DocumentPermissionsMatrix({
 
   const checked = (recipient: Recipient, right: DocumentRight) =>
     !blocked(recipient, right) &&
-    (rowRule(rules, kind, recipient.subject)?.[right] ?? inheritedValue(recipient, right));
+    allowsSectionOperation(inherited, rules, right, recipientActor(recipient), defaultAllow);
+
+  const editable = (recipient: Recipient, right: DocumentRight) =>
+    !recipientActor(recipient).isRoot && !blocked(recipient, right);
 
   function apply(recipients: Recipient[], changes: DocumentRights) {
     const next = new Map(rules.map((rule) => [`${rule.kind}:${rule.subject}`, rule]));
@@ -149,7 +156,7 @@ export function DocumentPermissionsMatrix({
       const rights = { ...next.get(key)?.rights };
       for (const right of documentRights) {
         const value = changes[right];
-        if (value === undefined || blocked(recipient, right)) continue;
+        if (value === undefined || !editable(recipient, right)) continue;
         if (value === inheritedValue(recipient, right)) delete rights[right];
         else rights[right] = value;
       }
@@ -210,7 +217,7 @@ export function DocumentPermissionsMatrix({
             ? {
                 selectedRowKeys: selected,
                 onChange: (keys) => setSelected(keys.map(String)),
-                getCheckboxProps: (recipient) => ({ disabled: disabled || !!restriction(recipient, 'read') }),
+                getCheckboxProps: (recipient) => ({ disabled: disabled || !editable(recipient, 'read') }),
               }
             : undefined
         }
@@ -231,9 +238,9 @@ export function DocumentPermissionsMatrix({
             },
           },
           ...documentRights.map((right) => {
-            const editable = visible.filter((recipient) => !blocked(recipient, right));
-            const count = editable.filter((recipient) => checked(recipient, right)).length;
-            const mixed = count > 0 && count < editable.length;
+            const editableRows = visible.filter((recipient) => editable(recipient, right));
+            const count = editableRows.filter((recipient) => checked(recipient, right)).length;
+            const mixed = count > 0 && count < editableRows.length;
             return {
               key: right,
               align: 'center' as const,
@@ -242,11 +249,11 @@ export function DocumentPermissionsMatrix({
                   {captions[right]}
                   <Checkbox
                     aria-label={`${captions[right]} для всех видимых строк`}
-                    checked={editable.length > 0 && count === editable.length}
+                    checked={editableRows.length > 0 && count === editableRows.length}
                     indeterminate={mixed}
                     aria-checked={mixed ? 'mixed' : undefined}
-                    disabled={disabled || !editable.length}
-                    onChange={(event) => toggle(editable, right, event.target.checked)}
+                    disabled={disabled || !editableRows.length}
+                    onChange={(event) => toggle(editableRows, right, event.target.checked)}
                   />
                 </Space>
               ),
@@ -254,11 +261,17 @@ export function DocumentPermissionsMatrix({
                 const readRestriction = restriction(recipient, 'read');
                 const denied = readRestriction ?? restriction(recipient, right);
                 return (
-                  <Tooltip title={denied && reason(denied, readRestriction ? 'read' : right)}>
+                  <Tooltip
+                    title={
+                      recipientActor(recipient).isRoot
+                        ? 'Полный доступ системного администратора'
+                        : denied && reason(denied, readRestriction ? 'read' : right)
+                    }
+                  >
                     <Checkbox
                       aria-label={`${recipient.title} · ${captions[right]}`}
                       checked={checked(recipient, right)}
-                      disabled={disabled || !!denied}
+                      disabled={disabled || !editable(recipient, right)}
                       onChange={(event) => toggle([recipient], right, event.target.checked)}
                     />
                   </Tooltip>

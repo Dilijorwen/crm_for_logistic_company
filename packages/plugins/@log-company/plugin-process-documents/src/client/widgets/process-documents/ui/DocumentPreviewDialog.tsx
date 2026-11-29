@@ -9,10 +9,16 @@
 
 import { Alert, Button, Empty, Modal, Select, Space, Spin } from 'antd';
 import React, { useEffect, useState } from 'react';
-import { canPreviewDocument, readDocumentPreview, type PreviewContent } from '../model/documentPreview';
+import {
+  canPreviewDocument,
+  previewSizeLimit,
+  readDocumentPreview,
+  type PreviewContent,
+} from '../model/documentPreview';
 
 export interface DocumentPreviewTarget {
   name: string;
+  size?: number;
   load(signal?: AbortSignal): Promise<Blob>;
 }
 
@@ -39,8 +45,11 @@ export function DocumentPreviewDialog({
   const [error, setError] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadFailed, setDownloadFailed] = useState(false);
+  const canPreview = canPreviewDocument(file.name);
+  const previewTooLarge = canPreview && file.size !== undefined && file.size > previewSizeLimit(file.name);
   useEffect(() => {
-    if (!canPreviewDocument(file.name)) {
+    if (previewTooLarge) return;
+    if (!canPreview) {
       setContent({ kind: 'unsupported' });
       return;
     }
@@ -58,7 +67,7 @@ export function DocumentPreviewDialog({
     }
     load();
     return () => controller.abort();
-  }, [file]);
+  }, [canPreview, file, previewTooLarge]);
 
   async function download() {
     setDownloading(true);
@@ -90,7 +99,9 @@ export function DocumentPreviewDialog({
     >
       <Space direction="vertical" style={{ width: '100%' }}>
         {downloadFailed && <Alert type="error" showIcon message="Не удалось скачать файл." />}
-        {error ? (
+        {previewTooLarge ? (
+          <Alert type="info" showIcon message="Файл слишком большой для предпросмотра. Его можно скачать." />
+        ) : error ? (
           <Alert type="warning" showIcon message="Не удалось показать содержимое. Попробуйте скачать файл." />
         ) : content ? (
           <PreviewBody name={file.name} content={content} />

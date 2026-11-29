@@ -18,12 +18,17 @@ export class SetDocumentFolderAccess {
     private readonly scopes: DocumentScopeService,
   ) {}
 
-  async execute(folderId: string, grants: FolderAccess | null, actor: DocumentActor): Promise<void> {
+  async execute(
+    folderId: string,
+    grants: FolderAccess | null,
+    actor: DocumentActor,
+    expectedGrants?: FolderAccess | null,
+  ): Promise<void> {
     if (!actor.isRoot || !this.repository.setFolderGrants) {
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Настройка доступа доступна администратору.');
     }
     const folder = await this.scopes.requireFolderById(folderId);
     await this.scopes.resolveForFolder(folder, null, 'read', actor);
-    await this.repository.setFolderGrants(folderId, grants);
+    await this.repository.setFolderGrants(folderId, grants, expectedGrants);
   }
 }

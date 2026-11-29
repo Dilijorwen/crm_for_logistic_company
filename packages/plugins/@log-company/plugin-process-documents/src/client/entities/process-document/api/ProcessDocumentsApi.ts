@@ -161,16 +161,21 @@ export class ProcessDocumentsApi {
   }
 
   async folderConstraints(
-    folderId: DocumentIdentifier,
+    folderId: DocumentIdentifier | null,
     companyId?: DocumentIdentifier,
+    virtualFolder?: 'corporate',
   ): Promise<FolderAccessConstraint[]> {
-    const data = responseData(await this.request('getFolderConstraints', { folderId, companyId }));
+    const data = responseData(await this.request('getFolderConstraints', { folderId, companyId, virtualFolder }));
     if (!Array.isArray(data.constraints)) throw new Error('Сервер не вернул унаследованные права.');
     return data.constraints;
   }
 
-  async setFolderAccess(folderId: DocumentIdentifier, grants: FolderAccess | null) {
-    await this.request('setFolderAccess', { folderId, grants });
+  async setFolderAccess(
+    folderId: DocumentIdentifier,
+    grants: FolderAccess | null,
+    expectedGrants?: FolderAccess | null,
+  ) {
+    await this.request('setFolderAccess', { folderId, grants, expectedGrants });
   }
 
   async renameEntry(kind: 'file' | 'folder', id: DocumentIdentifier, title: string, draftToken?: string) {
@@ -197,8 +202,9 @@ export class ProcessDocumentsApi {
     section: DocumentSection,
     companyId: DocumentIdentifier | undefined,
     rules: DocumentAccessRule[],
+    expectedRules?: DocumentAccessRule[],
   ) {
-    await this.request('setSectionAccess', { section, companyId, rules });
+    await this.request('setSectionAccess', { section, companyId, rules, expectedRules });
   }
 
   async deleteFile(documentId: DocumentIdentifier, draftToken?: string): Promise<void> {

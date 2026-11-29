@@ -19,9 +19,9 @@ export interface StoreDocumentInput {
 export interface DocumentStorage {
   store(input: StoreDocumentInput): Promise<void>;
   open(key: string): Promise<unknown>;
-  listKeys(prefix: string): Promise<string[]>;
   delete(key: string): Promise<boolean>;
   enqueueDeletion(keys: readonly string[], transaction?: TransactionContext): Promise<void>;
+  enqueuePrefixDeletion(prefix: string, transaction: TransactionContext): Promise<void>;
 }
 
 export interface StorageKeyGenerator {

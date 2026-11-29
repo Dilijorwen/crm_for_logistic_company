@@ -90,13 +90,12 @@ export class UploadProcessDocuments {
     }
     for (const folder of emptyFolders) assertSafeUploadName(folder);
 
-    const scope = await this.assertDestination(input, outer?.transaction);
     const storedKeys: string[] = [];
 
     const persist = async (transaction: TransactionContext) => {
-      if (scope.mode === 'shipment' && !(await this.repository.shipmentExists(scope.shipmentId, transaction))) {
-        throw new ProcessDocumentsError('SHIPMENT_NOT_FOUND', 'Поставка не найдена.');
-      }
+      const destination = await this.scopeService.resolve({ ...input, operation: 'write' }, transaction);
+      await this.repository.lockDocumentScope(destination, transaction);
+      const scope = await this.assertDestination(input, transaction);
       const createdFolders: DocumentFolderRecord[] = [];
       const createdFiles: ProcessDocumentRecord[] = [];
       const folderCache = new Map<string, string>();

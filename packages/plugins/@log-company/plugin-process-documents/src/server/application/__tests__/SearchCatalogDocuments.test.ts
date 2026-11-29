@@ -37,7 +37,10 @@ function setup() {
           ],
     ),
   };
-  return { reader, search: new SearchCatalogDocuments(() => reader) };
+  return {
+    reader,
+    search: new SearchCatalogDocuments(() => reader, { encode: (position) => position, decode: () => undefined }),
+  };
 }
 
 describe('Поиск файлов', () => {
@@ -56,6 +59,27 @@ describe('Поиск файлов', () => {
     expect(reader.candidates).not.toHaveBeenCalled();
   });
 
+  it('продолжает поиск после ограниченной выборки без видимых файлов', async () => {
+    const { reader, search } = setup();
+    const files = Array.from({ length: 260 }, (_, index) => ({
+      id: String(260 - index),
+      source: 'scoped' as const,
+      title: 'Инвойс.pdf',
+    }));
+    vi.mocked(reader.candidates).mockImplementation(async (_query, cursor, limit) =>
+      files.filter(({ id }) => !cursor || Number(id) < Number(cursor.id)).slice(0, limit),
+    );
+    vi.mocked(reader.locations).mockImplementation(async ({ id }) =>
+      Number(id) <= 4 ? [{ nodes: [...path], folders: [], target: { kind: 'scoped' } }] : [],
+    );
+    const first = await search.execute({ query: 'Инвойс', path: [] }, actor);
+    expect(first.rows).toEqual([]);
+    expect(first.next).toBeDefined();
+    expect(reader.locations).toHaveBeenCalledTimes(256);
+    const second = await search.execute({ query: 'Инвойс', path: [], cursor: first.next }, actor);
+    expect(second.rows.map(({ id }) => id)).toEqual(['4', '3', '2', '1']);
+  });
+
   it('возвращает продолжение только при наличии следующего видимого файла', async () => {
     const { search, reader } = setup();
     const all = Array.from({ length: 60 }, (_, index) => ({
@@ -63,8 +87,8 @@ describe('Поиск файлов', () => {
       source: 'scoped' as const,
       title: 'Инвойс.pdf',
     }));
-    vi.mocked(reader.candidates).mockImplementation(async (_query, cursor) =>
-      all.filter((row) => !cursor || Number(row.id) < Number(cursor.id)),
+    vi.mocked(reader.candidates).mockImplementation(async (_query, cursor, limit) =>
+      all.filter((row) => !cursor || Number(row.id) < Number(cursor.id)).slice(0, limit),
     );
     const first = await search.execute({ query: 'Инвойс', path: [] }, actor);
     const second = await search.execute({ query: 'Инвойс', path: [], cursor: first.next }, actor);

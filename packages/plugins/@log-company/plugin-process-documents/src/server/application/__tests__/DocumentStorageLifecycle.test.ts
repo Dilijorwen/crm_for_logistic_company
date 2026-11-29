@@ -48,6 +48,7 @@ function dependencies() {
   });
   const repository = {
     withTransaction: async <T>(work: (transaction: TransactionContext) => Promise<T>) => work({}),
+    lockDocumentScope: async () => undefined,
     shipmentExists: async () => true,
     listDocumentTitles: async () => [],
     listFolderTitles: async (_scope: unknown, parentFolderId: string | null) =>
@@ -84,7 +85,9 @@ function dependencies() {
     store: async ({ key }) => {
       storedKeys.add(key);
     },
-    listKeys: async (prefix) => [...storedKeys].filter((key) => key.startsWith(prefix)),
+    enqueuePrefixDeletion: async (prefix) => {
+      for (const key of storedKeys) if (key.startsWith(prefix)) storedKeys.delete(key);
+    },
     delete: async (key) => storedKeys.delete(key),
     enqueueDeletion: async (keys) => {
       for (const key of keys) storedKeys.delete(key);
@@ -110,7 +113,7 @@ function dependencies() {
     createDocument,
     upload,
     folderService,
-    cleanup: new DeleteProcessDocumentsForProcess(repository, storage, logger),
+    cleanup: new DeleteProcessDocumentsForProcess(repository, storage),
   };
 }
 

@@ -39,7 +39,6 @@ export interface FormDocumentsTransaction {
 
 export interface FormDocumentOwners {
   contractImporterIds(id: string, transaction: TransactionContext): Promise<string[]>;
-  lockCompany(id: string, transaction: TransactionContext): Promise<void>;
   publishPermit(input: FormDocumentsPublication, outer: FormDocumentsTransaction): Promise<void>;
   publishContract(input: FormDocumentsPublication, outer: FormDocumentsTransaction): Promise<void>;
 }
@@ -96,7 +95,7 @@ export class PublishFormDocuments {
         destination.companyArea = 'company';
         const scope = await this.upload.assertDestination(destination, transaction);
         // Serialize first uploads that would otherwise both create the shared folder.
-        await this.owners.lockCompany(companyId, transaction);
+        await this.repository.lockDocumentScope(scope, transaction);
         const matches = (await this.repository.listFolders(scope, null, transaction)).filter(({ title }) =>
           isCompanyRequestFolder(title),
         );

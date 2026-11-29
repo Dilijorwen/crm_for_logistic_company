@@ -44,6 +44,7 @@ describe('deleting a native attachment', () => {
         key: String(attachment.filename),
       }),
       enqueue,
+      vi.fn(),
     );
   });
 

@@ -45,6 +45,7 @@ function hookFixture(existing: string[] = [], db?: Database) {
     return folder;
   });
   const repository = {
+    lockDocumentScope: vi.fn().mockResolvedValue(undefined),
     listFolderTitles: vi.fn(async () => titles),
     createFolder,
   } as unknown as ProcessDocumentsRepository;
@@ -125,12 +126,12 @@ describe('ProcessDocumentsHooks shipment creation', () => {
 });
 
 describe('ProcessDocumentsHooks shipment deletion', () => {
-  it('cleans documents after a shipment is destroyed', async () => {
+  it('collects documents before a shipment is destroyed', async () => {
     const { handlers, deleteProcessDocumentsExecute } = hookFixture();
-    const handler = handlers.get('shipments.afterDestroy');
+    const handler = handlers.get('shipments.beforeDestroy');
     const transaction: TransactionContext = {};
     if (!handler) {
-      throw new Error('shipments.afterDestroy hook was not registered');
+      throw new Error('shipments.beforeDestroy hook was not registered');
     }
 
     await handler({ get: () => 'shipment-1' }, { transaction });
@@ -140,9 +141,9 @@ describe('ProcessDocumentsHooks shipment deletion', () => {
 
   it('ignores a destroyed shipment without an identifier', async () => {
     const { handlers, deleteProcessDocumentsExecute } = hookFixture();
-    const handler = handlers.get('shipments.afterDestroy');
+    const handler = handlers.get('shipments.beforeDestroy');
     if (!handler) {
-      throw new Error('shipments.afterDestroy hook was not registered');
+      throw new Error('shipments.beforeDestroy hook was not registered');
     }
 
     await handler({ get: () => null }, {});

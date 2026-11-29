@@ -43,7 +43,7 @@ log-company-files/
 - Нельзя создавать ещё один S3-клиент, bucket или набор переменных окружения для новой функции.
 - Область задаётся при подключении серверного адаптера. Ключ нового документа или штатного вложения содержит серверный UUID.
 - Изменение структуры ключей сопровождается новой миграцией с копированием, проверкой и совместимым чтением.
-- Удаление документов и постановка их ключей в очередь выполняются в одной транзакции PostgreSQL. Воркер удаляет объекты после commit, а при сбое повторяет попытку. Очередь хранится в `log_company_file_deletions`.
+- Удаление документов и постановка их ключей в очередь выполняются в одной транзакции PostgreSQL. Воркер удаляет объекты после commit, а при сбое повторяет попытку. Очередь хранится в `log_company_file_deletions`. При удалении владельца она обрабатывает и префикс его объектов, а оставшиеся штатные вложения на локальном диске удаляются через ту же очередь.
 - Компенсация загрузки ставит в очередь только успешно записанные этой попыткой ключи в общем бакете. Новые загрузки и перенос временных объектов чатов используют условную запись, которая защищает существующий объект от перезаписи.
 
 Доступ к общим вложениям NocoBase выдаётся короткоживущей подписанной ссылкой на сервер приложения (5 минут).
@@ -78,7 +78,7 @@ HTML и SVG не открываются inline; разрешённые изоб�
 ```bash
 corepack yarn build @log-company/plugin-file-storage --no-dts
 corepack yarn tar @log-company/plugin-file-storage
-docker compose exec -T app yarn pm add /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.60.tgz
+docker compose exec -T app yarn pm add /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.62.tgz
 docker compose exec -T app yarn pm enable @log-company/plugin-file-storage
 docker compose exec -T app yarn nocobase upgrade
 ```

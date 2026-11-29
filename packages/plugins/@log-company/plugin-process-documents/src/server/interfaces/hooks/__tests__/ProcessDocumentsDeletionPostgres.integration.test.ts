@@ -1,0 +1,267 @@
+/**
+ * This file is part of the NocoBase (R) project.
+ * Copyright (c) 2020-2024 NocoBase Co., Ltd.
+ * Authors: NocoBase Team.
+ *
+ * This project is dual-licensed under AGPL-3.0 and NocoBase Commercial License.
+ * For more information, please refer to: https://www.nocobase.com/agreement.
+ */
+
+import { randomUUID } from 'node:crypto';
+import { Database, type Transaction } from '@nocobase/database';
+import type { Plugin } from '@nocobase/server';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProcessDocumentsHooks } from '../ProcessDocumentsHooks';
+import { NocoBaseProcessDocumentsRepository } from '../../../infrastructure/persistence/nocobase/NocoBaseProcessDocumentsRepository';
+import { DeleteProcessDocumentsForProcess } from '../../../application/DeleteProcessDocumentsForProcess';
+import type { DocumentStorage } from '../../../application/ports/DocumentStorage';
+import { FileDeletionQueue } from '../../../../../../plugin-file-storage/src/server/infrastructure/nocobase/FileDeletionQueue';
+import type { FileStorageService } from '../../../../../../plugin-file-storage/src/server/infrastructure/FileStorageService';
+
+const run = process.env.PROCESS_DOCUMENTS_POSTGRES_INTEGRATION === '1' && process.env.DB_DIALECT === 'postgres';
+
+describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => {
+  const schema = `pd_fixture_${randomUUID().replaceAll('-', '')}`;
+  let database: Database;
+  let repository: NocoBaseProcessDocumentsRepository;
+  let queue: FileDeletionQueue;
+  let storage: DocumentStorage;
+  const objects = new Set<string>();
+  const currentKey = 'shipments/72001/current.pdf';
+  const attachedDraftKey = 'shipments/drafts/test-draft/attached.pdf';
+  const orphanKey = 'shipments/72001/orphan.pdf';
+  const anotherShipmentKey = 'shipments/720010/other.pdf';
+
+  beforeAll(async () => {
+    const name = process.env.DB_DATABASE ?? '';
+    if (
+      !name.startsWith('process_documents_test_') ||
+      !process.env.DB_TEST_PREFIX?.startsWith('process_documents_test')
+    ) {
+      throw new Error('These tests require an isolated process_documents_test database.');
+    }
+    database = new Database({
+      dialect: 'postgres',
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT ?? '5432'),
+      username: process.env.DB_USER,
+      password: process.env.DB_PASSWORD,
+      database: name,
+      logging: false,
+      schema,
+    });
+    database.on('afterConnect', async (client: { query(sql: string): Promise<unknown> }) => {
+      await client.query(`set search_path to ${schema}`);
+    });
+    database.collection({ name: 'shipments', fields: [{ type: 'string', name: 'title' }] });
+    await database.sync();
+    const [identity] = await database.sequelize.query('select current_database() as name, current_schema() as schema');
+    expect(identity).toEqual([{ name, schema }]);
+    // Owner FKs match the production migrations: PostgreSQL deletes children before afterDestroy.
+    await database.sequelize.query(`
+      create table process_document_folders (
+        id bigint primary key, title text not null,
+        shipment_id bigint references shipments(id) on delete cascade,
+        draft_token text, company_id bigint, company_area text, transport_run_id bigint,
+        parent_folder_id bigint, access_grants jsonb,
+        "createdAt" timestamptz, "updatedAt" timestamptz, "createdById" bigint, "updatedById" bigint
+      );
+      create table process_documents (
+        id bigint primary key, title text not null, original_filename text not null,
+        shipment_id bigint references shipments(id) on delete cascade,
+        draft_token text, company_id bigint, company_area text, transport_run_id bigint,
+        folder_id bigint, storage_key text not null, mime_type text, file_size bigint,
+        "createdAt" timestamptz, "updatedAt" timestamptz, "createdById" bigint, "updatedById" bigint
+      );
+      create table log_company_file_deletions (
+        id bigserial primary key, application varchar(128) not null,
+        area varchar(32) not null, object_key text not null, current_only boolean not null,
+        match_prefix boolean not null default false, local_storage_id bigint,
+        retry_at timestamptz not null default current_timestamp
+      );
+    `);
+    const plugin = { db: database } as unknown as Plugin;
+    repository = new NocoBaseProcessDocumentsRepository(plugin);
+    const objectStorage = {
+      area: () => ({
+        listKeys: async (prefix: string) => [...objects].filter((key) => key.startsWith(prefix)),
+        delete: async (key: string) => objects.delete(key),
+      }),
+    } as unknown as FileStorageService;
+    queue = new FileDeletionQueue(database, objectStorage, 'shipment-deletion-test', vi.fn(), vi.fn());
+    storage = {
+      store: async () => undefined,
+      open: async () => undefined,
+      delete: async (key) => objects.delete(key),
+      enqueuePrefixDeletion: (prefix, transaction) =>
+        queue.enqueuePrefix('process-documents', prefix, transaction as Transaction),
+      enqueueDeletion: (keys, transaction) =>
+        queue.enqueue('process-documents', keys, {
+          transaction: transaction as Transaction | undefined,
+        }),
+    };
+    new ProcessDocumentsHooks(
+      plugin,
+      repository,
+      storage,
+      {} as ConstructorParameters<typeof ProcessDocumentsHooks>[3],
+      new DeleteProcessDocumentsForProcess(repository, storage),
+      {} as ConstructorParameters<typeof ProcessDocumentsHooks>[5],
+      {} as ConstructorParameters<typeof ProcessDocumentsHooks>[6],
+      {} as ConstructorParameters<typeof ProcessDocumentsHooks>[7],
+    ).register();
+  });
+
+  beforeEach(async () => {
+    await database.sequelize.query(
+      'truncate log_company_file_deletions, process_documents, process_document_folders, shipments cascade',
+    );
+    await database.sequelize.query(
+      'insert into shipments (id, title, "createdAt", "updatedAt") values (72001, \'Synthetic shipment\', now(), now())',
+    );
+    objects.clear();
+    for (const key of [currentKey, attachedDraftKey, orphanKey, anotherShipmentKey]) objects.add(key);
+    await repository.createDocument({
+      id: '73001',
+      title: 'current.pdf',
+      originalFilename: 'current.pdf',
+      scope: { mode: 'shipment', shipmentId: '72001' },
+      folderId: null,
+      storageKey: currentKey,
+      mimeType: 'application/pdf',
+      fileSize: 1,
+      actorId: null,
+    });
+    await repository.createDocument({
+      id: '73002',
+      title: 'attached.pdf',
+      originalFilename: 'attached.pdf',
+      scope: { mode: 'draft', draftToken: 'test-draft' },
+      folderId: null,
+      storageKey: attachedDraftKey,
+      mimeType: 'application/pdf',
+      fileSize: 1,
+      actorId: null,
+    });
+    await repository.withTransaction((transaction) =>
+      repository.attachDraftToShipment('test-draft', '72001', transaction),
+    );
+    expect((await repository.findDocumentById('73002'))?.storageKey).toBe(attachedDraftKey);
+  });
+
+  afterAll(async () => {
+    if (!database) return;
+    try {
+      await database.sequelize.query(`drop schema if exists ${schema} cascade`);
+    } finally {
+      await database.close();
+    }
+  });
+
+  async function queuedKeys(): Promise<string[]> {
+    const [rows] = await database.sequelize.query(
+      'select object_key from log_company_file_deletions order by object_key',
+    );
+    return (rows as Array<{ object_key: string }>).map((row) => row.object_key);
+  }
+
+  it('queues attached draft keys before cascade and deletes storage objects only after commit', async () => {
+    await database.sequelize.transaction(async (transaction) => {
+      await database.getRepository('shipments').destroy({ filterByTk: 72001, transaction });
+      expect(objects.has(attachedDraftKey)).toBe(true);
+      expect(objects.has(currentKey)).toBe(true);
+    });
+    expect(await database.getRepository('shipments').count()).toBe(0);
+    expect(await repository.listDocumentsByOwner({ mode: 'shipment', shipmentId: '72001' })).toEqual([]);
+    expect(await queuedKeys()).toEqual([attachedDraftKey, currentKey, 'shipments/72001/'].sort());
+    await queue.flush();
+    expect([...objects]).toEqual([anotherShipmentKey]);
+    expect(await queuedKeys()).toEqual([]);
+  });
+
+  it('waits for an in-flight upload and queues its key before deleting the shipment', async () => {
+    let releaseUpload!: () => void;
+    let reportUploadReady!: () => void;
+    let reportDeletionStarted!: () => void;
+    const canCommitUpload = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    const uploadReady = new Promise<void>((resolve) => {
+      reportUploadReady = resolve;
+    });
+    const deletionStarted = new Promise<void>((resolve) => {
+      reportDeletionStarted = resolve;
+    });
+    const scope = { mode: 'shipment', shipmentId: '72001' } as const;
+    const newKey = 'shipments/72001/in-flight.pdf';
+    const upload = repository.withTransaction(async (transaction) => {
+      await repository.lockDocumentScope(scope, transaction);
+      await repository.createDocument(
+        {
+          id: '73003',
+          title: 'in-flight.pdf',
+          originalFilename: 'in-flight.pdf',
+          scope,
+          folderId: null,
+          storageKey: newKey,
+          mimeType: 'application/pdf',
+          fileSize: 1,
+          actorId: null,
+        },
+        transaction,
+      );
+      objects.add(newKey);
+      reportUploadReady();
+      await canCommitUpload;
+    });
+    await Promise.race([uploadReady, upload]);
+    const lockScope = repository.lockDocumentScope.bind(repository);
+    const observeLock = vi.spyOn(repository, 'lockDocumentScope').mockImplementationOnce((owner, transaction) => {
+      reportDeletionStarted();
+      return lockScope(owner, transaction);
+    });
+    const deletion = database.getRepository('shipments').destroy({ filterByTk: 72001 });
+    try {
+      await Promise.race([deletionStarted, deletion]);
+      expect(await queuedKeys()).toEqual([]);
+    } finally {
+      releaseUpload();
+      observeLock.mockRestore();
+      await Promise.all([upload, deletion]);
+    }
+    expect(await queuedKeys()).toContain(newKey);
+    await queue.flush();
+    expect([...objects]).toEqual([anotherShipmentKey]);
+  });
+
+  it('restores shipment and documents with no deletion jobs when the transaction rolls back', async () => {
+    await expect(
+      database.sequelize.transaction(async (transaction) => {
+        await database.getRepository('shipments').destroy({ filterByTk: 72001, transaction });
+        throw new Error('intentional rollback');
+      }),
+    ).rejects.toThrow('intentional rollback');
+    expect(await database.getRepository('shipments').count()).toBe(1);
+    expect(await repository.listDocumentsByOwner({ mode: 'shipment', shipmentId: '72001' })).toHaveLength(2);
+    expect(await queuedKeys()).toEqual([]);
+    await queue.flush();
+    expect([...objects].sort()).toEqual([currentKey, attachedDraftKey, orphanKey, anotherShipmentKey].sort());
+  });
+
+  it('keeps shipment and documents when persisting the deletion queue fails', async () => {
+    const enqueue = vi.spyOn(storage, 'enqueueDeletion').mockRejectedValueOnce(new Error('queue unavailable'));
+    try {
+      await expect(
+        database.sequelize.transaction(async (transaction) => {
+          await database.getRepository('shipments').destroy({ filterByTk: 72001, transaction });
+        }),
+      ).rejects.toThrow('queue unavailable');
+      expect(await database.getRepository('shipments').count()).toBe(1);
+      expect(await repository.listDocumentsByOwner({ mode: 'shipment', shipmentId: '72001' })).toHaveLength(2);
+      expect(await queuedKeys()).toEqual([]);
+      expect(objects.has(attachedDraftKey)).toBe(true);
+    } finally {
+      enqueue.mockRestore();
+    }
+  });
+});

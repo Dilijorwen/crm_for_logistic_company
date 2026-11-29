@@ -8,7 +8,6 @@
  */
 
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Plugin } from '@nocobase/server';
 import PluginFileManager from '@nocobase/plugin-file-manager/server';
@@ -30,6 +29,7 @@ import { SetDocumentFolderAccess } from '../application/SetDocumentFolderAccess'
 import { RenameProcessDocumentEntry } from '../application/RenameProcessDocumentEntry';
 import { SearchCatalogDocuments } from '../application/SearchCatalogDocuments';
 import { NocoBaseCatalogSearch } from '../infrastructure/nocobase/NocoBaseCatalogSearch';
+import { createCatalogSearchCursorCodec } from '../infrastructure/nocobase/CatalogSearchCursorCodec';
 import { ListProcessDocuments } from '../application/ListProcessDocuments';
 import { UploadProcessDocuments } from '../application/UploadProcessDocuments';
 import { PublishFormDocuments } from '../application/PublishFormDocuments';
@@ -41,6 +41,7 @@ import { NocoBaseProcessDocumentAccess } from '../infrastructure/nocobase/NocoBa
 import { NocoBaseDocumentSectionRules } from '../infrastructure/nocobase/NocoBaseDocumentSectionRules';
 import { NocoBaseRecordAttachmentRepository } from '../infrastructure/nocobase/NocoBaseRecordAttachmentRepository';
 import { NocoBaseFormDocumentOwners } from '../infrastructure/nocobase/NocoBaseFormDocumentOwners';
+import { NocoBaseFormDocumentReceipts } from '../infrastructure/persistence/nocobase/NocoBaseFormDocumentReceipts';
 import { NocoBaseProcessDocumentsRepository } from '../infrastructure/persistence/nocobase/NocoBaseProcessDocumentsRepository';
 import { CryptoStorageKeyGenerator } from '../infrastructure/storage/CryptoStorageKeyGenerator';
 import { MinioDocumentStorage } from '../infrastructure/storage/minio/MinioDocumentStorage';
@@ -63,12 +64,13 @@ export class ProcessDocumentsModule {
     const access = new NocoBaseProcessDocumentAccess(this.plugin, sectionAccess);
     const scopeService = new DocumentScopeService(repository, access);
     const folderService = new DocumentFolderService(repository, scopeService, identifierGenerator);
-    const deleteProcessDocuments = new DeleteProcessDocumentsForProcess(repository, storage, logger);
+    const deleteProcessDocuments = new DeleteProcessDocumentsForProcess(repository, storage);
 
     const actions = {
       list: new ListProcessDocuments(repository, scopeService),
       search: new SearchCatalogDocuments(
         (actor, request) => new NocoBaseCatalogSearch(this.plugin.db, scopeService, access, actor, request),
+        createCatalogSearchCursorCodec(this.plugin.app.name),
       ),
       setFolderAccess: new SetDocumentFolderAccess(repository, scopeService),
       getFolderConstraints: new GetDocumentFolderConstraints(scopeService, sectionAccess, (scope) =>
@@ -99,19 +101,7 @@ export class ProcessDocumentsModule {
                 return { backend: 'minio', key: store.getFileKey(record) };
               }
               if (config.type === 'local' && !config.paranoid) {
-                return {
-                  backend: 'local',
-                  remove: async () => {
-                    const [removed] = await store.delete([record]);
-                    if (removed !== 1) {
-                      this.plugin.log.error('Не удалось удалить объект из локального хранилища.');
-                      throw new ProcessDocumentsError(
-                        'ATTACHMENT_STORAGE_FAILED',
-                        'Вложение удалено из карточки, но файл не удалось удалить из локального хранилища.',
-                      );
-                    }
-                  },
-                };
+                return { backend: 'local', key: store.getFileKey(record), storageId: String(record.storageId) };
               }
             }
             throw new ProcessDocumentsError(
@@ -120,6 +110,7 @@ export class ProcessDocumentsModule {
             );
           },
           fileStorage.deletionQueue.enqueue.bind(fileStorage.deletionQueue),
+          fileStorage.deletionQueue.enqueueLocal.bind(fileStorage.deletionQueue),
         ),
       ),
       folderDeleteSummary: new GetProcessDocumentFolderDeleteSummary(repository, scopeService),
@@ -130,9 +121,9 @@ export class ProcessDocumentsModule {
     new ProcessDocumentsController(this.plugin, actions, logger, access, sectionAccess).register();
     const applicationKey = createHash('sha256').update(this.plugin.app.name).digest('hex').slice(0, 16);
     const temporaryDrafts = new TemporaryDocumentDrafts(
-      path.join(tmpdir(), `log-company-form-documents-${applicationKey}`),
+      path.resolve('storage', 'form-document-drafts', applicationKey),
       (error) =>
-        logger.warn('Не удалось очистить временные файлы формы.', {
+        logger.warn('Ошибка обработки временных файлов формы.', {
           code: error instanceof Error ? error.name : 'UnknownError',
         }),
     );
@@ -148,6 +139,7 @@ export class ProcessDocumentsModule {
         actions.uploadFiles,
       ),
       scopeService,
+      new NocoBaseFormDocumentReceipts(this.plugin.db),
     ).register();
     new ProcessDocumentsHooks(
       this.plugin,

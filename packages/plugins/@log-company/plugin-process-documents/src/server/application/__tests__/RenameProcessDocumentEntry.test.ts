@@ -19,13 +19,27 @@ const transaction = {};
 function setup() {
   const repository = {
     withTransaction: (work: (transaction: object) => Promise<void>) => work(transaction),
+    lockDocumentScope: vi.fn(),
     listDocumentTitles: vi.fn(async () => ['Акт.pdf', 'Занято.pdf']),
     listFolderTitles: vi.fn(async () => ['Копии']),
     renameEntry: vi.fn(),
   };
   const scopes = {
-    requireDocument: vi.fn(async () => ({ id: '1', title: 'Акт.pdf', originalFilename: 'Акт.pdf', folderId: '4' })),
-    requireFolderById: vi.fn(async () => ({ id: '4', title: 'Копии', parentFolderId: '2' })),
+    requireDocument: vi.fn(async () => ({
+      companyId: '10',
+      companyArea: 'company',
+      id: '1',
+      title: 'Акт.pdf',
+      originalFilename: 'Акт.pdf',
+      folderId: '4',
+    })),
+    requireFolderById: vi.fn(async () => ({
+      companyId: '10',
+      companyArea: 'company',
+      id: '4',
+      title: 'Копии',
+      parentFolderId: '2',
+    })),
     requireFolder: vi.fn(async () => ({ id: '2', title: 'По запросу' })),
     resolveForDocument: vi.fn(async () => scope),
     resolveForFolder: vi.fn(async () => scope),

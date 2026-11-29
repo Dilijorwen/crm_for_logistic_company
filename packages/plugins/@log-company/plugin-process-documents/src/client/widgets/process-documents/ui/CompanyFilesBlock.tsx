@@ -328,7 +328,7 @@ function NativeAttachments({
     const owner = query.kind === 'permitAttachments' ? file.attachmentOwnerId : query.permitId;
     if (owner === undefined) return;
     const files = new RecordAttachmentsApi(client, 'permit_documents', owner, 'documents', true, 'main');
-    return { name: file.title, load: (signal) => files.open(file.id, signal) };
+    return { name: file.title, size: file.file_size, load: (signal) => files.open(file.id, signal) };
   }
   return (
     <>

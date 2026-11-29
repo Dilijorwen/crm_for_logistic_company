@@ -26,6 +26,7 @@ import {
 } from '../../../contracts/processDocuments';
 import type { FormDocumentSaveTarget } from '../../../contracts/processDocuments';
 import type { DocumentActor } from '../../application/ports/ProcessDocumentsRepository';
+import type { FormDocumentReceipts } from '../../application/ports/FormDocumentReceipts';
 import type { DocumentScopeService } from '../../application/DocumentScopeService';
 import type { PublishFormDocuments } from '../../application/PublishFormDocuments';
 import type { UploadedDocumentFile } from '../../application/UploadProcessDocuments';
@@ -66,6 +67,7 @@ export class FormDocumentDraftsController {
     private readonly drafts: TemporaryDocumentDrafts,
     private readonly publish: PublishFormDocuments,
     private readonly scopes: DocumentScopeService,
+    private readonly receipts: FormDocumentReceipts,
   ) {}
 
   register(): void {
@@ -284,6 +286,10 @@ export class FormDocumentDraftsController {
         }
         this.ensureHook('transport_runs');
         this.workspaceCommits.set(context, async (_runId, transaction) => {
+          await this.receipts.claim(
+            batches.flatMap(({ batch }) => batch.receipts),
+            transaction,
+          );
           for (const { key, batch } of batches) {
             const id = ids.get(key);
             if (!id)
@@ -341,6 +347,7 @@ export class FormDocumentDraftsController {
         if (published || (form.recordId !== null && form.recordId !== recordId))
           throw new ProcessDocumentsError('FORM_DRAFT_BUSY', 'Загрузка поддерживается для одной записи.');
         published = true;
+        await this.receipts.claim(batch.receipts, transaction);
         for (const destination of batch.destinations) {
           await this.publish.execute(
             {

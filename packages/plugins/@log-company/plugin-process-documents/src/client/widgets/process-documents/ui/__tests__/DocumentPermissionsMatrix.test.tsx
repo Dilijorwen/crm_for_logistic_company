@@ -112,3 +112,20 @@ it('показывает запрет ВЭД даже при явном разр
   fireEvent.click(screen.getByRole('checkbox', { name: 'Загрузка для всех видимых строк' }));
   expect(onChange).toHaveBeenLastCalledWith([...rules, { kind: 'role', subject: 'manager', rights: { write: false } }]);
 });
+
+it('учитывает право просмотра при показе унаследованной загрузки сотрудника', async () => {
+  client.resource.mockReturnValue({ list: client.list });
+  client.list.mockResolvedValue({
+    data: { data: [{ id: '8', nickname: 'Сотрудник', roles: [{ name: 'certificate' }] }] },
+  });
+  render(
+    <DocumentPermissionsMatrix
+      rules={[{ kind: 'role', subject: 'certificate', rights: { read: false } }]}
+      onChange={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByText('Исключения для сотрудников'));
+  const upload = await screen.findByRole('checkbox', { name: 'Сотрудник · Загрузка' });
+  expect(upload).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'Сотрудник · Просмотр' })).not.toBeChecked();
+});

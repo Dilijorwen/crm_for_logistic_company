@@ -109,9 +109,9 @@ export interface ProcessDocumentsRepository {
     transaction?: TransactionContext,
   ): Promise<ProcessDocumentRecord[]>;
   createFolder(input: CreateFolderRecordInput, transaction?: TransactionContext): Promise<DocumentFolderRecord>;
-  lockCompanyFolders(companyId: string, transaction: TransactionContext): Promise<void>;
+  lockDocumentScope(scope: DocumentScope, transaction: TransactionContext): Promise<void>;
   createDocument(input: CreateDocumentRecordInput, transaction?: TransactionContext): Promise<ProcessDocumentRecord>;
-  setFolderGrants?(id: string, grants: FolderAccess | null): Promise<void>;
+  setFolderGrants?(id: string, grants: FolderAccess | null, expectedGrants?: FolderAccess | null): Promise<void>;
   renameEntry(kind: 'folder' | 'file', id: string, title: string, transaction: TransactionContext): Promise<void>;
   deleteFolder(id: string, transaction?: TransactionContext): Promise<void>;
   deleteDocument(id: string, transaction?: TransactionContext): Promise<void>;

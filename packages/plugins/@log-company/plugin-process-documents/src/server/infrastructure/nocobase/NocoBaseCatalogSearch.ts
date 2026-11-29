@@ -111,6 +111,10 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     const scoped =
       cursor?.source === 'attachment' || nativeOnly ? [] : await this.searchRows('scoped', cursor?.id, pattern, limit);
     if (scoped.length === limit || scopedOnly) return scoped;
+    const attachmentOwners = await Promise.all(
+      ['contracts', 'permit_documents'].map((collection) => this.permission(collection, 'get', 'documents')),
+    );
+    if (attachmentOwners.every((permissions) => !permissions)) return scoped;
     const attachments = await this.searchRows(
       'attachment',
       cursor?.source === 'attachment' ? cursor.id : undefined,
@@ -146,16 +150,56 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     const candidateFilter = isScoped
       ? 'and draft_token is null and (company_id is not null or transport_run_id is not null or shipment_id is not null)'
       : '';
+    const scopes = this.request.path;
+    const companyId =
+      isScoped && this.pathRecordId(scopes, /^(company|corporate|customs|unassigned|permits|contracts):/);
+    const shipmentId = isScoped && this.pathRecordId(scopes, /^shipment:/);
+    const contractId = isScoped && this.pathRecordId(scopes, /^(contract|agreements):/);
+    const runId = isScoped && this.pathRecordId(scopes, /^run:/);
+    const shipments = companyId && this.database.getCollection('shipments');
+    const runLinks = (runId || companyId) && this.database.getCollection('transport_run_shipments');
+    const shipmentOwnerTable = shipments ? catalogSearchTable(this.database, shipments) : undefined;
+    const runLinkTable = runLinks ? catalogSearchTable(this.database, runLinks) : undefined;
+    const companyShipments = shipmentOwnerTable && `select id from ${shipmentOwnerTable} where company_id = :companyId`;
+    const companyRuns =
+      runLinkTable && companyShipments
+        ? `transport_run_id in (select transport_run_id from ${runLinkTable} where shipment_id in (${companyShipments}))`
+        : 'transport_run_id is not null';
+    const ownerFilter = [
+      shipmentId && 'and shipment_id = :shipmentId',
+      contractId && 'and company_area = :contractArea',
+      runId &&
+        runLinkTable &&
+        `and (transport_run_id = :runId or shipment_id in (
+          select shipment_id from ${runLinkTable} where transport_run_id = :runId
+        ))`,
+      companyId &&
+        companyShipments &&
+        `and (company_id = :companyId or ${companyRuns} or shipment_id in (${companyShipments}))`,
+    ]
+      .filter(Boolean)
+      .join(' ');
     const [results] = await this.database.sequelize.query(
       `${folderTree}
        select id::text as id, ${name} as name, "createdAt", ${
          isScoped ? 'file_size' : 'size'
        } as size${scopeFields}${author}
        from ${table} as candidate
-       where ${name} ilike :pattern escape '!' ${candidateFilter} ${after ? 'and id < :after' : ''}
+       where ${name} ilike :pattern escape '!' ${candidateFilter} ${ownerFilter} ${after ? 'and id < :after' : ''}
        ${folderTree ? 'and folder_id in (select id from folder_tree)' : ''}
        order by candidate.id desc limit :limit`,
-      { replacements: { pattern, after, folderId, limit } },
+      {
+        replacements: {
+          pattern,
+          after,
+          folderId,
+          limit,
+          companyId,
+          shipmentId,
+          runId,
+          contractArea: contractId && `contract:${contractId}`,
+        },
+      },
     );
     return (results as CandidateRow[]).map(
       (row): Candidate => ({
@@ -172,6 +216,11 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
         shipmentId: documentRecordId(row.shipment_id),
       }),
     );
+  }
+
+  private pathRecordId(path: string[], prefix: RegExp) {
+    const key = path.find((key) => prefix.test(key));
+    return key ? documentRecordId(key.split(':')[1]) : undefined;
   }
 
   async locations(candidate: Candidate): Promise<CatalogFileLocation[]> {
@@ -222,9 +271,11 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
   private async scopedPaths({ companyId, companyArea, runId, shipmentId }: Candidate): Promise<CatalogNode[][]> {
     if (runId) return this.runPaths(runId);
     if (shipmentId) {
+      const standaloneRun = this.pathRecordId(this.request.path.slice(0, 1), /^run:/);
       const shipment = await this.readOne('shipments', shipmentId, {
         fields: ['id', 'shipment_number', 'company_id'],
-        appends: ['runs.id'],
+        appends: standaloneRun ? undefined : ['runs.id'],
+        filter: standaloneRun ? { 'runs.id': standaloneRun } : undefined,
       });
       if (!shipment) return [];
       const node: CatalogNode = {
@@ -232,9 +283,13 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
         shipment: { id: shipmentId, title: `Поставка №${shipment.shipment_number ?? shipmentId}` },
       };
       if (this.request.path[0] === `shipment:${shipmentId}`) return [[node]];
+      if (standaloneRun) {
+        const paths = await this.runPaths(standaloneRun);
+        return paths.map((path) => [...path, node]);
+      }
+      const runs = rows(shipment.runs);
       const owner = await this.company(documentRecordId(shipment.company_id));
       if (!owner || !(await this.companySections(String(owner.id))).sections.ved) return [];
-      const runs = rows(shipment.runs);
       if (!runs.length)
         return [
           [
@@ -322,9 +377,11 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
       if (!this.database.getCollection(collection)?.getField('documents')) continue;
       const permissions = await this.permission(collection, 'get', 'documents');
       if (!permissions) continue;
+      const fields = await this.readableFields(collection, ['company_id', 'title'], ['get']);
+      const canReadImporters = collection === 'contracts' && (await this.permission(collection, 'get', 'importers.id'));
       const owners = await this.database.getRepository(collection).find({
-        fields: collection === 'contracts' ? ['id'] : ['id', 'company_id', 'title'],
-        ...(collection === 'contracts' && { appends: ['importers.id'] }),
+        fields: ['id', ...(collection === 'contracts' ? [] : fields)],
+        ...(canReadImporters && { appends: ['importers.id'] }),
         filter: { $and: [permissions, { 'documents.id': id }] },
         sort: ['id'],
       });
@@ -373,8 +430,13 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     const folders = await this.memo(['permit-folders', companyId], async () => {
       const permissions = await this.permission('permit_documents', 'list');
       if (!permissions) return [];
+      const fields = await this.readableFields(
+        'permit_documents',
+        ['status', 'internal_number', 'document_type'],
+        ['list'],
+      );
       const items: Model[] = await this.database.getRepository('permit_documents').find({
-        fields: ['id', 'status', 'internal_number', 'document_type'],
+        fields: ['id', ...fields],
         filter: { $and: [permissions, { company_id: companyId }] },
         sort: ['id'],
       });
@@ -405,14 +467,31 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     );
   }
 
+  private async readableFields(collection: string, fields: string[], actions: Array<'list' | 'get'>) {
+    const allowed = await Promise.all(
+      fields.map(
+        async (field) =>
+          field === 'id' ||
+          (await Promise.all(actions.map((action) => this.permission(collection, action, field)))).every(Boolean),
+      ),
+    );
+    return fields.filter((_, index) => allowed[index]);
+  }
+
   private readOne(collection: string, id: string, options: { fields: string[]; appends?: string[]; filter?: Filter }) {
     return this.memo(['owner', collection, id, options], async () => {
       if (!this.database.hasCollection(collection)) return;
       const permissions = await this.permission(collection, 'get');
       const list = await this.permission(collection, 'list');
       if (!permissions || (!list && !this.request.path[0]?.match(/^(run|shipment|permit|corporate):/))) return;
+      const actions: Array<'list' | 'get'> = list ? ['get', 'list'] : ['get'];
+      const [fields, appends] = await Promise.all([
+        this.readableFields(collection, options.fields, actions),
+        this.readableFields(collection, options.appends ?? [], actions),
+      ]);
       const row = await this.database.getRepository(collection).findOne({
-        ...options,
+        fields,
+        appends,
         filter: { $and: [permissions, list ?? {}, { id }, options.filter ?? {}] },
       });
       return row && record(row.toJSON());

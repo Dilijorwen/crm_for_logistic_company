@@ -25,16 +25,24 @@ export class MinioDocumentStorage implements DocumentStorage {
     return this.files.storage.area(areaName).open(key);
   }
 
-  listKeys(prefix: string) {
-    return this.files.storage.area(areaName).listKeys(prefix);
-  }
-
   async delete(key: string): Promise<boolean> {
-    await this.files.deletionQueue.enqueue(areaName, [key], { currentOnly: true });
-    return true;
+    try {
+      await this.files.deletionQueue.enqueue(areaName, [key], { currentOnly: true });
+      return true;
+    } catch (error) {
+      try {
+        return await this.files.storage.area(areaName).delete(key, true);
+      } catch (fallbackError) {
+        throw new AggregateError([error, fallbackError], 'Не удалось завершить очистку объекта после отката.');
+      }
+    }
   }
 
   enqueueDeletion(keys: readonly string[], transaction?: TransactionContext): Promise<void> {
     return this.files.deletionQueue.enqueue(areaName, keys, { transaction: transaction as Transaction | undefined });
+  }
+
+  enqueuePrefixDeletion(prefix: string, transaction: TransactionContext): Promise<void> {
+    return this.files.deletionQueue.enqueuePrefix(areaName, prefix, transaction as Transaction);
   }
 }

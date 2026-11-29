@@ -18,6 +18,7 @@ import type { DocumentScope } from '../domain/documents/DocumentScope';
 import type { DocumentScopeService } from './DocumentScopeService';
 import type { DocumentSectionAccess } from './DocumentSectionAccess';
 import type { DocumentActor } from './ports/ProcessDocumentsRepository';
+import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 
 type CustomsScope = Extract<DocumentScope, { mode: 'shipment' | 'run' }>;
 
@@ -72,18 +73,44 @@ export class GetDocumentFolderConstraints {
         sections.push('requests');
         if (breadcrumbs[1]?.title === companyRequestFolderTypes.our_companies) sections.push('corporate');
       }
-      for (const section of sections) {
-        constraints.push({
-          type: 'section',
-          section,
-          title: titles[section],
-          policies: [await this.sections.get(section, scope.companyId)],
-        });
-      }
+      constraints.push(...(await this.companyConstraints(scope.companyId, sections)));
     }
     for (const ancestor of ancestors) {
       if (ancestor?.grants) constraints.push({ type: 'folder', title: ancestor.title, grants: ancestor.grants });
     }
     return constraints;
+  }
+
+  async virtualCorporate(
+    companyId: string,
+    parentFolderId: string | null,
+    actor: DocumentActor,
+  ): Promise<FolderAccessConstraint[]> {
+    const scope = await this.scopes.resolve({
+      companyId,
+      companyArea: 'company',
+      shipmentId: null,
+      draftToken: null,
+      operation: 'read',
+      actor,
+    });
+    const parent = await this.scopes.requireFolder(parentFolderId, scope);
+    if (parent && (parent.parentFolderId !== null || !isCompanyRequestFolder(parent.title))) {
+      throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Неверная родительская папка.');
+    }
+    const constraints = await this.companyConstraints(companyId, ['company', 'requests', 'corporate']);
+    if (parent?.grants) constraints.push({ type: 'folder', title: parent.title, grants: parent.grants });
+    return constraints;
+  }
+
+  private async companyConstraints(companyId: string, sections: DocumentSection[]): Promise<FolderAccessConstraint[]> {
+    return Promise.all(
+      sections.map(async (section) => ({
+        type: 'section',
+        section,
+        title: titles[section],
+        policies: [await this.sections.get(section, companyId)],
+      })),
+    );
   }
 }

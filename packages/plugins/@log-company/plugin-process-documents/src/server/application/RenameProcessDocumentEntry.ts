@@ -9,6 +9,7 @@
 
 import { companyRequestFolderTypes, isCompanyRequestFolder } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
+import { assertRecordMatchesScope } from '../domain/documents/DocumentScope';
 import { isDocumentNameSegment, renamedDocumentFileTitle } from '../domain/documents/DocumentName';
 import { DocumentScopeService } from './DocumentScopeService';
 import type { DocumentActor, ProcessDocumentsRepository } from './ports/ProcessDocumentsRepository';
@@ -36,8 +37,12 @@ export class RenameProcessDocumentEntry {
       let nextTitle = title;
       let siblingTitles: string[];
       if (input.kind === 'folder') {
+        const target = await this.scopes.requireFolderById(input.id, transaction);
+        const scope = await this.scopes.resolveForFolder(target, input.draftToken, 'rename', input.actor);
+        await this.repository.lockDocumentScope(scope, transaction);
         const folder = await this.scopes.requireFolderById(input.id, transaction);
-        const scope = await this.scopes.resolveForFolder(folder, input.draftToken, 'rename', input.actor);
+        assertRecordMatchesScope(folder, scope);
+        await this.scopes.resolveForFolder(folder, input.draftToken, 'rename', input.actor);
         if (scope.mode === 'company' && scope.companyArea === 'company') {
           const parent = await this.scopes.requireFolder(folder.parentFolderId, scope, transaction);
           const isReserved = (name: string) =>
@@ -52,8 +57,12 @@ export class RenameProcessDocumentEntry {
         existingTitle = folder.title;
         siblingTitles = await this.repository.listFolderTitles(scope, folder.parentFolderId, transaction);
       } else {
+        const target = await this.scopes.requireDocument(input.id, transaction);
+        const scope = await this.scopes.resolveForDocument(target, input.draftToken, 'rename', input.actor);
+        await this.repository.lockDocumentScope(scope, transaction);
         const file = await this.scopes.requireDocument(input.id, transaction);
-        const scope = await this.scopes.resolveForDocument(file, input.draftToken, 'rename', input.actor);
+        assertRecordMatchesScope(file, scope);
+        await this.scopes.resolveForDocument(file, input.draftToken, 'rename', input.actor);
         existingTitle = file.title;
         nextTitle = renamedDocumentFileTitle(title, file.originalFilename);
         siblingTitles = await this.repository.listDocumentTitles(scope, file.folderId, transaction);

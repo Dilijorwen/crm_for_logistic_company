@@ -34,6 +34,7 @@ export class DocumentFolderService {
   async ensureShipmentDepartmentFolders(shipmentId: string, actorId: string | null, transaction?: TransactionContext) {
     const scope = { mode: 'shipment', shipmentId } as const;
     const ensure = async (tx: TransactionContext) => {
+      await this.repository.lockDocumentScope(scope, tx);
       const existing = new Set(await this.repository.listFolderTitles(scope, null, tx));
       for (const title of shipmentDepartmentFolders) {
         if (existing.has(title)) continue;
@@ -64,7 +65,6 @@ export class DocumentFolderService {
       if (requestRoot || corporateFolder) {
         await this.scopeService.assertCompanyFolderSection(scope, 'requests', 'write', actor);
         if (corporateFolder) await this.scopeService.assertCompanyFolderSection(scope, 'corporate', 'write', actor);
-        await this.repository.lockCompanyFolders(scope.companyId, transaction);
         const matches = (await this.repository.listFolders(scope, parentFolderId, transaction)).filter((folder) =>
           requestRoot ? isCompanyRequestFolder(folder.title) : folder.title === title,
         );

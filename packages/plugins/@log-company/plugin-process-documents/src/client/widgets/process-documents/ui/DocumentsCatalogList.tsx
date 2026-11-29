@@ -69,16 +69,20 @@ export function DocumentsCatalogList({
 }) {
   const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ rows: CatalogItem[]; total: number }>();
+  const [result, setResult] = useState<{ rows: CatalogItem[]; total: number; incomplete?: boolean }>();
   const [error, setError] = useState<string>();
   const queryKey = JSON.stringify(query);
+  const isPermitGroup = query.kind === 'permitAttachments';
+  const requestPage = isPermitGroup ? 1 : page;
 
   useEffect(() => {
     let current = true;
     setResult(undefined);
     setError(undefined);
-    api
-      .list(JSON.parse(queryKey) as CatalogQuery, page)
+    const parsed = JSON.parse(queryKey) as CatalogQuery;
+    const request =
+      parsed.kind === 'permitAttachments' ? api.listPermitAttachments(parsed.permitIds) : api.list(parsed, requestPage);
+    request
       .then((data) => {
         if (current) setResult(data);
       })
@@ -88,7 +92,7 @@ export function DocumentsCatalogList({
     return () => {
       current = false;
     };
-  }, [api, queryKey, page, attempt]);
+  }, [api, queryKey, requestPage, attempt]);
 
   if (error)
     return (
@@ -100,9 +104,28 @@ export function DocumentsCatalogList({
       />
     );
 
+  const rows = result?.rows ?? [];
+  const pageRows = isPermitGroup ? rows.slice((page - 1) * catalogPageSize, page * catalogPageSize) : rows;
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
-      <CatalogRows rows={result?.rows ?? []} open={open} fileList={fileList} loading={!result} download={download} />
+      {result?.incomplete && (
+        <Alert
+          type="warning"
+          showIcon
+          message="Часть вложений недоступна. Показаны полученные файлы."
+          action={
+            <Button
+              onClick={() => {
+                setPage(1);
+                setAttempt((previous) => previous + 1);
+              }}
+            >
+              Повторить
+            </Button>
+          }
+        />
+      )}
+      <CatalogRows rows={pageRows} open={open} fileList={fileList} loading={!result} download={download} />
       {result && result.total > catalogPageSize ? (
         <Pagination
           size="small"

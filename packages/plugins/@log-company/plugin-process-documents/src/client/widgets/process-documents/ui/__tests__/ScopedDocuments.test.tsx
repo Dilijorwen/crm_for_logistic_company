@@ -104,6 +104,7 @@ describe('Доступ к открытой папке', () => {
   });
 
   it('показывает в общих правах только типовые папки, а в компании добавляет её папки первого уровня', async () => {
+    list.mockResolvedValue({ data: { data: [{ name: 'clerk', title: 'Сотрудники' }] } });
     request.mockImplementation(async ({ url }) => ({
       data:
         url === 'processDocuments:list'
@@ -116,7 +117,18 @@ describe('Доступ к открытой папке', () => {
               ],
               permissions: { canWrite: true, canDelete: true },
             }
-          : { rules: [], inherited: [] },
+          : url === 'processDocuments:getFolderConstraints'
+            ? {
+                constraints: [
+                  {
+                    type: 'section',
+                    section: 'company',
+                    title: 'Компания',
+                    policies: [{ rules: [{ kind: 'role', subject: 'clerk', rights: { read: false } }], inherited: [] }],
+                  },
+                ],
+              }
+            : { rules: [], inherited: [] },
     }));
     const api = new ProcessDocumentsApi(client);
     const handlers = { onClose: vi.fn(), onSaved: vi.fn() };
@@ -125,6 +137,7 @@ describe('Доступ к открытой папке', () => {
     await waitFor(() => expect(screen.getByText('По запросу')).toBeVisible());
     expect(screen.queryByText('Внутренний архив')).toBeNull();
     expect(screen.queryByText('Учредительные документы')).toBeNull();
+    expect(screen.getByText('По запросу / Учредительные документы')).toBeVisible();
     expect(request.mock.calls.some(([config]) => config.url === 'processDocuments:list')).toBe(false);
     unmount();
     render(<DocumentSectionAccessDialog api={api} company={{ id: '10', title: 'Агробизнес' }} {...handlers} />);
@@ -137,6 +150,10 @@ describe('Доступ к открытой папке', () => {
         data: { companyId: '10', companyArea: 'company', folderId: null },
       }),
     );
+    fireEvent.click(screen.getByText('Внутренний архив'));
+    const read = await screen.findByRole('checkbox', { name: 'Сотрудники · Просмотр' });
+    expect(read).not.toBeChecked();
+    expect(read).toBeDisabled();
   });
 
   it('сохраняет явное разрешение удаления ВЭД для менеджера и показывает его после открытия окна', async () => {
@@ -354,6 +371,7 @@ describe('Доступ к открытой папке', () => {
           data: {
             folderId: folder.id,
             grants: { rules: [{ kind: 'role', subject: 'declarant', rights: { write: false } }] },
+            expectedGrants: null,
           },
         }),
       ),

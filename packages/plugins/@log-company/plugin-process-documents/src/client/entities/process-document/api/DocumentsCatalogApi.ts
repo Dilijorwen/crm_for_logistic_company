@@ -97,21 +97,10 @@ export class DocumentsCatalogApi {
     return kind === 'runs' ? runCatalogFolders(rows) : permitCatalogFolders(rows);
   }
 
-  async list(query: CatalogQuery, page: number): Promise<{ rows: CatalogItem[]; total: number }> {
+  async list(query: CatalogQuery, page: number): Promise<{ rows: CatalogItem[]; total: number; incomplete?: boolean }> {
     if (query.kind === 'permitAttachments') {
-      const files: CatalogItem[] = [];
-      for (const permitId of query.permitIds) {
-        for (let attachmentPage = 1; ; attachmentPage++) {
-          const { rows, total } = await this.list({ kind: 'attachments', permitId }, attachmentPage);
-          files.push(...rows.map((file) => ({ ...file, attachmentOwnerId: permitId })));
-          if (!rows.length || attachmentPage * catalogPageSize >= total) break;
-        }
-      }
-      const uniqueFiles = [...new Map(files.map((file) => [String(file.id), file])).values()];
-      return {
-        rows: uniqueFiles.slice((page - 1) * catalogPageSize, page * catalogPageSize),
-        total: uniqueFiles.length,
-      };
+      const { rows, total, incomplete } = await this.listPermitAttachments(query.permitIds);
+      return { rows: rows.slice((page - 1) * catalogPageSize, page * catalogPageSize), total, incomplete };
     }
     const options = queryOptions(query);
     const isAttachment = query.kind === 'attachments' || query.kind === 'companyAttachments';
@@ -151,6 +140,31 @@ export class DocumentsCatalogApi {
     });
     const count = record(data.meta).count;
     return { rows, total: typeof count === 'number' ? count : rows.length };
+  }
+
+  async listPermitAttachments(
+    permitIds: CatalogId[],
+  ): Promise<{ rows: CatalogItem[]; total: number; incomplete: boolean }> {
+    const files = new Map<string, CatalogItem>();
+    let failed = false;
+    let lastError: unknown;
+    for (const permitId of permitIds) {
+      try {
+        for (let page = 1; ; page++) {
+          const { rows, total } = await this.list({ kind: 'attachments', permitId }, page);
+          for (const file of rows) {
+            const id = String(file.id);
+            if (!files.has(id)) files.set(id, { ...file, attachmentOwnerId: permitId });
+          }
+          if (!rows.length || page * catalogPageSize >= total) break;
+        }
+      } catch (error) {
+        failed = true;
+        lastError = error;
+      }
+    }
+    if (failed && !files.size) throw lastError;
+    return { rows: [...files.values()], total: files.size, incomplete: failed };
   }
 
   async attachmentDownload(query: AttachmentQuery, attachmentId: CatalogId): Promise<string> {

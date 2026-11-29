@@ -22,7 +22,7 @@ import type { RecordAttachmentRepository, RecordAttachmentTarget } from '../../a
 import type { DocumentActor } from '../../application/ports/ProcessDocumentsRepository';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 
-type AttachmentDeletion = { backend: 'minio'; key: string } | { backend: 'local'; remove(): Promise<void> };
+type AttachmentDeletion = { backend: 'minio'; key: string } | { backend: 'local'; key: string; storageId: string };
 
 interface AttachmentAccessContext extends Context {
   can?: (input: { resource: string; action: string }) => {
@@ -39,6 +39,7 @@ export class NocoBaseRecordAttachmentRepository implements RecordAttachmentRepos
       keys: string[],
       options: { transaction: Transaction },
     ) => Promise<void>,
+    private readonly enqueueLocal: (storageId: string, key: string, transaction: Transaction) => Promise<void>,
   ) {}
 
   async deleteFromRecord(target: RecordAttachmentTarget, actor: DocumentActor): Promise<void> {
@@ -65,7 +66,7 @@ export class NocoBaseRecordAttachmentRepository implements RecordAttachmentRepos
     if (['id', 'integer', 'bigInt'].includes(ownerKeyType) && !/^-?[0-9]{1,18}$/.test(target.recordId)) {
       throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Неверный идентификатор карточки.');
     }
-    const deletion = await this.database.sequelize.transaction(async (transaction) => {
+    await this.database.sequelize.transaction(async (transaction) => {
       if (field.type === 'belongsTo') {
         await owner.model.findOne({
           where: { [ownerKey]: target.recordId },
@@ -119,9 +120,8 @@ export class NocoBaseRecordAttachmentRepository implements RecordAttachmentRepos
       }
       await record.destroy({ transaction, hooks: false });
       if (file.backend === 'minio') await this.enqueue('attachments', [file.key], { transaction });
-      return file;
+      else await this.enqueueLocal(file.storageId, file.key, transaction);
     });
-    if (deletion.backend === 'local') await deletion.remove();
   }
 
   private async accessFilter(

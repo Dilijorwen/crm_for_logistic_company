@@ -37,8 +37,24 @@ export default class PluginFileStorage extends Plugin {
       this.log.error('Ошибка файлового хранилища.', { area, operation, code });
     });
     await this.storage.ensureReady();
-    this.deletionQueue = new FileDeletionQueue(this.db, this.storage, this.app.name, (message, code) =>
-      this.log.error(message, { code }),
+    const fileManager = this.app.pm.get(PluginFileManager);
+    this.deletionQueue = new FileDeletionQueue(
+      this.db,
+      this.storage,
+      this.app.name,
+      (message, code) => this.log.error(message, { code }),
+      async (storageId, key) => {
+        const config = [...fileManager.storagesCache].find(([id]) => String(id) === storageId)?.[1];
+        const Storage = config?.type === 'local' && fileManager.storageTypes.get(config.type);
+        if (!config || !Storage || config.paranoid) throw new Error('Локальное хранилище недоступно для удаления.');
+        const separator = key.lastIndexOf('/');
+        const filename = key.slice(separator + 1);
+        const path = separator < 0 ? '' : key.slice(0, separator);
+        const [removed] = await new Storage(config).delete([
+          { path, filename, title: filename, storageId: Number(storageId) },
+        ]);
+        if (removed !== 1) throw new Error('Не удалось удалить объект из локального хранилища.');
+      },
     );
     this.app.on('afterStart', this.startDeletionQueue);
     this.app.on('beforeStop', this.stopDeletionQueue);
@@ -49,7 +65,6 @@ export default class PluginFileStorage extends Plugin {
     const rollback = new NativeUploadRollback(this.deletionQueue, (code) => {
       this.log.error('Не удалось запланировать очистку вложения после ошибки загрузки.', { code });
     });
-    const fileManager = this.app.pm.get(PluginFileManager);
     this.db.on(
       'attachments.beforeSave',
       (record: Parameters<typeof rollback.assertBinding>[0], options: { context?: Context }) => {

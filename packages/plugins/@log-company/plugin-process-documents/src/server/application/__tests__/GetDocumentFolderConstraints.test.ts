@@ -46,3 +46,25 @@ it('возвращает правила ВЭД компании поставки
     { type: 'folder', title: parent.title, grants },
   ]);
 });
+
+it('применяет к виртуальной учредительной папке разделы компании и права её существующего родителя', async () => {
+  const grants = [{ kind: 'role', subject: 'clerk', level: 'read' }] as const;
+  const scopes = {
+    resolve: vi.fn().mockResolvedValue({ mode: 'company', companyId: '10', companyArea: 'company' }),
+    requireFolder: vi.fn().mockResolvedValue({ id: '20', title: 'По запросу', parentFolderId: null, grants }),
+  } as unknown as DocumentScopeService;
+  const sectionRead = vi.fn().mockResolvedValue([]);
+  const sections = new DocumentSectionAccess({ read: sectionRead, save: vi.fn() });
+  const constraints = new GetDocumentFolderConstraints(scopes, sections, vi.fn());
+  const result = await constraints.virtualCorporate('10', '20', {
+    isRoot: true,
+    userId: '1',
+    authorizationContext: {},
+  });
+  expect(result).toEqual([
+    expect.objectContaining({ section: 'company' }),
+    expect.objectContaining({ section: 'requests' }),
+    expect.objectContaining({ section: 'corporate' }),
+    { type: 'folder', title: 'По запросу', grants },
+  ]);
+});

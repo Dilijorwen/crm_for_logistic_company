@@ -59,6 +59,7 @@ import {
   parseUploadedEmptyFolders,
   resolveUploadedFilePaths,
 } from './UploadedDocumentName';
+import { filterNativeAttachments, nativeAttachmentSection } from './filterNativeAttachments';
 
 const RESOURCE = 'processDocuments';
 
@@ -153,15 +154,16 @@ export class ProcessDocumentsController {
       async (context, next) => {
         const resource = context.action?.resourceName;
         const name = resource?.split('.').pop();
+        const actor = this.actor(context as Context);
+        const action = context.action?.actionName;
         if (
           ['process_documents', 'process_document_folders', documentSectionRulesCollection].includes(name || '') &&
-          !this.actor(context as Context).isRoot
+          !actor.isRoot
         ) {
           context.throw(403, 'Откройте документы через файловый менеджер.');
         }
-        const section = this.attachmentSection(resource);
-        if (section && context.action) {
-          const action = context.action.actionName;
+        const section = nativeAttachmentSection(resource);
+        if (section && resource?.endsWith('.documents') && action) {
           const operation = ['list', 'get'].includes(action)
             ? 'read'
             : ['remove', 'destroy'].includes(action)
@@ -170,10 +172,23 @@ export class ProcessDocumentsController {
           await this.handle(context as Context, async () => {
             const id = this.ownerId(context.action?.sourceId);
             if (!id) throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите карточку документа.');
-            await this.access.assertAttachmentSection(section, id, operation, this.actor(context as Context));
+            if (operation === 'read') await this.access.assertAttachmentRead(section, id, actor);
+            else await this.access.assertAttachmentSection(section, id, operation, actor);
           });
         }
         await next();
+        if (
+          section &&
+          resource &&
+          !resource.includes('.') &&
+          !actor.isRoot &&
+          (action === 'get' || action === 'list')
+        ) {
+          await filterNativeAttachments(context.body, async (id) => {
+            if (!actor.userId) throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Войдите в систему.');
+            await this.access.assertAttachmentRead(section, id, actor);
+          });
+        }
       },
       { tag: 'process-document-private-records', after: 'acl' },
     );
@@ -372,11 +387,20 @@ export class ProcessDocumentsController {
     await this.handle(context, async () => {
       this.assertSettingsAccess(context);
       const values = this.actionValues(context);
-      const folderId = this.requiredIdentifier(values.folderId, 'FOLDER_NOT_FOUND', 'Папка не найдена.');
       const companyId = this.ownerId(values.companyId);
-      context.body = {
-        constraints: await this.actions.getFolderConstraints.execute(folderId, companyId, this.actor(context)),
-      };
+      const actor = this.actor(context);
+      if (values.virtualFolder === 'corporate' && companyId) {
+        const parentId =
+          values.folderId == null
+            ? null
+            : this.requiredIdentifier(values.folderId, 'FOLDER_NOT_FOUND', 'Папка не найдена.');
+        context.body = {
+          constraints: await this.actions.getFolderConstraints.virtualCorporate(companyId, parentId, actor),
+        };
+      } else {
+        const folderId = this.requiredIdentifier(values.folderId, 'FOLDER_NOT_FOUND', 'Папка не найдена.');
+        context.body = { constraints: await this.actions.getFolderConstraints.execute(folderId, companyId, actor) };
+      }
       await next();
     });
   };
@@ -385,7 +409,13 @@ export class ProcessDocumentsController {
     await this.handle(context, async () => {
       const values = this.actionValues(context);
       const folderId = this.requiredIdentifier(values.folderId, 'FOLDER_NOT_FOUND', 'Папка не найдена.');
-      await this.actions.setFolderAccess.execute(folderId, this.parseGrants(values.grants), this.actor(context));
+      const expectedGrants = values.expectedGrants === undefined ? undefined : this.parseGrants(values.expectedGrants);
+      await this.actions.setFolderAccess.execute(
+        folderId,
+        this.parseGrants(values.grants),
+        this.actor(context),
+        expectedGrants,
+      );
       context.body = true;
       await next();
     });
@@ -402,7 +432,10 @@ export class ProcessDocumentsController {
   private readonly attachmentPermissions = async (context: Context, next: Next): Promise<void> => {
     await this.handle(context, async () => {
       const values = this.actionValues(context);
-      const section = this.attachmentSection(values.resource);
+      const section =
+        typeof values.resource === 'string' && values.resource.endsWith('.documents')
+          ? nativeAttachmentSection(values.resource)
+          : undefined;
       const id = this.ownerId(values.recordId);
       if (!section || !id) throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите карточку документа.');
       context.body = await this.access.attachmentPermissions(section, id, this.actor(context));
@@ -427,7 +460,9 @@ export class ProcessDocumentsController {
       const values = this.actionValues(context);
       const { section, companyId } = this.sectionTarget(values);
       if (companyId) await this.access.assertCompanyRecord(companyId, 'read', this.actor(context));
-      await this.sectionAccess.save(section, companyId, this.parseSectionRules(values.rules));
+      const expectedRules =
+        values.expectedRules === undefined ? undefined : this.parseSectionRules(values.expectedRules);
+      await this.sectionAccess.save(section, companyId, this.parseSectionRules(values.rules), expectedRules);
       context.body = true;
       await next();
     });
@@ -475,7 +510,7 @@ export class ProcessDocumentsController {
       const dataSource = context.get('x-data-source');
       if (dataSource && dataSource !== 'main') context.throw(400, 'Вложения доступны только в основном источнике.');
       const values = this.asRecord(context.request.body);
-      const section = this.attachmentSection(`${values.collection}.${values.field}`);
+      const section = nativeAttachmentSection(`${values.collection}.${values.field}`);
       if (section) {
         const id = this.ownerId(values.recordId);
         if (!id) throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите карточку документа.');
@@ -533,14 +568,6 @@ export class ProcessDocumentsController {
           : roles,
       authorizationContext: context,
     };
-  }
-
-  private attachmentSection(
-    resource: unknown,
-  ): Extract<DocumentSection, 'corporate' | 'permits' | 'contracts'> | undefined {
-    if (resource === 'permit_documents.documents') return 'permits';
-    if (resource === 'contracts.documents') return 'contracts';
-    if (resource === 'our_companies.documents') return 'corporate';
   }
 
   private ownerId(value: unknown): string | null {
@@ -643,7 +670,7 @@ export class ProcessDocumentsController {
   }
 
   private statusFor(code: ProcessDocumentsErrorCode): number {
-    if (code === 'DOCUMENT_NAME_CONFLICT') return 409;
+    if (code === 'DOCUMENT_NAME_CONFLICT' || code === 'DOCUMENT_ACCESS_CONFLICT') return 409;
     if (code === 'ATTACHMENT_IN_USE' || code === 'ATTACHMENT_STORAGE_UNSUPPORTED') return 409;
     if (code === 'ATTACHMENT_STORAGE_FAILED') return 503;
     if (code === 'DOCUMENT_ACCESS_DENIED' || code === 'SHIPMENT_ACCESS_DENIED' || code === 'DRAFT_ACCESS_DENIED') {

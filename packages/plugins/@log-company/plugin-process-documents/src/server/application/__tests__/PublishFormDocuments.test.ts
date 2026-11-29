@@ -24,7 +24,6 @@ function setup(
   children: { id: string; title: string }[] = [],
 ) {
   const owners = {
-    lockCompany: vi.fn(),
     contractImporterIds: vi.fn(async () => companies),
     publishPermit: vi.fn(),
     publishContract: vi.fn(),
@@ -33,7 +32,10 @@ function setup(
     execute: vi.fn(),
     assertDestination: vi.fn(async (_input: { folderId: string | null }) => companyScope),
   };
-  const repository = { listFolders: vi.fn(async (_scope, parent) => (parent === '52' ? children : folders)) };
+  const repository = {
+    lockDocumentScope: vi.fn(),
+    listFolders: vi.fn(async (_scope, parent) => (parent === '52' ? children : folders)),
+  };
   const documents = { create: vi.fn(async (_scope, title) => ({ id: title === 'По запросу' ? 'new' : 'typed' })) };
   const publish = new PublishFormDocuments(
     owners,

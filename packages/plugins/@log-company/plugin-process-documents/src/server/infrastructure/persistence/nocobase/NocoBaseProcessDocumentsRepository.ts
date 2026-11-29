@@ -68,16 +68,24 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     return this.plugin.db.sequelize.transaction((transaction) => work(transaction));
   }
 
-  async lockCompanyFolders(companyId: string, transaction: TransactionContext): Promise<void> {
-    await this.plugin.db.sequelize.query('select id from our_companies where id = :companyId for update', {
-      replacements: { companyId },
+  async lockDocumentScope(scope: DocumentScope, transaction: TransactionContext): Promise<void> {
+    const owner =
+      scope.mode === 'company'
+        ? `company:${scope.companyId}`
+        : scope.mode === 'shipment'
+          ? `shipment:${scope.shipmentId}`
+          : scope.mode === 'run'
+            ? `run:${scope.runId}`
+            : `draft:${scope.draftToken}`;
+    await this.plugin.db.sequelize.query('select pg_advisory_xact_lock(hashtextextended(:owner, 0))', {
+      replacements: { owner: `log-company:documents:${owner}` },
       transaction: this.asTransaction(transaction),
     });
   }
 
   async shipmentExists(shipmentId: string, transaction?: TransactionContext): Promise<boolean> {
     const [rows] = (await this.plugin.db.sequelize.query(
-      `select id from ${SHIPMENTS_COLLECTION} where id = :shipmentId limit 1${transaction ? ' for key share' : ''}`,
+      `select id from ${SHIPMENTS_COLLECTION} where id = :shipmentId limit 1`,
       {
         replacements: { shipmentId },
         transaction: this.asTransaction(transaction),
@@ -332,12 +340,27 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     return this.mapDocument(rows[0]);
   }
 
-  async setFolderGrants(id: string, grants: FolderAccess | null): Promise<void> {
+  async setFolderGrants(id: string, grants: FolderAccess | null, expectedGrants?: FolderAccess | null): Promise<void> {
     const [rows] = await this.plugin.db.sequelize.query(
-      `update ${FOLDERS_COLLECTION} set access_grants = cast(:grants as jsonb), "updatedAt" = now() where id = :id returning id`,
-      { replacements: { id, grants: grants === null ? null : JSON.stringify(grants) } },
+      `update ${FOLDERS_COLLECTION} set access_grants = cast(:grants as jsonb), "updatedAt" = now()
+       where id = :id and (not :hasExpected or access_grants is not distinct from cast(:expected as jsonb))
+       returning id`,
+      {
+        replacements: {
+          id,
+          grants: grants === null ? null : JSON.stringify(grants),
+          hasExpected: expectedGrants !== undefined,
+          expected: expectedGrants == null ? null : JSON.stringify(expectedGrants),
+        },
+      },
     );
     if (!rows.length) {
+      if (expectedGrants !== undefined) {
+        throw new ProcessDocumentsError(
+          'DOCUMENT_ACCESS_CONFLICT',
+          'Права папки уже изменились. Откройте окно заново.',
+        );
+      }
       throw new ProcessDocumentsError('FOLDER_NOT_FOUND', 'Папка больше не существует.');
     }
   }

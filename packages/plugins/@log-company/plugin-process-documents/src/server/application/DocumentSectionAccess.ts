@@ -20,7 +20,12 @@ import type { DocumentActor } from './ports/ProcessDocumentsRepository';
 
 export interface DocumentSectionRulesRepository {
   read(section: DocumentSection, companyId: string | null): Promise<DocumentAccessRule[]>;
-  save(section: DocumentSection, companyId: string | null, rules: DocumentAccessRule[]): Promise<void>;
+  save(
+    section: DocumentSection,
+    companyId: string | null,
+    rules: DocumentAccessRule[],
+    expectedRules?: DocumentAccessRule[],
+  ): Promise<void>;
 }
 
 export class DocumentSectionAccess {
@@ -34,8 +39,13 @@ export class DocumentSectionAccess {
     return { rules, inherited };
   }
 
-  async save(section: DocumentSection, companyId: string | null, rules: DocumentAccessRule[]) {
-    await this.rules.save(section, companyId, rules);
+  async save(
+    section: DocumentSection,
+    companyId: string | null,
+    rules: DocumentAccessRule[],
+    expectedRules?: DocumentAccessRule[],
+  ) {
+    await this.rules.save(section, companyId, rules, expectedRules);
   }
 
   async allows(

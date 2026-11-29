@@ -41,6 +41,7 @@ export function DocumentFolderAccessDialog({
   folder,
   api,
   companyId,
+  virtualParentId,
   path,
   onSave,
   onClose,
@@ -48,6 +49,7 @@ export function DocumentFolderAccessDialog({
   folder: DocumentFolderDto;
   api: ProcessDocumentsApi;
   companyId?: DocumentIdentifier;
+  virtualParentId?: DocumentIdentifier | null;
   path?: string;
   onSave: (grants: FolderAccess | null) => Promise<void>;
   onClose: () => void;
@@ -65,11 +67,14 @@ export function DocumentFolderAccessDialog({
   const isVirtual = String(folder.id).startsWith('virtual-folder:');
 
   useEffect(() => {
-    if (isVirtual) return;
     let active = true;
     setConstraintsError(undefined);
     api
-      .folderConstraints(folder.id, companyId)
+      .folderConstraints(
+        isVirtual ? virtualParentId ?? null : folder.id,
+        companyId,
+        isVirtual ? 'corporate' : undefined,
+      )
       .then((value) => {
         if (active) setConstraints(value);
       })
@@ -79,10 +84,10 @@ export function DocumentFolderAccessDialog({
     return () => {
       active = false;
     };
-  }, [api, folder.id, companyId, isVirtual, attempt]);
+  }, [api, folder.id, companyId, isVirtual, virtualParentId, attempt]);
 
   async function save() {
-    if (saving || !dirty || (!isVirtual && !constraints)) return;
+    if (saving || !dirty || !constraints) return;
     setSaving(true);
     setError(undefined);
     try {
@@ -102,7 +107,7 @@ export function DocumentFolderAccessDialog({
       okText="Сохранить права"
       cancelText="Отмена"
       confirmLoading={saving}
-      okButtonProps={{ disabled: !dirty || (!isVirtual && !constraints) }}
+      okButtonProps={{ disabled: !dirty || !constraints }}
       cancelButtonProps={{ disabled: saving }}
       onOk={save}
       onCancel={onClose}
@@ -120,7 +125,7 @@ export function DocumentFolderAccessDialog({
             message={constraintsError}
             action={<Button onClick={() => setAttempt((value) => value + 1)}>Повторить</Button>}
           />
-        ) : isVirtual || constraints ? (
+        ) : constraints ? (
           <DocumentPermissionsMatrix
             rules={rules}
             constraints={constraints}

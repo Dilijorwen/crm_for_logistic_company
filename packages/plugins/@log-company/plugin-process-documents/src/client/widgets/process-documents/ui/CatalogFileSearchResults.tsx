@@ -71,10 +71,11 @@ export function CatalogFileSearchResults({
     if (file.target.kind === 'attachment') {
       const { collection, ownerId } = file.target;
       const attachments = new RecordAttachmentsApi(client, collection, ownerId, 'documents', true, 'main');
-      return { name: file.title, load: (signal) => attachments.open(file.id, signal) };
+      return { name: file.title, size: file.file_size, load: (signal) => attachments.open(file.id, signal) };
     }
     return {
       name: file.title,
+      size: file.file_size,
       load: async (signal) => {
         const response = await client.request<Blob>({
           url: 'processDocuments:download',
@@ -116,7 +117,7 @@ export function CatalogFileSearchResults({
             files={results}
             fileKey={(file) => `${file.target.kind}:${file.id}`}
             loading={loading}
-            emptyDescription="Файлы не найдены"
+            emptyDescription={next ? 'В этой части выдачи нет доступных файлов' : 'Файлы не найдены'}
             previewFile={(file) => setPreview(target(file))}
             downloadFile={async (file) => {
               try {
@@ -141,7 +142,7 @@ export function CatalogFileSearchResults({
             setCursor(next);
           }}
         >
-          Показать ещё
+          {results.length ? 'Показать ещё' : 'Продолжить поиск'}
         </Button>
       )}
       {preview && <DocumentPreviewDialog file={preview} onClose={() => setPreview(undefined)} />}

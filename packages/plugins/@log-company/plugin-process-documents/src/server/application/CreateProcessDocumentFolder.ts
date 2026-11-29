@@ -35,10 +35,12 @@ export class CreateProcessDocumentFolder {
     if (!isDocumentNameSegment(title)) {
       throw new ProcessDocumentsError('FOLDER_TITLE_REQUIRED', 'Укажите допустимое название папки (до 200 символов).');
     }
-    const scope = await this.scopeService.resolve({ ...input, operation: 'write' });
-    await this.scopeService.assertFolderAccess(input.parentFolderId, scope, 'write', input.actor);
-    return this.repository.withTransaction((transaction) =>
-      this.folderService.create(scope, title, input.parentFolderId, input.actor, transaction),
-    );
+    return this.repository.withTransaction(async (transaction) => {
+      const destination = await this.scopeService.resolve({ ...input, operation: 'write' }, transaction);
+      await this.repository.lockDocumentScope(destination, transaction);
+      const scope = await this.scopeService.resolve({ ...input, operation: 'write' }, transaction);
+      await this.scopeService.assertFolderAccess(input.parentFolderId, scope, 'write', input.actor, transaction);
+      return this.folderService.create(scope, title, input.parentFolderId, input.actor, transaction);
+    });
   }
 }

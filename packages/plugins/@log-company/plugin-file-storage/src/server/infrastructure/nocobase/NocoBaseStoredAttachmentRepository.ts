@@ -18,9 +18,11 @@ export class NocoBaseStoredAttachmentRepository implements StoredAttachmentRepos
     const record = await this.database.getRepository('attachments').findOne({ filterByTk: id, appends: ['storage'] });
     if (!record || record.get('storage')?.get('name') !== UNIFIED_STORAGE_NAME) return null;
     const filename = String(record.get('filename') || '');
+    const title = String(record.get('title') || filename);
+    const extension = String(record.get('extname') || '');
     return {
       key: [record.get('path'), filename].filter(Boolean).join('/'),
-      fileName: String(record.get('title') || filename) + String(record.get('extname') || ''),
+      fileName: title.toLowerCase().endsWith(extension.toLowerCase()) ? title : title + extension,
       mimeType: String(record.get('mimetype') || 'application/octet-stream'),
     };
   }

@@ -27,6 +27,15 @@ export interface CatalogSearchCursor {
   id: string;
 }
 
+export interface CatalogSearchCursorCodec {
+  encode(position: string, scope: string): string;
+  decode(token: string, scope: string): string | undefined;
+}
+
+const maxCursorLength = 128;
+const batchSize = 64;
+const maxCandidates = 4 * batchSize;
+
 export interface CatalogSearchCandidate extends CatalogSearchCursor {
   title: string;
   createdAt?: string;
@@ -50,7 +59,7 @@ export function parseCatalogSearch(values: Record<string, unknown>): CatalogSear
     invalidSearch();
   }
   if (folderId !== undefined && !documentRecordId(folderId)) invalidSearch();
-  if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 40)) invalidSearch();
+  if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > maxCursorLength)) invalidSearch();
   return { query, path, folderId: documentRecordId(folderId), cursor: typeof cursor === 'string' ? cursor : undefined };
 }
 
@@ -72,6 +81,7 @@ function matchesLocation(location: CatalogFileLocation, request: CatalogSearchRe
 export class SearchCatalogDocuments {
   constructor(
     private readonly readerFor: (actor: DocumentActor, request: CatalogSearchRequest) => CatalogSearchReader,
+    private readonly cursorCodec: CatalogSearchCursorCodec,
   ) {}
 
   async execute(request: CatalogSearchRequest, actor: DocumentActor): Promise<CatalogSearchResponse> {
@@ -85,23 +95,32 @@ export class SearchCatalogDocuments {
     }
     const reader = this.readerFor(actor, request);
     const rows: CatalogSearchHit[] = [];
-    let cursor = parseCursor(request.cursor);
-    let next: string | undefined;
-    const batchSize = 64;
-    let candidates = await reader.candidates(query, cursor, batchSize);
-    while (candidates.length) {
+    const cursorScope = JSON.stringify([actor.userId, actor.roles, query, request.path, request.folderId]);
+    const inputCursor = request.cursor;
+    // Previously issued cursors contained only the ID of a visible result.
+    const cursorPosition = inputCursor?.includes(':')
+      ? inputCursor
+      : inputCursor && this.cursorCodec.decode(inputCursor, cursorScope);
+    if (inputCursor && !cursorPosition) invalidSearch();
+    let cursor = parseCursor(cursorPosition);
+    let remaining = maxCandidates;
+    while (remaining > 0) {
+      const limit = Math.min(batchSize, remaining);
+      const candidates = await reader.candidates(query, cursor, limit);
       for (const candidate of candidates) {
         const location = (await reader.locations(candidate)).find((item) => matchesLocation(item, request));
+        if (location && rows.length === catalogSearchPageSize && cursor) {
+          return { rows, next: this.cursorCodec.encode(`${cursor.source}:${cursor.id}`, cursorScope) };
+        }
+        cursor = candidate;
         if (!location) continue;
-        if (rows.length === catalogSearchPageSize) return { rows, next };
         const { id, title, createdAt, file_size, author } = candidate;
         rows.push({ id, title, createdAt, file_size, author, ...location });
-        next = `${candidate.source}:${id}`;
       }
-      if (candidates.length < batchSize) return { rows };
-      cursor = candidates[candidates.length - 1];
-      candidates = await reader.candidates(query, cursor, batchSize);
+      if (candidates.length < limit) return { rows };
+      remaining -= candidates.length;
     }
+    if (cursor) return { rows, next: this.cursorCodec.encode(`${cursor.source}:${cursor.id}`, cursorScope) };
     return { rows };
   }
 }
