@@ -13,6 +13,7 @@ import {
   type DependentSourceRecord,
   NocoBaseSearchIndexRepository,
   serializeRecordKey,
+  isSearchStorage,
 } from '../../infrastructure/persistence/nocobase/NocoBaseSearchIndexRepository';
 
 interface ModelEventOptions {
@@ -23,6 +24,8 @@ interface ModelEventOptions {
 interface BulkModelEventOptions extends ModelEventOptions {
   model?: typeof Model;
   where?: WhereOptions;
+  individualHooks?: boolean;
+  collectionSearchDeletedModels?: Model[];
 }
 
 interface SearchDataSource {
@@ -34,7 +37,8 @@ interface SearchDataSource {
 
 function sourceCollection(database: Database, model: Model): Collection | undefined {
   const modelConstructor = model.constructor as typeof Model & { collection?: Collection };
-  return modelConstructor.collection || database.getCollection(modelConstructor.name);
+  const collection = modelConstructor.collection || database.getCollection(modelConstructor.name);
+  return collection && !isSearchStorage(collection.name) ? collection : undefined;
 }
 
 export class CollectionSearchIndexSubscriber {
@@ -113,23 +117,44 @@ export class CollectionSearchIndexSubscriber {
     });
     database.on('afterBulkCreate', async (models: Model[], options: BulkModelEventOptions) => {
       const collection = models[0] ? sourceCollection(database, models[0]) : undefined;
-      if (!collection) {
-        return;
+      if (!collection || options.individualHooks) return;
+      for (const model of models) {
+        await this.indexRepository.upsertSourceModel(this.dataSource.name, collection, model, options);
       }
-      await this.refreshDependentsForModels(database, collection, models, options);
+      await this.refreshDependentsForModels(collection, models, options);
+    });
+    database.on('beforeBulkUpdate', (options: BulkModelEventOptions) => {
+      const collection = options.model ? database.getCollection(options.model.name) : undefined;
+      if (
+        collection &&
+        !isSearchStorage(collection.name) &&
+        this.indexRepository.mutationFields(this.dataSource.name, collection).length
+      ) {
+        options.individualHooks = true;
+      }
     });
     database.on('beforeBulkDestroy', async (options: BulkModelEventOptions) => {
       const collection = options.model ? database.getCollection(options.model.name) : undefined;
-      if (!collection || !options.where) {
+      if (!collection || isSearchStorage(collection.name) || !options.where || options.individualHooks) {
         return;
       }
+      const attributes = this.indexRepository.mutationFields(this.dataSource.name, collection);
+      if (!attributes.length) return;
       const models = await collection.model.findAll({
+        attributes,
         where: options.where,
         transaction: options.transaction,
       });
+      options.collectionSearchDeletedModels = models;
       options.collectionSearchDependents = await this.collectDependentsForModels(collection, models, options);
     });
     database.on('afterBulkDestroy', async (options: BulkModelEventOptions) => {
+      const collection = options.model ? database.getCollection(options.model.name) : undefined;
+      if (collection) {
+        for (const model of options.collectionSearchDeletedModels ?? []) {
+          await this.indexRepository.removeSourceModel(this.dataSource.name, collection, model, options);
+        }
+      }
       await this.indexRepository.refreshDependentSourceRecords(
         this.dataSource.name,
         options.collectionSearchDependents || [],
@@ -157,15 +182,12 @@ export class CollectionSearchIndexSubscriber {
   }
 
   private async refreshDependentsForModels(
-    database: Database,
     collection: Collection,
     models: Model[],
     options: ModelEventOptions,
   ): Promise<void> {
     const records = await this.collectDependentsForModels(collection, models, options);
-    await this.indexRepository.refreshDependentSourceRecords(this.dataSource.name, records, {
-      transaction: collection.db === database ? options.transaction : undefined,
-    });
+    await this.indexRepository.refreshDependentSourceRecords(this.dataSource.name, records, options);
   }
 
   private mergeDependents(

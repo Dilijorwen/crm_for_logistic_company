@@ -8,19 +8,13 @@
  */
 
 import type { Database } from '@nocobase/database';
-import { literal, Op, type ModelStatic } from 'sequelize';
+import { literal, Op, Utils, type FindOptions, type ModelStatic } from 'sequelize';
 import type { Model } from '@nocobase/database';
+import type { CollectionSearchPlan } from '../../../application/SearchCurrentCollection';
+import type { SearchRelationAccess } from '../../../application/ports/CollectionSearchGateway';
 
 const DOCUMENTS_COLLECTION = 'lc_collection_search_documents';
 export const COLLECTION_SEARCH_OPERATOR = '$indexedCollectionSearch';
-
-interface IndexedSearchOperatorValue {
-  term: string;
-  dataSourceKey: string;
-  collectionName: string;
-  keyFields: string[];
-  searchableFieldNames: string[];
-}
 
 interface OperatorContext {
   db: Database;
@@ -30,54 +24,66 @@ interface OperatorContext {
 interface SqlQueryGenerator {
   quoteTable(tableName: unknown): string;
   quoteIdentifier(identifier: string): string;
+  selectQuery(tableName: unknown, options: FindOptions, model: ModelStatic<Model>): string;
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
-
-function parseValue(value: unknown): IndexedSearchOperatorValue {
-  const record = asRecord(value);
-  const keyFields = Array.isArray(record.keyFields)
-    ? record.keyFields.filter((item): item is string => typeof item === 'string')
-    : [];
-  const searchableFieldNames = Array.isArray(record.searchableFieldNames)
-    ? record.searchableFieldNames.filter((item): item is string => typeof item === 'string')
-    : [];
-  if (
-    typeof record.term !== 'string' ||
-    typeof record.dataSourceKey !== 'string' ||
-    typeof record.collectionName !== 'string' ||
-    !keyFields.length ||
-    !searchableFieldNames.length
-  ) {
-    throw new Error('Invalid indexed collection search filter.');
-  }
-  return {
-    term: record.term,
-    dataSourceKey: record.dataSourceKey,
-    collectionName: record.collectionName,
-    keyFields,
-    searchableFieldNames,
-  };
-}
+type ScopedSearchModel = ModelStatic<Model> & {
+  _validateIncludedElements(options: FindOptions): FindOptions;
+  _paranoidClause(model: ModelStatic<Model>, options: FindOptions): FindOptions;
+};
 
 function escapeLike(value: string): string {
   return value.replace(/[\\_%]/g, '\\$&');
 }
 
-export function createIndexedCollectionSearchOperator(
-  searchDatabase: Database,
-): (rawValue: unknown, context?: Partial<OperatorContext>) => Record<symbol, unknown> {
-  return (rawValue: unknown, context?: Partial<OperatorContext>) => {
+function relatedKeysQuery(database: Database, generator: SqlQueryGenerator, access: SearchRelationAccess): string {
+  const target = database.getCollection(access.targetCollectionName);
+  const model = target?.model as ScopedSearchModel | undefined;
+  const key = model?.rawAttributes[access.targetKey];
+  if (!model || !key) throw new Error('Invalid search relation key.');
+  const { where, include } = target.repository.buildQueryOptions({ filter: access.rowFilter, parseSort: false });
+  let options: FindOptions = {
+    attributes: [[key.field || access.targetKey, 'searchKey']],
+    where,
+    include,
+    includeIgnoreAttributes: false,
+  } as FindOptions;
+  if (include?.length) options = model._validateIncludedElements(options);
+  if (options.where && typeof options.where === 'object') {
+    options.where = Utils.mapWhereFieldNames(options.where, model) as FindOptions['where'];
+  }
+  options = model._paranoidClause(model, options);
+  return generator.selectQuery(model.getTableName(), options, model).replace(/;\s*$/, '');
+}
+
+export class NocoBaseIndexedSearchOperator {
+  private readonly activePlans = new Map<symbol, CollectionSearchPlan>();
+
+  constructor(private readonly searchDatabase: Database) {}
+
+  async withFilter<T>(plan: CollectionSearchPlan, run: (filter: Record<string, symbol>) => Promise<T>): Promise<T> {
+    // A symbol survives NocoBase's filter cloning and cannot arrive from an HTTP request.
+    const token = Symbol();
+    this.activePlans.set(token, plan);
+    try {
+      return await run({ [`${plan.keyFields[0]}.${COLLECTION_SEARCH_OPERATOR}`]: token });
+    } finally {
+      this.activePlans.delete(token);
+    }
+  }
+
+  readonly operator = (rawValue: unknown, context?: Partial<OperatorContext>): Record<symbol, unknown> => {
+    const value = typeof rawValue === 'symbol' ? this.activePlans.get(rawValue) : undefined;
+    if (!value) {
+      throw Object.assign(new Error('Недопустимый фильтр поиска'), { status: 400 });
+    }
     if (!context?.db || !context.model)
       throw new Error('Indexed collection search requires a database and model context.');
-    if (context.db.sequelize !== searchDatabase.sequelize) {
+    if (context.db.sequelize !== this.searchDatabase.sequelize || context.model.name !== value.collectionName) {
       throw new Error('Indexed collection search requires the source collection and search index to share PostgreSQL.');
     }
-    const model = context.model;
-    const value = parseValue(rawValue);
-    const documents = searchDatabase.getCollection(DOCUMENTS_COLLECTION);
+    const { db, model } = context;
+    const documents = this.searchDatabase.getCollection(DOCUMENTS_COLLECTION);
     if (!documents) {
       throw new Error('Collection search documents are not available.');
     }
@@ -104,9 +110,18 @@ export function createIndexedCollectionSearchOperator(
       )}`;
       return `${alias}.${keyValuesColumn} ->> ${escape(keyField)} = CAST(${sourceColumn} AS TEXT)`;
     });
-    const fieldConditions = value.searchableFieldNames.map(
-      (fieldName) => `${alias}.${fieldValuesColumn} -> ${escape(fieldName)} ->> 'searchText' ILIKE ${escape(pattern)}`,
-    );
+    const relations = new Map(value.relationAccess.map((relation) => [relation.fieldName, relation]));
+    const fieldConditions = value.searchableFieldNames.map((fieldName) => {
+      const fieldValue = `${alias}.${fieldValuesColumn} -> ${escape(fieldName)}`;
+      const relation = relations.get(fieldName);
+      if (!relation) return `${fieldValue} ->> 'searchText' ILIKE ${escape(pattern)}`;
+      const allowedKeys = relatedKeysQuery(db, queryGenerator, relation);
+      return `EXISTS (
+        SELECT 1 FROM jsonb_array_elements(${fieldValue} -> 'relatedValues') AS related_value(item)
+        JOIN (${allowedKeys}) AS allowed_target ON CAST(allowed_target."searchKey" AS TEXT) = related_value.item ->> 'key'
+        WHERE related_value.item ->> 'searchText' ILIKE ${escape(pattern)}
+      )`;
+    });
 
     return {
       [Op.and]: [

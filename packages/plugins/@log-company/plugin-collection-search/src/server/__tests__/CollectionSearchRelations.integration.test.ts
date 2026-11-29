@@ -9,7 +9,7 @@
 
 import { BelongsToManyRepository, createMockDatabase, type Database, type Model } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import collectionSearchDocuments from '../collections/collectionSearchDocuments';
 import collectionSearchStates from '../collections/collectionSearchStates';
 import {
@@ -70,6 +70,53 @@ describe('collection search relation indexing', () => {
   afterEach(async () => {
     await database.clean({ drop: true });
     await database.close();
+  });
+
+  async function indexRuns() {
+    const collection = database.getCollection('search_test_runs');
+    const descriptor = describeCollection(collection, 'main');
+    if (!descriptor) {
+      throw new Error('The test collection must be searchable.');
+    }
+    const repository = new NocoBaseSearchIndexRepository({ db: database } as unknown as Plugin);
+    new CollectionSearchIndexSubscriber({ name: 'main', collectionManager: { db: database } }, repository).register();
+    await repository.ensureSynchronized(descriptor, database, collection);
+    return collection;
+  }
+
+  it('indexes source records inserted in bulk after the collection index is ready', async () => {
+    const collection = await indexRuns();
+
+    await collection.model.bulkCreate([{ run_number: 627 }, { run_number: 628 }]);
+
+    const documents = database.getRepository('lc_collection_search_documents');
+    await expect(
+      documents.find({ filter: { collectionName: collection.name, 'searchText.$includes': '628' } }),
+    ).resolves.toHaveLength(1);
+  });
+
+  it('does not read entire records when deleting index documents or rows without indexed dependents', async () => {
+    const collection = await indexRuns();
+    const unrelated = database.collection({
+      name: 'search_test_unrelated',
+      fields: [{ type: 'string', name: 'note' }],
+    });
+    await unrelated.sync();
+    const note = await unrelated.repository.create({ values: { note: 'No indexed dependents' } });
+    await collection.repository.create({ values: { run_number: 629 } });
+    const documents = database.getCollection('lc_collection_search_documents').model;
+    const findDocuments = vi.spyOn(documents, 'findAll');
+    const findUnrelated = vi.spyOn(unrelated.model, 'findAll');
+
+    try {
+      await expect(unrelated.model.destroy({ where: { id: note.get('id') } })).resolves.toBe(1);
+      await expect(documents.destroy({ where: { collectionName: collection.name } })).resolves.toBe(1);
+      expect(findUnrelated).not.toHaveBeenCalled();
+      expect(findDocuments).not.toHaveBeenCalled();
+    } finally {
+      findDocuments.mockRestore();
+      findUnrelated.mockRestore();
+    }
   });
 
   it('indexes a related title field and refreshes source documents when the target changes', async () => {

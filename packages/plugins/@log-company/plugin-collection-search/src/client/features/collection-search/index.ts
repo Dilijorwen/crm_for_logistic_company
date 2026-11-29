@@ -8,4 +8,4 @@
  */
 
 export { CollectionSearchActionModel, default } from './model';
-export { getConfigurableSearchFields, resolveSearchInputValue } from './model/CollectionSearchActionModel';
+export { getConfigurableSearchFields } from './model/CollectionSearchActionModel';

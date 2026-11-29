@@ -20,47 +20,28 @@ import type { Context } from '@nocobase/actions';
 import { SearchCurrentCollection } from '../application/SearchCurrentCollection';
 import { NocoBaseCollectionSearchGateway } from '../infrastructure/persistence/nocobase/NocoBaseCollectionSearchGateway';
 import type { Plugin } from '@nocobase/server';
-import type { Database } from '@nocobase/database';
 import { NocoBaseSearchIndexRepository } from '../infrastructure/persistence/nocobase/NocoBaseSearchIndexRepository';
 import {
   COLLECTION_SEARCH_OPERATOR,
-  createIndexedCollectionSearchOperator,
+  NocoBaseIndexedSearchOperator,
 } from '../infrastructure/persistence/nocobase/NocoBaseIndexedSearchOperator';
 import { CollectionSearchIndexSubscriber } from '../interfaces/hooks/CollectionSearchIndexSubscriber';
-import { CollectionSearchController } from '../interfaces/http/CollectionSearchController';
+import { CollectionSearchController, type SearchDataSource } from '../interfaces/http/CollectionSearchController';
 import { AuthorizeSearchConfigurationChange } from '../application/AuthorizeSearchConfigurationChange';
 import { NocoBaseSearchFlowModelRepository } from '../infrastructure/persistence/nocobase/NocoBaseSearchFlowModelRepository';
 import { SearchConfigurationGuard } from '../interfaces/http/SearchConfigurationGuard';
-
-interface SearchDataSource {
-  name: string;
-  resourceManager: {
-    registerActionHandler(name: string, handler: (...args: never[]) => unknown): void;
-  };
-  acl: {
-    getAvailableAction(name: string): { options: { aliases?: string | string[] } } | undefined;
-    setAvailableAction(name: string, options: Record<string, unknown>): void;
-  };
-  collectionManager: {
-    db?: Database;
-  };
-}
 
 export class CollectionSearchModule {
   constructor(private readonly plugin: Plugin) {}
 
   initialize(): void {
     const indexRepository = new NocoBaseSearchIndexRepository(this.plugin);
+    const indexedSearch = new NocoBaseIndexedSearchOperator(this.plugin.db);
     const controller = new CollectionSearchController(
       this.plugin,
       (context, dataSource) =>
-        new SearchCurrentCollection(
-          new NocoBaseCollectionSearchGateway(
-            context,
-            dataSource as ConstructorParameters<typeof NocoBaseCollectionSearchGateway>[1],
-            indexRepository,
-          ),
-        ),
+        new SearchCurrentCollection(new NocoBaseCollectionSearchGateway(context, dataSource, indexRepository)),
+      indexedSearch,
     );
     const configurationGuard = new SearchConfigurationGuard(
       new AuthorizeSearchConfigurationChange(new NocoBaseSearchFlowModelRepository(this.plugin.db)),
@@ -72,16 +53,16 @@ export class CollectionSearchModule {
     this.plugin.app.dataSourceManager.afterAddDataSource((dataSource) => {
       const searchDataSource = dataSource as unknown as SearchDataSource;
       const sourceDatabase = searchDataSource.collectionManager.db;
-      if (sourceDatabase) {
-        sourceDatabase.registerOperators({
-          [COLLECTION_SEARCH_OPERATOR]: createIndexedCollectionSearchOperator(this.plugin.db),
-        });
+      if (
+        !sourceDatabase ||
+        sourceDatabase.sequelize !== this.plugin.db.sequelize ||
+        sourceDatabase.sequelize.getDialect() !== 'postgres'
+      ) {
+        return;
       }
+      sourceDatabase.registerOperators({ [COLLECTION_SEARCH_OPERATOR]: indexedSearch.operator });
       controller.register(searchDataSource);
-      new CollectionSearchIndexSubscriber(
-        dataSource as unknown as ConstructorParameters<typeof CollectionSearchIndexSubscriber>[0],
-        indexRepository,
-      ).register();
+      new CollectionSearchIndexSubscriber(searchDataSource, indexRepository).register();
     });
     this.plugin.app.on('afterStart', async () => {
       await indexRepository.loadReadyStates();

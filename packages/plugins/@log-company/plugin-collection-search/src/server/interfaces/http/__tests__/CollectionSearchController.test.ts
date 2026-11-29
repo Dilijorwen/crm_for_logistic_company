@@ -15,9 +15,12 @@ import type { NocoBaseSearchIndexRepository } from '../../../infrastructure/pers
 import { CollectionSearchController, type SearchDataSource } from '../CollectionSearchController';
 import { SearchCurrentCollection } from '../../../application/SearchCurrentCollection';
 import { NocoBaseCollectionSearchGateway } from '../../../infrastructure/persistence/nocobase/NocoBaseCollectionSearchGateway';
+import { NocoBaseIndexedSearchOperator } from '../../../infrastructure/persistence/nocobase/NocoBaseIndexedSearchOperator';
 
 function createController(plugin: Plugin, repository: NocoBaseSearchIndexRepository) {
-  return new CollectionSearchController(
+  const indexedSearch = new NocoBaseIndexedSearchOperator(plugin.db);
+  const withFilter = vi.spyOn(indexedSearch, 'withFilter');
+  const controller = new CollectionSearchController(
     plugin,
     (context: Context, dataSource: SearchDataSource) =>
       new SearchCurrentCollection(
@@ -27,7 +30,9 @@ function createController(plugin: Plugin, repository: NocoBaseSearchIndexReposit
           repository,
         ),
       ),
+    indexedSearch,
   );
+  return { controller, withFilter };
 }
 
 describe('CollectionSearchController', () => {
@@ -49,7 +54,7 @@ describe('CollectionSearchController', () => {
     const logger = { error: vi.fn() };
     const plugin = { app: { logger } } as unknown as Plugin;
     const indexRepository = {} as NocoBaseSearchIndexRepository;
-    createController(plugin, indexRepository).register(dataSource);
+    createController(plugin, indexRepository).controller.register(dataSource);
     const throwHttpError = vi.fn((status: number, message: string, properties?: Record<string, unknown>) => {
       throw Object.assign(new Error(message), { status, ...properties });
     });
@@ -93,9 +98,10 @@ describe('CollectionSearchController', () => {
       };
       const ensureSynchronized = vi.fn(async () => undefined);
       const plugin = { app: { logger: { error: vi.fn() } } } as unknown as Plugin;
-      createController(plugin, {
+      const { controller, withFilter } = createController(plugin, {
         ensureSynchronized,
-      } as unknown as NocoBaseSearchIndexRepository).register(dataSource);
+      } as unknown as NocoBaseSearchIndexRepository);
+      controller.register(dataSource);
       const next = vi.fn(async () => undefined);
       const list = vi.spyOn(actions, 'list').mockImplementation(async (_context, actionNext) => {
         await actionNext();
@@ -125,13 +131,14 @@ describe('CollectionSearchController', () => {
         $and: [
           { status: 'active' },
           {
-            'id.$indexedCollectionSearch': expect.objectContaining({
-              term: 'needle',
-              searchableFieldNames: ['hidden_comment'],
-            }),
+            'id.$indexedCollectionSearch': expect.any(Symbol),
           },
         ],
       });
+      expect(withFilter).toHaveBeenCalledWith(
+        expect.objectContaining({ term: 'needle', searchableFieldNames: ['hidden_comment'] }),
+        expect.any(Function),
+      );
       expect(setAvailableAction).toHaveBeenCalledWith(
         'view',
         expect.objectContaining({ aliases: ['get', 'searchCurrentCollection'] }),
@@ -167,9 +174,10 @@ describe('CollectionSearchController', () => {
         collectionManager: { db: database },
       };
       const plugin = { app: { logger: { error: vi.fn() } } } as unknown as Plugin;
-      createController(plugin, {
+      const { controller, withFilter } = createController(plugin, {
         ensureSynchronized: vi.fn(async () => undefined),
-      } as unknown as NocoBaseSearchIndexRepository).register(dataSource);
+      } as unknown as NocoBaseSearchIndexRepository);
+      controller.register(dataSource);
       const list = vi.spyOn(actions, 'list').mockImplementation(async (_context, actionNext) => {
         await actionNext();
       });
@@ -181,11 +189,10 @@ describe('CollectionSearchController', () => {
 
       await handler?.(context, (async () => undefined) as Next);
 
-      expect(context.action.params.filter).toEqual({
-        'id.$indexedCollectionSearch': expect.objectContaining({
-          searchableFieldNames: ['title', 'hidden_comment'],
-        }),
-      });
+      expect(withFilter).toHaveBeenCalledWith(
+        expect.objectContaining({ searchableFieldNames: ['title', 'hidden_comment'] }),
+        expect.any(Function),
+      );
       list.mockRestore();
     } finally {
       await database.close();
@@ -217,9 +224,10 @@ describe('CollectionSearchController', () => {
         collectionManager: { db: database },
       };
       const plugin = { app: { logger: { error: vi.fn() } } } as unknown as Plugin;
-      createController(plugin, {
+      const { controller, withFilter } = createController(plugin, {
         ensureSynchronized: vi.fn(async () => undefined),
-      } as unknown as NocoBaseSearchIndexRepository).register(dataSource);
+      } as unknown as NocoBaseSearchIndexRepository);
+      controller.register(dataSource);
       const list = vi.spyOn(actions, 'list').mockImplementation(async (_context, actionNext) => {
         await actionNext();
       });
@@ -236,11 +244,10 @@ describe('CollectionSearchController', () => {
 
       await handler?.(context, (async () => undefined) as Next);
 
-      expect(context.action.params.filter).toEqual({
-        'id.$indexedCollectionSearch': expect.objectContaining({
-          searchableFieldNames: ['related_value'],
-        }),
-      });
+      expect(withFilter).toHaveBeenCalledWith(
+        expect.objectContaining({ searchableFieldNames: ['related_value'] }),
+        expect.any(Function),
+      );
       list.mockRestore();
     } finally {
       await database.close();
@@ -263,7 +270,7 @@ describe('CollectionSearchController', () => {
       collectionManager: {},
     };
     const plugin = { app: { logger: { error: vi.fn() } } } as unknown as Plugin;
-    createController(plugin, {} as NocoBaseSearchIndexRepository).register(dataSource);
+    createController(plugin, {} as NocoBaseSearchIndexRepository).controller.register(dataSource);
     const context = {
       action: { params: { searchTerm: 'needle', searchFields: '{broken' } },
       throw(status: number, message: string, properties?: Record<string, unknown>) {

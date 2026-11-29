@@ -7,19 +7,23 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { Context } from '@nocobase/actions';
+import { ACL } from '@nocobase/acl';
 import type { Collection, Database, MigrationContext, Model } from '@nocobase/database';
 import { createMockDatabase } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SearchCurrentCollection } from '../application/SearchCurrentCollection';
 import collectionSearchDocuments from '../collections/collectionSearchDocuments';
 import collectionSearchStates from '../collections/collectionSearchStates';
+import { NocoBaseCollectionSearchGateway } from '../infrastructure/persistence/nocobase/NocoBaseCollectionSearchGateway';
 import {
   describeCollection,
   NocoBaseSearchIndexRepository,
 } from '../infrastructure/persistence/nocobase/NocoBaseSearchIndexRepository';
 import {
   COLLECTION_SEARCH_OPERATOR,
-  createIndexedCollectionSearchOperator,
+  NocoBaseIndexedSearchOperator,
 } from '../infrastructure/persistence/nocobase/NocoBaseIndexedSearchOperator';
 import CreateCollectionSearchIndexMigration from '../migrations/20260728120000-create-collection-search-index';
 
@@ -30,7 +34,9 @@ describe.runIf(runPostgresIntegration)('collection search PostgreSQL index', () 
   let database: Database;
   let migration: CreateCollectionSearchIndexMigration;
   let sourceCollection: Collection;
+  let relatedCollection: Collection;
   let indexRepository: NocoBaseSearchIndexRepository;
+  let indexedSearch: NocoBaseIndexedSearchOperator;
 
   beforeAll(async () => {
     if (!process.env.DB_TEST_PREFIX?.startsWith('collection_search_test')) {
@@ -42,11 +48,27 @@ describe.runIf(runPostgresIntegration)('collection search PostgreSQL index', () 
     await database.clean({ drop: true });
     database.collection(collectionSearchDocuments);
     database.collection(collectionSearchStates);
+    relatedCollection = database.collection({
+      name: 'collection_search_related_records',
+      titleField: 'title',
+      fields: [
+        { type: 'string', name: 'title' },
+        { type: 'boolean', name: 'is_visible' },
+      ],
+    });
     sourceCollection = database.collection({
       name: 'collection_search_source_records',
       fields: [
         { type: 'string', name: 'title' },
         { type: 'string', name: 'reference' },
+        {
+          type: 'belongsToMany',
+          name: 'related',
+          target: relatedCollection.name,
+          through: 'collection_search_source_related',
+          foreignKey: 'source_id',
+          otherKey: 'related_id',
+        },
       ],
     });
     await database.sync();
@@ -57,9 +79,8 @@ describe.runIf(runPostgresIntegration)('collection search PostgreSQL index', () 
     };
     migration = new CreateCollectionSearchIndexMigration(context);
     await migration.up();
-    database.registerOperators({
-      [COLLECTION_SEARCH_OPERATOR]: createIndexedCollectionSearchOperator(database),
-    });
+    indexedSearch = new NocoBaseIndexedSearchOperator(database);
+    database.registerOperators({ [COLLECTION_SEARCH_OPERATOR]: indexedSearch.operator });
     indexRepository = new NocoBaseSearchIndexRepository({ db: database } as unknown as Plugin);
   });
 
@@ -88,17 +109,17 @@ describe.runIf(runPostgresIntegration)('collection search PostgreSQL index', () 
 
     await indexRepository.ensureSynchronized(descriptor, database, sourceCollection);
     const searchRecords = async (term: string) =>
-      sourceRepository.find({
-        filter: {
-          [`${descriptor.keyFields[0]}.${COLLECTION_SEARCH_OPERATOR}`]: {
-            term,
-            dataSourceKey: descriptor.dataSourceKey,
-            collectionName: descriptor.collectionName,
-            keyFields: descriptor.keyFields,
-            searchableFieldNames: descriptor.searchableFields.map((field) => field.name),
-          },
+      indexedSearch.withFilter(
+        {
+          term,
+          dataSourceKey: descriptor.dataSourceKey,
+          collectionName: descriptor.collectionName,
+          keyFields: descriptor.keyFields,
+          searchableFieldNames: descriptor.searchableFields.map((field) => field.name),
+          relationAccess: [],
         },
-      });
+        (filter) => sourceRepository.find({ filter }),
+      );
 
     const initialRecords = await searchRecords('DECLARATION 628');
     expect(initialRecords).toHaveLength(1);
@@ -124,5 +145,61 @@ describe.runIf(runPostgresIntegration)('collection search PostgreSQL index', () 
     )) as unknown as [Array<{ indexdef: string }>, unknown];
     expect(indexes[0]?.indexdef).toContain('USING gin');
     expect(indexes[0]?.indexdef).toContain('gin_trgm_ops');
+  });
+
+  it('matches only the visible related record even when multiple targets share the same source row', async () => {
+    const visible = await relatedCollection.repository.create({
+      values: { title: 'Allowed warehouse', is_visible: true },
+    });
+    const restricted = await relatedCollection.repository.create({
+      values: { title: 'Restricted office', is_visible: false },
+    });
+    const source = await sourceCollection.repository.create({
+      values: { title: 'Shipment', related: [visible.get('id'), restricted.get('id')] },
+    });
+    const descriptor = describeCollection(sourceCollection, 'main');
+    if (!descriptor) throw new Error('The test collection must be searchable.');
+    await indexRepository.ensureSynchronized(descriptor, database, sourceCollection);
+    await indexRepository.upsertSourceModel('main', sourceCollection, source, {});
+    const acl = new ACL();
+    acl.setAvailableAction('view', { type: 'old-data', aliases: ['list'] });
+    acl.define({
+      role: 'search_reader',
+      actions: {
+        [`${relatedCollection.name}:view`]: {
+          fields: ['title'],
+          filter: { is_visible: true },
+        },
+      },
+    });
+    acl.define({
+      role: 'search_title_denied',
+      actions: { [`${relatedCollection.name}:view`]: { fields: ['is_visible'] } },
+    });
+    const query = (role: string) =>
+      new SearchCurrentCollection(
+        new NocoBaseCollectionSearchGateway(
+          {
+            db: database,
+            state: { currentRoles: [role] },
+            getCurrentRepository: () => sourceCollection.repository,
+          } as unknown as Context,
+          { name: 'main', acl, collectionManager: { db: database } },
+          indexRepository,
+        ),
+      );
+    const search = async (term: string) => {
+      const plan = await query('search_reader').execute({ term, permittedFieldNames: ['related'] });
+      return indexedSearch.withFilter(plan, (filter) => sourceCollection.repository.find({ filter }));
+    };
+    const matches = await search('warehouse');
+    expect(matches.map((record) => String(record.get('id')))).toEqual([String(source.get('id'))]);
+    await expect(search('office')).resolves.toEqual([]);
+    await expect(
+      query('search_title_denied').execute({
+        term: 'warehouse',
+        permittedFieldNames: ['related'],
+      }),
+    ).rejects.toMatchObject({ code: 'NO_SEARCHABLE_FIELDS' });
   });
 });

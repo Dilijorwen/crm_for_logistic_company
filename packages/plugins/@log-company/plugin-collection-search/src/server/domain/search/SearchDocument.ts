@@ -8,11 +8,10 @@
  */
 
 import { CollectionSearchError } from './SearchErrors';
+import type { SearchableFieldKind } from '../../../shared/searchableFields';
 
 export const MIN_SEARCH_TERM_LENGTH = 3;
 export const MAX_SEARCH_TERM_LENGTH = 100;
-
-export type SearchableFieldKind = 'text' | 'number' | 'date' | 'boolean';
 
 export type SearchPrimitive = string | number | boolean | null;
 
@@ -21,6 +20,7 @@ export interface SearchableField {
   title: string;
   kind: SearchableFieldKind;
   path?: string[];
+  relatedKey?: string;
   enum?: Array<{ value: SearchPrimitive; label: string }>;
 }
 
@@ -28,6 +28,7 @@ export interface SearchFieldValue {
   display: string;
   searchText: string;
   raw: SearchPrimitive;
+  relatedValues?: { key: string; searchText: string }[];
 }
 
 export interface SearchDocument {
@@ -137,7 +138,7 @@ export function buildSearchDocument(record: Record<string, unknown>, fields: Sea
     }
     const uniqueSearchValues = Array.from(new Set(fieldValues.map((value) => value.searchText)));
     const uniqueDisplayValues = Array.from(new Set(fieldValues.map((value) => value.display)));
-    values[field.name] =
+    const fieldValue =
       fieldValues.length === 1
         ? fieldValues[0]
         : {
@@ -145,6 +146,22 @@ export function buildSearchDocument(record: Record<string, unknown>, fields: Sea
             display: uniqueDisplayValues.join(', '),
             searchText: uniqueSearchValues.join(' '),
           };
+    if (field.relatedKey && field.path?.[1]) {
+      const relatedKey = field.relatedKey;
+      const [relationName, titleField] = field.path;
+      const relation = record[relationName];
+      const records = Array.isArray(relation) ? relation : [relation];
+      fieldValue.relatedValues = records.flatMap((related) => {
+        if (!related || typeof related !== 'object' || Array.isArray(related)) return [];
+        const properties = related as Record<string, unknown>;
+        const key = properties[relatedKey];
+        const value = formatSearchFieldValue(field, properties[titleField]);
+        return value && (typeof key === 'string' || typeof key === 'number' || typeof key === 'boolean')
+          ? [{ key: String(key), searchText: value.searchText }]
+          : [];
+      });
+    }
+    values[field.name] = fieldValue;
     searchableValues.push(...uniqueSearchValues);
   }
   return {

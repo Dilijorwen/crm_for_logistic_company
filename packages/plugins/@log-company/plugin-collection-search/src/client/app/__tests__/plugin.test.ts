@@ -8,9 +8,12 @@
  */
 
 import type { FlowModel } from '@nocobase/flow-engine';
+import { CollectionField, FlowEngine, MultiRecordResource } from '@nocobase/flow-engine';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { App } from 'antd';
+import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
-import { CollectionSearchActionModel } from '../../features/collection-search';
-import { getConfigurableSearchFields, resolveSearchInputValue } from '../../features/collection-search';
+import { CollectionSearchActionModel, getConfigurableSearchFields } from '../../features/collection-search';
 import { canConfigureCollectionSearch } from '../plugin';
 
 describe('collection search settings visibility', () => {
@@ -34,7 +37,16 @@ describe('collection search field settings', () => {
         { name: 'id', type: 'snowflakeId', interface: 'integer', primaryKey: true },
         { name: 'vehicle_id', type: 'bigInt', interface: 'integer', isForeignKey: true },
         { name: 'comment', type: 'text', interface: 'textarea', uiSchema: { title: 'Комментарий' } },
-        { name: 'vehicle', type: 'belongsTo', interface: 'm2o', target: 'vehicles', uiSchema: { title: 'Машина' } },
+        {
+          name: 'vehicle',
+          type: 'belongsTo',
+          interface: 'm2o',
+          target: 'vehicles',
+          targetCollection: { options: { titleField: 'plate_number' } },
+          targetCollectionTitleField: { type: 'string' },
+          uiSchema: { title: 'Машина' },
+        },
+        { name: 'warehouse', type: 'belongsTo', interface: 'm2o', target: 'warehouses' },
         { name: 'files', type: 'belongsToMany', interface: 'attachment', target: 'attachments' },
         { name: 'sort', type: 'sort', interface: 'sort' },
       ],
@@ -45,18 +57,70 @@ describe('collection search field settings', () => {
       { key: 'vehicle', title: 'Машина' },
     ]);
   });
+
+  it('excludes technical keys from real FlowEngine fields while offering ordinary numbers', () => {
+    const fields = [
+      new CollectionField({
+        name: 'id',
+        type: 'integer',
+        interface: 'integer',
+        primaryKey: true,
+        uiSchema: { title: 'Идентификатор' },
+      }),
+      new CollectionField({
+        name: 'vehicle_id',
+        type: 'bigInt',
+        interface: 'integer',
+        isForeignKey: true,
+        uiSchema: { title: 'Идентификатор машины' },
+      }),
+      new CollectionField({ name: 'invoice_number', type: 'integer', uiSchema: { title: 'Номер инвойса' } }),
+    ];
+
+    expect(getConfigurableSearchFields({ getFields: () => fields })).toEqual([
+      { key: 'invoice_number', title: 'Номер инвойса' },
+    ]);
+  });
 });
 
 describe('collection search input draft', () => {
-  it('preserves the remaining two characters when the active three-character search is cleared', () => {
-    expect(resolveSearchInputValue('ab', null)).toBe('ab');
+  function fixture() {
+    const flowEngine = new FlowEngine();
+    const model = new CollectionSearchActionModel({ uid: 'search', flowEngine });
+    const resource = new MultiRecordResource(model.context);
+    model.context.defineProperty('blockModel', { value: { resource } });
+    return { model, resource };
+  }
+
+  it('captures a normalized search term even before its input is mounted', () => {
+    const { model, resource } = fixture();
+    resource.addRequestParameter('searchTerm', '  Инвойс   42  ');
+    expect(model.getTemplateSearch()).toBe('Инвойс 42');
+    model.searchInput = 'ab';
+    expect(model.getTemplateSearch()).toBe('ab');
   });
 
-  it('uses the active resource search term before the user changes the input', () => {
-    expect(resolveSearchInputValue(undefined, 'abc')).toBe('abc');
+  it('prepares the resource and restores the displayed text before mounting the input', () => {
+    const { model, resource } = fixture();
+    expect(model.prepareTemplateSearch('  Инвойс   42  ')).toBe(true);
+    expect(model.searchInput).toBe('  Инвойс   42  ');
+    expect(resource.getRequestParameter('searchTerm')).toBe('Инвойс 42');
+
+    expect(model.prepareTemplateSearch('')).toBe(false);
+    expect(model.getTemplateSearch()).toBe('');
+    expect(resource.getRequestParameter('searchTerm')).toBeNull();
   });
 
-  it('keeps an explicitly cleared draft empty instead of restoring the previous resource term', () => {
-    expect(resolveSearchInputValue('', 'abc')).toBe('');
+  it('updates a mounted search input and replaces the draft when a template is applied', () => {
+    const { model, resource } = fixture();
+    render(createElement(App, null, model.render()));
+    const input = screen.getByRole('textbox', { name: 'Поиск по текущей коллекции' });
+    fireEvent.change(input, { target: { value: 'С' } });
+    act(() => {
+      model.prepareTemplateSearch('Поставка 42');
+    });
+
+    expect(input).toHaveValue('Поставка 42');
+    expect(resource.getRequestParameter('searchTerm')).toBe('Поставка 42');
   });
 });

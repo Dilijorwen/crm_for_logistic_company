@@ -9,13 +9,16 @@
 
 import { SearchOutlined } from '@ant-design/icons';
 import { ActionModel, ActionSceneEnum } from '@nocobase/client';
-import { useFlowSettingsContext } from '@nocobase/flow-engine';
+import { observable, observer, useFlowSettingsContext } from '@nocobase/flow-engine';
 import { App, Input, Spin, Transfer } from 'antd';
 import type { InputRef } from 'antd';
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isSearchableField, searchableScalarKind } from '../../../../shared/searchableFields';
 import {
+  configureSearchQuery,
   type IndexedSearchTableResource,
   MINIMUM_SEARCH_LENGTH,
+  normalizeSearchInput,
   SEARCH_DEBOUNCE_MS,
   TableIndexedSearchController,
 } from '../lib/TableIndexedSearchController';
@@ -40,29 +43,6 @@ interface SearchFieldsTransferProps {
   onChange?: (value: React.Key[]) => void;
 }
 
-const SEARCHABLE_SCALAR_TYPES = new Set([
-  'string',
-  'text',
-  'uid',
-  'nanoid',
-  'uuid',
-  'integer',
-  'bigInt',
-  'float',
-  'double',
-  'real',
-  'decimal',
-  'date',
-  'dateOnly',
-  'datetime',
-  'datetimeTz',
-  'datetimeNoTz',
-  'time',
-  'unixTimestamp',
-  'boolean',
-]);
-const EXCLUDED_FIELD_INTERFACES = new Set(['attachment', 'file', 'password', 'sequence', 'snowflakeId', 'sort']);
-
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
@@ -72,10 +52,6 @@ function normalizedConfiguredFields(value: unknown): string[] | undefined {
     return undefined;
   }
   return Array.from(new Set(value.filter((field): field is string => typeof field === 'string' && Boolean(field))));
-}
-
-export function resolveSearchInputValue(draftValue: string | undefined, resourceValue: unknown): string {
-  return draftValue ?? (typeof resourceValue === 'string' ? resourceValue : '');
 }
 
 function sameConfiguredFields(left: string[] | undefined, right: string[] | undefined): boolean {
@@ -94,15 +70,13 @@ export function getConfigurableSearchFields(collection: unknown): SearchFieldOpt
     .getFields()
     .map(asRecord)
     .filter((field) => {
-      const fieldType = typeof field.type === 'string' ? field.type : '';
-      const fieldInterface = typeof field.interface === 'string' ? field.interface : '';
-      return (
-        typeof field.name === 'string' &&
-        !field.primaryKey &&
-        !field.isForeignKey &&
-        !EXCLUDED_FIELD_INTERFACES.has(fieldInterface) &&
-        (SEARCHABLE_SCALAR_TYPES.has(fieldType) || typeof field.target === 'string')
-      );
+      const options = asRecord(field.options ?? field);
+      if (typeof field.name !== 'string' || !isSearchableField(options)) return false;
+      if (typeof field.target !== 'string') return Boolean(searchableScalarKind(field.type, options));
+      const targetCollection = asRecord(field.targetCollection);
+      if (typeof asRecord(targetCollection.options).titleField !== 'string') return false;
+      const titleField = asRecord(field.targetCollectionTitleField);
+      return Boolean(searchableScalarKind(titleField.type, asRecord(titleField.options ?? titleField)));
     })
     .map((field) => {
       const uiSchema = asRecord(field.uiSchema);
@@ -139,7 +113,11 @@ function tableResource(model: CollectionSearchActionModel): IndexedSearchTableRe
     : null;
 }
 
-function CollectionSearchAction({ model }: { model: CollectionSearchActionModel }) {
+const CollectionSearchAction = observer(function CollectionSearchAction({
+  model,
+}: {
+  model: CollectionSearchActionModel;
+}) {
   const { message } = App.useApp();
   const resource = tableResource(model);
   const props = model.props as typeof model.props & CollectionSearchActionProps;
@@ -150,9 +128,7 @@ function CollectionSearchAction({ model }: { model: CollectionSearchActionModel 
   }
   const searchableFieldNames = stableConfiguredFields.current;
   const inputRef = useRef<InputRef>(null);
-  const [term, setTerm] = useState(() =>
-    resolveSearchInputValue(model.searchInputDraft, resource?.getRequestParameter('searchTerm')),
-  );
+  const term = model.searchInput;
   const [loading, setLoading] = useState(false);
   const controller = useMemo(
     () =>
@@ -172,9 +148,9 @@ function CollectionSearchAction({ model }: { model: CollectionSearchActionModel 
     [message, resource, searchableFieldNames],
   );
 
-  useEffect(() => {
-    return () => controller?.dispose();
-  }, [controller]);
+  useLayoutEffect(() => {
+    if (controller) return model.bindSearchController(controller);
+  }, [model, controller]);
 
   useLayoutEffect(() => {
     if (model.isSearchInputFocused) {
@@ -201,8 +177,7 @@ function CollectionSearchAction({ model }: { model: CollectionSearchActionModel 
       value={term}
       onChange={(event) => {
         const value = event.target.value;
-        model.searchInputDraft = value;
-        setTerm(value);
+        model.searchInput = value;
         controller.schedule(value);
       }}
       onPressEnter={handleSubmit}
@@ -219,7 +194,7 @@ function CollectionSearchAction({ model }: { model: CollectionSearchActionModel 
       }
     />
   );
-}
+});
 
 export class CollectionSearchActionModel extends ActionModel {
   static scene = ActionSceneEnum.collection;
@@ -227,7 +202,8 @@ export class CollectionSearchActionModel extends ActionModel {
   declare props: ActionModel['props'] & CollectionSearchActionProps;
 
   isSearchInputFocused = false;
-  searchInputDraft?: string;
+  private readonly searchInputDraft = observable({ value: undefined as string | undefined });
+  private searchController?: TableIndexedSearchController;
 
   enableEditTooltip = false;
   enableEditTitle = false;
@@ -239,6 +215,36 @@ export class CollectionSearchActionModel extends ActionModel {
     searchPlaceholder: 'Поиск по всем данным',
     searchWidth: 280,
   };
+
+  get searchInput(): string {
+    const value = this.searchInputDraft.value ?? tableResource(this)?.getRequestParameter('searchTerm');
+    return typeof value === 'string' ? value : '';
+  }
+
+  set searchInput(value: string) {
+    this.searchInputDraft.value = value;
+  }
+
+  bindSearchController(controller: TableIndexedSearchController): () => void {
+    this.searchController = controller;
+    return () => {
+      controller.dispose();
+      if (this.searchController === controller) this.searchController = undefined;
+    };
+  }
+
+  getTemplateSearch(): string {
+    return normalizeSearchInput(this.searchInput);
+  }
+
+  prepareTemplateSearch(value: string): boolean {
+    this.searchInput = value;
+    if (this.searchController) return this.searchController.prepareTemplateSearch(value);
+    const resource = tableResource(this);
+    return resource
+      ? configureSearchQuery(resource, value, normalizedConfiguredFields(this.props.searchableFieldNames))
+      : false;
+  }
 
   getAclActionName() {
     return 'list';

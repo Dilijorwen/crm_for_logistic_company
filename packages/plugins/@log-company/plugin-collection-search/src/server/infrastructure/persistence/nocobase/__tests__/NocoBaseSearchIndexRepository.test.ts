@@ -93,6 +93,7 @@ describe('NocoBaseSearchIndexRepository metadata', () => {
       title: 'Машина',
       kind: 'text',
       path: ['vehicle', 'registration_number'],
+      relatedKey: 'id',
       enum: undefined,
     });
     expect(result?.relations).toContainEqual(
@@ -100,7 +101,7 @@ describe('NocoBaseSearchIndexRepository metadata', () => {
     );
   });
 
-  it('waits for an active rebuild before applying source updates', async () => {
+  it.each(['source', 'dependent'] as const)('waits for an active rebuild before applying %s updates', async (kind) => {
     let releaseBuild: (() => void) | undefined;
     let markBuildStarted: (() => void) | undefined;
     const buildStarted = new Promise<void>((resolve) => {
@@ -153,13 +154,22 @@ describe('NocoBaseSearchIndexRepository metadata', () => {
     }
     const rebuild = repository.ensureSynchronized(descriptor, sourceDatabase, sourceCollection);
     await buildStarted;
-    const update = repository.upsertSourceModel('main', sourceCollection, sourceModel, {});
-    await Promise.resolve();
+    const update =
+      kind === 'source'
+        ? repository.upsertSourceModel('main', sourceCollection, sourceModel, {})
+        : repository.refreshDependentSourceRecords(
+            'main',
+            [{ collectionName: sourceCollection.name, keyValues: { id: 1 } }],
+            {},
+          );
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
-    expect(documentUpsert).not.toHaveBeenCalled();
+    const updatesDuringRebuild = documentUpsert.mock.calls.length;
     releaseBuild?.();
     await rebuild;
     await update;
+
+    expect(updatesDuringRebuild).toBe(0);
     expect(documentUpsert).toHaveBeenCalledOnce();
   });
 });

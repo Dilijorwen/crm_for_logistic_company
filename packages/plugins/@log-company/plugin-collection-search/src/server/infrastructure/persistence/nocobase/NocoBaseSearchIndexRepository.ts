@@ -10,6 +10,7 @@
 import { createHash } from 'node:crypto';
 import { Model, type Collection, type Database, type Field, type Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
+import { isSearchableField, searchableScalarKind } from '../../../../shared/searchableFields';
 import { buildSearchDocument } from '../../../domain/search/SearchDocument';
 import type {
   CollectionSearchDescriptor,
@@ -20,8 +21,11 @@ import type {
 const DOCUMENTS_COLLECTION = 'lc_collection_search_documents';
 const STATES_COLLECTION = 'lc_collection_search_states';
 const INDEX_CHUNK_SIZE = 500;
-const INDEX_SCHEMA_VERSION = 3;
-const EXCLUDED_FIELD_INTERFACES = new Set(['attachment', 'file', 'password', 'sequence', 'snowflakeId', 'sort']);
+const INDEX_SCHEMA_VERSION = 4;
+
+export function isSearchStorage(collectionName: string): boolean {
+  return collectionName === DOCUMENTS_COLLECTION || collectionName === STATES_COLLECTION;
+}
 
 interface SearchStateRow {
   schemaSignature: string;
@@ -100,6 +104,7 @@ function schemaSignature(descriptor: CollectionSearchDescriptor): string {
       name: field.name,
       kind: field.kind,
       path: field.path,
+      relatedKey: field.relatedKey,
       enum: field.enum,
     })),
     relations: descriptor.relations,
@@ -147,7 +152,12 @@ export class NocoBaseSearchIndexRepository {
       const dataSource = this.plugin.app.dataSourceManager.get(dataSourceKey) as RegisteredDataSource | undefined;
       const database = dataSource?.collectionManager.db;
       const collection = database?.getCollection(collectionName);
-      if (!database || !collection) {
+      if (
+        !database ||
+        !collection ||
+        database.sequelize !== this.plugin.db.sequelize ||
+        isSearchStorage(collectionName)
+      ) {
         continue;
       }
       const descriptor = describeCollection(collection, dataSourceKey);
@@ -159,6 +169,21 @@ export class NocoBaseSearchIndexRepository {
 
   isEnabled(dataSourceKey: string, collectionName: string): boolean {
     return this.indexedCollections.has(this.collectionKey(dataSourceKey, collectionName));
+  }
+
+  mutationFields(dataSourceKey: string, collection: Collection): string[] {
+    const keys = new Set<string>();
+    const source = this.registrations.get(this.collectionKey(dataSourceKey, collection.name));
+    source?.descriptor.keyFields.forEach((field) => keys.add(field));
+    for (const { database, descriptor } of this.registrations.values()) {
+      if (database !== collection.db || descriptor.dataSourceKey !== dataSourceKey) continue;
+      for (const relation of descriptor.relations) {
+        if (relation.targetCollectionName === collection.name) keys.add(relation.targetKey);
+        if (relation.throughCollectionName === collection.name && relation.throughSourceKey)
+          keys.add(relation.throughSourceKey);
+      }
+    }
+    return [...keys];
   }
 
   async ensureSynchronized(
@@ -173,7 +198,13 @@ export class NocoBaseSearchIndexRepository {
       await existing;
       return;
     }
-    const synchronization = this.synchronize(descriptor, sourceDatabase, sourceCollection);
+    const synchronize = (transaction?: Transaction) => this.synchronize(descriptor, sourceDatabase, transaction);
+    const synchronization = this.usesPostgresLock(sourceDatabase)
+      ? this.plugin.db.sequelize.transaction(async (transaction) => {
+          await this.lockIndex(descriptor.dataSourceKey, descriptor.collectionName, transaction, false);
+          await synchronize(transaction);
+        })
+      : synchronize();
     this.synchronization.set(key, synchronization);
     try {
       await synchronization;
@@ -238,22 +269,9 @@ export class NocoBaseSearchIndexRepository {
       if (!registration) {
         continue;
       }
-      const sourceModel = await registration.database.getRepository(record.collectionName).findOne({
-        filter: record.keyValues,
-        fields: sourceFields(registration.descriptor),
-        appends: sourceAppends(registration.descriptor),
-        transaction: options.transaction,
-      });
-      if (!sourceModel) {
-        continue;
-      }
-      const values = this.documentValues(registration.descriptor, modelValues(sourceModel));
-      if (values) {
-        await this.documentsModel().upsert(values, {
-          transaction: registration.database === this.plugin.db ? options.transaction : undefined,
-          conflictFields: ['dataSourceKey', 'collectionName', 'recordKey'],
-        });
-      }
+      await this.updateIndex(registration.descriptor, registration.database, options, (transaction) =>
+        this.upsertRecord(registration.descriptor, registration.database, record.keyValues, transaction),
+      );
     }
   }
 
@@ -273,11 +291,7 @@ export class NocoBaseSearchIndexRepository {
     model: Model,
     options: TransactionOptions,
   ): Promise<void> {
-    await this.waitForSynchronization(dataSourceKey, sourceCollection.name);
-    if (!this.isEnabled(dataSourceKey, sourceCollection.name)) {
-      return;
-    }
-    const descriptor = describeCollection(sourceCollection, dataSourceKey);
+    const descriptor = this.registrations.get(this.collectionKey(dataSourceKey, sourceCollection.name))?.descriptor;
     if (!descriptor) {
       return;
     }
@@ -285,11 +299,22 @@ export class NocoBaseSearchIndexRepository {
     if (!keys) {
       return;
     }
-    const sourceModel = await sourceCollection.db.getRepository(sourceCollection.name).findOne({
+    await this.updateIndex(descriptor, sourceCollection.db, options, (transaction) =>
+      this.upsertRecord(descriptor, sourceCollection.db, keys, transaction),
+    );
+  }
+
+  private async upsertRecord(
+    descriptor: CollectionSearchDescriptor,
+    database: Database,
+    keys: RecordKeyValues,
+    transaction?: Transaction,
+  ): Promise<void> {
+    const sourceModel = await database.getRepository(descriptor.collectionName).findOne({
       filter: keys,
       fields: sourceFields(descriptor),
       appends: sourceAppends(descriptor),
-      transaction: options.transaction,
+      transaction,
     });
     if (!sourceModel) {
       return;
@@ -299,7 +324,8 @@ export class NocoBaseSearchIndexRepository {
       return;
     }
     await this.documentsModel().upsert(values, {
-      transaction: sourceCollection.db === this.plugin.db ? options.transaction : undefined,
+      transaction: database === this.plugin.db || this.usesPostgresLock(database) ? transaction : undefined,
+      hooks: false,
       conflictFields: ['dataSourceKey', 'collectionName', 'recordKey'],
     });
   }
@@ -310,11 +336,7 @@ export class NocoBaseSearchIndexRepository {
     model: Model,
     options: TransactionOptions,
   ): Promise<void> {
-    await this.waitForSynchronization(dataSourceKey, sourceCollection.name);
-    if (!this.isEnabled(dataSourceKey, sourceCollection.name)) {
-      return;
-    }
-    const descriptor = describeCollection(sourceCollection, dataSourceKey);
+    const descriptor = this.registrations.get(this.collectionKey(dataSourceKey, sourceCollection.name))?.descriptor;
     if (!descriptor) {
       return;
     }
@@ -322,20 +344,22 @@ export class NocoBaseSearchIndexRepository {
     if (!keys) {
       return;
     }
-    await this.documentsModel().destroy({
-      where: {
-        dataSourceKey,
-        collectionName: sourceCollection.name,
-        recordKey: serializeRecordKey(keys),
-      },
-      transaction: sourceCollection.db === this.plugin.db ? options.transaction : undefined,
+    await this.updateIndex(descriptor, sourceCollection.db, options, async (transaction) => {
+      await this.documentsModel().destroy({
+        where: { dataSourceKey, collectionName: sourceCollection.name, recordKey: serializeRecordKey(keys) },
+        transaction:
+          sourceCollection.db === this.plugin.db || this.usesPostgresLock(sourceCollection.db)
+            ? transaction
+            : undefined,
+        hooks: false,
+      });
     });
   }
 
   private async synchronize(
     descriptor: CollectionSearchDescriptor,
     sourceDatabase: Database,
-    sourceCollection: Collection,
+    transaction?: Transaction,
   ): Promise<void> {
     const signature = schemaSignature(descriptor);
     const state = (await this.plugin.db.getRepository(STATES_COLLECTION).findOne({
@@ -344,6 +368,7 @@ export class NocoBaseSearchIndexRepository {
         collectionName: descriptor.collectionName,
       },
       fields: ['schemaSignature', 'status'],
+      transaction,
     })) as Model | null;
     const stateValues = state?.toJSON() as unknown as SearchStateRow | undefined;
     if (stateValues?.status === 'ready' && stateValues.schemaSignature === signature) {
@@ -351,13 +376,15 @@ export class NocoBaseSearchIndexRepository {
       return;
     }
 
-    await this.writeState(descriptor, signature, 'building');
+    await this.writeState(descriptor, signature, 'building', transaction);
     try {
       await this.documentsModel().destroy({
         where: {
           dataSourceKey: descriptor.dataSourceKey,
           collectionName: descriptor.collectionName,
         },
+        transaction,
+        hooks: false,
       });
       const sourceRepository = sourceDatabase.getRepository(descriptor.collectionName);
       const indexModels = async (models: Model[]) => {
@@ -365,12 +392,13 @@ export class NocoBaseSearchIndexRepository {
           .map((model) => this.documentValues(descriptor, modelValues(model)))
           .filter((value): value is Record<string, unknown> => Boolean(value));
         if (documents.length) {
-          await this.documentsModel().bulkCreate(documents);
+          await this.documentsModel().bulkCreate(documents, { transaction, hooks: false });
         }
       };
       const query = {
         fields: sourceFields(descriptor),
         appends: sourceAppends(descriptor),
+        transaction,
       };
       if (sourceDatabase.sequelize.getDialect() === 'sqlite') {
         let offset = 0;
@@ -387,17 +415,11 @@ export class NocoBaseSearchIndexRepository {
           callback: indexModels,
         });
       }
-      await this.writeState(descriptor, signature, 'ready', new Date());
+      await this.writeState(descriptor, signature, 'ready', transaction, new Date());
       this.indexedCollections.add(this.collectionKey(descriptor.dataSourceKey, descriptor.collectionName));
     } catch (error) {
       this.indexedCollections.delete(this.collectionKey(descriptor.dataSourceKey, descriptor.collectionName));
-      await this.writeState(
-        descriptor,
-        signature,
-        'failed',
-        undefined,
-        error instanceof Error ? error.message.slice(0, 2_000) : String(error).slice(0, 2_000),
-      );
+      if (!transaction) await this.writeState(descriptor, signature, 'failed');
       throw error;
     }
   }
@@ -425,8 +447,8 @@ export class NocoBaseSearchIndexRepository {
     descriptor: CollectionSearchDescriptor,
     signature: string,
     status: 'building' | 'ready' | 'failed',
+    transaction?: Transaction,
     indexedAt?: Date,
-    errorMessage?: string,
   ): Promise<void> {
     await this.statesModel().upsert(
       {
@@ -435,10 +457,12 @@ export class NocoBaseSearchIndexRepository {
         schemaSignature: signature,
         status,
         indexedAt: indexedAt || null,
-        errorMessage: errorMessage || null,
+        errorMessage: null,
       },
       {
         conflictFields: ['dataSourceKey', 'collectionName'],
+        transaction,
+        hooks: false,
       },
     );
   }
@@ -474,29 +498,50 @@ export class NocoBaseSearchIndexRepository {
       await synchronization;
     }
   }
-}
 
-const SEARCHABLE_FIELD_TYPES = new Map<string, 'text' | 'number' | 'date' | 'boolean'>([
-  ['string', 'text'],
-  ['text', 'text'],
-  ['uid', 'text'],
-  ['nanoid', 'text'],
-  ['uuid', 'text'],
-  ['integer', 'number'],
-  ['bigInt', 'number'],
-  ['float', 'number'],
-  ['double', 'number'],
-  ['real', 'number'],
-  ['decimal', 'number'],
-  ['date', 'date'],
-  ['dateOnly', 'date'],
-  ['datetime', 'date'],
-  ['datetimeTz', 'date'],
-  ['datetimeNoTz', 'date'],
-  ['time', 'date'],
-  ['unixTimestamp', 'date'],
-  ['boolean', 'boolean'],
-]);
+  private usesPostgresLock(database: Database): boolean {
+    return database.sequelize === this.plugin.db.sequelize && database.sequelize.getDialect() === 'postgres';
+  }
+
+  private async lockIndex(
+    dataSourceKey: string,
+    collectionName: string,
+    transaction: Transaction,
+    shared: boolean,
+  ): Promise<void> {
+    const sql = shared
+      ? 'SELECT pg_advisory_xact_lock_shared(hashtext($scope), hashtext($collection))'
+      : 'SELECT pg_advisory_xact_lock(hashtext($scope), hashtext($collection))';
+    await this.plugin.db.sequelize.query(sql, {
+      bind: { scope: `lc_collection_search:${dataSourceKey}`, collection: collectionName },
+      transaction,
+    });
+  }
+
+  private async updateIndex(
+    { dataSourceKey, collectionName }: CollectionSearchDescriptor,
+    database: Database,
+    options: TransactionOptions,
+    update: (transaction?: Transaction) => Promise<void>,
+  ): Promise<void> {
+    if (this.usesPostgresLock(database)) {
+      const run = async (transaction: Transaction) => {
+        await this.lockIndex(dataSourceKey, collectionName, transaction, true);
+        const state = await database.getRepository(STATES_COLLECTION).findOne({
+          filter: { dataSourceKey, collectionName, status: 'ready' },
+          fields: ['status'],
+          transaction,
+        });
+        if (state) await update(transaction);
+      };
+      if (options.transaction) await run(options.transaction);
+      else await database.sequelize.transaction(run);
+      return;
+    }
+    await this.waitForSynchronization(dataSourceKey, collectionName);
+    if (this.isEnabled(dataSourceKey, collectionName)) await update(options.transaction);
+  }
+}
 
 function enumItems(options: Record<string, unknown>) {
   const uiSchema = asRecord(options.uiSchema);
@@ -521,14 +566,8 @@ function enumItems(options: Record<string, unknown>) {
 
 function searchableField(field: Field) {
   const options = asRecord(field.options);
-  const kind = SEARCHABLE_FIELD_TYPES.get(field.type);
-  if (
-    !kind ||
-    field.isRelationField() ||
-    options.primaryKey === true ||
-    options.isForeignKey === true ||
-    EXCLUDED_FIELD_INTERFACES.has(String(options.interface || ''))
-  ) {
+  const kind = searchableScalarKind(field.type, options);
+  if (!kind || field.isRelationField()) {
     return null;
   }
   const uiSchema = asRecord(options.uiSchema);
@@ -544,14 +583,14 @@ function relationDescriptor(
   collection: Collection,
   field: Field,
 ): {
-  field: NonNullable<ReturnType<typeof searchableField>> & { path: string[] };
+  field: NonNullable<ReturnType<typeof searchableField>> & { path: string[]; relatedKey: string };
   relation: SearchRelationDescriptor;
 } | null {
   if (!field.isRelationField()) {
     return null;
   }
   const options = asRecord(field.options);
-  if (EXCLUDED_FIELD_INTERFACES.has(String(options.interface || ''))) {
+  if (!isSearchableField(options)) {
     return null;
   }
   const targetCollectionName = typeof options.target === 'string' ? options.target : undefined;
@@ -566,8 +605,8 @@ function relationDescriptor(
     return null;
   }
   const titleFieldOptions = asRecord(titleField.options);
-  const kind = SEARCHABLE_FIELD_TYPES.get(titleField.type);
-  if (!kind || EXCLUDED_FIELD_INTERFACES.has(String(titleFieldOptions.interface || ''))) {
+  const kind = searchableScalarKind(titleField.type, titleFieldOptions);
+  if (!kind) {
     return null;
   }
   const collectionTargetKey = Array.isArray(collection.filterTargetKey)
@@ -590,6 +629,7 @@ function relationDescriptor(
       title: String(uiSchema.title || field.name),
       kind,
       path: [field.name, titleFieldName],
+      relatedKey: targetKey,
       enum: enumItems(titleFieldOptions),
     },
     relation: {

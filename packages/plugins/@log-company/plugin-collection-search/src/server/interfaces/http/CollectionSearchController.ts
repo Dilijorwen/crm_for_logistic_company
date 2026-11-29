@@ -8,10 +8,11 @@
  */
 
 import actions, { type Context, type Next } from '@nocobase/actions';
+import type { Database } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import type { SearchCurrentCollection } from '../../application/SearchCurrentCollection';
 import { CollectionSearchError } from '../../domain/search/SearchErrors';
-import { COLLECTION_SEARCH_OPERATOR } from '../../infrastructure/persistence/nocobase/NocoBaseIndexedSearchOperator';
+import type { NocoBaseIndexedSearchOperator } from '../../infrastructure/persistence/nocobase/NocoBaseIndexedSearchOperator';
 
 export const COLLECTION_SEARCH_ACTION = 'searchCurrentCollection';
 const ERROR_MESSAGES: Record<CollectionSearchError['code'], string> = {
@@ -33,9 +34,10 @@ export interface SearchDataSource {
   acl: {
     getAvailableAction(name: string): { options: { aliases?: string | string[] } } | undefined;
     setAvailableAction(name: string, options: Record<string, unknown>): void;
+    getActionParams(context: Context): Promise<void>;
   };
   collectionManager: {
-    db?: unknown;
+    db?: Database;
   };
 }
 
@@ -108,6 +110,7 @@ export class CollectionSearchController {
   constructor(
     private readonly plugin: Plugin,
     private readonly createSearch: (context: Context, dataSource: SearchDataSource) => SearchCurrentCollection,
+    private readonly indexedSearch: Pick<NocoBaseIndexedSearchOperator, 'withFilter'>,
   ) {}
 
   register(dataSource: SearchDataSource): void {
@@ -126,20 +129,19 @@ export class CollectionSearchController {
   private async search(context: Context, next: Next, dataSource: SearchDataSource): Promise<void> {
     try {
       const params = queryParams(context);
+      const currentFilter = objectFilter(params.filter);
       const plan = await this.createSearch(context, dataSource).execute({
         term: params.searchTerm ?? params.term,
         permittedFieldNames: permittedFieldNames(context),
         requestedFieldNames: requestedFieldNames(params.searchFields),
       });
-      const indexedFilter = {
-        [`${plan.keyFields[0]}.${COLLECTION_SEARCH_OPERATOR}`]: plan,
-      };
-      const currentFilter = objectFilter(params.filter);
-      context.action.params.filter = currentFilter ? { $and: [currentFilter, indexedFilter] } : indexedFilter;
       delete context.action.params.searchTerm;
       delete context.action.params.term;
       delete context.action.params.searchFields;
-      await actions.list(context, next);
+      await this.indexedSearch.withFilter(plan, async (indexedFilter) => {
+        context.action.params.filter = currentFilter ? { $and: [currentFilter, indexedFilter] } : indexedFilter;
+        await actions.list(context, next);
+      });
     } catch (error) {
       if (error instanceof CollectionSearchError) {
         const status = error.code === 'COLLECTION_NOT_FOUND' ? 404 : error.code === 'NO_SEARCHABLE_FIELDS' ? 422 : 400;

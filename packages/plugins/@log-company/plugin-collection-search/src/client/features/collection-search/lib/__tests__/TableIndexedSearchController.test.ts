@@ -67,6 +67,26 @@ function deferred<T>() {
 }
 
 describe('TableIndexedSearchController', () => {
+  it('prepares template search for the table refresh and discards older results', async () => {
+    const resource = new ResourceStub();
+    const pending = deferred<{ data: unknown[] }>();
+    resource.runAction.mockReturnValueOnce(pending.promise);
+    const controller = new TableIndexedSearchController(resource, () => undefined, 0, {
+      searchableFieldNames: ['invoice_number'],
+    });
+    const oldSearch = controller.submit('Старый запрос');
+    expect(controller.prepareTemplateSearch('  Инвойс   42  ')).toBe(true);
+    expect(resource.actionName).toBe('searchCurrentCollection');
+    expect(resource.params).toMatchObject({ searchTerm: 'Инвойс 42', searchFields: '["invoice_number"]', page: 1 });
+    pending.resolve({ data: [{ id: 42 }] });
+    await oldSearch;
+    expect(resource.data).toEqual([]);
+    expect(resource.runAction).toHaveBeenCalledOnce();
+    expect(controller.prepareTemplateSearch('')).toBe(false);
+    expect(resource.actionName).toBe('list');
+    expect(resource.params).not.toHaveProperty('searchTerm');
+    expect(resource.params).not.toHaveProperty('searchFields');
+  });
   it('debounces valid input for 325 milliseconds', async () => {
     vi.useFakeTimers();
     try {
@@ -139,18 +159,20 @@ describe('TableIndexedSearchController', () => {
     );
   });
 
-  it('does not expose table-wide loading while a search is running', async () => {
-    const resource = new ResourceStub();
-    const request = deferred<{ data: unknown[] }>();
-    resource.runAction.mockReturnValue(request.promise);
+  it('delegates to the table search refresh and reports loading until it finishes', async () => {
+    const request = deferred<void>();
+    const refreshSearch = vi.fn(() => request.promise);
+    const resource = Object.assign(new ResourceStub(), { refreshSearch });
     const states: Array<{ loading: boolean; error?: unknown }> = [];
     const controller = new TableIndexedSearchController(resource, (state) => states.push(state), 0);
 
     const search = controller.submit('ЧЕМОДАНЫ');
 
     expect(states).toEqual([{ loading: true }]);
-    expect(resource.params.page).toBe(1);
-    request.resolve({ data: [{ id: 1 }] });
+    expect(refreshSearch).toHaveBeenCalledOnce();
+    expect(resource.runAction).not.toHaveBeenCalled();
+    expect(resource.params).toMatchObject({ searchTerm: 'ЧЕМОДАНЫ', page: 1 });
+    request.resolve();
     await search;
     expect(states).toEqual([{ loading: true }, { loading: false }]);
   });
@@ -219,6 +241,22 @@ describe('TableIndexedSearchController', () => {
     expect(resource.data).toEqual([{ id: 3 }]);
     expect(states.at(-1)).toEqual({ loading: false });
     expect(states.some((state) => state.error)).toBe(false);
+  });
+
+  it('retries list restoration when Enter is pressed after the clear request fails', async () => {
+    const resource = new ResourceStub();
+    resource.params.searchTerm = 'missing';
+    resource.actionName = 'searchCurrentCollection';
+    const error = new Error('offline');
+    resource.runAction.mockRejectedValueOnce(error).mockResolvedValueOnce({ data: [{ id: 3 }] });
+    const onStateChange = vi.fn();
+    const controller = new TableIndexedSearchController(resource, onStateChange, 0);
+
+    await controller.submit('');
+    expect(onStateChange).toHaveBeenLastCalledWith({ loading: false, error });
+    await controller.submit('');
+    expect(resource.data).toEqual([{ id: 3 }]);
+    expect(onStateChange).toHaveBeenLastCalledWith({ loading: false });
   });
 
   it('restores the list after an in-flight empty-result search is canceled by quick clearing', async () => {

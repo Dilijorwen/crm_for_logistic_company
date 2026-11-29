@@ -9,7 +9,7 @@
 
 import { normalizeSearchTerm } from '../domain/search/SearchDocument';
 import { CollectionSearchError } from '../domain/search/SearchErrors';
-import type { CollectionSearchGateway } from './ports/CollectionSearchGateway';
+import type { CollectionSearchGateway, SearchRelationAccess } from './ports/CollectionSearchGateway';
 
 export interface CollectionSearchPlan {
   term: string;
@@ -17,6 +17,7 @@ export interface CollectionSearchPlan {
   collectionName: string;
   keyFields: string[];
   searchableFieldNames: string[];
+  relationAccess: SearchRelationAccess[];
 }
 
 export class SearchCurrentCollection {
@@ -33,16 +34,30 @@ export class SearchCurrentCollection {
       throw new CollectionSearchError('COLLECTION_NOT_FOUND', 'Current collection was not found.');
     }
 
-    const permittedFields = input.permittedFieldNames
-      ? new Set(input.permittedFieldNames.map((fieldName) => fieldName.split('.')[0]))
-      : null;
+    const permittedFields = input.permittedFieldNames ? new Set(input.permittedFieldNames) : null;
     const requestedFields = input.requestedFieldNames ? new Set(input.requestedFieldNames) : null;
-    const searchableFieldNames = descriptor.searchableFields
-      .map((field) => field.name)
-      .filter(
-        (fieldName) =>
-          (!permittedFields || permittedFields.has(fieldName)) && (!requestedFields || requestedFields.has(fieldName)),
-      );
+    const relations = new Map(descriptor.relations.map((relation) => [relation.fieldName, relation]));
+    const searchableFieldNames: string[] = [];
+    const relationAccess: SearchRelationAccess[] = [];
+    for (const field of descriptor.searchableFields) {
+      if (requestedFields && !requestedFields.has(field.name)) continue;
+      const relation = relations.get(field.name);
+      if (relation) {
+        const titleField = field.path?.[1];
+        if (
+          !titleField ||
+          (permittedFields && !permittedFields.has(field.name) && !permittedFields.has(`${field.name}.${titleField}`))
+        ) {
+          continue;
+        }
+        const access = await this.gateway.getRelationAccess(relation, titleField);
+        if (!access) continue;
+        relationAccess.push(access);
+      } else if (permittedFields && !permittedFields.has(field.name)) {
+        continue;
+      }
+      searchableFieldNames.push(field.name);
+    }
     if (!searchableFieldNames.length) {
       throw new CollectionSearchError('NO_SEARCHABLE_FIELDS', 'Current collection has no searchable fields.');
     }
@@ -55,6 +70,7 @@ export class SearchCurrentCollection {
       collectionName: descriptor.collectionName,
       keyFields: descriptor.keyFields,
       searchableFieldNames,
+      relationAccess,
     };
   }
 }

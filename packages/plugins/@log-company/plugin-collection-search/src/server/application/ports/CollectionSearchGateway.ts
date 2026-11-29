@@ -31,7 +31,15 @@ export interface CollectionSearchDescriptor {
   relations: SearchRelationDescriptor[];
 }
 
+export interface SearchRelationAccess {
+  fieldName: string;
+  targetCollectionName: string;
+  targetKey: string;
+  rowFilter?: unknown;
+}
+
 export interface CollectionSearchGateway {
   describeCurrentCollection(): Promise<CollectionSearchDescriptor | null>;
+  getRelationAccess(relation: SearchRelationDescriptor, titleField: string): Promise<SearchRelationAccess | null>;
   ensureIndex(descriptor: CollectionSearchDescriptor): Promise<void>;
 }

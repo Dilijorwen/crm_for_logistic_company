@@ -9,7 +9,12 @@
 
 import { describe, expect, it } from 'vitest';
 import { SearchCurrentCollection } from '../SearchCurrentCollection';
-import type { CollectionSearchDescriptor, CollectionSearchGateway } from '../ports/CollectionSearchGateway';
+import type {
+  CollectionSearchDescriptor,
+  CollectionSearchGateway,
+  SearchRelationAccess,
+  SearchRelationDescriptor,
+} from '../ports/CollectionSearchGateway';
 
 const descriptor: CollectionSearchDescriptor = {
   dataSourceKey: 'main',
@@ -42,6 +47,10 @@ class SearchGatewayStub implements CollectionSearchGateway {
     return this.collection;
   }
 
+  async getRelationAccess(relation: SearchRelationDescriptor): Promise<SearchRelationAccess | null> {
+    return relation;
+  }
+
   async ensureIndex() {
     this.synchronizationCount += 1;
   }
@@ -53,7 +62,7 @@ describe('SearchCurrentCollection', () => {
 
     const result = await new SearchCurrentCollection(gateway).execute({ term: '  P762  ' });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       term: 'P762',
       dataSourceKey: 'main',
       collectionName: 'transport_runs',
@@ -63,6 +72,27 @@ describe('SearchCurrentCollection', () => {
     expect(gateway.synchronizationCount).toBe(1);
   });
 
+  it('keeps the row scope granted for a related title and drops a denied relation', async () => {
+    class ScopedGateway extends SearchGatewayStub {
+      override async getRelationAccess(relation: SearchRelationDescriptor) {
+        return { ...relation, rowFilter: { owner_id: 42 } };
+      }
+    }
+    class DeniedGateway extends SearchGatewayStub {
+      override async getRelationAccess() {
+        return null;
+      }
+    }
+    const input = { term: '762', permittedFieldNames: ['run_number', 'vehicle'] };
+    await expect(new SearchCurrentCollection(new ScopedGateway(descriptor)).execute(input)).resolves.toMatchObject({
+      relationAccess: [{ fieldName: 'vehicle', rowFilter: { owner_id: 42 } }],
+    });
+    await expect(new SearchCurrentCollection(new DeniedGateway(descriptor)).execute(input)).resolves.toMatchObject({
+      searchableFieldNames: ['run_number'],
+      relationAccess: [],
+    });
+  });
+
   it('limits searchable indexed fields to fields allowed by ACL', async () => {
     const result = await new SearchCurrentCollection(new SearchGatewayStub(descriptor)).execute({
       term: '762',
@@ -70,6 +100,15 @@ describe('SearchCurrentCollection', () => {
     });
 
     expect(result.searchableFieldNames).toEqual(['run_number', 'vehicle']);
+  });
+
+  it('does not promote access to another related field into access to its title', async () => {
+    const result = await new SearchCurrentCollection(new SearchGatewayStub(descriptor)).execute({
+      term: '762',
+      permittedFieldNames: ['run_number', 'vehicle.status'],
+    });
+
+    expect(result.searchableFieldNames).toEqual(['run_number']);
   });
 
   it('limits search to fields selected in the action settings', async () => {
