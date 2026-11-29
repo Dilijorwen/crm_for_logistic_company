@@ -9,6 +9,7 @@
 
 import { RegistryError } from '../../domain/permit-document/RegistryErrors';
 import type { JsonHttpTransport } from '../http/JsonHttpTransport';
+import { assertRegistryHttpSuccess, isSuccessfulHttpStatus, isTemporaryHttpStatus } from '../http/RegistryHttp';
 
 interface CachedToken {
   value: string;
@@ -59,7 +60,10 @@ export class FsaAuthTokenProvider {
       url: `${this.baseUrl}/login`,
       body: { username: this.username, password: this.password },
     });
-    if (response.status < 200 || response.status >= 300) {
+    if (isTemporaryHttpStatus(response.status)) {
+      assertRegistryHttpSuccess(response.status, 'FSA login');
+    }
+    if (!isSuccessfulHttpStatus(response.status)) {
       throw new RegistryError('REGISTRY_AUTHENTICATION_FAILED', 'FSA login failed.', false);
     }
     const authorization = response.headers.authorization;

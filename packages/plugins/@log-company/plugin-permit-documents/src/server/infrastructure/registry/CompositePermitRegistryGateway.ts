@@ -7,61 +7,40 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { FsaTechnicalRegulationDto } from '../../application/ports/PermitRegistryGateway';
 import type { PermitRegistryGateway } from '../../application/ports/PermitRegistryGateway';
 import type { PermitDocumentType } from '../../domain/permit-document/PermitDocumentPolicy';
 import type { RegistryDocument, RegistryDocumentStatus } from '../../domain/permit-document/RegistryDocument';
-import { EaeuPermitRegistryClient } from './EaeuPermitRegistryClient';
-import { FsaPermitRegistryClient } from './FsaPermitRegistryClient';
-import { SwisPermitRegistryClient } from './SwisPermitRegistryClient';
-import type { SwisPermitDocumentType } from './SwisResponseParser';
+import { RegistryError } from '../../domain/permit-document/RegistryErrors';
+
+export interface PermitRegistrySource extends PermitRegistryGateway {
+  supports(documentType: PermitDocumentType, title: string): boolean;
+}
 
 export class CompositePermitRegistryGateway implements PermitRegistryGateway {
-  constructor(
-    private readonly fsa: FsaPermitRegistryClient,
-    private readonly eaeu: EaeuPermitRegistryClient,
-    private readonly swis: SwisPermitRegistryClient,
-  ) {}
+  constructor(private readonly sources: readonly PermitRegistrySource[]) {}
 
-  findByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocument | null> {
-    if (documentType === 'state_registration_certificate') {
-      return this.eaeu.findByTitle(title);
-    }
-    return this.isSwisDocument(documentType, title)
-      ? this.swis.findByTitle(documentType, title)
-      : this.fsa.findByTitle(documentType, title);
+  async findByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocument | null> {
+    return this.sourceFor(documentType, title).findByTitle(documentType, title);
   }
 
-  findStatusByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocumentStatus | null> {
-    if (documentType === 'state_registration_certificate') {
-      return this.eaeu.findStatusByTitle(title);
-    }
-    return this.isSwisDocument(documentType, title)
-      ? this.swis.findStatusByTitle(documentType, title)
-      : this.fsa.findStatusByTitle(documentType, title);
+  async findStatusByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocumentStatus | null> {
+    return this.sourceFor(documentType, title).findStatusByTitle(documentType, title);
   }
 
-  getByExternalId(
+  async getByExternalId(
     documentType: PermitDocumentType,
     externalId: string,
     title: string,
   ): Promise<RegistryDocument | null> {
-    if (documentType === 'state_registration_certificate') {
-      return this.eaeu.getByExternalId(externalId);
-    }
-    return this.isSwisDocument(documentType, title)
-      ? this.swis.getByExternalId(documentType, externalId, title)
-      : this.fsa.getByExternalId(documentType, externalId);
+    return this.sourceFor(documentType, title).getByExternalId(documentType, externalId, title);
   }
 
-  getFsaTechnicalRegulations(fsaIds: readonly number[]): Promise<FsaTechnicalRegulationDto[]> {
-    return this.fsa.getTechnicalRegulations(fsaIds);
-  }
-
-  private isSwisDocument(documentType: PermitDocumentType, title: string): documentType is SwisPermitDocumentType {
-    if (documentType === 'state_registration_certificate') {
-      return false;
+  private sourceFor(documentType: PermitDocumentType, title: string): PermitRegistrySource {
+    // The same document must always use the same source because saved IDs belong to that registry.
+    const source = this.sources.find((candidate) => candidate.supports(documentType, title));
+    if (!source) {
+      throw new RegistryError('REGISTRY_NOT_CONFIGURED', 'No registry source supports this document.', false);
     }
-    return /(?:^|[\s./-])KG(?=\s*\d|[\s./-]|$)/iu.test(title);
+    return source;
   }
 }

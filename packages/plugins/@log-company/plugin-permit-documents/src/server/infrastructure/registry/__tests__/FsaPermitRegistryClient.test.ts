@@ -87,6 +87,35 @@ describe('FsaPermitRegistryClient', () => {
     expect(transport.requests[1].url).toBe('https://fsa.test/api/v1/rds/common/declarations/get');
   });
 
+  it('distinguishes a missing card from a search without matches', async () => {
+    const transport = new FakeTransport([
+      response(200, null, `Bearer ${token('search')}`),
+      response(200, { items: [] }),
+      response(200, { items: [{ id: 7, number: 'DOC-7' }] }),
+      response(404, null),
+    ]);
+    const auth = new FsaAuthTokenProvider(transport, 'https://fsa.test', 'user', 'password');
+    const client = new FsaPermitRegistryClient(transport, auth, new FsaResponseParser(), 'https://fsa.test');
+
+    await expect(client.findByTitle('declaration_of_conformity', 'DOC-7')).resolves.toBeNull();
+    await expect(client.findByTitle('declaration_of_conformity', 'DOC-7')).rejects.toMatchObject({
+      code: 'REGISTRY_RECORD_MISSING',
+    });
+  });
+
+  it.each([
+    [503, 'REGISTRY_TEMPORARY_UNAVAILABLE', true],
+    [401, 'REGISTRY_AUTHENTICATION_FAILED', false],
+  ])('classifies a login response with HTTP %s', async (status, code, isTemporary) => {
+    const auth = new FsaAuthTokenProvider(
+      new FakeTransport([response(status, null)]),
+      'https://fsa.test',
+      'user',
+      'password',
+    );
+    await expect(auth.getToken()).rejects.toMatchObject({ code, isTemporary });
+  });
+
   it('fails safely when credentials are not configured', async () => {
     const auth = new FsaAuthTokenProvider(new FakeTransport([]), 'https://fsa.test', '', '');
     await expect(auth.getToken()).rejects.toMatchObject({ code: 'REGISTRY_NOT_CONFIGURED' });

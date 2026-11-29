@@ -9,7 +9,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { PermitDocumentRepository } from '../ports/PermitDocumentRepository';
-import type { PermitRegistryGateway } from '../ports/PermitRegistryGateway';
+import type { FsaTechnicalRegulationCatalog, PermitRegistryGateway } from '../ports/PermitRegistryGateway';
 import type { SyncClock, SyncLogger } from '../ports/PermitDocumentSyncSupport';
 import { SynchronizePermitDocument } from '../SynchronizePermitDocument';
 
@@ -19,6 +19,7 @@ function fixture(externalId: string | null = null) {
       id: '10',
       title: 'DOC-1',
       documentType: 'declaration_of_conformity',
+      category: 'ordinary',
       externalId,
       syncStatus: 'PENDING',
       status: null,
@@ -39,11 +40,16 @@ function fixture(externalId: string | null = null) {
     findByTitle: vi.fn(),
     findStatusByTitle: vi.fn(),
     getByExternalId: vi.fn(),
-    getFsaTechnicalRegulations: vi.fn(),
   } as unknown as PermitRegistryGateway;
+  const fsaTechnicalRegulations: FsaTechnicalRegulationCatalog = { getTechnicalRegulations: vi.fn() };
   const clock = { now: () => new Date('2026-08-28T00:00:00Z') } as SyncClock;
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as SyncLogger;
-  return { repository, gateway, useCase: new SynchronizePermitDocument(repository, gateway, clock, logger) };
+  return {
+    repository,
+    gateway,
+    fsaTechnicalRegulations,
+    useCase: new SynchronizePermitDocument(repository, gateway, clock, logger, fsaTechnicalRegulations),
+  };
 }
 
 const card = {
@@ -55,7 +61,7 @@ const card = {
   validUntil: '2027-08-01',
   status: 'valid' as const,
   productInformation: 'Product',
-  technicalRegulations: [{ source: 'FSA' as const, fsaId: 17 }],
+  technicalRegulations: [{ fsaId: 17 }],
 };
 
 describe('SynchronizePermitDocument', () => {
@@ -76,10 +82,11 @@ describe('SynchronizePermitDocument', () => {
     expect(gateway.getByExternalId).not.toHaveBeenCalled();
     expect(repository.markError).not.toHaveBeenCalled();
   });
+
   it('searches once, resolves an unknown FSA regulation and applies one atomic result', async () => {
-    const { repository, gateway, useCase } = fixture();
+    const { repository, gateway, fsaTechnicalRegulations, useCase } = fixture();
     vi.mocked(gateway.findByTitle).mockResolvedValue(card);
-    vi.mocked(gateway.getFsaTechnicalRegulations).mockResolvedValue([
+    vi.mocked(fsaTechnicalRegulations.getTechnicalRegulations).mockResolvedValue([
       { fsaId: 17, docNum: 'ТР ТС 008/2011', name: 'О безопасности игрушек' },
     ]);
 
@@ -95,13 +102,52 @@ describe('SynchronizePermitDocument', () => {
     );
   });
 
-  it('uses the saved external id for a daily check', async () => {
+  it('fetches the full card by its saved external ID', async () => {
     const { gateway, useCase } = fixture('101');
     vi.mocked(gateway.getByExternalId).mockResolvedValue({ ...card, technicalRegulations: [] });
 
     await expect(useCase.execute('10')).resolves.toBe('SUCCESS');
     expect(gateway.getByExternalId).toHaveBeenCalledWith('declaration_of_conformity', '101', 'DOC-1');
     expect(gateway.findByTitle).not.toHaveBeenCalled();
+  });
+
+  it('uses resolved regulations and fetches each uncached FSA ID once', async () => {
+    const { repository, gateway, fsaTechnicalRegulations, useCase } = fixture();
+    const resolvedReference = { docNum: 'ТР ТС 021/2011', name: 'О безопасности пищевой продукции' };
+    const cachedRegulation = { fsaId: 17, docNum: 'ТР ТС 008/2011', name: 'О безопасности игрушек' };
+    const missingRegulation = { fsaId: 19, docNum: 'ТР ТС 019/2011', name: null };
+    const cardWithRegulations = {
+      ...card,
+      technicalRegulations: [{ fsaId: 17 }, { fsaId: 19 }, resolvedReference, { fsaId: 19 }],
+    };
+    vi.mocked(gateway.findByTitle).mockResolvedValue(cardWithRegulations);
+    vi.mocked(repository.findTechnicalRegulationsByFsaIds).mockResolvedValue([{ id: '1', ...cachedRegulation }]);
+    vi.mocked(fsaTechnicalRegulations.getTechnicalRegulations).mockResolvedValue([missingRegulation]);
+
+    await expect(useCase.execute('10')).resolves.toBe('SUCCESS');
+    expect(fsaTechnicalRegulations.getTechnicalRegulations).toHaveBeenCalledTimes(1);
+    expect(fsaTechnicalRegulations.getTechnicalRegulations).toHaveBeenCalledWith([19]);
+    expect(repository.applySuccess).toHaveBeenCalledWith(
+      expect.objectContaining({ id: '10' }),
+      cardWithRegulations,
+      'DOC-1 от 01.08.2026 до 01.08.2027',
+      [{ fsaId: null, ...resolvedReference }, cachedRegulation, missingRegulation],
+      expect.any(Date),
+    );
+  });
+
+  it('fails the import when the FSA catalog omits a referenced regulation', async () => {
+    const { repository, gateway, fsaTechnicalRegulations, useCase } = fixture();
+    vi.mocked(gateway.findByTitle).mockResolvedValue(card);
+    vi.mocked(fsaTechnicalRegulations.getTechnicalRegulations).mockResolvedValue([]);
+
+    await expect(useCase.execute('10')).resolves.toBe('ERROR');
+    expect(repository.applySuccess).not.toHaveBeenCalled();
+    expect(repository.markError).toHaveBeenCalledWith(
+      expect.objectContaining({ id: '10' }),
+      expect.any(Date),
+      'INVALID_REGISTRY_RESPONSE',
+    );
   });
 
   it('stores an open-ended declaration and builds its name from the registration date', async () => {
@@ -125,15 +171,26 @@ describe('SynchronizePermitDocument', () => {
     await expect(primary.useCase.execute('10')).resolves.toBe('NOT_FOUND');
     expect(primary.repository.markNotFound).toHaveBeenCalled();
 
-    const daily = fixture('101');
-    vi.mocked(daily.gateway.getByExternalId).mockResolvedValue(null);
-    await expect(daily.useCase.execute('10')).resolves.toBe('ERROR');
-    expect(daily.repository.markError).toHaveBeenCalledWith(
+    const saved = fixture('101');
+    vi.mocked(saved.gateway.getByExternalId).mockResolvedValue(null);
+    await expect(saved.useCase.execute('10')).resolves.toBe('ERROR');
+    expect(saved.repository.markError).toHaveBeenCalledWith(
       expect.objectContaining({ id: '10' }),
       expect.any(Date),
       'REGISTRY_RECORD_MISSING',
     );
   });
+
+  it.each(['STALE', 'MISSING'] as const)(
+    'returns %s when the document no longer matches after a saved card disappears',
+    async (result) => {
+      const { repository, gateway, useCase } = fixture('101');
+      vi.mocked(gateway.getByExternalId).mockResolvedValue(null);
+      vi.mocked(repository.markError).mockResolvedValue(result);
+
+      await expect(useCase.execute('10')).resolves.toBe(result);
+    },
+  );
 
   it('stores only a safe error code when a registry response is invalid', async () => {
     const { repository, gateway, useCase } = fixture();
@@ -148,14 +205,14 @@ describe('SynchronizePermitDocument', () => {
   });
 
   it('shares an active synchronization between repeated requests for the same document', async () => {
-    const { gateway, useCase } = fixture();
+    const { gateway, fsaTechnicalRegulations, useCase } = fixture();
     let resolveCard: ((value: typeof card) => void) | null = null;
     vi.mocked(gateway.findByTitle).mockReturnValue(
       new Promise((resolve) => {
         resolveCard = resolve;
       }),
     );
-    vi.mocked(gateway.getFsaTechnicalRegulations).mockResolvedValue([
+    vi.mocked(fsaTechnicalRegulations.getTechnicalRegulations).mockResolvedValue([
       { fsaId: 17, docNum: 'ТР ТС 008/2011', name: 'О безопасности игрушек' },
     ]);
 

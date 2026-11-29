@@ -68,8 +68,8 @@ export class PermitDocumentsModule {
       eaeuBaseUrl,
     );
     const swis = new SwisPermitRegistryClient(textTransport, new SwisResponseParser(), swisBaseUrl);
-    const registry = new CompositePermitRegistryGateway(fsa, eaeu, swis);
-    const synchronize = new SynchronizePermitDocument(repository, registry, clock, logger);
+    const registry = new CompositePermitRegistryGateway([eaeu, swis, fsa]);
+    const synchronize = new SynchronizePermitDocument(repository, registry, clock, logger, fsa);
     const checkStatus = new CheckPermitDocumentStatus(repository, registry, clock, logger);
     const schedule = new SchedulePermitDocumentSync(repository, queue, clock, logger);
 
@@ -99,7 +99,7 @@ export class PermitDocumentsModule {
     this.scheduler = null;
   }
 
-  private urlFromEnvironment(name: 'FSA_BASE_URL' | 'EAEU_BASE_URL' | 'SWIS_BASE_URL', fallback: string): string {
+  private urlFromEnvironment(name: string, fallback: string): string {
     const value = process.env[name]?.trim() || fallback;
     return value.replace(/\/$/, '');
   }

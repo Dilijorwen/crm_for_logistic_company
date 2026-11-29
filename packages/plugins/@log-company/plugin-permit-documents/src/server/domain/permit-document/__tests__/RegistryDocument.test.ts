@@ -15,7 +15,7 @@ import {
   mapSwisStatus,
   validateRegistryDocument,
 } from '../RegistryDocument';
-import { parseEaeuTechnicalRegulations } from '../TechnicalRegulationParser';
+import { parseTechnicalRegulations } from '../TechnicalRegulationParser';
 
 describe('registry document normalization policy', () => {
   it('builds names with registry dates for FSA documents', () => {
@@ -105,28 +105,28 @@ describe('registry document normalization policy', () => {
         validUntil: null,
         status: 'valid',
         productInformation: 'лифт',
-        technicalRegulations: [{ source: 'FSA', fsaId: 6 }],
+        technicalRegulations: [{ fsaId: 6 }],
       }),
     ).not.toThrow();
   });
 
   it('extracts and de-duplicates multiple ТР ТС and ТР ЕАЭС references', () => {
     expect(
-      parseEaeuTechnicalRegulations([
+      parseTechnicalRegulations([
         'ТР ТС 021/2011 «О безопасности пищевой продукции»; ТР ЕАЭС 022/2011 — Маркировка',
         'ТР ТС 021/2011',
       ]),
     ).toEqual([
-      { source: 'EAEU', docNum: 'ТР ТС 021/2011', name: 'О безопасности пищевой продукции' },
-      { source: 'EAEU', docNum: 'ТР ЕАЭС 022/2011', name: 'Маркировка' },
+      { docNum: 'ТР ТС 021/2011', name: 'О безопасности пищевой продукции' },
+      { docNum: 'ТР ЕАЭС 022/2011', name: 'Маркировка' },
     ]);
   });
 
   it('extracts a technical regulation name written before the document number', () => {
     expect(
-      parseEaeuTechnicalRegulations([
+      parseTechnicalRegulations([
         'Технического регламента Таможенного союза "О безопасности игрушек" (ТР ТС 008/2011)',
       ]),
-    ).toEqual([{ source: 'EAEU', docNum: 'ТР ТС 008/2011', name: 'О безопасности игрушек' }]);
+    ).toEqual([{ docNum: 'ТР ТС 008/2011', name: 'О безопасности игрушек' }]);
   });
 });

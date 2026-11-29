@@ -7,9 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { PermitDocumentType } from '../../domain/permit-document/PermitDocumentPolicy';
 import type { RegistryDocument, RegistryDocumentStatus } from '../../domain/permit-document/RegistryDocument';
 import { RegistryError } from '../../domain/permit-document/RegistryErrors';
 import type { JsonHttpResponse, JsonHttpTransport } from '../http/JsonHttpTransport';
+import { assertRegistryHttpSuccess } from '../http/RegistryHttp';
+import type { PermitRegistrySource } from './CompositePermitRegistryGateway';
 import { EaeuResponseParser } from './EaeuResponseParser';
 
 export interface MoscowDateProvider {
@@ -29,7 +32,7 @@ export class IntlMoscowDateProvider implements MoscowDateProvider {
   }
 }
 
-export class EaeuPermitRegistryClient {
+export class EaeuPermitRegistryClient implements PermitRegistrySource {
   constructor(
     private readonly transport: JsonHttpTransport,
     private readonly parser: EaeuResponseParser,
@@ -37,13 +40,24 @@ export class EaeuPermitRegistryClient {
     private readonly baseUrl: string,
   ) {}
 
-  async findByTitle(title: string): Promise<RegistryDocument | null> {
-    const response = await this.search(title);
-    const externalId = this.parser.findExactSearchId(response.body, title);
-    return externalId ? this.getByExternalId(externalId) : null;
+  supports(documentType: PermitDocumentType): boolean {
+    return documentType === 'state_registration_certificate';
   }
 
-  async findStatusByTitle(title: string): Promise<RegistryDocumentStatus | null> {
+  async findByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocument | null> {
+    const response = await this.search(title);
+    const externalId = this.parser.findExactSearchId(response.body, title);
+    if (!externalId) {
+      return null;
+    }
+    const document = await this.getByExternalId(documentType, externalId);
+    if (!document) {
+      throw new RegistryError('REGISTRY_RECORD_MISSING', 'EAEU search result has no card.', false);
+    }
+    return document;
+  }
+
+  async findStatusByTitle(_documentType: PermitDocumentType, title: string): Promise<RegistryDocumentStatus | null> {
     const response = await this.search(title);
     return this.parser.parseSearchStatus(response.body, title);
   }
@@ -60,11 +74,11 @@ export class EaeuPermitRegistryClient {
         sort: [],
       },
     });
-    this.assertSuccess(response);
+    assertRegistryHttpSuccess(response.status, 'EAEU request');
     return response;
   }
 
-  async getByExternalId(externalId: string): Promise<RegistryDocument | null> {
+  async getByExternalId(_documentType: PermitDocumentType, externalId: string): Promise<RegistryDocument | null> {
     const query = new URLSearchParams({ id: externalId, date: this.dateProvider.today() });
     const response = await this.transport.request({
       method: 'GET',
@@ -73,24 +87,11 @@ export class EaeuPermitRegistryClient {
     if (response.status === 404) {
       return null;
     }
-    this.assertSuccess(response);
+    assertRegistryHttpSuccess(response.status, 'EAEU request');
     const document = this.parser.parseCard(response.body);
     if (document.externalId !== externalId) {
       throw new RegistryError('INVALID_REGISTRY_RESPONSE', 'EAEU card ID does not match the requested ID.', false);
     }
     return document;
-  }
-
-  private assertSuccess(response: JsonHttpResponse): void {
-    if (response.status >= 200 && response.status < 300) {
-      return;
-    }
-    throw new RegistryError(
-      response.status === 408 || response.status === 429 || response.status >= 500
-        ? 'REGISTRY_TEMPORARY_UNAVAILABLE'
-        : 'INVALID_REGISTRY_RESPONSE',
-      `EAEU request failed with HTTP ${response.status}.`,
-      response.status === 408 || response.status === 429 || response.status >= 500,
-    );
   }
 }

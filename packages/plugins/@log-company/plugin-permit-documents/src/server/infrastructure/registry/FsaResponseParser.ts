@@ -14,20 +14,22 @@ import {
   type RegistryDocument,
   type RegistryDocumentStatus,
 } from '../../domain/permit-document/RegistryDocument';
-import { asArray, asRecord, nullableString, numberValue, stringValue } from './RegistryValueReader';
+import { asArray, asRecord, numberValue, stringValue } from './RegistryValueReader';
 
 export class FsaResponseParser {
   findExactSearchId(body: unknown, title: string): string | null {
     const exactItem = this.findExactSearchItem(body, title);
-    const id = exactItem ? numberValue(exactItem.id) : null;
-    return id === null ? null : String(id);
+    if (!exactItem) {
+      return null;
+    }
+    const id = numberValue(exactItem.id);
+    if (id === null) {
+      throw new InvalidRegistryDocumentError('FSA search result ID is missing.');
+    }
+    return String(id);
   }
 
-  parseSearchStatus(
-    documentType: Exclude<PermitDocumentType, 'state_registration_certificate'>,
-    body: unknown,
-    title: string,
-  ): RegistryDocumentStatus | null {
+  parseSearchStatus(documentType: PermitDocumentType, body: unknown, title: string): RegistryDocumentStatus | null {
     const item = this.findExactSearchItem(body, title);
     if (!item) {
       return null;
@@ -47,10 +49,7 @@ export class FsaResponseParser {
     };
   }
 
-  parseCard(
-    documentType: Exclude<PermitDocumentType, 'state_registration_certificate'>,
-    body: unknown,
-  ): RegistryDocument {
+  parseCard(documentType: PermitDocumentType, body: unknown): RegistryDocument {
     const card = asRecord(body);
     const statusId = numberValue(card.idStatus);
     const status = statusId === null ? null : mapFsaStatus(statusId);
@@ -62,7 +61,7 @@ export class FsaResponseParser {
     const product = asRecord(card.product);
     const manufacturer = asRecord(card.manufacturer);
     const technicalRegulations = asArray(card.idTechnicalReglaments).map(numberValue);
-    if (externalId === null || technicalRegulations.some((value) => value === null)) {
+    if (externalId === null || !technicalRegulations.every((value): value is number => value !== null)) {
       throw new InvalidRegistryDocumentError('FSA card identifiers are missing or invalid.');
     }
 
@@ -72,28 +71,29 @@ export class FsaResponseParser {
       documentName: stringValue(card.number) || '',
       documentType,
       validFrom: stringValue(declaration ? card.declRegDate : card.certRegDate) || '',
-      validUntil: this.normalizeDate(nullableString(declaration ? card.declEndDate : card.certEndDate)),
+      validUntil: this.normalizeDate(stringValue(declaration ? card.declEndDate : card.certEndDate)),
       status,
       productInformation: this.productInformation(product),
-      manufacturerName: nullableString(manufacturer.fullName),
+      manufacturerName: stringValue(manufacturer.fullName),
       manufacturerAddress:
         Array.from(
           new Set(
             asArray(manufacturer.addresses)
-              .map((address) => nullableString(asRecord(address).fullAddress)?.trim())
-              .filter((address): address is string => Boolean(address)),
+              .map((address) => stringValue(asRecord(address).fullAddress))
+              .filter((address): address is string => address !== null),
           ),
         ).join('\n') || null,
-      technicalRegulations: technicalRegulations.map((fsaId) => ({ source: 'FSA' as const, fsaId: fsaId as number })),
+      technicalRegulations: technicalRegulations.map((fsaId) => ({ fsaId })),
     };
   }
 
   private findExactSearchItem(body: unknown, title: string): Record<string, unknown> | null {
-    return (
-      asArray(asRecord(body).items)
-        .map(asRecord)
-        .find((item) => stringValue(item.number)?.trim() === title.trim()) || null
-    );
+    const items = asRecord(body).items;
+    if (!Array.isArray(items)) {
+      throw new InvalidRegistryDocumentError('FSA search response has no items array.');
+    }
+    const documentNumber = title.trim();
+    return items.map(asRecord).find((item) => stringValue(item.number) === documentNumber) ?? null;
   }
 
   private productInformation(product: Record<string, unknown>): string {
@@ -107,11 +107,11 @@ export class FsaResponseParser {
     return asArray(asRecord(body).validationFormNormDoc).map((value) => {
       const record = asRecord(value);
       const fsaId = numberValue(record.id);
-      const docNum = stringValue(record.docNum)?.trim();
+      const docNum = stringValue(record.docNum);
       if (fsaId === null || !docNum) {
         throw new InvalidRegistryDocumentError('FSA technical regulation response is incomplete.');
       }
-      return { fsaId, docNum, name: nullableString(record.name)?.trim() || null };
+      return { fsaId, docNum, name: stringValue(record.name) };
     });
   }
 

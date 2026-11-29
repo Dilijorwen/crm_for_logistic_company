@@ -7,12 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { EaeuTechnicalRegulationReference } from './RegistryDocument';
+import type { ResolvedTechnicalRegulationReference } from './RegistryDocument';
 
 const TECHNICAL_REGULATION_PATTERN = /ТР\s+(?:ТС|ЕАЭС)\s+\d{1,3}\s*\/\s*\d{4}/giu;
 
-export function parseEaeuTechnicalRegulations(values: readonly string[]): EaeuTechnicalRegulationReference[] {
-  const regulations = new Map<string, EaeuTechnicalRegulationReference>();
+export function parseTechnicalRegulations(values: readonly string[]): ResolvedTechnicalRegulationReference[] {
+  const regulations = new Map<string, ResolvedTechnicalRegulationReference>();
   for (const value of values) {
     const matches = Array.from(value.matchAll(TECHNICAL_REGULATION_PATTERN));
     for (let index = 0; index < matches.length; index += 1) {
@@ -26,7 +26,7 @@ export function parseEaeuTechnicalRegulations(values: readonly string[]): EaeuTe
       const name = precedingName || normalizeName(value.slice(nameStart, nameEnd));
       const current = regulations.get(docNum);
       if (!current || (current.name === null && name !== null)) {
-        regulations.set(docNum, { source: 'EAEU', docNum, name });
+        regulations.set(docNum, { docNum, name });
       }
     }
   }

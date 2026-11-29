@@ -7,10 +7,13 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { PermitDocumentType } from '../../domain/permit-document/PermitDocumentPolicy';
 import type { RegistryDocument, RegistryDocumentStatus } from '../../domain/permit-document/RegistryDocument';
 import { RegistryError } from '../../domain/permit-document/RegistryErrors';
-import type { TextHttpResponse, TextHttpTransport } from '../http/TextHttpTransport';
-import { SwisResponseParser, type SwisPermitDocumentType, type SwisRegistrySummary } from './SwisResponseParser';
+import type { TextHttpTransport } from '../http/TextHttpTransport';
+import { assertRegistryHttpSuccess } from '../http/RegistryHttp';
+import type { PermitRegistrySource } from './CompositePermitRegistryGateway';
+import { SwisResponseParser, type SwisPermitDocumentType } from './SwisResponseParser';
 
 const SEARCH_PATHS: Record<SwisPermitDocumentType, string> = {
   declaration_of_conformity: '/Registry/DeclarationOfConformity',
@@ -21,47 +24,67 @@ const REQUEST_HEADERS = {
   'User-Agent': 'LogCompanyPermitDocuments/1.0',
 };
 
-export class SwisPermitRegistryClient {
+export class SwisPermitRegistryClient implements PermitRegistrySource {
   constructor(
     private readonly transport: TextHttpTransport,
     private readonly parser: SwisResponseParser,
     private readonly baseUrl: string,
   ) {}
 
-  async findByTitle(documentType: SwisPermitDocumentType, title: string): Promise<RegistryDocument | null> {
-    const summary = await this.search(documentType, title);
-    return summary ? this.loadDocument(documentType, summary) : null;
+  supports(documentType: PermitDocumentType, title: string): boolean {
+    return documentType !== 'state_registration_certificate' && /(?:^|[\s./-])KG(?=\s*\d|[\s./-]|$)/iu.test(title);
   }
 
-  async findStatusByTitle(documentType: SwisPermitDocumentType, title: string): Promise<RegistryDocumentStatus | null> {
-    const summary = await this.search(documentType, title);
-    return summary
-      ? {
-          externalId: summary.externalId,
-          externalStatus: summary.externalStatus,
-          documentName: summary.documentName,
-          documentType,
-          status: summary.status,
-        }
-      : null;
+  async findByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocument | null> {
+    return this.findDocument(documentType, title);
+  }
+
+  async findStatusByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocumentStatus | null> {
+    const search = await this.search(documentType, title);
+    return this.parser.parseSearchStatus(search.html, title, search.documentType);
   }
 
   async getByExternalId(
-    documentType: SwisPermitDocumentType,
+    documentType: PermitDocumentType,
     externalId: string,
     title: string,
   ): Promise<RegistryDocument | null> {
-    const summary = await this.search(documentType, title);
+    return this.findDocument(documentType, title, externalId);
+  }
+
+  private async findDocument(
+    documentType: PermitDocumentType,
+    title: string,
+    externalId?: string,
+  ): Promise<RegistryDocument | null> {
+    const search = await this.search(documentType, title);
+    const summary = this.parser.parseSearch(search.html, title, search.documentType);
     if (!summary) {
       return null;
     }
-    if (summary.externalId.toLocaleLowerCase('en-US') !== externalId.toLocaleLowerCase('en-US')) {
+    if (externalId && summary.externalId.toLowerCase() !== externalId.toLowerCase()) {
       throw new RegistryError('INVALID_REGISTRY_RESPONSE', 'SWIS search result ID does not match the saved ID.', false);
     }
-    return this.loadDocument(documentType, summary);
+
+    const response = await this.transport.request({
+      method: 'GET',
+      url: `${this.baseUrl}/Doc/${encodeURIComponent(summary.externalId)}`,
+      headers: REQUEST_HEADERS,
+    });
+    if (response.status === 404) {
+      throw new RegistryError('REGISTRY_RECORD_MISSING', 'SWIS search result has no card.', false);
+    }
+    assertRegistryHttpSuccess(response.status, 'SWIS document request');
+    return { ...summary, ...this.parser.parseCard(response.body) };
   }
 
-  private async search(documentType: SwisPermitDocumentType, title: string): Promise<SwisRegistrySummary | null> {
+  private async search(
+    documentType: PermitDocumentType,
+    title: string,
+  ): Promise<{ html: string; documentType: SwisPermitDocumentType }> {
+    if (documentType === 'state_registration_certificate') {
+      throw new RegistryError('REGISTRY_NOT_CONFIGURED', 'SWIS does not support this document type.', false);
+    }
     const query = new URLSearchParams({
       RegisterNumber: title,
       Status: 'Все',
@@ -82,46 +105,7 @@ export class SwisPermitRegistryClient {
       url: `${this.baseUrl}${SEARCH_PATHS[documentType]}?${query.toString()}`,
       headers: REQUEST_HEADERS,
     });
-    this.assertSuccess(response, 'search');
-    return this.parser.parseSearch(response.body, title, documentType);
-  }
-
-  private async loadDocument(
-    documentType: SwisPermitDocumentType,
-    summary: SwisRegistrySummary,
-  ): Promise<RegistryDocument | null> {
-    const response = await this.transport.request({
-      method: 'GET',
-      url: `${this.baseUrl}/Doc/${encodeURIComponent(summary.externalId)}`,
-      headers: REQUEST_HEADERS,
-    });
-    if (response.status === 404) {
-      return null;
-    }
-    this.assertSuccess(response, 'document');
-    return {
-      externalId: summary.externalId,
-      externalStatus: summary.externalStatus,
-      documentName: summary.documentName,
-      documentType,
-      validFrom: summary.validFrom,
-      validUntil: summary.validUntil,
-      status: summary.status,
-      productInformation: summary.productInformation,
-      ...this.parser.parseManufacturer(response.body),
-      technicalRegulations: this.parser.parseTechnicalRegulations(response.body),
-    };
-  }
-
-  private assertSuccess(response: TextHttpResponse, operation: string): void {
-    if (response.status >= 200 && response.status < 300) {
-      return;
-    }
-    const isTemporary = response.status === 408 || response.status === 429 || response.status >= 500;
-    throw new RegistryError(
-      isTemporary ? 'REGISTRY_TEMPORARY_UNAVAILABLE' : 'INVALID_REGISTRY_RESPONSE',
-      `SWIS ${operation} request failed with HTTP ${response.status}.`,
-      isTemporary,
-    );
+    assertRegistryHttpSuccess(response.status, 'SWIS search request');
+    return { html: response.body, documentType };
   }
 }

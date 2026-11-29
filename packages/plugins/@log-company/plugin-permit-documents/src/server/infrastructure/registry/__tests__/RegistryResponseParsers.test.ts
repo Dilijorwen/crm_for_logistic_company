@@ -82,7 +82,7 @@ describe('registry response parsers', () => {
       status: 'suspended',
       validUntil: '2031-08-25',
       productInformation: 'Игрушка 1\nИгрушка 2',
-      technicalRegulations: [{ source: 'FSA', fsaId: 17 }],
+      technicalRegulations: [{ fsaId: 17 }],
     });
   });
 
@@ -146,8 +146,20 @@ describe('registry response parsers', () => {
       documentName: 'BY.1',
       validUntil: null,
       status: 'valid',
-      technicalRegulations: [{ source: 'EAEU', docNum: 'ТР ТС 009/2011', name: 'О безопасности продукции' }],
+      technicalRegulations: [{ docNum: 'ТР ТС 009/2011', name: 'О безопасности продукции' }],
     });
+  });
+
+  it('distinguishes a malformed search response from an empty result in FSA and EAEU', () => {
+    const fsa = new FsaResponseParser();
+    const eaeu = new EaeuResponseParser();
+
+    expect(fsa.findExactSearchId({ items: [] }, 'DOC')).toBeNull();
+    expect(eaeu.findExactSearchId([], 'DOC')).toBeNull();
+    expect(() => fsa.findExactSearchId({ error: 'unavailable' }, 'DOC')).toThrow('has no items array');
+    expect(() => eaeu.findExactSearchId({ error: 'unavailable' }, 'DOC')).toThrow('is not an array');
+    expect(() => fsa.findExactSearchId({ items: [{ number: 'DOC' }] }, 'DOC')).toThrow('ID is missing');
+    expect(() => eaeu.findExactSearchId([{ data: { NUMB_DOC: 'DOC' } }], 'DOC')).toThrow('ID is missing');
   });
 
   it('turns an unknown registry status into a parsing error', () => {

@@ -11,6 +11,8 @@ import { describe, expect, it } from 'vitest';
 import { SwisResponseParser } from '../SwisResponseParser';
 
 const title = 'ЕАЭС KG 417/043.CN.02.08910';
+const regulationRow = `<tr><td>Обозначение ТР (НД) с указанием разделов</td>
+  <td>Технического регламента Таможенного союза &quot;О безопасности игрушек&quot; (ТР ТС 008/2011)</td></tr>`;
 const declarationTitle = 'ЕАЭС KG417/013.Д.0002575';
 
 function searchHtml(status = 'Действует'): string {
@@ -49,22 +51,24 @@ describe('SwisResponseParser', () => {
     const html = `<table><tr><td>Юридический адрес</td><td>Заявитель</td></tr>
       <tr><td>Полное наименование организации-изготовителя продукции</td><td>Завод</td></tr>
       <tr><td>Юридический адрес (включая наименование государства)</td><td>Адрес изготовителя</td></tr>
-      <tr><td>Юридический адрес</td><td>Регистрирующий орган</td></tr></table>`;
-    expect(new SwisResponseParser().parseManufacturer(html)).toEqual({
+      <tr><td>Юридический адрес</td><td>Регистрирующий орган</td></tr>${regulationRow}</table>`;
+    expect(new SwisResponseParser().parseCard(html)).toMatchObject({
       manufacturerName: 'Завод',
       manufacturerAddress: 'Адрес изготовителя',
+      technicalRegulations: [{ docNum: 'ТР ТС 008/2011', name: 'О безопасности игрушек' }],
     });
     expect(
-      new SwisResponseParser().parseManufacturer(
-        '<table><tr><td>Юридический адрес</td><td>Заявитель</td></tr></table>',
+      new SwisResponseParser().parseCard(
+        `<table><tr><td>Юридический адрес</td><td>Заявитель</td></tr>${regulationRow}</table>`,
       ),
-    ).toEqual({ manufacturerName: null, manufacturerAddress: null });
+    ).toMatchObject({ manufacturerName: null, manufacturerAddress: null });
   });
   it('parses the exact certificate row, Russian dates, entities and document UUID', () => {
     expect(new SwisResponseParser().parseSearch(searchHtml(), title, 'certificate_of_conformity')).toEqual({
       externalId: '7eb3a979-d6da-413f-ab45-b218803003d7',
       externalStatus: 'Действует',
       documentName: title,
+      documentType: 'certificate_of_conformity',
       validFrom: '2025-03-31',
       validUntil: '2030-03-30',
       status: 'valid',
@@ -93,6 +97,7 @@ describe('SwisResponseParser', () => {
       externalId: 'e37af2ee-554e-4c19-a898-1c8a8e2bc580',
       externalStatus: 'Действует',
       documentName: declarationTitle,
+      documentType: 'declaration_of_conformity',
       validFrom: '2026-02-19',
       validUntil: '2029-02-18',
       status: 'valid',
@@ -110,23 +115,23 @@ describe('SwisResponseParser', () => {
     ).toThrow('does not contain the registry form');
   });
 
+  it('distinguishes missing full-search columns from an empty result', () => {
+    const html = `<table id="reportTable"><tr>
+      <th>Регистрационный номер</th><th>Статус сертификата</th><th>Показать документ</th>
+    </tr></table>`;
+    const parser = new SwisResponseParser();
+    expect(parser.parseSearchStatus(html, title, 'certificate_of_conformity')).toBeNull();
+    expect(() => parser.parseSearch(html, title, 'certificate_of_conformity')).toThrow('сведения о продукции');
+  });
+
   it('rejects an unknown status instead of guessing', () => {
     expect(() =>
       new SwisResponseParser().parseSearch(searchHtml('Новый статус'), title, 'certificate_of_conformity'),
     ).toThrow('unsupported document status');
   });
 
-  it('extracts technical regulations only from the detail field', () => {
-    const html = `
-      <table>
-        <tr><td>Сведения о продукции</td><td>Товар 1</td></tr>
-        <tr>
-          <td>Обозначение ТР (НД) с указанием разделов (пунктов, подпунктов)</td>
-          <td>Технического регламента Таможенного союза &quot;О безопасности игрушек&quot; (ТР ТС 008/2011)</td>
-        </tr>
-      </table>`;
-    expect(new SwisResponseParser().parseTechnicalRegulations(html)).toEqual([
-      { source: 'EAEU', docNum: 'ТР ТС 008/2011', name: 'О безопасности игрушек' },
-    ]);
+  it('requires a dedicated technical regulations field in the card', () => {
+    const html = '<table><tr><td>Сведения о продукции</td><td>ТР ТС 008/2011</td></tr></table>';
+    expect(() => new SwisResponseParser().parseCard(html)).toThrow('has no technical regulation field');
   });
 });

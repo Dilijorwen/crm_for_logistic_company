@@ -11,8 +11,6 @@ import {
   buildPermitDocumentName,
   InvalidRegistryDocumentError,
   validateRegistryDocument,
-  type EaeuTechnicalRegulationReference,
-  type FsaTechnicalRegulationReference,
   type RegistryDocument,
 } from '../domain/permit-document/RegistryDocument';
 import { RegistryError } from '../domain/permit-document/RegistryErrors';
@@ -21,7 +19,7 @@ import type {
   PermitDocumentRepository,
   TechnicalRegulationCandidate,
 } from './ports/PermitDocumentRepository';
-import type { PermitRegistryGateway } from './ports/PermitRegistryGateway';
+import type { FsaTechnicalRegulationCatalog, PermitRegistryGateway } from './ports/PermitRegistryGateway';
 import type { SyncClock, SyncLogger } from './ports/PermitDocumentSyncSupport';
 
 export type SynchronizePermitDocumentResult = 'SUCCESS' | 'NOT_FOUND' | 'ERROR' | 'STALE' | 'MISSING' | 'NOT_REQUIRED';
@@ -34,6 +32,7 @@ export class SynchronizePermitDocument {
     private readonly registry: PermitRegistryGateway,
     private readonly clock: SyncClock,
     private readonly logger: SyncLogger,
+    private readonly fsaTechnicalRegulations: FsaTechnicalRegulationCatalog,
   ) {}
 
   async execute(documentId: string): Promise<SynchronizePermitDocumentResult> {
@@ -70,8 +69,8 @@ export class SynchronizePermitDocument {
         : await this.registry.findByTitle(snapshot.documentType, snapshot.title);
       if (!registryDocument) {
         if (snapshot.externalId) {
-          await this.repository.markError(identity, checkedAt, 'REGISTRY_RECORD_MISSING');
-          return 'ERROR';
+          const result = await this.repository.markError(identity, checkedAt, 'REGISTRY_RECORD_MISSING');
+          return result === 'UPDATED' ? 'ERROR' : result;
         }
         const result = await this.repository.markNotFound(identity, checkedAt);
         return result === 'UPDATED' ? 'NOT_FOUND' : result;
@@ -107,29 +106,28 @@ export class SynchronizePermitDocument {
   }
 
   private async resolveTechnicalRegulations(document: RegistryDocument): Promise<TechnicalRegulationCandidate[]> {
-    const candidates: TechnicalRegulationCandidate[] = document.technicalRegulations
-      .filter((reference): reference is EaeuTechnicalRegulationReference => reference.source === 'EAEU')
-      .map((reference) => ({ fsaId: null, docNum: reference.docNum, name: reference.name }));
-    const fsaIds = Array.from(
-      new Set(
-        document.technicalRegulations
-          .filter((reference): reference is FsaTechnicalRegulationReference => reference.source === 'FSA')
-          .map((reference) => reference.fsaId),
-      ),
-    );
-    if (fsaIds.length === 0) {
+    const candidates: TechnicalRegulationCandidate[] = [];
+    const fsaIds = new Set<number>();
+    for (const reference of document.technicalRegulations) {
+      if ('fsaId' in reference) {
+        fsaIds.add(reference.fsaId);
+      } else {
+        candidates.push({ fsaId: null, ...reference });
+      }
+    }
+    if (fsaIds.size === 0) {
       return candidates;
     }
 
-    const existing = await this.repository.findTechnicalRegulationsByFsaIds(fsaIds);
+    const existing = await this.repository.findTechnicalRegulationsByFsaIds([...fsaIds]);
     candidates.push(...existing.map((item) => ({ fsaId: item.fsaId, docNum: item.docNum, name: item.name })));
-    const existingIds = new Set(existing.flatMap((item) => (item.fsaId === null ? [] : [item.fsaId])));
-    const missingIds = fsaIds.filter((fsaId) => !existingIds.has(fsaId));
+    const existingIds = new Set(existing.map((item) => item.fsaId));
+    const missingIds = [...fsaIds].filter((fsaId) => !existingIds.has(fsaId));
     if (missingIds.length === 0) {
       return candidates;
     }
 
-    const resolved = await this.registry.getFsaTechnicalRegulations(missingIds);
+    const resolved = await this.fsaTechnicalRegulations.getTechnicalRegulations(missingIds);
     const resolvedIds = new Set(resolved.map((item) => item.fsaId));
     if (missingIds.some((fsaId) => !resolvedIds.has(fsaId))) {
       throw new RegistryError('INVALID_REGISTRY_RESPONSE', 'FSA did not resolve every technical regulation.', false);

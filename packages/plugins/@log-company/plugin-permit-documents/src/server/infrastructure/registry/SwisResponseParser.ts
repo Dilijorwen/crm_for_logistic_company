@@ -11,9 +11,10 @@ import { Parser } from 'htmlparser2';
 import {
   InvalidRegistryDocumentError,
   mapSwisStatus,
-  type EaeuTechnicalRegulationReference,
+  type RegistryDocument,
+  type RegistryDocumentStatus,
 } from '../../domain/permit-document/RegistryDocument';
-import { parseEaeuTechnicalRegulations } from '../../domain/permit-document/TechnicalRegulationParser';
+import { parseTechnicalRegulations } from '../../domain/permit-document/TechnicalRegulationParser';
 
 interface HtmlCell {
   kind: 'td' | 'th';
@@ -30,15 +31,8 @@ interface HtmlRowsResult {
   rows: HtmlRow[];
 }
 
-export interface SwisRegistrySummary {
-  externalId: string;
-  externalStatus: string;
-  documentName: string;
-  validFrom: string;
-  validUntil: string | null;
-  status: 'valid' | 'suspended' | 'terminated';
-  productInformation: string;
-}
+type SwisSearchResult = Omit<RegistryDocument, 'manufacturerName' | 'manufacturerAddress' | 'technicalRegulations'>;
+type SwisCardDetails = Pick<RegistryDocument, 'manufacturerName' | 'manufacturerAddress' | 'technicalRegulations'>;
 
 export type SwisPermitDocumentType = 'declaration_of_conformity' | 'certificate_of_conformity';
 
@@ -76,7 +70,36 @@ const MONTH_NUMBERS: Record<string, string> = {
 };
 
 export class SwisResponseParser {
-  parseSearch(html: string, title: string, documentType: SwisPermitDocumentType): SwisRegistrySummary | null {
+  parseSearch(html: string, title: string, documentType: SwisPermitDocumentType): SwisSearchResult | null {
+    const match = this.findSearchResult(html, title, documentType);
+    if (!match) {
+      return null;
+    }
+    const { columns, entry } = match;
+    const productIndex = this.requiredColumn(columns, 'сведения о продукции');
+    const validFromIndex = this.requiredColumn(columns, SEARCH_COLUMN_NAMES[documentType].validFrom);
+    const validUntilIndex = this.requiredColumn(columns, 'дата окончания действия');
+    if (!entry) {
+      return null;
+    }
+    const { document, row } = entry;
+    return {
+      ...document,
+      validFrom: this.parseDate(this.cellText(row, validFromIndex, 'registration date')),
+      validUntil: this.parseNullableDate(row.cells[validUntilIndex]?.text || ''),
+      productInformation: this.cellText(row, productIndex, 'product information'),
+    };
+  }
+
+  parseSearchStatus(html: string, title: string, documentType: SwisPermitDocumentType): RegistryDocumentStatus | null {
+    return this.findSearchResult(html, title, documentType)?.entry?.document ?? null;
+  }
+
+  private findSearchResult(
+    html: string,
+    title: string,
+    documentType: SwisPermitDocumentType,
+  ): { columns: ReadonlyMap<string, number>; entry: { document: RegistryDocumentStatus; row: HtmlRow } | null } | null {
     const result = this.readRows(html, 'reportTable');
     if (!result.tableFound) {
       if (SEARCH_FORM_PATTERN.test(html)) {
@@ -88,73 +111,67 @@ export class SwisResponseParser {
     if (!headerRow) {
       throw new InvalidRegistryDocumentError('SWIS search table has no header row.');
     }
-    const columns = new Map(
-      headerRow.cells.map((cell, index) => [this.normalizeText(cell.text).toLocaleLowerCase('ru-RU'), index]),
-    );
-    const searchColumnNames = SEARCH_COLUMN_NAMES[documentType];
+    const columns = new Map(headerRow.cells.map((cell, index) => [cell.text.toLocaleLowerCase('ru-RU'), index]));
     const documentNameIndex = this.requiredColumn(columns, 'регистрационный номер');
-    const statusIndex = this.requiredColumn(columns, searchColumnNames.status);
-    const productIndex = this.requiredColumn(columns, 'сведения о продукции');
-    const validFromIndex = this.requiredColumn(columns, searchColumnNames.validFrom);
-    const validUntilIndex = this.requiredColumn(columns, 'дата окончания действия');
+    const statusIndex = this.requiredColumn(columns, SEARCH_COLUMN_NAMES[documentType].status);
     const documentLinkIndex = this.requiredColumn(columns, 'показать документ');
+    const documentNumber = this.normalizeText(title);
     const row = result.rows.find(
       (candidate) =>
         candidate.cells.every((cell) => cell.kind === 'td') &&
-        this.normalizeText(candidate.cells[documentNameIndex]?.text || '') === this.normalizeText(title),
+        candidate.cells[documentNameIndex]?.text === documentNumber,
     );
     if (!row) {
-      return null;
+      return { columns, entry: null };
     }
     const externalStatus = this.cellText(row, statusIndex, 'status');
     const status = mapSwisStatus(externalStatus);
     if (status === null) {
       throw new InvalidRegistryDocumentError('SWIS returned an unsupported document status.');
     }
-    const documentLink = row.cells[documentLinkIndex]?.links.find((link) => UUID_PATH_PATTERN.test(link));
-    const externalId = documentLink ? UUID_PATH_PATTERN.exec(documentLink)?.[1] : null;
+    const externalId = row.cells[documentLinkIndex]?.links
+      .map((link) => UUID_PATH_PATTERN.exec(link)?.[1])
+      .find(Boolean);
     if (!externalId) {
       throw new InvalidRegistryDocumentError('SWIS document UUID is missing.');
     }
     return {
-      externalId,
-      externalStatus,
-      documentName: this.cellText(row, documentNameIndex, 'document number'),
-      validFrom: this.parseDate(this.cellText(row, validFromIndex, 'registration date')),
-      validUntil: this.parseNullableDate(this.normalizeText(row.cells[validUntilIndex]?.text || '')),
-      status,
-      productInformation: this.cellText(row, productIndex, 'product information'),
+      columns,
+      entry: {
+        document: {
+          externalId,
+          externalStatus,
+          documentName: this.cellText(row, documentNameIndex, 'document number'),
+          documentType,
+          status,
+        },
+        row,
+      },
     };
   }
 
-  parseManufacturer(html: string): { manufacturerName: string | null; manufacturerAddress: string | null } {
+  parseCard(html: string): SwisCardDetails {
     const { rows } = this.readRows(html);
-    const manufacturerIndex = rows.findIndex((row) =>
-      this.normalizeText(row.cells[0]?.text || '')
-        .toLocaleLowerCase('ru-RU')
-        .startsWith('полное наименование организации-изготовителя'),
+    const manufacturerIndex = rows.findIndex(
+      (row) => row.cells[0]?.text.toLocaleLowerCase('ru-RU').startsWith('полное наименование организации-изготовителя'),
     );
-    const manufacturerName =
-      manufacturerIndex < 0 ? null : this.normalizeText(rows[manufacturerIndex].cells[1]?.text || '') || null;
-    const nextRow = manufacturerIndex < 0 ? undefined : rows[manufacturerIndex + 1];
-    const addressRow = this.normalizeText(nextRow?.cells[0]?.text || '')
-      .toLocaleLowerCase('ru-RU')
-      .startsWith('юридический адрес')
+    const manufacturerRow = rows[manufacturerIndex];
+    // The applicant and registration authority can use the same address label.
+    const nextRow = manufacturerRow ? rows[manufacturerIndex + 1] : undefined;
+    const addressRow = nextRow?.cells[0]?.text.toLocaleLowerCase('ru-RU').startsWith('юридический адрес')
       ? nextRow
       : undefined;
-    return { manufacturerName, manufacturerAddress: this.normalizeText(addressRow?.cells[1]?.text || '') || null };
-  }
-
-  parseTechnicalRegulations(html: string): EaeuTechnicalRegulationReference[] {
-    const result = this.readRows(html);
-    const regulationRow = result.rows.find((row) => {
-      const label = this.normalizeText(row.cells[0]?.text || '').toLocaleLowerCase('ru-RU');
-      return label.startsWith('обозначение тр (нд) с указанием разделов');
-    });
-    if (!regulationRow || regulationRow.cells.length < 2) {
+    const regulationCell = rows.find(
+      (row) => row.cells[0]?.text.toLocaleLowerCase('ru-RU').startsWith('обозначение тр (нд) с указанием разделов'),
+    )?.cells[1];
+    if (!regulationCell) {
       throw new InvalidRegistryDocumentError('SWIS document card has no technical regulation field.');
     }
-    return parseEaeuTechnicalRegulations([this.normalizeText(regulationRow.cells[1].text)]);
+    return {
+      manufacturerName: manufacturerRow?.cells[1]?.text || null,
+      manufacturerAddress: addressRow?.cells[1]?.text || null,
+      technicalRegulations: parseTechnicalRegulations([regulationCell.text]),
+    };
   }
 
   private readRows(html: string, targetTableId?: string): HtmlRowsResult {
@@ -224,7 +241,7 @@ export class SwisResponseParser {
   }
 
   private cellText(row: HtmlRow, index: number, field: string): string {
-    const value = this.normalizeText(row.cells[index]?.text || '');
+    const value = row.cells[index]?.text;
     if (!value) {
       throw new InvalidRegistryDocumentError(`SWIS ${field} is missing.`);
     }

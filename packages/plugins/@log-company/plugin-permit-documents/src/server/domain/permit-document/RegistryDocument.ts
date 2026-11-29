@@ -10,17 +10,15 @@
 import type { PermitDocumentStatus, PermitDocumentType } from './PermitDocumentPolicy';
 
 export interface FsaTechnicalRegulationReference {
-  source: 'FSA';
   fsaId: number;
 }
 
-export interface EaeuTechnicalRegulationReference {
-  source: 'EAEU';
+export interface ResolvedTechnicalRegulationReference {
   docNum: string;
   name: string | null;
 }
 
-export type TechnicalRegulationReference = FsaTechnicalRegulationReference | EaeuTechnicalRegulationReference;
+export type TechnicalRegulationReference = FsaTechnicalRegulationReference | ResolvedTechnicalRegulationReference;
 
 export interface RegistryDocumentStatus {
   externalId: string;
@@ -30,14 +28,9 @@ export interface RegistryDocumentStatus {
   status: PermitDocumentStatus;
 }
 
-export interface RegistryDocument {
-  externalId: string;
-  externalStatus: string | null;
-  documentName: string;
-  documentType: PermitDocumentType;
+export interface RegistryDocument extends RegistryDocumentStatus {
   validFrom: string;
   validUntil: string | null;
-  status: PermitDocumentStatus;
   productInformation: string;
   manufacturerName?: string | null;
   manufacturerAddress?: string | null;

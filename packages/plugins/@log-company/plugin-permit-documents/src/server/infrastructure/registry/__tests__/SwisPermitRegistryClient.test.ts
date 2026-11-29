@@ -66,7 +66,7 @@ describe('SwisPermitRegistryClient', () => {
       validFrom: '2025-03-31',
       validUntil: '2030-03-30',
       productInformation: 'Игрушки',
-      technicalRegulations: [{ source: 'EAEU', docNum: 'ТР ТС 008/2011', name: 'О безопасности игрушек' }],
+      technicalRegulations: [{ docNum: 'ТР ТС 008/2011', name: 'О безопасности игрушек' }],
     });
     expect(transport.requests).toHaveLength(2);
     expect(transport.requests[0].url).toContain('/Registry/CertificateOfConformity?');
@@ -74,7 +74,11 @@ describe('SwisPermitRegistryClient', () => {
   });
 
   it('checks status with one search request and does not load the detail page', async () => {
-    const transport = new FakeTextTransport([response(200, searchHtml)]);
+    const statusOnlyHtml = `<table id="reportTable">
+      <tr><th>Регистрационный номер</th><th>Статус сертификата</th><th>Показать документ</th></tr>
+      <tr><td>${title}</td><td>Действует</td><td><a href="/Doc/${externalId}">Показать</a></td></tr>
+    </table>`;
+    const transport = new FakeTextTransport([response(200, statusOnlyHtml)]);
     const client = new SwisPermitRegistryClient(transport, new SwisResponseParser(), 'https://swis.test');
 
     await expect(client.findStatusByTitle('certificate_of_conformity', title)).resolves.toMatchObject({

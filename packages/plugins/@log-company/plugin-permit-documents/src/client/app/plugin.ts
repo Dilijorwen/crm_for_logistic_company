@@ -11,6 +11,7 @@ import { Plugin, useActionAvailable, useCollection } from '@nocobase/client';
 import enUS from '../../locale/en-US.json';
 import ruRU from '../../locale/ru-RU.json';
 import { NAMESPACE } from '../shared/lib';
+import { PermitDocumentsPageGridModel } from '../widgets/permit-workspace';
 import {
   usePermitDocumentSyncActionProps,
   PermitDocumentSyncError,
@@ -45,6 +46,7 @@ export class PluginPermitDocumentsClient extends Plugin {
     registerCategoryFormRules();
     this.app.addComponents({ PermitDocumentStatus, PermitDocumentSyncError });
     this.flowEngine.registerModels({
+      PermitDocumentsPageGridModel,
       RelatedPermitDocumentFieldModel,
       PermitDocumentStatusFieldModel,
       PermitDocumentSyncErrorFieldModel,

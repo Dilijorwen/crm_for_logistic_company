@@ -8,74 +8,92 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { CompositePermitRegistryGateway } from '../CompositePermitRegistryGateway';
-import type { EaeuPermitRegistryClient } from '../EaeuPermitRegistryClient';
-import type { FsaPermitRegistryClient } from '../FsaPermitRegistryClient';
-import type { SwisPermitRegistryClient } from '../SwisPermitRegistryClient';
+import type { PermitDocumentType } from '../../../domain/permit-document/PermitDocumentPolicy';
+import { CompositePermitRegistryGateway, type PermitRegistrySource } from '../CompositePermitRegistryGateway';
+import { EaeuPermitRegistryClient } from '../EaeuPermitRegistryClient';
+import { EaeuResponseParser } from '../EaeuResponseParser';
+import { FsaAuthTokenProvider } from '../FsaAuthTokenProvider';
+import { FsaPermitRegistryClient } from '../FsaPermitRegistryClient';
+import { FsaResponseParser } from '../FsaResponseParser';
+import { SwisPermitRegistryClient } from '../SwisPermitRegistryClient';
+import { SwisResponseParser } from '../SwisResponseParser';
 
-function fixture() {
-  const fsa = {
-    findByTitle: vi.fn(),
-    findStatusByTitle: vi.fn(),
-    getByExternalId: vi.fn(),
-    getTechnicalRegulations: vi.fn(),
-  } as unknown as FsaPermitRegistryClient;
-  const eaeu = {
-    findByTitle: vi.fn(),
-    findStatusByTitle: vi.fn(),
-    getByExternalId: vi.fn(),
-  } as unknown as EaeuPermitRegistryClient;
-  const swis = {
-    findByTitle: vi.fn(),
-    findStatusByTitle: vi.fn(),
-    getByExternalId: vi.fn(),
-  } as unknown as SwisPermitRegistryClient;
-  return { fsa, eaeu, swis, gateway: new CompositePermitRegistryGateway(fsa, eaeu, swis) };
+function fixture(additionalSources: PermitRegistrySource[] = []) {
+  const transport = { request: vi.fn() };
+  const fsaUrl = 'https://fsa.test';
+  const sources = {
+    eaeu: new EaeuPermitRegistryClient(
+      transport,
+      new EaeuResponseParser(),
+      { today: () => '2026-01-01' },
+      'https://eaeu.test',
+    ),
+    swis: new SwisPermitRegistryClient(transport, new SwisResponseParser(), 'https://swis.test'),
+    fsa: new FsaPermitRegistryClient(
+      transport,
+      new FsaAuthTokenProvider(transport, fsaUrl, 'anonymous', 'test-password'),
+      new FsaResponseParser(),
+      fsaUrl,
+    ),
+  };
+  const gateway = new CompositePermitRegistryGateway([...additionalSources, sources.eaeu, sources.swis, sources.fsa]);
+  const calls = Object.fromEntries(
+    Object.entries(sources).map(([name, source]) => [
+      name,
+      {
+        findByTitle: vi.spyOn(source, 'findByTitle').mockResolvedValue(null),
+        findStatusByTitle: vi.spyOn(source, 'findStatusByTitle').mockResolvedValue(null),
+        getByExternalId: vi.spyOn(source, 'getByExternalId').mockResolvedValue(null),
+      },
+    ]),
+  );
+  return { calls, gateway };
 }
 
 describe('CompositePermitRegistryGateway', () => {
-  it('routes KG certificates and declarations to SWIS', async () => {
-    const { fsa, swis, gateway } = fixture();
-    vi.mocked(swis.findByTitle).mockResolvedValue(null);
-    vi.mocked(fsa.findByTitle).mockResolvedValue(null);
+  const examples: Array<[PermitDocumentType, string, string]> = [
+    ['certificate_of_conformity', 'ЕАЭС KG 417/043.CN.02.08910', 'swis'],
+    ['declaration_of_conformity', 'ЕАЭС KG417/013.Д.0002575', 'swis'],
+    ['certificate_of_conformity', 'ЕАЭС RU С-CN.РА01.А.00001/26', 'fsa'],
+    ['declaration_of_conformity', 'ЕАЭС RU Д-CN.РА01.А.00001/26', 'fsa'],
+    ['state_registration_certificate', 'KG.01.01.01.001.R.000000.01.26', 'eaeu'],
+  ];
 
-    await gateway.findByTitle('certificate_of_conformity', 'ЕАЭС KG 417/043.CN.02.08910');
-    await gateway.findByTitle('declaration_of_conformity', 'ЕАЭС KG417/013.Д.0002575');
-    await gateway.findByTitle('certificate_of_conformity', 'ЕАЭС RU С-CN.РА01.А.00001/26');
-    await gateway.findByTitle('declaration_of_conformity', 'ЕАЭС RU Д-CN.РА01.А.00001/26');
+  it.each(examples)('keeps all operations for %s %s with %s', async (documentType, title, sourceName) => {
+    const { calls, gateway } = fixture();
 
-    expect(swis.findByTitle).toHaveBeenCalledTimes(2);
-    expect(swis.findByTitle).toHaveBeenNthCalledWith(2, 'declaration_of_conformity', 'ЕАЭС KG417/013.Д.0002575');
-    expect(fsa.findByTitle).toHaveBeenCalledTimes(2);
+    await gateway.findByTitle(documentType, title);
+    await gateway.findStatusByTitle(documentType, title);
+    await gateway.getByExternalId(documentType, 'saved-id', title);
+
+    const selected = calls[sourceName];
+    expect(selected.findByTitle).toHaveBeenCalledWith(documentType, title);
+    expect(selected.findStatusByTitle).toHaveBeenCalledWith(documentType, title);
+    expect(selected.getByExternalId).toHaveBeenCalledWith(documentType, 'saved-id', title);
+    for (const other of Object.values(calls).filter((entry) => entry !== selected)) {
+      expect(other.findByTitle).not.toHaveBeenCalled();
+      expect(other.findStatusByTitle).not.toHaveBeenCalled();
+      expect(other.getByExternalId).not.toHaveBeenCalled();
+    }
   });
 
-  it('uses SWIS for status checks and full refreshes of saved KG certificates', async () => {
-    const { fsa, swis, gateway } = fixture();
-    vi.mocked(swis.findStatusByTitle).mockResolvedValue(null);
-    vi.mocked(swis.getByExternalId).mockResolvedValue(null);
-    const title = 'ЕАЭС KG 417/043.CN.02.08910';
+  it('accepts a new source ahead of FSA and does not fall through when that source fails', async () => {
+    const source: PermitRegistrySource = {
+      supports: (_type, title) => title.startsWith('NEW-'),
+      findByTitle: vi.fn().mockRejectedValue(new Error('New registry unavailable')),
+      findStatusByTitle: vi.fn(),
+      getByExternalId: vi.fn(),
+    };
+    const { calls, gateway } = fixture([source]);
 
-    await gateway.findStatusByTitle('certificate_of_conformity', title);
-    await gateway.getByExternalId('certificate_of_conformity', 'uuid', title);
-
-    expect(swis.findStatusByTitle).toHaveBeenCalledWith('certificate_of_conformity', title);
-    expect(swis.getByExternalId).toHaveBeenCalledWith('certificate_of_conformity', 'uuid', title);
-    expect(fsa.findStatusByTitle).not.toHaveBeenCalled();
-    expect(fsa.getByExternalId).not.toHaveBeenCalled();
+    await expect(gateway.findByTitle('certificate_of_conformity', 'NEW-1')).rejects.toThrow('New registry unavailable');
+    expect(calls.fsa.findByTitle).not.toHaveBeenCalled();
   });
 
-  it('uses SWIS for status checks and full refreshes of saved KG declarations', async () => {
-    const { fsa, swis, gateway } = fixture();
-    vi.mocked(swis.findStatusByTitle).mockResolvedValue(null);
-    vi.mocked(swis.getByExternalId).mockResolvedValue(null);
-    const title = 'ЕАЭС KG417/013.Д.0002575';
-
-    await gateway.findStatusByTitle('declaration_of_conformity', title);
-    await gateway.getByExternalId('declaration_of_conformity', 'uuid', title);
-
-    expect(swis.findStatusByTitle).toHaveBeenCalledWith('declaration_of_conformity', title);
-    expect(swis.getByExternalId).toHaveBeenCalledWith('declaration_of_conformity', 'uuid', title);
-    expect(fsa.findStatusByTitle).not.toHaveBeenCalled();
-    expect(fsa.getByExternalId).not.toHaveBeenCalled();
+  it('rejects when no registered source accepts the document', async () => {
+    const gateway = new CompositePermitRegistryGateway([]);
+    await expect(gateway.findByTitle('certificate_of_conformity', 'DOC')).rejects.toMatchObject({
+      code: 'REGISTRY_NOT_CONFIGURED',
+    });
   });
 });

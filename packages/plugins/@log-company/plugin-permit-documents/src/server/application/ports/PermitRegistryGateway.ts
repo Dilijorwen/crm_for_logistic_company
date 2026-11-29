@@ -16,6 +16,10 @@ export interface FsaTechnicalRegulationDto {
   name: string | null;
 }
 
+export interface FsaTechnicalRegulationCatalog {
+  getTechnicalRegulations(fsaIds: readonly number[]): Promise<FsaTechnicalRegulationDto[]>;
+}
+
 export interface PermitRegistryGateway {
   findByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocument | null>;
   findStatusByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocumentStatus | null>;
@@ -24,5 +28,4 @@ export interface PermitRegistryGateway {
     externalId: string,
     title: string,
   ): Promise<RegistryDocument | null>;
-  getFsaTechnicalRegulations(fsaIds: readonly number[]): Promise<FsaTechnicalRegulationDto[]>;
 }

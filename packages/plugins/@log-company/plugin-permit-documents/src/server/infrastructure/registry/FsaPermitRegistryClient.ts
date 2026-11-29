@@ -10,14 +10,17 @@
 import type { PermitDocumentType } from '../../domain/permit-document/PermitDocumentPolicy';
 import type { RegistryDocument, RegistryDocumentStatus } from '../../domain/permit-document/RegistryDocument';
 import { RegistryError } from '../../domain/permit-document/RegistryErrors';
-import type { FsaTechnicalRegulationDto } from '../../application/ports/PermitRegistryGateway';
+import type {
+  FsaTechnicalRegulationCatalog,
+  FsaTechnicalRegulationDto,
+} from '../../application/ports/PermitRegistryGateway';
 import type { JsonHttpRequest, JsonHttpResponse, JsonHttpTransport } from '../http/JsonHttpTransport';
+import { assertRegistryHttpSuccess } from '../http/RegistryHttp';
+import type { PermitRegistrySource } from './CompositePermitRegistryGateway';
 import { FsaAuthTokenProvider } from './FsaAuthTokenProvider';
 import { FsaResponseParser } from './FsaResponseParser';
 
-type FsaDocumentType = Exclude<PermitDocumentType, 'state_registration_certificate'>;
-
-export class FsaPermitRegistryClient {
+export class FsaPermitRegistryClient implements PermitRegistrySource, FsaTechnicalRegulationCatalog {
   constructor(
     private readonly transport: JsonHttpTransport,
     private readonly tokenProvider: FsaAuthTokenProvider,
@@ -25,24 +28,33 @@ export class FsaPermitRegistryClient {
     private readonly baseUrl: string,
   ) {}
 
-  async findByTitle(documentType: FsaDocumentType, title: string): Promise<RegistryDocument | null> {
-    const response = await this.search(documentType, title);
-    const externalId = this.parser.findExactSearchId(response.body, title);
-    return externalId ? this.getByExternalId(documentType, externalId) : null;
+  supports(documentType: PermitDocumentType): boolean {
+    return documentType !== 'state_registration_certificate';
   }
 
-  async findStatusByTitle(documentType: FsaDocumentType, title: string): Promise<RegistryDocumentStatus | null> {
+  async findByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocument | null> {
+    const response = await this.search(documentType, title);
+    const externalId = this.parser.findExactSearchId(response.body, title);
+    if (!externalId) {
+      return null;
+    }
+    const document = await this.getByExternalId(documentType, externalId);
+    if (!document) {
+      throw new RegistryError('REGISTRY_RECORD_MISSING', 'FSA search result has no card.', false);
+    }
+    return document;
+  }
+
+  async findStatusByTitle(documentType: PermitDocumentType, title: string): Promise<RegistryDocumentStatus | null> {
     const response = await this.search(documentType, title);
     return this.parser.parseSearchStatus(documentType, response.body, title);
   }
 
-  private async search(documentType: FsaDocumentType, title: string): Promise<JsonHttpResponse> {
+  private async search(documentType: PermitDocumentType, title: string): Promise<JsonHttpResponse> {
     const declaration = documentType === 'declaration_of_conformity';
     const response = await this.authorizedRequest({
       method: 'POST',
-      url: `${this.baseUrl}${
-        declaration ? '/api/v1/rds/common/declarations/get' : '/api/v1/rss/common/certificates/get'
-      }`,
+      url: `${this.documentEndpoint(documentType)}/get`,
       body: {
         size: 1,
         page: 0,
@@ -57,13 +69,10 @@ export class FsaPermitRegistryClient {
     return response;
   }
 
-  async getByExternalId(documentType: FsaDocumentType, externalId: string): Promise<RegistryDocument | null> {
-    const declaration = documentType === 'declaration_of_conformity';
+  async getByExternalId(documentType: PermitDocumentType, externalId: string): Promise<RegistryDocument | null> {
     const response = await this.authorizedRequest({
       method: 'GET',
-      url: `${this.baseUrl}${
-        declaration ? '/api/v1/rds/common/declarations' : '/api/v1/rss/common/certificates'
-      }/${encodeURIComponent(externalId)}`,
+      url: `${this.documentEndpoint(documentType)}/${encodeURIComponent(externalId)}`,
     });
     if (response.status === 404) {
       return null;
@@ -93,6 +102,15 @@ export class FsaPermitRegistryClient {
     return this.parser.parseTechnicalRegulations(response.body);
   }
 
+  private documentEndpoint(documentType: PermitDocumentType): string {
+    if (documentType === 'state_registration_certificate') {
+      throw new RegistryError('REGISTRY_NOT_CONFIGURED', 'FSA does not support this document type.', false);
+    }
+    return documentType === 'declaration_of_conformity'
+      ? `${this.baseUrl}/api/v1/rds/common/declarations`
+      : `${this.baseUrl}/api/v1/rss/common/certificates`;
+  }
+
   private async authorizedRequest(request: JsonHttpRequest): Promise<JsonHttpResponse> {
     let token = await this.tokenProvider.getToken();
     let response = await this.transport.request({
@@ -111,18 +129,9 @@ export class FsaPermitRegistryClient {
   }
 
   private assertSuccess(response: JsonHttpResponse): void {
-    if (response.status >= 200 && response.status < 300) {
-      return;
-    }
     if (response.status === 401 || response.status === 403) {
       throw new RegistryError('REGISTRY_AUTHENTICATION_FAILED', 'FSA authorization failed.', false);
     }
-    throw new RegistryError(
-      response.status === 408 || response.status === 429 || response.status >= 500
-        ? 'REGISTRY_TEMPORARY_UNAVAILABLE'
-        : 'INVALID_REGISTRY_RESPONSE',
-      `FSA request failed with HTTP ${response.status}.`,
-      response.status === 408 || response.status === 429 || response.status >= 500,
-    );
+    assertRegistryHttpSuccess(response.status, 'FSA request');
   }
 }
