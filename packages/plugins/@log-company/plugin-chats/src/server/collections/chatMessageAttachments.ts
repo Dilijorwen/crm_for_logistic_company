@@ -21,10 +21,7 @@ export default defineCollection({
   logging: true,
   filterTargetKey: ['id'],
   migrationRules: ['overwrite', 'schema-only'],
-  indexes: [
-    { name: 'chat_message_attachments_storage_key_unique', unique: true, fields: ['storage_key'] },
-    { name: 'chat_message_attachments_message_idx', fields: ['message_id'] },
-  ],
+  indexes: [{ name: 'chat_message_attachments_message_idx', fields: ['message_id'] }],
   fields: [
     { type: 'snowflakeId', name: 'id', interface: 'snowflakeId', primaryKey: true, allowNull: false },
     { type: 'bigInt', name: 'message_id', interface: 'integer', isForeignKey: true, allowNull: false },

@@ -21,10 +21,7 @@ export default defineCollection({
   logging: true,
   filterTargetKey: ['id'],
   migrationRules: ['overwrite', 'schema-only'],
-  indexes: [
-    { name: 'chats_direct_key_unique', unique: true, fields: ['direct_key'] },
-    { name: 'chats_last_message_at_idx', fields: [{ name: 'last_message_at', order: 'DESC' }] },
-  ],
+  indexes: [{ name: 'chats_last_message_at_idx', fields: [{ name: 'last_message_at', order: 'DESC' }] }],
   fields: [
     { type: 'snowflakeId', name: 'id', interface: 'snowflakeId', primaryKey: true, allowNull: false },
     { type: 'string', name: 'type', interface: 'select', allowNull: false },
