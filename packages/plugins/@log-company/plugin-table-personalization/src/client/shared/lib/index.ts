@@ -7,5 +7,5 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-export { tableIdentity } from './tableIdentity';
+export { tableIdentity, tableOwner } from './tableIdentity';
 export { templateFilterKey } from './templateFilterKey';

@@ -45,7 +45,7 @@ export class FilterTemplatesController {
     isLoading: false,
     isSaving: false,
     isApplying: false,
-    selectedTemplateId: undefined as string | undefined,
+    selectedTemplateId: undefined as string | null | undefined,
     error: '',
   });
   private identity?: TableIdentity;
@@ -146,7 +146,7 @@ export class FilterTemplatesController {
     try {
       const success = await operation();
       if (generation !== this.generation) return false;
-      if (success) this.state.selectedTemplateId = id;
+      if (success) this.state.selectedTemplateId = id ?? null;
       return success;
     } catch (error) {
       if (generation === this.generation)

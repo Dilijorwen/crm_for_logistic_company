@@ -9,6 +9,7 @@
 
 import { record } from '../../shared/contracts';
 import type { FilterCondition, FilterValue, SavedFilter } from '../../shared/filterTemplates';
+import { MAX_TEMPLATE_SEARCH_LENGTH } from '../../shared/filterTemplates';
 import { FilterTemplateError } from './FilterTemplateError';
 
 export const MAX_TEMPLATE_NAME = 100;
@@ -38,6 +39,15 @@ export function parseRevision(value: unknown): number {
   return value;
 }
 
+export function parseTemplateSearchTerm(value: unknown): string | undefined {
+  if (value === undefined) return;
+  if (typeof value !== 'string') return invalidTemplate();
+  if (value.length <= MAX_TEMPLATE_SEARCH_LENGTH && !/\p{Cc}/u.test(value)) return value;
+  const normalized = value.trim().replace(/\s+/g, ' ');
+  if (normalized.length > MAX_TEMPLATE_SEARCH_LENGTH || /\p{Cc}/u.test(normalized)) return invalidTemplate();
+  return normalized;
+}
+
 function jsonValue(value: unknown, depth = 0): FilterValue {
   if (depth > MAX_FILTER_DEPTH) return invalidTemplate();
   if (value === null) return null;
@@ -54,7 +64,14 @@ function jsonValue(value: unknown, depth = 0): FilterValue {
 }
 
 export function parseSavedFilter(value: unknown): SavedFilter {
-  // Bound the input before recursive traversal, including large arrays of condition values.
+  return parseFilter(value, false);
+}
+
+export function parseStoredFilter(value: unknown): SavedFilter {
+  return parseFilter(value, true);
+}
+
+function parseFilter(value: unknown, allowLegacyLogic: boolean): SavedFilter {
   try {
     const serialized = JSON.stringify(value);
     if (!serialized || serialized.length > MAX_FILTER_LENGTH) return invalidTemplate();
@@ -65,13 +82,14 @@ export function parseSavedFilter(value: unknown): SavedFilter {
   function group(input: unknown, depth: number): SavedFilter {
     if (++nodes > MAX_FILTER_NODES || depth > MAX_FILTER_DEPTH) return invalidTemplate();
     const data = record(input);
+    // Versions that validated with String(logic) could persist arrays with the same string representation.
+    const logic = allowLegacyLogic && Array.isArray(data.logic) ? String(data.logic) : data.logic;
     if (
       Object.keys(data).some((key) => !['logic', 'items'].includes(key)) ||
-      !['$and', '$or'].includes(String(data.logic)) ||
+      (logic !== '$and' && logic !== '$or') ||
       !Array.isArray(data.items)
     )
       return invalidTemplate();
-    const logic = data.logic as SavedFilter['logic'];
     return {
       logic,
       items: data.items.map((item): SavedFilter | FilterCondition => {

@@ -9,6 +9,8 @@
 
 import type { ColumnSettings, TableIdentity } from './contracts';
 
+export const MAX_TEMPLATE_SEARCH_LENGTH = 100;
+
 export type FilterValue = null | string | number | boolean | FilterValue[] | { [key: string]: FilterValue };
 
 export interface FilterCondition {
@@ -25,11 +27,15 @@ export interface SavedFilter {
 
 export type FilterTemplateOperation = 'list' | 'create' | 'rename' | 'update' | 'delete';
 
-export interface FilterTemplate {
-  id: string;
-  name: string;
+export interface TableTemplateSnapshot {
   filter: SavedFilter;
   columnSettings: ColumnSettings;
+  searchTerm?: string;
+}
+
+export interface FilterTemplate extends TableTemplateSnapshot {
+  id: string;
+  name: string;
   revision: number;
 }
 
@@ -38,19 +44,12 @@ export interface FilterTemplateList {
   schemaSignature: string;
 }
 
-export interface FilterTemplateInput {
+export interface FilterTemplateInput extends Partial<TableTemplateSnapshot> {
   identity: TableIdentity;
   id?: string;
   revision?: number;
   name?: string;
-  filter?: SavedFilter;
-  columnSettings?: ColumnSettings;
   schemaSignature?: string;
-}
-
-export interface TableTemplateSnapshot {
-  filter: SavedFilter;
-  columnSettings: ColumnSettings;
 }
 
 export function emptyFilter(): SavedFilter {

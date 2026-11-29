@@ -14,9 +14,9 @@ import type { Plugin } from '@nocobase/server';
 import type { PersonalizableColumn, TableIdentity } from '../../shared/contracts';
 import { fixedGroup, record, RESIZABLE_TABLE_MODELS, RESIZABLE_COLUMN_MODELS } from '../../shared/contracts';
 import type { AuthorizedTable, TableConfigurationGateway } from '../application/ports';
+import type { AuthorizedFilterTemplateTable } from '../application/FilterTemplatePorts';
 import { PersonalizationError } from '../domain/PersonalizationError';
 import { MAX_COLUMNS } from '../domain/ColumnPreferences';
-import type { SavedFilter } from '../../shared/filterTemplates';
 import { filterPaths } from '../domain/FilterTemplate';
 
 interface SavedModel {
@@ -61,7 +61,7 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
       : [context.state.currentRole || 'anonymous'];
   }
 
-  async authorize(identity: TableIdentity): Promise<AuthorizedTable> {
+  async authorize(identity: TableIdentity): Promise<AuthorizedFilterTemplateTable> {
     const table = await this.findModel(identity.tableUid);
     if (!RESIZABLE_TABLE_MODELS.some((use) => use === table.options.use)) throw new PersonalizationError('NOT_FOUND');
     const path = await this.resolveInstancePath(identity);
@@ -179,6 +179,8 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
       columns,
       existingColumnUids,
       resizableColumnUids,
+      canUseFilter: (filter) =>
+        filterPaths(filter).every((path) => this.canReadPath(dataSourceKey, collectionName, path)),
       ...(statusOptions?.length ? { statusOptions } : {}),
     };
   }
@@ -200,14 +202,6 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
         : text || defaultLabel;
       return { value, label: typeof localized === 'string' ? localized : defaultLabel };
     });
-  }
-
-  async canUseFilter(identity: TableIdentity, filter: SavedFilter): Promise<boolean> {
-    const resource = await this.tableResource(await this.findModel(identity.tableUid));
-    const dataSourceKey = typeof resource.dataSourceKey === 'string' ? resource.dataSourceKey : 'main';
-    const collectionName = resource.collectionName;
-    if (typeof collectionName !== 'string') return false;
-    return filterPaths(filter).every((path) => this.canReadPath(dataSourceKey, collectionName, path));
   }
 
   private async tableResource(table: SavedModel): Promise<Record<string, unknown>> {

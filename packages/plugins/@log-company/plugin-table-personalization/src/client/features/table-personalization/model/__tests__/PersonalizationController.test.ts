@@ -204,6 +204,23 @@ describe('personalization request lifecycle', () => {
     expect(controller.matches(identity, 'new-owner')).toBe(true);
   });
 
+  it.each(['layout', 'width'] as const)('ignores a stale %s conflict after switching user', async (operation) => {
+    const { api, controller, loaded } = widthFixture();
+    await controller.activate(identity, 'old-owner');
+    const conflict = { response: { status: 409 } };
+    vi.mocked(api.save).mockRejectedValueOnce(conflict);
+    vi.mocked(api.width).mockRejectedValueOnce(conflict);
+    const retry = deferred<TablePersonalization>();
+    vi.mocked(api.get).mockReturnValueOnce(retry.promise);
+    const write = operation === 'layout' ? controller.save(settings) : controller.changeWidth('first', 250);
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    await controller.activate(identity, 'new-owner');
+    retry.resolve(loaded);
+    expect(await write).toBe(false);
+    expect(controller.state.error).toBe('');
+    expect(controller.state.widthError).toBe('');
+  });
+
   it('ignores stale save completion after unmount', async () => {
     const { controller, api } = fixture();
     await controller.activate(identity, 'owner');

@@ -8,6 +8,7 @@
  */
 
 import { defineCollection } from '@nocobase/database';
+import { MAX_TEMPLATE_SEARCH_LENGTH } from '../../shared/filterTemplates';
 
 export default defineCollection({
   name: 'lc_table_filter_templates',
@@ -25,6 +26,7 @@ export default defineCollection({
     { name: 'filter', type: 'json', allowNull: false },
     { name: 'columnSettings', type: 'json', allowNull: false },
     { name: 'revision', type: 'integer', allowNull: false },
+    { name: 'searchTerm', type: 'string', length: MAX_TEMPLATE_SEARCH_LENGTH, allowNull: true },
   ],
   indexes: [
     { name: 'lc_filter_templates_name', fields: ['instanceKey', 'userId', 'name'], unique: true },

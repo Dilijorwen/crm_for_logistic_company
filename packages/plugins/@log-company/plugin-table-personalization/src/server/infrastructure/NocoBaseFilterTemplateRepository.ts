@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import type { Database, Model } from '@nocobase/database';
 import type { FilterTemplateRepository, StoredFilterTemplate } from '../application/FilterTemplatePorts';
 import type { PreferenceOwner } from '../application/ports';
-import { parseRevision, parseSavedFilter, parseTemplateName } from '../domain/FilterTemplate';
+import { parseRevision, parseStoredFilter, parseTemplateName } from '../domain/FilterTemplate';
 import { parseSettings } from '../domain/ColumnPreferences';
 import { FilterTemplateError } from '../domain/FilterTemplateError';
 
@@ -19,6 +19,7 @@ export const FILTER_TEMPLATES_COLLECTION = 'lc_table_filter_templates';
 export const TEMPLATE_INITIALIZATIONS_COLLECTION = 'lc_table_template_initializations';
 
 function fromRow(row: Model): StoredFilterTemplate {
+  const searchTerm: unknown = row.get('searchTerm');
   return {
     id: String(row.get('id')),
     userId: String(row.get('userId')),
@@ -26,9 +27,10 @@ function fromRow(row: Model): StoredFilterTemplate {
     instanceRootUid: String(row.get('instanceRootUid')),
     tableUid: String(row.get('tableUid')),
     name: parseTemplateName(row.get('name')),
-    filter: parseSavedFilter(row.get('filter')),
+    filter: parseStoredFilter(row.get('filter')),
     columnSettings: parseSettings(row.get('columnSettings')),
     revision: parseRevision(row.get('revision')),
+    ...(typeof searchTerm === 'string' ? { searchTerm } : {}),
   };
 }
 
@@ -109,6 +111,7 @@ export class NocoBaseFilterTemplateRepository implements FilterTemplateRepositor
               filter: updated.filter,
               columnSettings: updated.columnSettings,
               revision: updated.revision,
+              searchTerm: updated.searchTerm,
             },
             { transaction },
           );

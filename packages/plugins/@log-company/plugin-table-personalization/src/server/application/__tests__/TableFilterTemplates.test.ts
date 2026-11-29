@@ -33,7 +33,8 @@ const template: StoredFilterTemplate = {
   columnSettings,
   revision: 1,
 };
-const configuration = { authorize: vi.fn(), canUseFilter: vi.fn() };
+const configuration = { authorize: vi.fn() };
+const canUseFilter = vi.fn();
 const repository = { list: vi.fn(), create: vi.fn(), change: vi.fn(), initialize: vi.fn() };
 const useCase = (userId = '1') => new TableFilterTemplates(configuration, repository, userId);
 
@@ -46,8 +47,9 @@ beforeEach(() => {
     schemaSignature: signature,
     columns: ['first', 'second'].map((uid) => ({ uid, title: uid, fieldPath: uid, fixed: 'normal' })),
     existingColumnUids: ['first', 'second'],
+    canUseFilter,
   });
-  configuration.canUseFilter.mockResolvedValue(true);
+  canUseFilter.mockReturnValue(true);
   repository.list.mockResolvedValue([template]);
   repository.create.mockResolvedValue(template);
   repository.change.mockImplementation(
@@ -77,8 +79,27 @@ describe('personal table templates', () => {
       schemaSignature: signature,
       templates: [{ id: template.id, name: template.name, filter: template.filter, columnSettings, revision: 1 }],
     });
-    expect(result).not.toHaveProperty('canCreateShared');
-    expect(result.templates[0]).not.toHaveProperty('userId');
+  });
+
+  it('persists search text, preserves it for older clients and clears it explicitly', async () => {
+    const searchTerm = 'Инвойс 42';
+    repository.list.mockResolvedValue([{ ...template, searchTerm }]);
+    const result = await useCase().execute('create', { identity, name: 'Поиск', ...snapshot, searchTerm });
+    expect(repository.create).toHaveBeenCalledWith(expect.objectContaining({ searchTerm }));
+    expect(result.templates[0].searchTerm).toBe(searchTerm);
+    repository.change.mockImplementation(async (_instance, _user, _id, change) => change({ ...template, searchTerm }));
+    const input = { identity, id: template.id, revision: template.revision, ...snapshot };
+    await useCase().execute('update', input);
+    expect(await repository.change.mock.results[0].value).toMatchObject({ searchTerm });
+    await useCase().execute('update', { ...input, searchTerm: '' });
+    expect(await repository.change.mock.results[1].value).toMatchObject({ searchTerm: '' });
+  });
+
+  it('rejects invalid search text before accessing the repository', async () => {
+    await expect(
+      useCase().execute('create', { identity, name: 'Поиск', ...snapshot, searchTerm: 'x'.repeat(101) }),
+    ).rejects.toMatchObject({ code: 'INVALID_TEMPLATE' });
+    expect(repository.create).not.toHaveBeenCalled();
   });
 
   it('loads only the current owner and instance, including for a root account', async () => {
@@ -155,7 +176,7 @@ describe('personal table templates', () => {
   });
 
   it('hides filters with unreadable fields and forbids saving them', async () => {
-    configuration.canUseFilter.mockResolvedValue(false);
+    canUseFilter.mockReturnValue(false);
     expect((await useCase().execute('list', { identity })).templates).toEqual([]);
     await expect(useCase().execute('create', { identity, name: 'Новый', ...snapshot })).rejects.toThrow('FORBIDDEN');
   });

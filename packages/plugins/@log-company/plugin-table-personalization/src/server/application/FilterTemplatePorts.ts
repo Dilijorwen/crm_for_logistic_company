@@ -7,21 +7,18 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { ColumnSettings, TableIdentity } from '../../shared/contracts';
-import type { SavedFilter } from '../../shared/filterTemplates';
+import type { TableIdentity } from '../../shared/contracts';
+import type { FilterTemplate, SavedFilter } from '../../shared/filterTemplates';
 import type { AuthorizedTable, PreferenceOwner } from './ports';
 
-export interface StoredFilterTemplate extends PreferenceOwner {
-  id: string;
-  name: string;
-  filter: SavedFilter;
-  columnSettings: ColumnSettings;
-  revision: number;
+export interface StoredFilterTemplate extends PreferenceOwner, FilterTemplate {}
+
+export interface AuthorizedFilterTemplateTable extends AuthorizedTable {
+  canUseFilter(filter: SavedFilter): boolean;
 }
 
 export interface FilterTemplateConfiguration {
-  authorize(identity: TableIdentity): Promise<AuthorizedTable>;
-  canUseFilter(identity: TableIdentity, filter: SavedFilter): Promise<boolean>;
+  authorize(identity: TableIdentity): Promise<AuthorizedFilterTemplateTable>;
 }
 
 export interface FilterTemplateRepository {

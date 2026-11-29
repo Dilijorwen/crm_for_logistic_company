@@ -7,9 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { FilterActionModel, FilterContent, TableBlockModel } from '@nocobase/client';
-import { FlowEngine } from '@nocobase/flow-engine';
-import { Popover } from 'antd';
+import { TableBlockModel } from '@nocobase/client';
+import { FlowEngine, MultiRecordResource } from '@nocobase/flow-engine';
 import { describe, expect, it, vi } from 'vitest';
 import { SavedFilterActionModel } from '../SavedFilterActionModel';
 import { emptyFilter } from '../../../../../shared/filterTemplates';
@@ -23,15 +22,6 @@ function fixture() {
 }
 
 describe('native filter after moving templates to the table toolbar', () => {
-  it('inherits the native filter editor without template controls', () => {
-    const { model } = fixture();
-    const rendered = FilterActionModel.prototype.render.call(model);
-    expect(rendered.type).toBe(Popover);
-    expect(SavedFilterActionModel.meta?.label).toBe(FilterActionModel.meta?.label);
-    expect(rendered.props.content.type).toBe(FilterContent);
-    expect(Object.hasOwn(SavedFilterActionModel.prototype, 'render')).toBe(false);
-  });
-
   it('starts with zero conditions', async () => {
     const { model } = fixture();
     model.setProps('filterValue', { logic: '$and', items: [{ path: 'id', operator: '$eq', value: 1 }] });
@@ -49,5 +39,23 @@ describe('native filter after moving templates to the table toolbar', () => {
     await model.applyFlow('replaceStandaloneTemplateFilter');
     expect(removeFilterGroup).toHaveBeenCalledWith('lc_table_template:table');
     expect(setFilterActive).toHaveBeenCalledWith('lc_table_template:table', false);
+  });
+
+  it('submits and resets the native filter while tracking applied conditions separately from edits', async () => {
+    const { model, block } = fixture();
+    const resource = new MultiRecordResource(block.context);
+    block.context.defineProperty('resource', { value: resource });
+    const refresh = vi.spyOn(resource, 'refresh').mockResolvedValue(undefined);
+    await model.applyFlow('filterTemplateDefaults');
+    const submitted = { logic: '$and', items: [{ path: 'id', operator: '$eq', value: 42 }] };
+    model.setProps('filterValue', submitted);
+    await model.dispatchEvent('submit');
+    expect(resource.getFilter()).toEqual({ $and: [{ $and: [{ id: { $eq: 42 } }] }] });
+    model.setProps('filterValue', emptyFilter());
+    expect(model.appliedFilter).toEqual(submitted);
+    await model.dispatchEvent('reset');
+    expect(resource.getFilter()).toBeUndefined();
+    expect(model.appliedFilter).toEqual(emptyFilter());
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 });

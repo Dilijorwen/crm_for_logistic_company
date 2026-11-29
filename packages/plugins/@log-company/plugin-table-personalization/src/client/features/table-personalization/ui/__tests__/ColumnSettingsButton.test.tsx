@@ -267,16 +267,19 @@ describe('column settings dialog', () => {
     await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
   });
 
-  it('shows loading errors and reloads available columns on retry', async () => {
+  it('loads the saved visibility and order after retrying a failed request', async () => {
     const { api, model, data, engine } = fixture();
     vi.mocked(api.get).mockRejectedValue(new Error('offline'));
     render(<Harness model={model} engine={engine} />);
     const dialog = await openDialog();
     await within(dialog).findByText('Не удалось загрузить настройки колонок. Повторите попытку');
     expect(within(dialog).getByRole('button', { name: 'Сохранить' })).toBeDisabled();
-    vi.mocked(api.get).mockResolvedValue(data);
+    const settings = { version: 1 as const, columnOrder: ['second', 'first'], hiddenColumnUids: ['first'] };
+    vi.mocked(api.get).mockResolvedValue({ ...data, settings });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Повторить' }));
-    await within(dialog).findByRole('checkbox', { name: 'Первый' });
+    expect(await within(dialog).findByRole('checkbox', { name: 'Первый' })).not.toBeChecked();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith(expect.anything(), settings, data.schemaSignature));
   });
 
   it('does not display personalization controls in the designer', () => {

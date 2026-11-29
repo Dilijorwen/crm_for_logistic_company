@@ -11,7 +11,7 @@ import { Application, TableActionsColumnModel, TableBlockModel, TableSelectModel
 import type { CreateModelOptions, ModelConstructor } from '@nocobase/flow-engine';
 import { describe, expect, it, vi } from 'vitest';
 import { PluginTablePersonalizationClient } from '../../../../app/plugin';
-import { PersonalizedTableBlockModel } from '../PersonalizedTableBlockModel';
+import { PersonalizedTableBlockModel, PersonalizedTableSelectModel } from '../PersonalizedTableBlockModel';
 import { TableTemplatesBlockModel } from '../../../../widgets/table-templates';
 
 async function scenario(collectionName?: string, loadPlugin = true) {
@@ -162,16 +162,19 @@ describe('registered TableBlockModel designer creation', () => {
       },
     });
     function selector(uid: string, personalizeColumns: boolean) {
-      return engine.createModel({
+      const model = engine.createModel({
         uid,
         use: 'TableSelectModel',
         props: { personalizeColumns },
         stepParams: { resourceSettings: { init: { dataSourceKey: 'main', collectionName: 'shipments' } } },
-      }) as TableSelectModel & PersonalizedTableBlockModel;
+      });
+      if (!(model instanceof PersonalizedTableSelectModel) || !(model instanceof TableSelectModel)) {
+        throw new Error('Expected a personalized table selector');
+      }
+      return model;
     }
     const picker = selector('shipment-picker', true);
-    expect(picker).toBeInstanceOf(TableSelectModel);
-    expect(picker.rowSelectionProps.onChange).toBe(onChange);
+    expect(picker.rowSelectionProps).toMatchObject({ onChange });
     expect(JSON.stringify(picker.resource.getFilter())).toContain('"id.$ne":["existing"]');
     expect(picker).not.toBeInstanceOf(TableTemplatesBlockModel);
     expect(picker.getPersonalizationIdentity()).toEqual({ tableUid: 'shipment-picker', referencePath: [] });

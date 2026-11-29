@@ -12,14 +12,14 @@ import { Space } from 'antd';
 import { TableBlockModel, TableColumnModel, TableSelectModel, type ResourceSettingsInitParams } from '@nocobase/client';
 import { type FlowModel, type FlowModelContext, type MultiRecordResource } from '@nocobase/flow-engine';
 import type { ColumnSettings, PersonalizableColumn, TableIdentity } from '../../../../shared/contracts';
-import { fixedGroup, record, MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH } from '../../../../shared/contracts';
+import { fixedGroup, MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH } from '../../../../shared/contracts';
 import { TablePersonalizationApi } from '../api/TablePersonalizationApi';
 import { applyColumnLayout, normalizeDraft } from '../lib/columnLayout';
 import { ColumnSettingsButton } from '../ui/ColumnSettingsButton';
 import { ColumnSettingsDialog } from '../ui/ColumnSettingsDialog';
 import { PersonalizationController } from './PersonalizationController';
 import { PersonalCollectionColumns } from './PersonalCollectionColumns';
-import { tableIdentity } from '../../../shared/lib';
+import { tableIdentity, tableOwner } from '../../../shared/lib';
 
 declare class PersonalizedTableBase extends TableBlockModel {
   readonly personalization: PersonalizationController;
@@ -30,6 +30,7 @@ declare class PersonalizedTableBase extends TableBlockModel {
   getPersonalizableColumns(): PersonalizableColumn[];
   captureColumnSettings(): Promise<ColumnSettings>;
   renderPersonalizationActions(): React.ReactNode;
+  createPersonalizationResource(context: FlowModelContext, params: ResourceSettingsInitParams): MultiRecordResource;
 }
 
 function withPersonalizedColumns(Base: typeof TableBlockModel): typeof PersonalizedTableBase {
@@ -44,12 +45,16 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
     }
 
     createResource(context: FlowModelContext, params: ResourceSettingsInitParams): MultiRecordResource {
-      const resource = super.createResource(context, params);
+      const resource = this.createPersonalizationResource(context, params);
       const initialize = context.initializeTableResource as
         | ((current: MultiRecordResource, model: TableBlockModel) => void)
         | undefined;
       if (!isSelector && typeof initialize === 'function') initialize(resource, this);
       return resource;
+    }
+
+    createPersonalizationResource(context: FlowModelContext, params: ResourceSettingsInitParams): MultiRecordResource {
+      return super.createResource(context, params);
     }
 
     get personalization(): PersonalizationController {
@@ -68,7 +73,7 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
     }
 
     getPersonalizationOwner(): string {
-      return JSON.stringify([record(this.context.user).id, this.context.api.auth.role, this.context.acl?.data]);
+      return tableOwner(this);
     }
 
     onMount(): void {
@@ -114,7 +119,6 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
       const settings = controller.matches(this.getPersonalizationIdentity(), this.getPersonalizationOwner())
         ? data?.settings || null
         : null;
-      // Reset restores the current shared renderer, including the editor's order and native column props.
       if (!settings) return super.getColumns();
       const columns = this.mapSubModels('columns', (column) => {
         const props = column.getColumnProps();
@@ -188,7 +192,7 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
         !this.personalization.matches(identity, owner) ||
         !state.data ||
         state.error ||
-        state.widthError ||
+        state.isLoading ||
         state.isSaving
       ) {
         throw new Error('Не удалось получить актуальные настройки колонок. Повторите попытку');

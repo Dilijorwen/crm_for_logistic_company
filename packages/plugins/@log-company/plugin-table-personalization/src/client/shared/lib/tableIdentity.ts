@@ -9,6 +9,7 @@
 
 import type { FlowModel } from '@nocobase/flow-engine';
 import type { TableIdentity } from '../../../shared/contracts';
+import { record } from '../../../shared/contracts';
 
 export function tableIdentity(table: Pick<FlowModel, 'uid' | 'parent'>): TableIdentity {
   const referencePath: string[] = [];
@@ -20,4 +21,9 @@ export function tableIdentity(table: Pick<FlowModel, 'uid' | 'parent'>): TableId
     parent = parent.parent;
   }
   return { tableUid: table.uid, referencePath };
+}
+
+export function tableOwner(table: Pick<FlowModel, 'context'>): string {
+  const { api, user, acl } = table.context;
+  return JSON.stringify([record(user).id, api.auth.role, acl?.data]);
 }

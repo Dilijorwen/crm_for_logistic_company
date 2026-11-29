@@ -345,10 +345,11 @@ describe.runIf(run)('personalizations PostgreSQL persistence and access', () => 
     can.mockReturnValue({ params: {} });
     const first = new TableFilterTemplates(gateway(), filterRepository, '1');
     const otherRoot = new TableFilterTemplates(gateway(), filterRepository, '2');
-    const input = await templateInput();
+    const input = { ...(await templateInput()), searchTerm: 'Инвойс 42' };
     const created = await first.execute('create', input);
     expect(created.templates[0]).toMatchObject({
       name: input.name,
+      searchTerm: input.searchTerm,
       filter: input.filter,
       columnSettings: { columnWidths: { first: 210 }, hiddenColumnUids: expect.arrayContaining(['first']) },
     });
@@ -357,6 +358,20 @@ describe.runIf(run)('personalizations PostgreSQL persistence and access', () => 
     expect((await first.execute('list', { identity: input.identity })).templates).toHaveLength(1);
     await expect(first.execute('create', input)).rejects.toThrow('DUPLICATE_NAME');
     const template = created.templates[0];
+    const legacyRow = await database.getCollection(FILTER_TEMPLATES_COLLECTION).model.findByPk(template.id);
+    if (!legacyRow) throw new Error('Expected the saved template row');
+    await legacyRow.update({ filter: { logic: ['$and'], items: [] } });
+    expect((await first.execute('list', { identity: input.identity })).templates[0].filter).toEqual(input.filter);
+    const cleared = await first.execute('update', {
+      identity: input.identity,
+      schemaSignature: input.schemaSignature,
+      filter: input.filter,
+      columnSettings: input.columnSettings,
+      id: template.id,
+      revision: 1,
+      searchTerm: '',
+    });
+    expect(cleared.templates[0]).toMatchObject({ searchTerm: '', revision: 2 });
     await expect(
       otherRoot.execute('delete', { identity: input.identity, id: template.id, revision: 1 }),
     ).rejects.toThrow('NOT_FOUND');
@@ -401,9 +416,15 @@ describe.runIf(run)('personalizations PostgreSQL persistence and access', () => 
     });
     can.mockReturnValue({ params: { fields: ['first'] } });
     const restricted = new TableFilterTemplates(gateway(['reader']), filterRepository, '1');
-    const listed = await restricted.execute('list', { identity });
-    expect(listed.templates.some((template) => template.name === 'Ограниченный')).toBe(false);
-    expect(listed.templates[0].columnSettings.columnOrder).not.toContain('second');
+    const findTable = vi.spyOn(database.getRepository('flowModels'), 'findOne');
+    try {
+      const listed = await restricted.execute('list', { identity });
+      expect(findTable).toHaveBeenCalledOnce();
+      expect(listed.templates.some((template) => template.name === 'Ограниченный')).toBe(false);
+      expect(listed.templates[0].columnSettings.columnOrder).not.toContain('second');
+    } finally {
+      findTable.mockRestore();
+    }
     await expect(
       restricted.execute('create', {
         ...(await templateInput()),

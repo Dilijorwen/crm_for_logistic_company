@@ -12,7 +12,8 @@ import { createPortal } from 'react-dom';
 import { observer } from '@formily/reactive-react';
 import type { FlowModel } from '@nocobase/flow-engine';
 import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH } from '../../../../shared/contracts';
-import { retainWidthHeader, tableIdentity, tableOwner } from '../model/columnWidthBinding';
+import { retainWidthHeader } from '../model/columnWidthBinding';
+import { tableIdentity, tableOwner } from '../../../shared/lib';
 import type { PersonalizationController } from '../model/PersonalizationController';
 
 const KEYBOARD_WIDTH_STEP = 10;

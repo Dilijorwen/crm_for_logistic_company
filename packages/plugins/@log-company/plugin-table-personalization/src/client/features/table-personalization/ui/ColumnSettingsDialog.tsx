@@ -13,6 +13,7 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import type { DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { observer } from '@nocobase/flow-engine';
+import type { ColumnSettings } from '../../../../shared/contracts';
 import { moveDraftColumn, normalizeDraft } from '../lib/columnLayout';
 import type { PersonalizedTableBlockModel } from '../model/PersonalizedTableBlockModel';
 import { ColumnRow } from './ColumnRow';
@@ -22,15 +23,13 @@ export const ColumnSettingsDialog = observer(
     const controller = model.personalization;
     const state = controller.state;
     const { message } = App.useApp();
-    const [draft, setDraft] = useState(() =>
-      normalizeDraft(state.data?.settings || null, model.getPersonalizableColumns()),
-    );
     const columns = model.getPersonalizableColumns();
+    const [editedDraft, setEditedDraft] = useState<ColumnSettings | null>(null);
+    const draft = normalizeDraft(editedDraft ?? state.data?.settings ?? null, columns);
     const [query, setQuery] = useState('');
     const search = query.trim().toLocaleLowerCase('ru');
     const matchesSearch = (column: (typeof columns)[number]) =>
       `${column.title} ${column.fieldPath}`.toLocaleLowerCase('ru').includes(search);
-    const columnSignature = JSON.stringify(columns);
     const isBusy = state.isLoading || state.isSaving;
     const Footer = view.Footer;
     const sensors = useSensors(
@@ -39,20 +38,8 @@ export const ColumnSettingsDialog = observer(
     );
 
     useEffect(() => {
-      let active = true;
-      async function load(): Promise<void> {
-        await controller.reload();
-        if (active) setDraft(normalizeDraft(controller.state.data?.settings || null, model.getPersonalizableColumns()));
-      }
-      load();
-      return () => {
-        active = false;
-      };
-    }, [controller, model]);
-
-    useEffect(() => {
-      setDraft((previous) => normalizeDraft(previous, model.getPersonalizableColumns()));
-    }, [model, columnSignature]);
+      controller.reload();
+    }, [controller]);
 
     useEffect(() => {
       view.beforeClose = () => !controller.state.isSaving;
@@ -73,16 +60,20 @@ export const ColumnSettingsDialog = observer(
       }
     }
 
+    function editDraft(edit: (settings: ColumnSettings) => ColumnSettings): void {
+      setEditedDraft((previous) => edit(normalizeDraft(previous ?? controller.state.data?.settings ?? null, columns)));
+    }
+
     function reorder(event: DragEndEvent): void {
       const target = event.over?.id;
-      if (target) setDraft((previous) => moveDraftColumn(previous, columns, String(event.active.id), String(target)));
+      if (target) editDraft((previous) => moveDraftColumn(previous, columns, String(event.active.id), String(target)));
     }
 
     function move(uid: string, direction: -1 | 1): void {
       const group = columns.find((column) => column.uid === uid)?.fixed;
       const order = draft.columnOrder.filter((key) => columns.find((column) => column.uid === key)?.fixed === group);
       const target = order[order.indexOf(uid) + direction];
-      if (target) setDraft((previous) => moveDraftColumn(previous, columns, uid, target));
+      if (target) editDraft((previous) => moveDraftColumn(previous, columns, uid, target));
     }
 
     return (
@@ -175,7 +166,7 @@ export const ColumnSettingsDialog = observer(
                     canMoveDown={groupOrder.indexOf(uid) < groupOrder.length - 1}
                     onMove={(direction) => move(uid, direction)}
                     onVisibility={(checked) =>
-                      setDraft((previous) => ({
+                      editDraft((previous) => ({
                         ...previous,
                         hiddenColumnUids: checked
                           ? previous.hiddenColumnUids.filter((key) => key !== uid)

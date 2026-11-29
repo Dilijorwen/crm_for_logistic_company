@@ -22,13 +22,8 @@ import type { TableColumnProps } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import type { TablePersonalization } from '../../../../../shared/contracts';
 import { RESIZABLE_TABLE_MODELS } from '../../../../../shared/contracts';
-import {
-  getWidthController,
-  setPersonalColumnUid,
-  tableIdentity,
-  tableOwner,
-  withColumnWidth,
-} from '../columnWidthBinding';
+import { getWidthController, setPersonalColumnUid, withColumnWidth } from '../columnWidthBinding';
+import { tableIdentity, tableOwner } from '../../../../shared/lib';
 import { ColumnWidthHeader } from '../../ui/ColumnWidthHeader';
 
 const classes = {

@@ -8,7 +8,13 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { filterPaths, parseSavedFilter, parseTemplateName } from '../FilterTemplate';
+import {
+  filterPaths,
+  parseSavedFilter,
+  parseStoredFilter,
+  parseTemplateName,
+  parseTemplateSearchTerm,
+} from '../FilterTemplate';
 import { emptyFilter } from '../../../shared/filterTemplates';
 
 describe('saved filter invariants', () => {
@@ -57,6 +63,20 @@ describe('saved filter invariants', () => {
     expect(() =>
       parseSavedFilter(JSON.parse('{"logic":"$and","items":[{"path":"id","operator":"$eq","value":{"__proto__":1}}]}')),
     ).toThrow('INVALID_TEMPLATE');
+  });
+
+  it('reads old filter logic arrays but rejects them in a submitted filter', () => {
+    const legacy = { logic: ['$or'], items: [{ logic: ['$and'], items: [] }] };
+    expect(parseStoredFilter(legacy)).toEqual({ logic: '$or', items: [emptyFilter()] });
+    expect(() => parseSavedFilter(legacy)).toThrow('INVALID_TEMPLATE');
+  });
+
+  it('keeps the entered search text when it fits and normalizes whitespace when necessary', () => {
+    expect(parseTemplateSearchTerm('  Инвойс  42  ')).toBe('  Инвойс  42  ');
+    expect(parseTemplateSearchTerm(' '.repeat(100) + 'Инвойс\t42')).toBe('Инвойс 42');
+    expect(parseTemplateSearchTerm('')).toBe('');
+    expect(parseTemplateSearchTerm(undefined)).toBeUndefined();
+    expect(() => parseTemplateSearchTerm('Инвойс\0')).toThrow('INVALID_TEMPLATE');
   });
 
   it('trims names and accepts the maximum length', () => {

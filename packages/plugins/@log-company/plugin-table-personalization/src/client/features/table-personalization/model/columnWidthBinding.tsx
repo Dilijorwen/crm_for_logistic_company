@@ -11,8 +11,8 @@ import React from 'react';
 import { FlowModel } from '@nocobase/flow-engine';
 import type { ForkFlowModel, ModelConstructor } from '@nocobase/flow-engine';
 import type { TableColumnProps } from 'antd';
-import type { TableIdentity } from '../../../../shared/contracts';
-import { record, RESIZABLE_TABLE_MODELS } from '../../../../shared/contracts';
+import { RESIZABLE_TABLE_MODELS } from '../../../../shared/contracts';
+import { tableIdentity, tableOwner } from '../../../shared/lib';
 import { TablePersonalizationApi } from '../api/TablePersonalizationApi';
 import { PersonalizationController } from './PersonalizationController';
 import { ColumnWidthHeader } from '../ui/ColumnWidthHeader';
@@ -23,22 +23,6 @@ const widthForks = new WeakMap<FlowModel, ForkFlowModel<FlowModel>>();
 
 export function setPersonalColumnUid(model: object, uid: string): void {
   logicalColumnUids.set(model, uid);
-}
-
-export function tableIdentity(table: FlowModel): TableIdentity {
-  const referencePath: string[] = [];
-  const visited = new Set<string>();
-  let parent = table.parent;
-  while (parent && !visited.has(parent.uid)) {
-    visited.add(parent.uid);
-    if (parent.use === 'ReferenceBlockModel') referencePath.unshift(parent.uid);
-    parent = parent.parent;
-  }
-  return { tableUid: table.uid, referencePath };
-}
-
-export function tableOwner(table: FlowModel): string {
-  return JSON.stringify([record(table.context.user).id, table.context.api.auth.role, table.context.acl?.data]);
 }
 
 export function getWidthController(table: FlowModel): PersonalizationController {

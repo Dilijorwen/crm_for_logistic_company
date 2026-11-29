@@ -10,9 +10,10 @@
 import React from 'react';
 import { Space } from 'antd';
 import { FilterActionModel, TableColumnModel } from '@nocobase/client';
-import { FlowEngine, MultiRecordResource } from '@nocobase/flow-engine';
+import { FlowEngine } from '@nocobase/flow-engine';
 import { describe, expect, it, vi } from 'vitest';
 import { TableTemplatesBlockModel } from '../TableTemplatesBlockModel';
+import { TableViewResource } from '../TableViewResource';
 import { TableTemplatesButton } from '../../../../features/filter-templates';
 import { ColumnSettingsButton } from '../../../../features/table-personalization/ui/ColumnSettingsButton';
 import type { TablePersonalization } from '../../../../../shared/contracts';
@@ -43,7 +44,8 @@ function fixture(withFilter = true) {
   engine.context.defineProperty('acl', { value: { data: {} } });
   const table = new TableTemplatesBlockModel({ uid: 'table', use: 'TableBlockModel', flowEngine: engine });
   table.context.defineProperty('themeToken', { value: { margin: 16, marginXXS: 4, controlHeight: 32 } });
-  const resource = new MultiRecordResource(table.context);
+  const resource = table.createResource(table.context, { dataSourceKey: 'main', collectionName: 'records' });
+  if (!(resource instanceof TableViewResource)) throw new Error('Expected the view resource');
   table.context.defineProperty('resource', { value: resource });
   const refresh = vi.spyOn(resource, 'refresh').mockResolvedValue(undefined);
   table.subModels.columns = ['first', 'second'].map((uid) => {
@@ -58,9 +60,8 @@ function fixture(withFilter = true) {
     props: { position: 'left' },
   });
   filter.context.defineProperty('blockModel', { value: table });
-  const submit = vi.spyOn(filter, 'dispatchEvent').mockResolvedValue([]);
   table.subModels.actions = withFilter ? [filter] : [];
-  return { table, resource, filter, submit, request, data, refresh };
+  return { table, resource, filter, request, data, refresh };
 }
 
 const template: FilterTemplate = {
@@ -77,6 +78,53 @@ const template: FilterTemplate = {
 };
 
 describe('table templates and column personalization integration', () => {
+  it('uses the configured status color for a template filtered by a single status', () => {
+    const { table } = fixture();
+    table.context.defineProperty('collection', {
+      value: {
+        getField: (name: string) => (name === 'status' ? { enum: [{ value: 'queue', color: '#64748B' }] } : undefined),
+      },
+    });
+    const condition = { path: 'status', operator: '$eq', value: 'queue' };
+    const filter = { logic: '$and' as const, items: [condition] };
+
+    expect(table.getTemplateColor({ ...template, filter })).toBe('#64748B');
+    expect(table.getTemplateColor(template)).toBeUndefined();
+    expect(
+      table.getTemplateColor({ ...template, filter: { ...filter, items: [condition, ...template.filter.items] } }),
+    ).toBeUndefined();
+  });
+
+  it('ignores a stale list response after a newer search has populated the same table', async () => {
+    const { resource, refresh } = fixture();
+    refresh.mockRestore();
+    const run = vi.spyOn(resource, 'runAction');
+    let finishList: (rows: { data: { id: string }[] }) => void = () => undefined;
+    run.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishList = resolve;
+      }),
+    );
+    run.mockResolvedValueOnce({ data: [{ id: 'search' }], meta: { count: 1, page: 1 } });
+    const list = resource.refresh();
+    await Promise.resolve();
+    expect(resource.loading).toBe(true);
+    resource.setRefreshAction('searchCurrentCollection');
+    resource.addRequestParameter('searchTerm', 'Инвойс');
+    await resource.refreshSearch();
+    expect(run).toHaveBeenLastCalledWith(
+      'searchCurrentCollection',
+      expect.objectContaining({
+        params: expect.objectContaining({ searchTerm: 'Инвойс' }),
+      }),
+    );
+    expect(resource.loading).toBe(false);
+    finishList({ data: [{ id: 'obsolete' }] });
+    await list;
+    expect(resource.getData()).toEqual([{ id: 'search' }]);
+    expect(resource.getMeta('count')).toBe(1);
+  });
+
   it.each([true, false])('applies operators without a stored value (native filter button=%s)', async (withFilter) => {
     const { table, filter, resource } = fixture(withFilter);
     vi.spyOn(table.personalization, 'restore').mockResolvedValue(true);
@@ -115,15 +163,51 @@ describe('table templates and column personalization integration', () => {
     expect(snapshot.filter).not.toBe(template.filter);
   });
 
-  it('restores columns before applying the native filter and does not mutate the stored snapshot', async () => {
-    const { table, filter, submit } = fixture();
+  it('restores columns before refreshing filtered rows and does not mutate the stored snapshot', async () => {
+    const { table, filter, resource, refresh } = fixture();
     const restore = vi.spyOn(table.personalization, 'restore').mockResolvedValue(true);
     expect(await table.applyTableTemplate(template)).toBe(true);
     expect(restore).toHaveBeenCalledWith(template.columnSettings);
-    expect(submit).toHaveBeenCalledWith('submit');
+    expect(restore.mock.invocationCallOrder[0]).toBeLessThan(refresh.mock.invocationCallOrder[0]);
+    expect(resource.getFilter()).toEqual({ $and: [{ $and: [{ first: { $eq: 'test' } }] }] });
     expect(filter.props.filterValue).toEqual(template.filter);
     filter.props.filterValue.items[0].value = 'edited';
     expect(template.filter.items[0]).toMatchObject({ value: 'test' });
+  });
+
+  it('loads the search and filters without changing columns in the permit workspace', async () => {
+    const { table, resource, refresh } = fixture();
+    table.context.defineMethod('isFilterOnlyTableTemplateHost', () => true);
+    const restore = vi.spyOn(table.personalization, 'restore');
+    const reset = vi.spyOn(table.personalization, 'reset');
+    resource.addFilterGroup('permitCategory', { category: { $eq: 'ordinary' } });
+
+    await expect(table.applyTableTemplate(template)).resolves.toBe(true);
+    expect(resource.getFilter()).toEqual({
+      $and: [{ category: { $eq: 'ordinary' } }, { $and: [{ first: { $eq: 'test' } }] }],
+    });
+    await expect(table.applyTableTemplate()).resolves.toBe(true);
+    expect(resource.getFilter()).toEqual({ $and: [{ category: { $eq: 'ordinary' } }] });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(restore).not.toHaveBeenCalled();
+    expect(reset).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a failed table refresh before reporting a template as applied', async () => {
+    const { table, refresh } = fixture();
+    vi.spyOn(table.personalization, 'restore').mockResolvedValue(true);
+    refresh.mockRejectedValueOnce(new Error('offline'));
+    await expect(table.applyTableTemplate(template)).rejects.toThrow('offline');
+  });
+
+  it('recovers a failed initial column load on the next template application', async () => {
+    const { table, request, data } = fixture();
+    request.mockRejectedValueOnce(new Error('offline'));
+    await table.personalization.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());
+    expect(table.personalization.state.data).toBeNull();
+    request.mockResolvedValue({ data: { data } });
+    await expect(table.applyTableTemplate(template)).resolves.toBe(true);
+    expect(table.personalization.state.error).toBe('');
   });
 
   it('clears the filter and restores the shared layout for no template', async () => {
@@ -135,10 +219,25 @@ describe('table templates and column personalization integration', () => {
   });
 
   it('does not change the filter when restoring columns fails', async () => {
-    const { table, submit } = fixture();
+    const { table, filter, refresh } = fixture();
     vi.spyOn(table.personalization, 'restore').mockResolvedValue(false);
     await expect(table.applyTableTemplate(template)).rejects.toThrow('Не удалось');
-    expect(submit).not.toHaveBeenCalled();
+    expect(filter.props.filterValue).not.toEqual(template.filter);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('captures the search text and prepares it before refreshing the restored view', async () => {
+    const { table, filter, refresh } = fixture();
+    const prepareTemplateSearch = vi.fn().mockReturnValue(true);
+    Object.assign(filter, { prepareTemplateSearch, getTemplateSearch: () => 'Инвойс 42' });
+    expect(await table.captureTemplateSnapshot()).toMatchObject({ searchTerm: 'Инвойс 42' });
+    vi.spyOn(table.personalization, 'restore').mockResolvedValue(true);
+    vi.spyOn(table.personalization, 'reset').mockResolvedValue(true);
+    await table.applyTableTemplate({ ...template, searchTerm: 'Поставка 7' });
+    expect(prepareTemplateSearch).toHaveBeenLastCalledWith('Поставка 7');
+    expect(prepareTemplateSearch.mock.invocationCallOrder[0]).toBeLessThan(refresh.mock.invocationCallOrder[0]);
+    await table.applyTableTemplate();
+    expect(prepareTemplateSearch).toHaveBeenLastCalledWith('');
   });
 
   it('supports a table without a filter button while preserving unrelated filter groups', async () => {

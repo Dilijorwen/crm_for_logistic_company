@@ -156,6 +156,7 @@ export class PersonalizationController {
       } catch (error) {
         if (generation !== this.generation) return false;
         if (record(record(error).response).status === 409) await this.reload(false);
+        if (generation !== this.generation) return false;
         this.state.widthError = 'Не удалось сохранить ширину колонки. Повторите изменение';
         return false;
       } finally {
@@ -195,6 +196,7 @@ export class PersonalizationController {
       if (generation !== this.generation) return false;
       if (record(record(error).response).status === 409) {
         await this.reload();
+        if (generation !== this.generation) return false;
         this.state.error = 'Состав или права на колонки изменились. Проверьте список и повторите сохранение';
       } else {
         this.state.error = 'Не удалось сохранить настройки колонок. Изменения в окне сохранены';

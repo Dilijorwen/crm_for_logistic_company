@@ -87,6 +87,17 @@ function fixture() {
 }
 
 describe('FlowEngine table personalization integration', () => {
+  it('captures the persisted column layout after a failed width change', async () => {
+    const { table, data, request } = fixture();
+    await table.personalization.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());
+    request.mockRejectedValueOnce(new Error('offline'));
+    expect(await table.personalization.changeWidth('second', 240)).toBe(false);
+    expect(await table.captureColumnSettings()).toMatchObject({
+      ...data.settings,
+      columnWidths: { first: 120, second: 120 },
+    });
+  });
+
   it.each([false, true])('places the icon first in the native left toolbar (filter=%s)', (withFilter) => {
     const { table } = fixture();
     table.context.defineProperty('themeToken', { value: { margin: 16, marginXXS: 4, controlHeight: 32 } });

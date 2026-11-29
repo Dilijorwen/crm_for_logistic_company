@@ -15,6 +15,7 @@ export interface TableTemplateHost {
   readonly templates: FilterTemplatesController;
   getPersonalizationIdentity(): TableIdentity;
   getPersonalizationOwner(): string;
+  getTemplateColor?(template: FilterTemplate): string | undefined;
   captureTemplateSnapshot(): Promise<TableTemplateSnapshot>;
   applyTableTemplate(template?: FilterTemplate): Promise<boolean>;
   isTemplateOperationBlocked(): boolean;

@@ -11,11 +11,12 @@ import { FilterActionModel } from '@nocobase/client';
 import type { CollectionBlockModel } from '@nocobase/client';
 import type { MultiRecordResource } from '@nocobase/flow-engine';
 import { emptyFilter } from '../../../../shared/filterTemplates';
+import type { SavedFilter } from '../../../../shared/filterTemplates';
 import { templateFilterKey } from '../../../shared/lib';
 
-/** Keeps the native editor; templates are controlled by the table toolbar. */
 export class SavedFilterActionModel extends FilterActionModel {
   declare props: FilterActionModel['props'] & { iconOnly?: boolean };
+  appliedFilter: SavedFilter = emptyFilter();
   getTitle() {
     return this.props.iconOnly ? '' : super.getTitle();
   }
@@ -50,9 +51,26 @@ SavedFilterActionModel.registerFlow({
         const block = ctx.blockModel as CollectionBlockModel | undefined;
         const resource = block?.resource as MultiRecordResource | undefined;
         if (!block || !resource) return;
+        ctx.model.appliedFilter = JSON.parse(
+          JSON.stringify(ctx.model.props.filterValue || emptyFilter()),
+        ) as SavedFilter;
         const key = templateFilterKey(block.uid);
         resource.removeFilterGroup(key);
         block.setFilterActive(key, false);
+      },
+    },
+  },
+});
+
+SavedFilterActionModel.registerFlow({
+  key: 'resetAppliedTemplateFilter',
+  on: 'reset',
+  steps: {
+    remember: {
+      handler(ctx) {
+        ctx.model.appliedFilter = JSON.parse(
+          JSON.stringify(ctx.model.props.defaultFilterValue || emptyFilter()),
+        ) as SavedFilter;
       },
     },
   },
