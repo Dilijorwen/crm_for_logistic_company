@@ -65,14 +65,88 @@ describe('Documents catalog', () => {
     ]);
   });
 
-  it('uses only the selected permit attachment association', async () => {
+  it('показывает вложения доступной карточки без права на общий список файлов', async () => {
+    const list = vi.fn().mockRejectedValue(new Error('No permissions'));
+    const get = vi.fn().mockResolvedValue({
+      data: { data: { id: '10', documents: [{ id: '52', title: 'ДС', extname: '.pdf', size: 12 }] } },
+    });
+    const resource = vi.fn((name: string) => (name === 'permit_documents' ? { get } : { list }));
+    const request = vi.fn().mockResolvedValue({ data: { canRead: true, canWrite: false, canDelete: false } });
+    const api = new DocumentsCatalogApi({ resource, request } as unknown as APIClient);
+    const result = await api.list({ kind: 'attachments', permitId: '10' }, 1);
+    expect(result).toMatchObject({
+      rows: [{ id: '52', attachmentOwnerId: '10', title: 'ДС.pdf', file_size: 12 }],
+      total: 1,
+      incomplete: false,
+    });
+    expect(get).toHaveBeenCalledWith(
+      expect.objectContaining({ filterByTk: '10', appends: expect.arrayContaining(['documents']) }),
+    );
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('учитывает запрет в каталоге и показывает частичный результат при доступной пустой папке', async () => {
+    const request = vi.fn(async ({ data }) => {
+      if (data.permitId !== '10') throw new Error('Нет доступа');
+      return { data: { files: [] } };
+    });
+    const api = new DocumentsCatalogApi({ request } as unknown as APIClient);
+    await expect(api.listPermitAttachments('20', ['11'])).rejects.toThrow('Нет доступа');
+    await expect(api.listPermitAttachments('20', ['10', '11'])).resolves.toEqual({
+      rows: [],
+      total: 0,
+      incomplete: true,
+    });
+  });
+
+  it('объединяет файлы связанных карточек один раз и сохраняет владельца для открытия', async () => {
+    const shared = { id: '90', title: 'Акт.pdf' };
+    const request = vi.fn(async ({ data }) => ({
+      data: { data: { files: data.permitId === '10' ? [shared] : [shared, { id: '91', title: 'Сертификат.pdf' }] } },
+    }));
+    const api = new DocumentsCatalogApi({ request } as unknown as APIClient);
+    await expect(api.listPermitAttachments('20', ['10', '11'])).resolves.toMatchObject({
+      rows: [
+        { id: '90', attachmentOwnerId: '10' },
+        { id: '91', attachmentOwnerId: '11' },
+      ],
+      total: 2,
+      incomplete: false,
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledWith({
+      url: 'processDocuments:permitCatalogFiles',
+      method: 'post',
+      data: { companyId: '20', permitId: '11' },
+    });
+  });
+
+  it('получает дерево и файл из раздела компании без чтения карточек и общего реестра вложений', async () => {
+    const folders = [{ id: 'valid', title: 'Действителен', children: [{ id: '5', title: '5', attachments: ['10'] }] }];
+    const blob = new Blob(['документ']);
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { data: { folders } } })
+      .mockResolvedValueOnce({ data: blob });
+    const api = new DocumentsCatalogApi({ request } as unknown as APIClient);
+    const signal = new AbortController().signal;
+    await expect(api.folders('permits', '20')).resolves.toEqual(folders);
+    await expect(api.openPermitCatalogFile('20', '10', '52', signal)).resolves.toBe(blob);
+    expect(request.mock.calls.map(([config]) => config)).toEqual([
+      { url: 'processDocuments:permitCatalogFolders', method: 'post', data: { companyId: '20' } },
+      {
+        url: 'processDocuments:openPermitCatalogFile',
+        method: 'post',
+        data: { companyId: '20', permitId: '10', attachmentId: '52' },
+        responseType: 'blob',
+        signal,
+      },
+    ]);
+  });
+
+  it('uses only the selected company attachment association', async () => {
     const list = vi.fn().mockResolvedValue({ data: { data: [], meta: { count: 0 } } });
     const resource = vi.fn().mockReturnValue({ list });
-    await new DocumentsCatalogApi({ resource } as unknown as APIClient).list(
-      { kind: 'attachments', permitId: '10' },
-      1,
-    );
-    expect(resource).toHaveBeenCalledWith('permit_documents.documents', '10');
     await new DocumentsCatalogApi({ resource } as unknown as APIClient).list(
       { kind: 'companyAttachments', companyId: '11' },
       1,

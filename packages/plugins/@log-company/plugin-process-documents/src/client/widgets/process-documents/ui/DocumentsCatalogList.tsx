@@ -90,7 +90,9 @@ export function DocumentsCatalogList({
     setError(undefined);
     const parsed = JSON.parse(queryKey) as CatalogQuery;
     const request =
-      parsed.kind === 'permitAttachments' ? api.listPermitAttachments(parsed.permitIds) : api.list(parsed, requestPage);
+      parsed.kind === 'permitAttachments'
+        ? api.listPermitAttachments(parsed.companyId, parsed.permitIds)
+        : api.list(parsed, requestPage);
     request
       .then((data) => {
         if (current) setResult(data);

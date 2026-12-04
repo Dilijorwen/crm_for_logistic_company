@@ -50,6 +50,7 @@ import { DownloadProcessDocument } from '../../application/DownloadProcessDocume
 import { GetProcessDocumentFolderDeleteSummary } from '../../application/GetProcessDocumentFolderDeleteSummary';
 import { parseCatalogSearch, type SearchCatalogDocuments } from '../../application/SearchCatalogDocuments';
 import { ListProcessDocuments } from '../../application/ListProcessDocuments';
+import type { ReadPermitCatalog } from '../../application/ReadPermitCatalog';
 import { UploadProcessDocuments } from '../../application/UploadProcessDocuments';
 import type { UploadedDocumentFile } from '../../application/UploadProcessDocuments';
 import type { ApplicationLogger } from '../../application/ports/DocumentStorage';
@@ -86,6 +87,7 @@ type UploadContext = Context & { files?: UploadedFile[] };
 
 export interface ProcessDocumentsActions {
   list: ListProcessDocuments;
+  permitCatalog: ReadPermitCatalog;
   search: SearchCatalogDocuments;
   createFolder: CreateProcessDocumentFolder;
   uploadFiles: UploadProcessDocuments;
@@ -127,6 +129,9 @@ export class ProcessDocumentsController {
       name: RESOURCE,
       actions: {
         list: this.list,
+        permitCatalogFolders: this.permitCatalogFolders,
+        permitCatalogFiles: this.permitCatalogFiles,
+        openPermitCatalogFile: this.openPermitCatalogFile,
         search: this.search,
         createFolder: this.createFolder,
         uploadFiles: this.uploadFiles,
@@ -150,6 +155,9 @@ export class ProcessDocumentsController {
     });
     for (const action of [
       'list',
+      'permitCatalogFolders',
+      'permitCatalogFiles',
+      'openPermitCatalogFile',
       'search',
       'createFolder',
       'uploadFiles',
@@ -215,6 +223,54 @@ export class ProcessDocumentsController {
       { tag: 'process-document-private-records', after: 'acl' },
     );
   }
+
+  private catalogIdentifier(value: unknown): string {
+    const id = documentRecordId(value);
+    if (!id) throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Некорректный идентификатор каталога.');
+    return id;
+  }
+
+  private readonly permitCatalogFolders = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      const { companyId } = this.actionValues(context);
+      context.body = {
+        folders: await this.actions.permitCatalog.folders(this.catalogIdentifier(companyId), this.actor(context)),
+      };
+      await next();
+    });
+  };
+
+  private readonly permitCatalogFiles = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      const { companyId, permitId } = this.actionValues(context);
+      context.body = {
+        files: await this.actions.permitCatalog.files(
+          this.catalogIdentifier(companyId),
+          this.catalogIdentifier(permitId),
+          this.actor(context),
+        ),
+      };
+      await next();
+    });
+  };
+
+  private readonly openPermitCatalogFile = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      const { companyId, permitId, attachmentId } = this.actionValues(context);
+      const file = await this.actions.permitCatalog.open(
+        this.catalogIdentifier(companyId),
+        this.catalogIdentifier(permitId),
+        this.catalogIdentifier(attachmentId),
+        this.actor(context),
+      );
+      for (const [name, value] of Object.entries(
+        fileResponseHeaders({ fileName: file.filename, mimeType: 'application/octet-stream' }),
+      ))
+        context.set(name, value);
+      context.body = file.content;
+      await next();
+    });
+  };
 
   private readonly search = async (context: Context, next: Next): Promise<void> => {
     await this.handle(context, async () => {

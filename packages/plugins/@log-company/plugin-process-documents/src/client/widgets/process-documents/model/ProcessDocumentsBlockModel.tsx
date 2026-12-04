@@ -104,7 +104,7 @@ export class ProcessDocumentsBlockModel extends BlockModel {
   }
 
   private findForm(collectionName: string, recordId?: string): DocumentFormBinding | undefined {
-    function bind(model: FlowModel): DocumentFormBinding | undefined {
+    function bind(model: unknown): DocumentFormBinding | undefined {
       if (!(model instanceof CreateFormModel || model instanceof EditFormModel)) return;
       const resource = model.context.resource;
       if (
@@ -123,6 +123,17 @@ export class ProcessDocumentsBlockModel extends BlockModel {
     for (let parent = this.parent; parent; parent = parent.parent) {
       if (parent instanceof CreateFormModel || parent instanceof EditFormModel) return bind(parent);
     }
+
+    // Blocks in the same grid can receive different view wrappers on a full-page edit screen.
+    const siblings = this.parent?.subModels?.items;
+    if (Array.isArray(siblings)) {
+      // A reference block renders its target form in a separate engine.
+      const forms = siblings
+        .map((model) => bind(model.use === 'ReferenceBlockModel' ? model.subModels?.target : model))
+        .filter((form): form is DocumentFormBinding => Boolean(form));
+      if (forms.length) return forms.length === 1 ? forms[0] : undefined;
+    }
+
     const view = this.context.view;
     if (!view) return;
     const ownTab = tabUid(this);

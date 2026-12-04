@@ -29,7 +29,12 @@ it('переключает страницы разрешительных док�
   const listPermitAttachments = vi.fn().mockResolvedValue({ rows, total: rows.length, incomplete: true });
   const api = { listPermitAttachments } as unknown as DocumentsCatalogApi;
   render(
-    <DocumentsCatalogList api={api} query={{ kind: 'permitAttachments', permitIds: ['10'] }} open={vi.fn()} fileList />,
+    <DocumentsCatalogList
+      api={api}
+      query={{ kind: 'permitAttachments', companyId: '4', permitIds: ['10'] }}
+      open={vi.fn()}
+      fileList
+    />,
   );
   expect(await screen.findByText('Документ 1.pdf')).toBeVisible();
   expect(screen.getByText('Часть вложений недоступна. Показаны полученные файлы.')).toBeVisible();
@@ -37,6 +42,7 @@ it('переключает страницы разрешительных док�
   expect(await screen.findByText('Документ 26.pdf')).toBeVisible();
   expect(screen.queryByText('Документ 1.pdf')).toBeNull();
   expect(listPermitAttachments).toHaveBeenCalledTimes(1);
+  expect(listPermitAttachments).toHaveBeenCalledWith('4', ['10']);
 });
 
 it('не загружает слишком большой файл при открытии предпросмотра', async () => {

@@ -71,7 +71,7 @@ function renderModel(
   return (instance.renderComponent() as React.ReactElement<DocumentsElementProps>).props;
 }
 
-function form(collection: string, create: boolean, view?: unknown, recordId = '24', parent?: unknown) {
+function form(collection: string, create: boolean, view?: unknown, recordId: string | number = '24', parent?: unknown) {
   const resource = Object.assign(Object.create(SingleRecordResource.prototype), {
     getResourceName: () => collection,
     getDataSourceKey: () => 'main',
@@ -190,6 +190,84 @@ describe('ProcessDocumentsBlockModel', () => {
     );
     expect(props.findForm()?.model).toBe(owner);
     expect(props.folderMode).toBe('upload');
+  });
+
+  it.each([true, false])(
+    'finds the permit edit form next to the upload block on a full page (listed: %s)',
+    (listed) => {
+      const args = { collectionName: 'permit_documents', filterByTk: '24' };
+      const grid = { uid: 'permit-page-grid', subModels: { items: [] as unknown[] } };
+      const owner = form(
+        'permit_documents',
+        false,
+        { type: 'embed', inputArgs: { ...args, viewUid: 'form' } },
+        '24',
+        grid,
+      );
+      grid.subModels.items.push(owner);
+      const props = renderModel(
+        { view: { type: 'embed', inputArgs: { ...args, viewUid: 'documents' } } },
+        { parent: grid, models: listed ? [owner] : [] },
+      );
+
+      expect(props.findForm()?.model).toBe(owner);
+      expect(props.folderMode).toBe('upload');
+    },
+  );
+
+  it('uses the active edit form rendered by a neighboring reference block', () => {
+    const args = { collectionName: 'permit_documents', filterByTk: '24' };
+    const grid = { uid: 'permit-page-grid', subModels: { items: [] as unknown[] } };
+    const reference = {
+      use: 'ReferenceBlockModel',
+      parent: grid,
+      subModels: { target: undefined as ReturnType<typeof form> | undefined },
+    };
+    grid.subModels.items.push(reference);
+    const props = renderModel(
+      { view: { type: 'embed', inputArgs: { ...args, viewUid: 'documents' } } },
+      { parent: grid, models: [reference], props: { folderMode: 'upload' } },
+    );
+
+    expect(props.findForm()).toBeUndefined();
+    const owner = form(
+      'permit_documents',
+      false,
+      { type: 'embed', inputArgs: { ...args, viewUid: 'referenced-form' } },
+      24,
+      reference,
+    );
+    reference.subModels.target = owner;
+    expect(props.findForm()).toEqual({ model: owner, resource: owner.context.resource });
+    expect(renderModel({ view: { inputArgs: args } }, { parent: grid }).folderMode).toBe('upload');
+
+    reference.subModels.target = form('permit_documents', false, owner.context.view, 25, reference);
+    expect(props.findForm()).toBeUndefined();
+  });
+
+  it('refuses to choose between two forms in the same grid when only one is listed by the current engine', () => {
+    const view = { type: 'embed', inputArgs: { collectionName: 'permit_documents', filterByTk: '24' } };
+    const grid = { uid: 'permit-page-grid', subModels: { items: [] as unknown[] } };
+    const first = form('permit_documents', false, view, '24', grid);
+    const second = form('permit_documents', false, view, '24', grid);
+    grid.subModels.items.push(first, second);
+
+    const props = renderModel({ view }, { parent: grid, models: [first] });
+    expect(props.findForm()).toBeUndefined();
+  });
+
+  it('refuses to choose between a native form and a referenced form in the same grid', () => {
+    const view = { type: 'embed', inputArgs: { collectionName: 'permit_documents', filterByTk: '24' } };
+    const grid = { uid: 'permit-page-grid', subModels: { items: [] as unknown[] } };
+    const native = form('permit_documents', false, view, '24', grid);
+    const reference = {
+      use: 'ReferenceBlockModel',
+      parent: grid,
+      subModels: { target: form('permit_documents', false, view) },
+    };
+    grid.subModels.items.push(native, reference);
+
+    expect(renderModel({ view }, { parent: grid, models: [native, reference] }).findForm()).toBeUndefined();
   });
 
   it('never binds a different record, a creation form or a form in another tab', () => {

@@ -13,6 +13,7 @@ import type { DocumentScopeService } from '../../../application/DocumentScopeSer
 import type { NocoBaseProcessDocumentAccess } from '../NocoBaseProcessDocumentAccess';
 import { NocoBaseCatalogSearch } from '../NocoBaseCatalogSearch';
 import { createCatalogSearchCursorCodec } from '../CatalogSearchCursorCodec';
+import { SearchCatalogDocuments } from '../../../application/SearchCatalogDocuments';
 
 const actor = { userId: '10', isRoot: false, authorizationContext: {} };
 
@@ -77,6 +78,96 @@ describe('Поиск файлов рейса', () => {
       }),
     );
     expect(runFind.mock.calls[0][0].appends).not.toContain('vehicle.registration_number');
+  });
+});
+
+describe('Поиск вложений разрешительных документов', () => {
+  const document = {
+    id: '32',
+    company_id: '10',
+    title: 'ДС',
+    status: 'valid',
+    internal_number: 5,
+    document_type: 'declaration_of_conformity',
+  };
+  const asModel = (row: Record<string, unknown>) => ({
+    toJSON: () => row,
+    get: (key: string | { plain: boolean }) => (typeof key === 'string' ? row[key] : row),
+  });
+
+  function fixture({
+    section = true,
+    company = true,
+    listCompanies = true,
+    card = false,
+    companyId = '10' as string | null,
+  } = {}) {
+    const permit = { ...document, company_id: companyId };
+    const find = vi.fn().mockResolvedValue([asModel(permit)]);
+    const findOne = vi.fn().mockResolvedValue(asModel({ id: '10', name: 'Компания' }));
+    const permissionFilter = vi.fn(async (resource: string, action: string) =>
+      (resource === 'our_companies' && company && (action !== 'list' || listCompanies)) ||
+      (resource === 'permit_documents' && card)
+        ? {}
+        : null,
+    );
+    const access = {
+      permissionFilter,
+      sectionPermissions: vi.fn(async () => ({ sections: { permits: section } })),
+      assertAttachmentSection: vi.fn(),
+    } as unknown as NocoBaseProcessDocumentAccess;
+    const database = {
+      hasCollection: () => true,
+      getCollection: (name: string) =>
+        ['attachments', 'permit_documents'].includes(name)
+          ? { getField: () => ({}), model: { getTableName: () => name } }
+          : undefined,
+      getRepository: (name: string) =>
+        name === 'our_companies' ? { findOne } : { find, findOne: async () => asModel(permit) },
+      sequelize: {
+        query: vi.fn(async () => [[{ id: '80', name: 'Декларация.pdf' }]]),
+        getQueryInterface: () => ({ queryGenerator: { quoteTable: (name: string) => name } }),
+      },
+    } as unknown as Database;
+    const search = new SearchCatalogDocuments(
+      (actor, request) => new NocoBaseCatalogSearch(database, {} as DocumentScopeService, access, actor, request),
+      createCatalogSearchCursorCodec('main', 'fixture-secret'),
+    );
+    return { search: (path: string[]) => search.execute({ query: 'Декларация', path }, actor) };
+  }
+
+  it.each([[], ['company:10', 'permits:10', 'permitGroup:valid', 'permitGroup:5']].map((path) => ({ path })))(
+    'находит файл в разрешённой компании без доступа к карточкам, путь $path',
+    async ({ path }) => {
+      const { search } = fixture();
+      const { rows } = await search(path);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].target).toEqual({ kind: 'attachment', collection: 'permit_documents', ownerId: '32' });
+      expect(rows[0].nodes).toMatchObject([
+        { type: 'company', company: { id: '10' } },
+        { type: 'permits' },
+        { type: 'permitGroup', folder: { title: 'Действителен' } },
+        { type: 'permitGroup', folder: { title: '5' } },
+      ]);
+    },
+  );
+
+  it.each([{ section: false }, { company: false }, { companyId: null }])(
+    'скрывает файл закрытой компании, раздела или документа без компании, %j',
+    async (options) => expect((await fixture({ ...options, card: true }).search([])).rows).toEqual([]),
+  );
+
+  it('в отдельной карточке проверяет право на карточку и поле даже при открытом разделе', async () => {
+    expect((await fixture().search(['permit:32'])).rows).toEqual([]);
+    const { rows } = await fixture({ card: true, companyId: null }).search(['permit:32']);
+    expect(rows[0].nodes).toMatchObject([{ type: 'permit', permit: { id: '32' } }]);
+  });
+
+  it('ищет из доступной карточки компании без права на список компаний, сохраняя ограничения глобального поиска', async () => {
+    const { search } = fixture({ listCompanies: false });
+    expect((await search(['company:10'])).rows).toHaveLength(1);
+    expect((await search(['company:11'])).rows).toEqual([]);
+    expect((await search([])).rows).toEqual([]);
   });
 });
 

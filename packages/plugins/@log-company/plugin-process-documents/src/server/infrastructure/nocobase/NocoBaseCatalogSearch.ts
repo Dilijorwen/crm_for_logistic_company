@@ -7,8 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { Database, Filter, Model } from '@nocobase/database';
-import { permitCatalogFolders, runCatalogFolders, runCatalogTitle } from '../../../contracts/catalogFolders';
+import type { Database, Filter } from '@nocobase/database';
+import { runCatalogFolders, runCatalogTitle } from '../../../contracts/catalogFolders';
 import type {
   CatalogFileLocation,
   CatalogFolder,
@@ -31,6 +31,7 @@ import type {
 } from '../../application/SearchCatalogDocuments';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import type { NocoBaseProcessDocumentAccess } from './NocoBaseProcessDocumentAccess';
+import { readPermitCatalogFolders } from './NocoBasePermitCatalog';
 import { attachmentSearchName, catalogSearchTable } from './catalogSearchSql';
 
 type Candidate = CatalogSearchCandidate & {
@@ -111,10 +112,8 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     const scoped =
       cursor?.source === 'attachment' || nativeOnly ? [] : await this.searchRows('scoped', cursor?.id, pattern, limit);
     if (scoped.length === limit || scopedOnly) return scoped;
-    const attachmentOwners = await Promise.all(
-      ['contracts', 'permit_documents'].map((collection) => this.permission(collection, 'get', 'documents')),
-    );
-    if (attachmentOwners.every((permissions) => !permissions)) return scoped;
+    const permitFilter = await this.permitOwnerFilter();
+    if (!permitFilter && !(await this.permission('contracts', 'get', 'documents'))) return scoped;
     const attachments = await this.searchRows(
       'attachment',
       cursor?.source === 'attachment' ? cursor.id : undefined,
@@ -307,7 +306,7 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
       );
       return paths.flat().map((path) => [...path, node]);
     }
-    const company = await this.company(companyId);
+    const company = await this.company(companyId, companyArea === 'permits' && this.isCurrentPermitCompany(companyId));
     if (!company) return [];
     const home: CatalogNode = { type: 'company', company };
     if (companyArea === 'permits') return [[home, { type: 'permits', company }]];
@@ -371,16 +370,32 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     });
   }
 
+  private permitOwnerFilter(): Promise<Filter | null> | Filter | null {
+    if (!this.database.getCollection('permit_documents')?.getField('documents')) return null;
+    if (this.request.path[0]?.startsWith('permit:')) return this.permission('permit_documents', 'get', 'documents');
+    if (this.request.path.some((key) => /^(contracts|contract|contractStatus):/.test(key))) return null;
+    return {};
+  }
+
   private async attachmentLocations(id: string): Promise<CatalogFileLocation[]> {
     const locations: CatalogFileLocation[] = [];
     for (const collection of ['contracts', 'permit_documents'] as const) {
       if (!this.database.getCollection(collection)?.getField('documents')) continue;
-      const permissions = await this.permission(collection, 'get', 'documents');
+      const standalonePermit = this.request.path[0]?.startsWith('permit:');
+      const permissions =
+        collection === 'permit_documents'
+          ? await this.permitOwnerFilter()
+          : await this.permission(collection, 'get', 'documents');
       if (!permissions) continue;
-      const fields = await this.readableFields(collection, ['company_id', 'title'], ['get']);
+      let fields = ['id'];
+      if (collection === 'permit_documents') {
+        fields = fields.concat(
+          standalonePermit ? await this.readableFields(collection, ['title'], ['get']) : ['company_id'],
+        );
+      }
       const canReadImporters = collection === 'contracts' && (await this.permission(collection, 'get', 'importers.id'));
       const owners = await this.database.getRepository(collection).find({
-        fields: ['id', ...(collection === 'contracts' ? [] : fields)],
+        fields,
         ...(canReadImporters && { appends: ['importers.id'] }),
         filter: { $and: [permissions, { 'documents.id': id }] },
         sort: ['id'],
@@ -389,18 +404,22 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
         const row = record(owner.toJSON());
         const ownerId = documentRecordId(row.id);
         if (!ownerId) continue;
-        const section = collection === 'contracts' ? 'contracts' : 'permits';
-        if (!(await this.attachmentReadable(section, ownerId))) continue;
         const target = { kind: 'attachment' as const, collection, ownerId };
         if (collection === 'contracts') {
+          if (!(await this.attachmentReadable('contracts', ownerId))) continue;
           for (const companyRef of rows(row.importers)) {
             const company = await this.company(documentRecordId(companyRef.id));
             if (!company) continue;
             const paths = await this.contractPaths(ownerId, company);
             for (const nodes of paths) locations.push({ nodes, folders: [], target });
           }
+        } else if (standalonePermit) {
+          if (this.request.path[0] !== `permit:${ownerId}` || !(await this.attachmentReadable('permits', ownerId)))
+            continue;
+          const permit = { id: ownerId, title: String(row.title ?? 'Разрешительный документ') };
+          locations.push({ nodes: [{ type: 'permit', permit }], folders: [], target });
         } else {
-          const nodes = await this.permitPath(ownerId, row);
+          const nodes = await this.permitPath(ownerId, documentRecordId(row.company_id));
           if (nodes) locations.push({ nodes, folders: [], target });
         }
       }
@@ -420,28 +439,13 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     });
   }
 
-  private async permitPath(id: string, row: Row): Promise<CatalogNode[] | undefined> {
-    if (this.request.path[0] === `permit:${id}`) {
-      return [{ type: 'permit', permit: { id, title: String(row.title ?? 'Разрешительный документ') } }];
-    }
-    const companyId = documentRecordId(row.company_id);
-    const company = await this.company(companyId);
-    if (!company || !companyId || !(await this.companySections(companyId)).sections.permits) return;
-    const folders = await this.memo(['permit-folders', companyId], async () => {
-      const permissions = await this.permission('permit_documents', 'list');
-      if (!permissions) return [];
-      const fields = await this.readableFields(
-        'permit_documents',
-        ['status', 'internal_number', 'document_type'],
-        ['list'],
-      );
-      const items: Model[] = await this.database.getRepository('permit_documents').find({
-        fields: ['id', ...fields],
-        filter: { $and: [permissions, { company_id: companyId }] },
-        sort: ['id'],
-      });
-      return permitCatalogFolders(items.map((item) => record(item.toJSON())));
-    });
+  private async permitPath(id: string, companyId: string | undefined): Promise<CatalogNode[] | undefined> {
+    if (!companyId) return;
+    const company = await this.company(companyId, this.isCurrentPermitCompany(companyId));
+    if (!company || !(await this.companySections(companyId)).sections.permits) return;
+    const folders = await this.memo(['permit-folders', companyId], () =>
+      readPermitCatalogFolders(this.database, companyId),
+    );
     const path = locateFolder(folders, (folder) => !!folder.attachments?.some((owner) => String(owner) === id));
     if (!path) return;
     return [
@@ -451,9 +455,13 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     ];
   }
 
-  private async company(id: string | undefined): Promise<CatalogItem | undefined> {
+  private isCurrentPermitCompany(id: string | undefined) {
+    return !!id && [`company:${id}`, `permits:${id}`].includes(this.request.path[0]);
+  }
+
+  private async company(id: string | undefined, recordOnly = false): Promise<CatalogItem | undefined> {
     if (!id) return;
-    const row = await this.readOne('our_companies', id, { fields: ['id', 'name'] });
+    const row = await this.readOne('our_companies', id, { fields: ['id', 'name'], recordOnly });
     return row && { id, title: String(row.name ?? id) };
   }
 
@@ -478,12 +486,20 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     return fields.filter((_, index) => allowed[index]);
   }
 
-  private readOne(collection: string, id: string, options: { fields: string[]; appends?: string[]; filter?: Filter }) {
+  private readOne(
+    collection: string,
+    id: string,
+    options: { fields: string[]; appends?: string[]; filter?: Filter; recordOnly?: boolean },
+  ) {
     return this.memo(['owner', collection, id, options], async () => {
       if (!this.database.hasCollection(collection)) return;
       const permissions = await this.permission(collection, 'get');
-      const list = await this.permission(collection, 'list');
-      if (!permissions || (!list && !this.request.path[0]?.match(/^(run|shipment|permit|corporate):/))) return;
+      const list = options.recordOnly ? undefined : await this.permission(collection, 'list');
+      if (
+        !permissions ||
+        (!options.recordOnly && !list && !this.request.path[0]?.match(/^(run|shipment|permit|corporate):/))
+      )
+        return;
       const actions: Array<'list' | 'get'> = list ? ['get', 'list'] : ['get'];
       const [fields, appends] = await Promise.all([
         this.readableFields(collection, options.fields, actions),

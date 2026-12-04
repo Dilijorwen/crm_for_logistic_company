@@ -9,7 +9,8 @@
 
 import type { APIClient } from '@nocobase/client';
 import { PERMIT_DOCUMENT_FOLDERS_META } from '../../../../contracts/processDocuments';
-import { catalogIdentifier, type CatalogId } from './DocumentsCatalogApi';
+import type { CatalogId } from '../../../../contracts/documentCatalog';
+import { catalogIdentifier } from './catalogFolders';
 
 export interface RecordAttachmentField {
   name: string;
@@ -46,7 +47,12 @@ export class RecordAttachmentsApi {
     return { 'X-Data-Source': this.dataSourceKey };
   }
 
-  async load() {
+  async load({ includeAuthor = this.collection === 'contracts' } = {}): Promise<{
+    files: RecordAttachment[];
+    canUpdate: boolean;
+    canDelete: boolean;
+    hidden?: boolean;
+  }> {
     const permissions = await this.sectionPermissions();
     if (permissions?.canRead === false) return { files: [], canUpdate: false, canDelete: false, hidden: true };
     const { data } = await this.api
@@ -58,9 +64,7 @@ export class RecordAttachmentsApi {
         filterByTk: this.recordId,
         appends: [
           this.fieldName,
-          ...(this.collection === 'contracts'
-            ? [`${this.fieldName}.createdBy.nickname`, `${this.fieldName}.createdBy.username`]
-            : []),
+          ...(includeAuthor ? [`${this.fieldName}.createdBy.nickname`, `${this.fieldName}.createdBy.username`] : []),
         ],
       });
     const result = object(data);

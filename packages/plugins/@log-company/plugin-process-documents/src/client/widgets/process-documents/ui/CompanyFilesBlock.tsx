@@ -158,7 +158,10 @@ function Contents({
     case 'permitGroup':
       if (node.folder.attachments) {
         return (
-          <NativeAttachments api={api} query={{ kind: 'permitAttachments', permitIds: node.folder.attachments }} />
+          <NativeAttachments
+            api={api}
+            query={{ kind: 'permitAttachments', companyId: node.company.id, permitIds: node.folder.attachments }}
+          />
         );
       }
       if (node.folder.items) {
@@ -355,6 +358,13 @@ function NativeAttachments({
   function target(file: CatalogItem): DocumentPreviewTarget | undefined {
     const owner = query.kind === 'permitAttachments' ? file.attachmentOwnerId : query.permitId;
     if (owner === undefined) return;
+    if (query.kind === 'permitAttachments') {
+      return {
+        name: file.title,
+        size: file.file_size,
+        load: (signal) => api.openPermitCatalogFile(query.companyId, owner, file.id, signal),
+      };
+    }
     const files = new RecordAttachmentsApi(client, 'permit_documents', owner, 'documents', true, 'main');
     return { name: file.title, size: file.file_size, load: (signal) => files.open(file.id, signal) };
   }
@@ -641,6 +651,7 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
           <CatalogFileSearchResults
             key={JSON.stringify([searchRequest, folder?.isVirtual, revision, filesRevision])}
             api={documentsApi}
+            catalog={api}
             request={searchRequest}
             isVirtual={folder?.isVirtual === true}
             openFolder={openSearchFolder}

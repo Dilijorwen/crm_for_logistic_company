@@ -32,6 +32,8 @@ import { SetDocumentFolderAccess } from '../application/SetDocumentFolderAccess'
 import { RenameProcessDocumentEntry } from '../application/RenameProcessDocumentEntry';
 import { SearchCatalogDocuments } from '../application/SearchCatalogDocuments';
 import { NocoBaseCatalogSearch } from '../infrastructure/nocobase/NocoBaseCatalogSearch';
+import { NocoBasePermitCatalog } from '../infrastructure/nocobase/NocoBasePermitCatalog';
+import { ReadPermitCatalog } from '../application/ReadPermitCatalog';
 import { createCatalogSearchCursorCodec } from '../infrastructure/nocobase/CatalogSearchCursorCodec';
 import { ListProcessDocuments } from '../application/ListProcessDocuments';
 import { UploadProcessDocuments } from '../application/UploadProcessDocuments';
@@ -72,6 +74,9 @@ export class ProcessDocumentsModule {
 
     const actions = {
       list: new ListProcessDocuments(repository, scopeService),
+      permitCatalog: new ReadPermitCatalog(new NocoBasePermitCatalog(this.plugin.db, fileManager), (companyId, actor) =>
+        access.assertCompanyAccess({ mode: 'company', companyId, companyArea: 'permits' }, 'read', actor),
+      ),
       search: new SearchCatalogDocuments(
         (actor, request) => new NocoBaseCatalogSearch(this.plugin.db, scopeService, access, actor, request),
         createCatalogSearchCursorCodec(this.plugin.app.name),

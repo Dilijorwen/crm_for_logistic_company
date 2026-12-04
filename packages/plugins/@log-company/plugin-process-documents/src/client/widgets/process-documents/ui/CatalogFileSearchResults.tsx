@@ -15,18 +15,25 @@ import {
   type CatalogSearchHit,
   type CatalogSearchRequest,
 } from '../../../../contracts/documentCatalog';
-import { getDocumentErrorText, ProcessDocumentsApi, RecordAttachmentsApi } from '../../../entities/process-document';
+import {
+  type DocumentsCatalogApi,
+  getDocumentErrorText,
+  ProcessDocumentsApi,
+  RecordAttachmentsApi,
+} from '../../../entities/process-document';
 import { DocumentsList } from './DocumentsList';
 import { DocumentPreviewDialog, downloadDocument, type DocumentPreviewTarget } from './DocumentPreviewDialog';
 import { blockClass, useDocumentsTheme } from './styles';
 
 export function CatalogFileSearchResults({
   api,
+  catalog,
   request,
   isVirtual,
   openFolder,
 }: {
   api: ProcessDocumentsApi;
+  catalog: DocumentsCatalogApi;
   request: CatalogSearchRequest;
   isVirtual: boolean;
   openFolder: (file: CatalogSearchHit) => void;
@@ -70,6 +77,18 @@ export function CatalogFileSearchResults({
   function target(file: CatalogSearchHit): DocumentPreviewTarget {
     if (file.target.kind === 'attachment') {
       const { collection, ownerId } = file.target;
+      if (collection === 'permit_documents' && request.path[0] !== `permit:${ownerId}`) {
+        const company = file.nodes.find((node) => node.type === 'company' || node.type === 'permits');
+        const companyId = company && 'company' in company ? company.company?.id : undefined;
+        return {
+          name: file.title,
+          size: file.file_size,
+          load: async (signal) => {
+            if (companyId === undefined) throw new Error('Не удалось определить компанию документа.');
+            return catalog.openPermitCatalogFile(companyId, ownerId, file.id, signal);
+          },
+        };
+      }
       const attachments = new RecordAttachmentsApi(client, collection, ownerId, 'documents', true, 'main');
       return { name: file.title, size: file.file_size, load: (signal) => attachments.open(file.id, signal) };
     }
