@@ -13,6 +13,8 @@ import flowModels from '../../../../../../@nocobase/plugin-flow-engine/src/serve
 import flowModelTreePath from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModelTreePath';
 import { FlowModelRepository } from '../../../../../../@nocobase/plugin-flow-engine/src/server/repository';
 import UsePermitWorkspaceGrids from '../20261129010000-use-permit-workspace-grids';
+import RestorePermitCategoryTableDisplay from '../20261204010000-restore-permit-category-table-display';
+import RestorePermitWorkspaceFieldModels from '../20261204020000-restore-permit-workspace-field-models';
 
 let db: Database;
 afterEach(async () => db?.close());
@@ -112,6 +114,71 @@ it('upgrades only the permit workspace pages and preserves their native actions,
       ),
     ).toEqual(entry.expected);
   }
+
+  const categoryColumn = await repository.findModelById('permits-workspace-category');
+  await repository.upsertModel({
+    uid: 'custom-category',
+    use: 'TableColumnModel',
+    parentId: 'outside',
+    subKey: 'columns',
+    subType: 'array',
+    stepParams: { fieldSettings: { init: { collectionName: 'permit_documents', fieldPath: 'category' } } },
+    subModels: { field: { uid: 'custom-category-display', use: 'DisplayTextFieldModel' } },
+  });
+  await repository.upsertModel({
+    uid: 'unrelated-category',
+    use: 'TableColumnModel',
+    parentId: 'regulations',
+    subKey: 'columns',
+    subType: 'array',
+    stepParams: { fieldSettings: { init: { collectionName: 'technical_regulations', fieldPath: 'category' } } },
+  });
+  const customCategory = await repository.findModelById('custom-category');
+  const unrelatedCategory = await repository.findModelById('unrelated-category');
+  const restore = new RestorePermitCategoryTableDisplay({ db } as unknown as ConstructorParameters<
+    typeof RestorePermitCategoryTableDisplay
+  >[0]);
+
+  await restore.up();
+  const restoredCategory = await repository.findModelById(categoryColumn.uid);
+  expect(restoredCategory).toMatchObject({
+    ...categoryColumn,
+    subModels: { field: { use: 'DisplayEnumFieldModel' } },
+  });
+  await restore.up();
+  expect(await repository.findModelById(categoryColumn.uid)).toEqual(restoredCategory);
+  expect(await repository.findModelById('custom-category')).toEqual(customCategory);
+  expect(await repository.findModelById('unrelated-category')).toEqual(unrelatedCategory);
+
+  const workspaceFields = [
+    ['permits-workspace-category', 'DisplayEnumFieldModel'],
+    ['permits-workspace-period_from', 'DisplayDateTimeFieldModel'],
+    ['permits-workspace-period_until', 'DisplayDateTimeFieldModel'],
+    ['regulations-workspace-fsa_id', 'DisplayNumberFieldModel'],
+  ];
+  const repair = new RestorePermitWorkspaceFieldModels({ db } as unknown as ConstructorParameters<
+    typeof RestorePermitWorkspaceFieldModels
+  >[0]);
+  const previous = await Promise.all(workspaceFields.map(([uid]) => repository.findModelById(uid)));
+  const tablesBefore = await Promise.all(['permits', 'regulations'].map((uid) => repository.findModelById(uid)));
+  await repair.up();
+  for (const [index, [uid, use]] of workspaceFields.entries()) {
+    const column = await repository.findModelById(uid);
+    expect(column, uid).toMatchObject({ ...previous[index], subModels: { field: { use } } });
+  }
+  expect(await repository.findModelById(categoryColumn.uid)).toEqual(restoredCategory);
+  expect(await repository.findModelById('custom-category')).toEqual(customCategory);
+  expect(await repository.findModelById('unrelated-category')).toEqual(unrelatedCategory);
+  for (const tableBefore of tablesBefore) {
+    const tableAfter = await repository.findModelById(tableBefore.uid);
+    expect(tableAfter.subModels.columns.map(({ uid }: { uid: string }) => uid)).toEqual(
+      tableBefore.subModels.columns.map(({ uid }: { uid: string }) => uid),
+    );
+    expect(tableAfter.subModels.actions).toEqual(tableBefore.subModels.actions);
+  }
+  const repaired = await Promise.all(workspaceFields.map(([uid]) => repository.findModelById(uid)));
+  await repair.up();
+  expect(await Promise.all(workspaceFields.map(([uid]) => repository.findModelById(uid)))).toEqual(repaired);
 
   await migration.down();
   expect((await repository.findModelById('permits-grid')).use).toBe('BlockGridModel');

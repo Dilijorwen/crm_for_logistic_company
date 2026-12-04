@@ -50,8 +50,7 @@ describe('permit table clipboard', () => {
     vi.stubGlobal('ClipboardItem', TestClipboardItem);
     const write = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { write } });
-    const feedback = vi.fn();
-    const dispose = attachPermitTableClipboard(root, feedback);
+    const dispose = attachPermitTableClipboard(root);
     const first = root.querySelector('tbody td.lc-permit-copy-cell');
     const last = root.querySelector('tr[data-row-key="r2"] td.lc-permit-copy-cell:nth-child(3)');
     const link = root.querySelector('button');
@@ -83,7 +82,6 @@ describe('permit table clipboard', () => {
       reader.readAsText(copied[0]['text/plain']);
     });
     expect(content).toEqual('97161\tТР ТС 022/2011\r\n17\tТР ТС 008/2011');
-    expect(feedback).toHaveBeenCalledWith('Скопировано · 2 × 2');
 
     dispose();
     expect(root.querySelector('[data-permit-selected]')).toBeNull();

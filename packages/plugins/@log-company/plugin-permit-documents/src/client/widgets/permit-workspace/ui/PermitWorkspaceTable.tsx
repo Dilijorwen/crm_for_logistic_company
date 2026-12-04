@@ -91,12 +91,10 @@ function CategoryTabs({ table }: { table: TableBlockModel }) {
 function PermitTableSelection({ table }: { table: React.ReactElement<NativeTableProps> }) {
   const { token } = theme.useToken();
   const container = useRef<HTMLDivElement>(null);
-  const [feedback, setFeedback] = useState('');
   const { columns, dataSource } = table.props;
 
   useEffect(() => {
-    setFeedback('');
-    if (container.current) return attachPermitTableClipboard(container.current, setFeedback);
+    if (container.current) return attachPermitTableClipboard(container.current);
   }, [columns, dataSource]);
 
   const copyColumns = React.useMemo(
@@ -106,7 +104,7 @@ function PermitTableSelection({ table }: { table: React.ReactElement<NativeTable
         className: COPY_ROW,
         width: 26,
         render: () => (
-          <button aria-label="Скопировать всю строку" type="button" title="Скопировать всю строку">
+          <button aria-label="Скопировать всю строку" type="button">
             <span aria-hidden="true">⠿</span>
           </button>
         ),
@@ -117,62 +115,57 @@ function PermitTableSelection({ table }: { table: React.ReactElement<NativeTable
   );
 
   return (
-    <>
-      <div
-        ref={container}
-        tabIndex={0}
-        role="region"
-        aria-label="Таблица с выделением для копирования"
-        className={css`
-          .${COPY_CELL} {
-            user-select: none;
-            cursor: cell;
-          }
-          .${COPY_ROW} {
-            text-align: center;
-            padding-inline: 2px !important;
-          }
-          .${COPY_ROW} button {
-            border: 0;
-            background: transparent;
-            color: ${token.colorTextSecondary};
-            cursor: pointer;
-            padding: 0 3px;
-            border-radius: ${token.borderRadiusSM}px;
-          }
-          .${COPY_ROW} button:hover,
-          .${COPY_ROW} button:focus-visible {
-            color: ${token.colorPrimary};
-            background: ${token.colorPrimaryBg};
-          }
-          .${COPY_CELL}[data-permit-selected] {
-            background: ${token.colorPrimaryBg} !important;
-            box-shadow:
-              inset var(--permit-left, 0) 0 ${token.colorPrimary},
-              inset var(--permit-right, 0) 0 ${token.colorPrimary},
-              inset 0 var(--permit-top, 0) ${token.colorPrimary},
-              inset 0 var(--permit-bottom, 0) ${token.colorPrimary};
-          }
-          [data-permit-selected~='left'] {
-            --permit-left: 2px;
-          }
-          [data-permit-selected~='right'] {
-            --permit-right: -2px;
-          }
-          [data-permit-selected~='top'] {
-            --permit-top: 2px;
-          }
-          [data-permit-selected~='bottom'] {
-            --permit-bottom: -2px;
-          }
-        `}
-      >
-        {React.cloneElement(table, { columns: copyColumns, size: 'small', virtual: false })}
-      </div>
-      <div role="status" style={{ color: token.colorTextSecondary, paddingBlockStart: 8, fontSize: token.fontSizeSM }}>
-        {feedback || 'Выделите мышью строку, столбец или диапазон, чтобы скопировать'}
-      </div>
-    </>
+    <div
+      ref={container}
+      tabIndex={0}
+      role="region"
+      aria-label="Таблица с выделением для копирования"
+      className={css`
+        .${COPY_CELL} {
+          user-select: none;
+          cursor: cell;
+        }
+        .${COPY_ROW} {
+          text-align: center;
+          padding-inline: 2px !important;
+        }
+        .${COPY_ROW} button {
+          border: 0;
+          background: transparent;
+          color: ${token.colorTextSecondary};
+          cursor: pointer;
+          padding: 0 3px;
+          border-radius: ${token.borderRadiusSM}px;
+        }
+        .${COPY_ROW} button:hover,
+        .${COPY_ROW} button:focus-visible {
+          color: ${token.colorPrimary};
+          background: ${token.colorPrimaryBg};
+        }
+        .${COPY_CELL}[data-permit-selected] {
+          background: ${token.colorPrimaryBg} !important;
+          box-shadow:
+            inset var(--permit-left, 0) 0 ${token.colorPrimary},
+            inset var(--permit-right, 0) 0 ${token.colorPrimary},
+            inset 0 var(--permit-top, 0) ${token.colorPrimary},
+            inset 0 var(--permit-bottom, 0) ${token.colorPrimary};
+        }
+        [data-permit-selected~='left'] {
+          --permit-left: 2px;
+        }
+        [data-permit-selected~='right'] {
+          --permit-right: -2px;
+        }
+        [data-permit-selected~='top'] {
+          --permit-top: 2px;
+        }
+        [data-permit-selected~='bottom'] {
+          --permit-bottom: -2px;
+        }
+      `}
+    >
+      {React.cloneElement(table, { columns: copyColumns, size: 'small', virtual: false })}
+    </div>
   );
 }
 

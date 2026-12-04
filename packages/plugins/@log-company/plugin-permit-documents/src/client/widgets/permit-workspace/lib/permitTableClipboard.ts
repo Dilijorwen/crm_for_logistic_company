@@ -33,7 +33,7 @@ export function formatPermitTableClipboard(values: string[][]): { plain: string;
   };
 }
 
-export function attachPermitTableClipboard(root: HTMLElement, feedback: (message: string) => void): () => void {
+export function attachPermitTableClipboard(root: HTMLElement): () => void {
   const rowSelector = 'tbody > tr[data-row-key]';
   const cellSelector = 'td.' + COPY_CELL + ', th.' + COPY_CELL;
   let selection: HTMLTableCellElement[][] = [];
@@ -89,17 +89,12 @@ export function attachPermitTableClipboard(root: HTMLElement, feedback: (message
     return formatPermitTableClipboard(selection.map((row) => row.map((cell) => cell.textContent?.trim() ?? '')));
   }
 
-  function reportCopied(): void {
-    feedback('Скопировано · ' + selection.length + ' × ' + selection[0].length);
-  }
-
   function onCopy(event: ClipboardEvent): void {
     if (!selection[0]?.length || !event.clipboardData || !root.contains(document.activeElement)) return;
     const { plain, html } = payload();
     event.clipboardData.setData('text/plain', plain);
     event.clipboardData.setData('text/html', html);
     event.preventDefault();
-    reportCopied();
   }
 
   async function copy(): Promise<void> {
@@ -114,13 +109,12 @@ export function attachPermitTableClipboard(root: HTMLElement, feedback: (message
             'text/html': new Blob([html], { type: 'text/html' }),
           }),
         ]);
-        if (selection === current) reportCopied();
         return;
       }
     } catch {
       if (selection !== current) return;
     }
-    if (!document.execCommand('copy')) feedback('Выделено · для копирования нажмите ⌘C или Ctrl+C');
+    document.execCommand('copy');
   }
 
   function onPointerDown(event: PointerEvent): void {
@@ -148,7 +142,6 @@ export function attachPermitTableClipboard(root: HTMLElement, feedback: (message
     gesture = undefined;
     if (!moved && start.kind === 'cell') {
       clear();
-      feedback('');
       return;
     }
     if (!moved) select(start, start);
@@ -184,7 +177,6 @@ export function attachPermitTableClipboard(root: HTMLElement, feedback: (message
   function onKeyDown(event: KeyboardEvent): void {
     if (event.key !== 'Escape' || !selection.length) return;
     clear();
-    feedback('');
   }
 
   root.addEventListener('pointerdown', onPointerDown);
