@@ -146,6 +146,6 @@ export function CargoOrders({ shipmentId }: { shipmentId?: Identifier }) {
   if (!access.canList) return shipmentId === undefined ? <Empty description="Нет доступа к заказам карго" /> : null;
   return <OrderList key={shipmentId ?? 'all'} shipmentId={shipmentId} access={access} />;
 }
-export function CargoShipmentOrders({ shipmentId }: { shipmentId?: Identifier }) {
+export function CargoShipmentOrders({ shipmentId }: React.PropsWithChildren<{ shipmentId?: Identifier }>) {
   return shipmentId != null ? <CargoOrders shipmentId={shipmentId} /> : null;
 }

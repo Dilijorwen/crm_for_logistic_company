@@ -10,7 +10,7 @@
 import React, { useMemo } from 'react';
 import { ScopedDocuments } from './ScopedDocuments';
 
-export function CargoOrderDocuments({ orderId }: { orderId?: string }) {
+export function CargoOrderDocuments({ orderId }: React.PropsWithChildren<{ orderId?: string }>) {
   const requestScope = useMemo(() => (orderId ? { cargoOrderId: orderId } : null), [orderId]);
   if (!requestScope) return null;
   return (
