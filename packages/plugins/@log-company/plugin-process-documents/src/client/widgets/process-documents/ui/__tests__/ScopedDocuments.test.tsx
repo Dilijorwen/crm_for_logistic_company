@@ -84,12 +84,85 @@ describe('Доступ к открытой папке', () => {
     expect(await within(actions).findByRole('button', { name: /Загрузить/ })).toBeVisible();
     expect(within(actions).getByRole('button', { name: 'Новая папка' })).toBeVisible();
     expect(within(actions).queryByRole('button', { name: 'Действия с текущей папкой' })).toBeNull();
-    expect(within(actions).getByRole('button', { name: 'Поиск по файлам' })).toBeVisible();
-    expect(within(actions).getAllByRole('button')).toHaveLength(4);
+    expect(within(actions).getByRole('textbox', { name: 'Поиск по файлам' })).toBeVisible();
+    expect(within(actions).getAllByRole('button')).toHaveLength(3);
     const path = screen.getByRole('navigation', { name: 'Путь к документам' });
     expect(actions.parentElement).toBe(path.parentElement);
     fireEvent.click(screen.getByRole('button', { name: folder.title }));
     await waitFor(() => expect(within(actions).queryByRole('button', { name: /Права на документы/ })).toBeNull());
+  });
+
+  it.each([false, true])('показывает общий путь к вложенной папке (пустая ветка %s)', async (virtual) => {
+    const requestFolder = { id: '60', title: 'По запросу' };
+    const companyDocuments = { id: '61', title: 'Учредительные документы' };
+    list.mockResolvedValue({ data: { data: [{ id: '10', name: 'Агробизнес' }] } });
+    request.mockImplementation(async ({ url, data }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: { company: true } } };
+      const breadcrumbs =
+        data.folderId === companyDocuments.id
+          ? [requestFolder, companyDocuments]
+          : data.folderId === requestFolder.id
+            ? [requestFolder]
+            : [];
+      return {
+        data: {
+          breadcrumbs,
+          currentFolder: breadcrumbs.at(-1) ?? null,
+          folders: virtual
+            ? []
+            : !breadcrumbs.length
+              ? [requestFolder]
+              : breadcrumbs.length === 1
+                ? [companyDocuments]
+                : [],
+          emptyRequestFolders: virtual ? [requestFolder.title] : [],
+          files: [],
+          permissions: { canWrite: false, canDelete: false },
+        },
+      };
+    });
+    render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Агробизнес' }));
+    fireEvent.click(await screen.findByRole('button', { name: requestFolder.title }));
+    fireEvent.click(await screen.findByRole('button', { name: companyDocuments.title }));
+
+    const navigation = screen.getByRole('navigation', { name: 'Путь к документам' });
+    const path = within(navigation);
+    const currentFolder = () => navigation.querySelector('[aria-current="page"]');
+    await waitFor(() => expect(currentFolder()).toHaveTextContent(companyDocuments.title));
+    expect(path.getAllByRole('button').map((crumb) => crumb.textContent)).toEqual([
+      'Компании',
+      'Агробизнес',
+      requestFolder.title,
+    ]);
+    expect(screen.getAllByText('Агробизнес')).toHaveLength(1);
+    fireEvent.click(path.getByRole('button', { name: requestFolder.title }));
+    await waitFor(() => expect(currentFolder()).toHaveTextContent(requestFolder.title));
+    expect(await screen.findByRole('button', { name: companyDocuments.title })).toBeVisible();
+    fireEvent.click(path.getByRole('button', { name: 'Агробизнес' }));
+    await waitFor(() => expect(currentFolder()).toHaveTextContent('Агробизнес'));
+    expect(await screen.findByRole('button', { name: requestFolder.title })).toBeVisible();
+  });
+
+  it.each(['ПКМ', '⋯'])('открывает настройки конкретной компании с нулевого уровня через %s', async (trigger) => {
+    list.mockResolvedValue({ data: { data: [{ id: '10', name: 'Нептун' }] } });
+    request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:sectionPermissions')
+        return { data: { sections: { company: true }, canManageAccess: true } };
+      if (url === 'processDocuments:list')
+        return { data: { folders: [], files: [], breadcrumbs: [], permissions: {} } };
+      return { data: { rules: [], inherited: [] } };
+    });
+    render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
+    const row = await screen.findByRole('button', { name: 'Нептун' });
+    await screen.findByRole('button', { name: /Права на документы/ });
+    if (trigger === 'ПКМ') fireEvent.contextMenu(row);
+    else fireEvent.click(screen.getByRole('button', { name: 'Действия: Нептун' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Права папки' }));
+    await screen.findByRole('dialog', { name: 'Права на документы · Нептун' });
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'processDocuments:getSectionAccess', data: { companyId: '10', section: 'ved' } }),
+    );
   });
 
   it('открывает права конкретной папки через меню строки', async () => {
@@ -103,45 +176,57 @@ describe('Доступ к открытой папке', () => {
     expect(screen.queryByRole('button', { name: 'Доступ к папке' })).toBeNull();
   });
 
-  it('показывает в общих правах только типовые папки, а в компании добавляет её папки первого уровня', async () => {
+  it('показывает пользовательские папки первого уровня в общих и локальных правах', async () => {
     list.mockResolvedValue({ data: { data: [{ name: 'clerk', title: 'Сотрудники' }] } });
     request.mockImplementation(async ({ url }) => ({
       data:
-        url === 'processDocuments:list'
-          ? {
-              breadcrumbs: [],
-              files: [],
-              folders: [
-                { id: '60', title: 'Внутренний архив' },
-                { id: '61', title: 'По запросу' },
-              ],
-              permissions: { canWrite: true, canDelete: true },
-            }
-          : url === 'processDocuments:getFolderConstraints'
+        url === 'processDocuments:listCompanyFolderPatterns'
+          ? { folders: [{ id: '60', title: 'Внутренний архив' }] }
+          : url === 'processDocuments:getFolderPatternAccess'
             ? {
-                constraints: [
-                  {
-                    type: 'section',
-                    section: 'company',
-                    title: 'Компания',
-                    policies: [{ rules: [{ kind: 'role', subject: 'clerk', rights: { read: false } }], inherited: [] }],
-                  },
-                ],
+                key: 'archive',
+                ownerLabel: 'во всех компаниях',
+                path: ['Внутренний архив'],
+                matchCount: 1,
+                matches: ['Агробизнес / Внутренний архив'],
+                rules: [],
+                constraints: [],
               }
-            : { rules: [], inherited: [] },
+            : url === 'processDocuments:list'
+              ? {
+                  breadcrumbs: [],
+                  files: [],
+                  folders: [
+                    { id: '60', title: 'Внутренний архив' },
+                    { id: '61', title: 'По запросу' },
+                  ],
+                  permissions: { canWrite: true, canDelete: true },
+                }
+              : url === 'processDocuments:getFolderConstraints'
+                ? {
+                    constraints: [
+                      {
+                        type: 'section',
+                        section: 'company',
+                        title: 'Компания',
+                        policies: [
+                          { rules: [{ kind: 'role', subject: 'clerk', rights: { read: false } }], inherited: [] },
+                        ],
+                      },
+                    ],
+                  }
+                : { rules: [], inherited: [] },
     }));
     const api = new ProcessDocumentsApi(client);
     const handlers = { onClose: vi.fn(), onSaved: vi.fn() };
     const { unmount } = render(<DocumentSectionAccessDialog api={api} {...handlers} />);
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Папка первого уровня' }));
     await waitFor(() => expect(screen.getByText('По запросу')).toBeVisible());
-    expect(screen.queryByText('Внутренний архив')).toBeNull();
+    expect(await screen.findByText('Совпадений 1 · во всех компаниях')).toBeVisible();
     expect(screen.queryByText('Учредительные документы')).toBeNull();
-    expect(screen.getByText('По запросу / Учредительные документы')).toBeVisible();
+    expect(screen.queryByText('По запросу / Учредительные документы')).toBeNull();
     expect(request.mock.calls.some(([config]) => config.url === 'processDocuments:list')).toBe(false);
     unmount();
     render(<DocumentSectionAccessDialog api={api} company={{ id: '10', title: 'Агробизнес' }} {...handlers} />);
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Папка первого уровня' }));
     await waitFor(() => expect(screen.getByText('Внутренний архив')).toBeVisible());
     expect(screen.getAllByText('По запросу')).toHaveLength(1);
     expect(request).toHaveBeenCalledWith(
@@ -150,8 +235,7 @@ describe('Доступ к открытой папке', () => {
         data: { companyId: '10', companyArea: 'company', folderId: null },
       }),
     );
-    fireEvent.click(screen.getByText('Внутренний архив'));
-    const read = await screen.findByRole('checkbox', { name: 'Сотрудники · Просмотр' });
+    const read = await screen.findByRole('checkbox', { name: 'Внутренний архив · Просмотр' });
     expect(read).not.toBeChecked();
     expect(read).toBeDisabled();
   });
@@ -160,6 +244,7 @@ describe('Доступ к открытой папке', () => {
     let rules: DocumentAccessRule[] = [{ kind: 'role', subject: 'manager', rights: { rename: false } }];
     list.mockResolvedValue({ data: { data: [{ name: 'manager', title: 'Менеджер' }] } });
     request.mockImplementation(async ({ url, data }) => {
+      if (url === 'processDocuments:listCompanyFolderPatterns') return { data: { folders: [] } };
       if (url === 'processDocuments:setSectionAccess') {
         rules = data.rules;
         return { data: true };
@@ -170,7 +255,7 @@ describe('Доступ к открытой папке', () => {
     const api = new ProcessDocumentsApi(client);
     const handlers = { onClose: vi.fn(), onSaved: vi.fn() };
     const { unmount } = render(<DocumentSectionAccessDialog api={api} {...handlers} />);
-    const checkbox = await screen.findByRole('checkbox', { name: 'Менеджер · Удаление' });
+    const checkbox = await screen.findByRole('checkbox', { name: 'ВЭД · Удаление' });
     expect(checkbox).not.toBeChecked();
     fireEvent.click(checkbox);
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить права' }));
@@ -178,7 +263,7 @@ describe('Доступ к открытой папке', () => {
     expect(rules).toEqual([{ kind: 'role', subject: 'manager', rights: { rename: false, delete: true } }]);
     unmount();
     render(<DocumentSectionAccessDialog api={api} {...handlers} />);
-    expect(await screen.findByRole('checkbox', { name: 'Менеджер · Удаление' })).toBeChecked();
+    expect(await screen.findByRole('checkbox', { name: 'ВЭД · Удаление' })).toBeChecked();
   });
 
   it('отправляет вложенный файл и пустую папку перетаскиванием в одном запросе', async () => {
@@ -362,7 +447,7 @@ describe('Доступ к открытой папке', () => {
     fireEvent.click(await screen.findByRole('button', { name: folder.title }));
     fireEvent.click(await screen.findByRole('button', { name: /Доступ к папке/ }));
     await screen.findByRole('dialog', { name: /Права папки «Декларантам»/ });
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Декларанты · Загрузка' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Декларантам · Просмотр' }));
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить права' }));
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
@@ -370,7 +455,7 @@ describe('Доступ к открытой папке', () => {
           url: 'processDocuments:setFolderAccess',
           data: {
             folderId: folder.id,
-            grants: { rules: [{ kind: 'role', subject: 'declarant', rights: { write: false } }] },
+            grants: { rules: [{ kind: 'role', subject: 'declarant', rights: { read: false, write: false } }] },
             expectedGrants: null,
           },
         }),
@@ -385,7 +470,10 @@ describe('Доступ к открытой папке', () => {
     expect(screen.getByRole('button', { name: /Загрузить/ })).toBeDisabled();
   });
 
-  it('не показывает кнопку удаления у папки с отдельным запретом', async () => {
+  it.each([
+    [folder.title, false],
+    ['Доступная папка', true],
+  ] as const)('учитывает запрет удаления в меню папки %s', async (title, allowed) => {
     request.mockResolvedValue({
       data: {
         breadcrumbs: [],
@@ -398,8 +486,11 @@ describe('Доступ к открытой папке', () => {
       },
     });
     render(<ScopedDocuments requestScope={scope} />);
-    expect(await screen.findByRole('button', { name: 'Удалить папку «Доступная папка»' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: `Удалить папку «${folder.title}»` })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Действия: ' + title }));
+    const menu = await screen.findByRole('menu');
+    const remove = within(menu).queryByRole('menuitem', { name: 'Удалить' });
+    if (allowed) await waitFor(() => expect(remove).toBeVisible());
+    else expect(remove).toBeNull();
   });
 
   it.each([

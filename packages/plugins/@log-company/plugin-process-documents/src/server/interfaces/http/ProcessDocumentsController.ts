@@ -22,10 +22,22 @@ import {
   processDocumentUpload,
   validateUploadBatch,
 } from '@log-company/plugin-file-storage';
+import type { SaveDocumentAccessChanges } from '../../application/SaveDocumentAccessChanges';
+import type { ManageDocumentFolderPatterns } from '../../application/ManageDocumentFolderPatterns';
 import { SetDocumentFolderAccess } from '../../application/SetDocumentFolderAccess';
 import type { RenameProcessDocumentEntry } from '../../application/RenameProcessDocumentEntry';
-import { documentRights, documentSections } from '../../../contracts/processDocuments';
-import type { DocumentAccessRule, DocumentSection, FolderAccess } from '../../../contracts/processDocuments';
+import {
+  documentRecordId,
+  documentRights,
+  documentSections,
+  maxDocumentAccessChanges,
+} from '../../../contracts/processDocuments';
+import type {
+  DocumentAccessChange,
+  DocumentAccessRule,
+  DocumentSection,
+  FolderAccess,
+} from '../../../contracts/processDocuments';
 import type { DocumentSectionAccess } from '../../application/DocumentSectionAccess';
 import type { NocoBaseProcessDocumentAccess } from '../../infrastructure/nocobase/NocoBaseProcessDocumentAccess';
 import { documentSectionRulesCollection } from '../../collections/processDocumentSectionRules';
@@ -83,6 +95,8 @@ export interface ProcessDocumentsActions {
   folderDeleteSummary: GetProcessDocumentFolderDeleteSummary;
   deleteFolder: DeleteProcessDocumentFolder;
   attachDraftDocuments: AttachDraftDocumentsToProcess;
+  folderPatterns: ManageDocumentFolderPatterns;
+  saveAccessChanges: SaveDocumentAccessChanges;
   setFolderAccess: SetDocumentFolderAccess;
   getFolderConstraints: GetDocumentFolderConstraints;
   renameEntry: RenameProcessDocumentEntry;
@@ -121,6 +135,10 @@ export class ProcessDocumentsController {
         deleteAttachment: this.deleteAttachment,
         folderDeleteSummary: this.folderDeleteSummary,
         deleteFolder: this.deleteFolder,
+        getFolderPatternAccess: this.getFolderPatternAccess,
+        setFolderPatternAccess: this.setFolderPatternAccess,
+        saveAccessChanges: this.saveAccessChanges,
+        listCompanyFolderPatterns: this.listCompanyFolderPatterns,
         setFolderAccess: this.setFolderAccess,
         getFolderConstraints: this.getFolderConstraints,
         renameEntry: this.renameEntry,
@@ -140,6 +158,10 @@ export class ProcessDocumentsController {
       'deleteAttachment',
       'folderDeleteSummary',
       'deleteFolder',
+      'getFolderPatternAccess',
+      'setFolderPatternAccess',
+      'saveAccessChanges',
+      'listCompanyFolderPatterns',
       'setFolderAccess',
       'getFolderConstraints',
       'renameEntry',
@@ -215,7 +237,10 @@ export class ProcessDocumentsController {
       const body: DocumentsListResponse = {
         ...result,
         currentFolder: result.currentFolder
-          ? this.serializeFolder(result.currentFolder, result.permissions.canManageAccess)
+          ? {
+              ...this.serializeFolder(result.currentFolder, result.permissions.canManageAccess),
+              canRename: result.currentFolder.canRename,
+            }
           : null,
         folders: result.folders.map((folder) => ({
           ...this.serializeFolder(folder, result.permissions.canManageAccess),
@@ -405,6 +430,94 @@ export class ProcessDocumentsController {
     });
   };
 
+  private readonly listCompanyFolderPatterns = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      this.assertSettingsAccess(context);
+      context.body = { folders: await this.actions.folderPatterns.companyRoots(this.actor(context)) };
+      await next();
+    });
+  };
+
+  private readonly getFolderPatternAccess = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      this.assertSettingsAccess(context);
+      const folderId = documentRecordId(this.actionValues(context).folderId);
+      if (!folderId) throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите папку.');
+      context.body = await this.actions.folderPatterns.get(folderId, this.actor(context));
+      await next();
+    });
+  };
+
+  private readonly setFolderPatternAccess = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      if (context.method !== 'POST') context.throw(405);
+      this.assertSettingsAccess(context);
+      const values = this.actionValues(context);
+      const changes = [this.parseAccessChange({ ...values, kind: 'pattern' })];
+      if (values.local !== undefined)
+        changes.push(
+          this.parseAccessChange({ ...this.asRecord(values.local), kind: 'folder', folderId: values.folderId }),
+        );
+      await this.actions.saveAccessChanges.execute(changes, this.actor(context));
+      context.body = true;
+      await next();
+    });
+  };
+
+  private readonly saveAccessChanges = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      if (context.method !== 'POST') context.throw(405);
+      this.assertSettingsAccess(context);
+      const { changes } = this.actionValues(context);
+      if (!Array.isArray(changes) || !changes.length || changes.length > maxDocumentAccessChanges) {
+        throw new ProcessDocumentsError('INVALID_FOLDER_ACCESS', 'Неверное количество настроек доступа.');
+      }
+      await this.actions.saveAccessChanges.execute(
+        changes.map((item) => this.parseAccessChange(item)),
+        this.actor(context),
+      );
+      context.body = true;
+      await next();
+    });
+  };
+
+  private parseAccessChange(value: unknown): DocumentAccessChange {
+    const item = this.asRecord(value);
+    if (item.kind === 'section') {
+      const section = documentSections.find((section) => section === item.section);
+      const companyId = documentRecordId(item.companyId);
+      if (!section || (item.companyId != null && !companyId))
+        throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите раздел и компанию.');
+      return {
+        kind: 'section',
+        section,
+        companyId,
+        rules: this.parseSectionRules(item.rules),
+        expectedRules: this.parseSectionRules(item.expectedRules),
+      };
+    }
+    const folderId = documentRecordId(item.folderId);
+    if (!folderId) throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите папку.');
+    if (item.kind === 'folder') {
+      return {
+        kind: 'folder',
+        folderId,
+        grants: this.parseGrants(item.grants),
+        expectedGrants: this.parseGrants(item.expectedGrants),
+      };
+    }
+    if (item.kind !== 'pattern' || typeof item.key !== 'string' || !item.key.length || item.key.length > 200000) {
+      throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите образец папки.');
+    }
+    return {
+      kind: 'pattern',
+      folderId,
+      key: item.key,
+      rules: this.parseSectionRules(item.rules),
+      expectedRules: this.parseSectionRules(item.expectedRules),
+    };
+  }
+
   private readonly setFolderAccess = async (context: Context, next: Next): Promise<void> => {
     await this.handle(context, async () => {
       const values = this.actionValues(context);
@@ -585,11 +698,17 @@ export class ProcessDocumentsController {
   private owner(values: Record<string, unknown>) {
     const companyId = this.ownerId(values.companyId);
     const runId = this.ownerId(values.runId);
+    const cargoOrderId = this.ownerId(values.cargoOrderId);
     const companyArea = values.companyArea;
     if (companyArea != null && (!isCompanyDocumentArea(companyArea) || !companyId || runId)) {
       throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите папку компании.');
     }
-    return { companyId, runId, ...(isCompanyDocumentArea(companyArea) && { companyArea }) };
+    return {
+      companyId,
+      runId,
+      ...(cargoOrderId && { cargoOrderId }),
+      ...(isCompanyDocumentArea(companyArea) && { companyArea }),
+    };
   }
 
   private draftToken(values: Record<string, unknown>): string | null {

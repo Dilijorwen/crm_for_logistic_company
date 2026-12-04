@@ -45,6 +45,7 @@ vi.mock('../../ui/FormFolderUpload', () => ({ WorkspaceShipmentDraftUpload: () =
 import { ProcessDocumentsBlockModel } from '../ProcessDocumentsBlockModel';
 
 interface DocumentsElementProps {
+  children?: React.ReactElement<DocumentsElementProps>[];
   folderMode?: 'view' | 'upload';
   shipmentId?: string | number;
   findForm: () => { model: unknown; resource: SingleRecordResource } | undefined;
@@ -121,8 +122,10 @@ describe('ProcessDocumentsBlockModel', () => {
       { props: { folderMode: 'upload' } },
     );
 
-    expect(props.shipmentId).toBe('42');
-    expect(props.findForm).toBeUndefined();
+    const [documents, cargo] = props.children ?? [];
+    expect(documents.props.shipmentId).toBe('42');
+    expect(documents.props.findForm).toBeUndefined();
+    expect(cargo.props.shipmentId).toBe('42');
   });
 
   it('uses the run form and run ID rather than the composite key of the workspace row', () => {

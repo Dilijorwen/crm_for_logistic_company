@@ -72,6 +72,7 @@ export function isCompanyDocumentArea(value: unknown): value is CompanyDocumentA
 }
 
 export type DocumentRequestScope =
+  | { cargoOrderId: DocumentIdentifier; shipmentId?: undefined; draftToken?: undefined }
   | { shipmentId: DocumentIdentifier; draftToken?: undefined }
   | { draftToken: string; shipmentId?: undefined }
   | {
@@ -102,13 +103,47 @@ export interface DocumentAccessRule {
 }
 export type FolderAccess = FolderGrant[] | { rules: DocumentAccessRule[]; defaultAllow?: false };
 
+export interface FolderPatternAccessResponse {
+  key: string;
+  ownerLabel: string;
+  path: string[];
+  matches: string[];
+  matchCount: number;
+  rules: DocumentAccessRule[];
+  constraints: FolderAccessConstraint[];
+}
+
+export interface LocalFolderAccessChange {
+  grants: FolderAccess | null;
+  expectedGrants: FolderAccess | null;
+}
+
+export const maxDocumentAccessChanges = 2000;
+
+export type DocumentAccessChange =
+  | {
+      kind: 'section';
+      section: DocumentSection;
+      companyId?: DocumentIdentifier;
+      rules: DocumentAccessRule[];
+      expectedRules: DocumentAccessRule[];
+    }
+  | ({ kind: 'folder'; folderId: DocumentIdentifier } & LocalFolderAccessChange)
+  | {
+      kind: 'pattern';
+      folderId: DocumentIdentifier;
+      key: string;
+      rules: DocumentAccessRule[];
+      expectedRules: DocumentAccessRule[];
+    };
+
 export interface SectionAccessResponse {
   rules: DocumentAccessRule[];
   inherited: DocumentAccessRule[];
 }
 
 export type FolderAccessConstraint =
-  | { type: 'folder'; title: string; grants: FolderAccess }
+  | { type: 'folder'; title: string; grants: FolderAccess; folderId?: DocumentIdentifier; patternKey?: string }
   | {
       type: 'section';
       title: string;

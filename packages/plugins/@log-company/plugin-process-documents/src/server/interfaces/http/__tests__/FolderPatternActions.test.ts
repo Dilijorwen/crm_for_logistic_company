@@ -1,0 +1,90 @@
+/**
+ * This file is part of the NocoBase (R) project.
+ * Copyright (c) 2020-2024 NocoBase Co., Ltd.
+ * Authors: NocoBase Team.
+ *
+ * This project is dual-licensed under AGPL-3.0 and NocoBase Commercial License.
+ * For more information, please refer to: https://www.nocobase.com/agreement.
+ */
+
+import type { Context, Next } from '@nocobase/actions';
+import { expect, it, vi } from 'vitest';
+import { ProcessDocumentsController } from '../ProcessDocumentsController';
+
+function fixture() {
+  type Action = (context: Context, next: Next) => Promise<void>;
+  let actions: Record<string, Action> = {};
+  const register = ({ actions: registered }: { actions: Record<string, Action> }) => {
+    actions = registered;
+  };
+  const editor = { get: vi.fn(), companyRoots: vi.fn(), save: vi.fn() };
+  const plugin = { app: { resourceManager: { define: register, use: vi.fn() }, acl: { allow: vi.fn() } } };
+  const args = [
+    plugin,
+    { folderPatterns: editor, saveAccessChanges: { execute: editor.save } },
+    {},
+    {},
+    {},
+  ] as unknown as ConstructorParameters<typeof ProcessDocumentsController>;
+  new ProcessDocumentsController(...args).register();
+  const call = (action: string, body: unknown, role = 'root', method = 'POST') => {
+    const context = {
+      method,
+      request: { body },
+      state: { currentUser: role ? { id: 1 } : null, currentRole: role },
+      throw(status: number, message: string) {
+        throw Object.assign(new Error(message), { status });
+      },
+    } as unknown as Context;
+    return actions[action](context, vi.fn());
+  };
+  return { call, editor };
+}
+
+it('закрывает подбор совпадений, список и общее изменение до проверки папки для рядовой роли', async () => {
+  const { call, editor } = fixture();
+  for (const action of [
+    'listCompanyFolderPatterns',
+    'getFolderPatternAccess',
+    'setFolderPatternAccess',
+    'saveAccessChanges',
+  ]) {
+    await expect(call(action, {}, '')).rejects.toMatchObject({ status: 401 });
+    await expect(call(action, {}, 'manager')).rejects.toMatchObject({ status: 403 });
+  }
+  expect(editor.companyRoots).not.toHaveBeenCalled();
+  expect(editor.get).not.toHaveBeenCalled();
+  expect(editor.save).not.toHaveBeenCalled();
+});
+it('принимает только POST, корректный образец и полный снимок ожидаемых прав', async () => {
+  const { call, editor } = fixture();
+  const data = { folderId: '7', key: 'key', rules: [], expectedRules: [] };
+  await expect(call('setFolderPatternAccess', data, 'root', 'GET')).rejects.toMatchObject({ status: 405 });
+  await expect(call('setFolderPatternAccess', { ...data, folderId: 'invalid' })).rejects.toMatchObject({ status: 400 });
+  await expect(call('setFolderPatternAccess', { ...data, expectedRules: undefined })).rejects.toMatchObject({
+    status: 400,
+  });
+  await expect(call('setFolderPatternAccess', { ...data, local: { expectedGrants: null } })).rejects.toMatchObject({
+    status: 400,
+  });
+  await call('setFolderPatternAccess', data);
+  expect(editor.save).toHaveBeenCalledOnce();
+});
+
+it('проверяет все строки пакета и размер до записи', async () => {
+  const { call, editor } = fixture();
+  const valid = { kind: 'section', section: 'ved', rules: [], expectedRules: [] };
+  const action = 'saveAccessChanges';
+  for (const changes of [
+    [],
+    Array(2001).fill(valid),
+    [valid, { kind: 'folder', folderId: '1', grants: null }],
+    [{ ...valid, companyId: 'x' }],
+    [{ ...valid, kind: 'other' }],
+  ]) {
+    await expect(call(action, { changes })).rejects.toMatchObject({ status: 400 });
+  }
+  expect(editor.save).not.toHaveBeenCalled();
+  await call(action, { changes: [valid] });
+  expect(editor.save).toHaveBeenCalledOnce();
+});

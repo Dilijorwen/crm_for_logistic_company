@@ -20,7 +20,11 @@ import type {
 } from '../../application/ports/ProcessDocumentsRepository';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import type { DocumentScope } from '../../domain/documents/DocumentScope';
-import { parseDraftToken, parseIdentifier } from '../../domain/documents/DocumentScope';
+import {
+  assertShipmentFolderIsNotProtected,
+  parseDraftToken,
+  parseIdentifier,
+} from '../../domain/documents/DocumentScope';
 import { isCompanyDocumentArea } from '../../../contracts/processDocuments';
 
 const SHIPMENTS_COLLECTION = 'shipments';
@@ -96,6 +100,11 @@ export class ProcessDocumentsHooks {
       },
     );
 
+    this.plugin.db.on('cargo_orders.beforeDestroy', async (model: NocoBaseModel, options: HookOptions) => {
+      const cargoOrderId = parseIdentifier(model.get('id'));
+      if (cargoOrderId) await this.deleteProcessDocuments.execute({ cargoOrderId, transaction: options.transaction });
+    });
+
     this.plugin.db.on('transport_runs.beforeDestroy', async (model: NocoBaseModel, options: HookOptions) => {
       const runId = parseIdentifier(model.get('id'));
       if (runId) await this.deleteProcessDocuments.execute({ runId, transaction: options.transaction });
@@ -109,8 +118,24 @@ export class ProcessDocumentsHooks {
       await this.deleteProcessDocuments.execute({ shipmentId, transaction: options.transaction });
     });
 
+    this.plugin.db.on(`${FOLDERS_COLLECTION}.beforeDestroy`, async (model: NocoBaseModel) => {
+      assertShipmentFolderIsNotProtected({
+        shipmentId: parseIdentifier(model.get('shipment_id')),
+        parentFolderId: parseIdentifier(model.get('parent_folder_id')),
+        title: String(model.get('title') ?? ''),
+      });
+    });
+
     this.plugin.db.on(`${FOLDERS_COLLECTION}.beforeSave`, async (model: NocoBaseModel, options: HookOptions) => {
       const previous = await this.previousFolder(model, options.transaction);
+      if (
+        previous &&
+        (model.get('title') !== previous.title ||
+          parseIdentifier(model.get('parent_folder_id')) !== previous.parentFolderId ||
+          parseIdentifier(model.get('shipment_id')) !== previous.shipmentId)
+      ) {
+        assertShipmentFolderIsNotProtected(previous);
+      }
       const scope = this.scopeFromModel(model, previous?.shipmentId ?? null, previous?.draftToken ?? null);
       await this.validateFolderPlacement.execute({
         folderId: parseIdentifier(model.get('id')),
@@ -162,6 +187,8 @@ export class ProcessDocumentsHooks {
       return { mode: 'shipment', shipmentId };
     }
     const companyId = parseIdentifier(model.get('company_id'));
+    const cargoOrderId = parseIdentifier(model.get('cargo_order_id'));
+    if (cargoOrderId) return { mode: 'cargo', cargoOrderId };
     const runId = parseIdentifier(model.get('transport_run_id'));
     if (runId) return { mode: 'run', runId };
     if (companyId) {

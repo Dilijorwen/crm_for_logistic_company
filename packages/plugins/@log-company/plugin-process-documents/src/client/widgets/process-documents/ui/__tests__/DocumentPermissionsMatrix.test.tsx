@@ -9,123 +9,324 @@
 
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React, { useState } from 'react';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { defaultDocumentSectionRights, type DocumentAccessRule } from '../../../../../contracts/processDocuments';
+import { ProcessDocumentsApi } from '../../../../entities/process-document';
 import { DocumentPermissionsMatrix } from '../DocumentPermissionsMatrix';
+import { DocumentFolderAccessDialog, DocumentOwnerFoldersAccessDialog } from '../DocumentFolderAccessDialog';
+import { DocumentSectionAccessDialog } from '../DocumentSectionAccessDialog';
+import { folderAccessRules, isChecked } from '../../model/permissionMatrix';
 
 const client = vi.hoisted(() => ({ list: vi.fn(), resource: vi.fn() }));
 vi.mock('@nocobase/client', () => ({ useAPIClient: () => client }));
-
-it('переключает всю видимую колонку и сохраняет правила за пределами поиска', async () => {
+const role = { name: 'manager', title: 'Менеджеры' };
+const employee = { id: '18', nickname: 'Анна', roles: [{ name: 'manager' }] };
+beforeEach(() => {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     value: (query: string) => ({ matches: false, media: query, addListener: vi.fn(), removeListener: vi.fn() }),
   });
-  const roles = [
-    { name: 'declarant', title: 'Декларанты' },
-    { name: 'manager', title: 'Менеджеры' },
-  ];
-  client.resource.mockReturnValue({ list: client.list });
-  client.list.mockImplementation(async ({ filter }) => ({
-    data: { data: filter ? roles.slice(0, 1) : roles },
+  client.resource.mockImplementation((resource) => ({
+    list: () => Promise.resolve({ data: { data: resource === 'roles' ? [role] : [employee] } }),
   }));
+});
 
+async function select(label: string, option: string) {
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: label }));
+  const items = await screen.findAllByText(option, { selector: '.ant-select-item-option-content' });
+  await act(async () => {
+    fireEvent.click(items[items.length - 1]);
+  });
+}
+
+it('меняет просмотр для всех страниц справочника и сохраняет ограничения родителя и root', async () => {
+  const roles = [
+    { name: 'root', title: 'Root' },
+    { name: 'denied', title: 'Сертификатчик' },
+    ...Array.from({ length: 102 }, (_, index) => ({ name: 'role' + index, title: 'Роль ' + index })),
+  ];
+  client.resource.mockReturnValue({
+    list: async ({ page, pageSize }) => ({
+      data: { data: roles.slice((page - 1) * pageSize, page * pageSize), meta: { count: roles.length } },
+    }),
+  });
+  const change = vi.fn();
+  const constraints = [
+    {
+      type: 'section' as const,
+      section: 'ved' as const,
+      title: 'ВЭД',
+      policies: [{ rules: [{ kind: 'role' as const, subject: 'denied', rights: { read: false } }], inherited: [] }],
+    },
+  ];
+  render(
+    <DocumentPermissionsMatrix
+      rows={[{ key: 'id', title: 'Бухгалтерия', values: { rules: [], constraints } }]}
+      disabled={false}
+      onChange={change}
+    />,
+  );
+  const read = screen.getByRole('checkbox', { name: 'Просмотр для всех показанных папок' });
+  await waitFor(() => expect(read).toBeEnabled());
+  fireEvent.click(read);
+  expect(change).toHaveBeenCalledOnce();
+  const [key, rules] = change.mock.calls[0];
+  expect(key).toBe('id');
+  expect(rules).toHaveLength(102);
+  expect(rules).toContainEqual({ kind: 'role', subject: 'role101', rights: { read: false, write: false } });
+  expect(rules.some(({ subject }) => subject === 'root' || subject === 'denied')).toBe(false);
+  expect(screen.queryByRole('checkbox', { name: /Загрузка/ })).toBeNull();
+});
+
+it('сохраняет выбор получателя и правки при переключении между ролями и сотрудниками', async () => {
   function Editor() {
-    const [rules, setRules] = useState<DocumentAccessRule[]>([
-      { kind: 'role', subject: 'manager', rights: { write: false } },
-    ]);
-    return <DocumentPermissionsMatrix rules={rules} onChange={setRules} />;
+    const [rules, setRules] = useState<DocumentAccessRule[]>([]);
+    return (
+      <DocumentPermissionsMatrix
+        rows={[{ key: 'ved', title: 'ВЭД', values: { rules, defaultAllow: defaultDocumentSectionRights('ved') } }]}
+        disabled={false}
+        onChange={(_key, next) => setRules(next)}
+      />
+    );
   }
   render(<Editor />);
-  await screen.findByRole('checkbox', { name: 'Менеджеры · Загрузка' });
-  const all = screen.getByRole('checkbox', { name: 'Загрузка для всех видимых строк' });
-  expect(all).toBePartiallyChecked();
-  fireEvent.click(all);
-  expect(screen.getByRole('checkbox', { name: 'Менеджеры · Загрузка' })).toBeChecked();
-  fireEvent.click(all);
-  expect(screen.getByRole('checkbox', { name: 'Декларанты · Загрузка' })).not.toBeChecked();
-
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Поиск по ролям' }), { target: { value: 'декл' } });
-  await waitFor(() => expect(all).toBeEnabled());
-  fireEvent.click(all);
-  expect(screen.getByRole('checkbox', { name: 'Декларанты · Загрузка' })).toBeChecked();
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Поиск по ролям' }), { target: { value: '' } });
-  expect(await screen.findByRole('checkbox', { name: 'Менеджеры · Загрузка' })).not.toBeChecked();
-});
-
-it('показывает удаление в ВЭД выключенным по умолчанию и сохраняет явное разрешение', async () => {
-  Object.defineProperty(window, 'matchMedia', {
-    configurable: true,
-    value: (query: string) => ({ matches: false, media: query, addListener: vi.fn(), removeListener: vi.fn() }),
-  });
-  client.resource.mockReturnValue({ list: client.list });
-  client.list.mockResolvedValue({ data: { data: [{ name: 'manager', title: 'Менеджеры' }] } });
-  const onChange = vi.fn();
-  render(
-    <DocumentPermissionsMatrix rules={[]} defaultAllow={defaultDocumentSectionRights('ved')} onChange={onChange} />,
-  );
-  const remove = await screen.findByRole('checkbox', { name: 'Менеджеры · Удаление' });
+  await select('Выбор роли', 'Менеджеры');
+  const remove = screen.getByRole('checkbox', { name: 'ВЭД · Удаление' });
   expect(remove).not.toBeChecked();
-  expect(screen.getByRole('checkbox', { name: 'Менеджеры · Просмотр' })).toBeChecked();
   fireEvent.click(remove);
-  expect(onChange).toHaveBeenLastCalledWith([{ kind: 'role', subject: 'manager', rights: { delete: true } }]);
+  await select('Кому', 'Сотрудник');
+  await select('Выбор сотрудника', 'Анна');
+  expect(remove).toBeChecked();
+  fireEvent.click(remove);
+  expect(remove).not.toBeChecked();
+  await select('Кому', 'Роль');
+  await waitFor(() => expect(remove).toBeChecked());
+  expect(screen.getByText('Менеджеры', { selector: '.ant-select-selection-item' })).toBeVisible();
+  await select('Кому', 'Сотрудник');
+  await waitFor(() => expect(remove).toBeEnabled());
+  expect(remove).not.toBeChecked();
+  expect(screen.getByText('Анна', { selector: '.ant-select-selection-item' })).toBeVisible();
 });
 
-it('показывает запрет ВЭД даже при явном разрешении папки и пропускает строку при массовом изменении', async () => {
-  client.resource.mockReturnValue({ list: client.list });
-  client.list.mockResolvedValue({
-    data: {
-      data: [
-        { name: 'certificate', title: 'Сертификатчик' },
-        { name: 'manager', title: 'Менеджер' },
-      ],
-    },
-  });
-  const rules: DocumentAccessRule[] = [{ kind: 'role', subject: 'certificate', rights: { read: true } }];
-  const onChange = vi.fn();
+it('блокирует действия дочерней папки при запрете просмотра родителя', async () => {
+  const change = vi.fn();
   render(
     <DocumentPermissionsMatrix
-      rules={rules}
-      onChange={onChange}
-      constraints={[
+      rows={[
         {
-          type: 'section',
-          title: 'ВЭД',
-          section: 'ved',
-          policies: [
-            {
-              inherited: [{ kind: 'role', subject: 'certificate', rights: { read: false } }],
-              rules: [],
-            },
-          ],
+          key: 'child',
+          title: 'Счета',
+          values: {
+            rules: [{ kind: 'role', subject: 'manager', rights: { rename: true } }],
+            constraints: [
+              {
+                type: 'folder',
+                title: 'Бухгалтерия',
+                grants: { rules: [{ kind: 'role', subject: 'manager', rights: { read: false } }] },
+              },
+            ],
+          },
         },
       ]}
+      disabled={false}
+      onChange={change}
     />,
   );
-  const view = await screen.findByRole('checkbox', { name: 'Сертификатчик · Просмотр' });
-  expect(view).not.toBeChecked();
-  expect(view).toBeDisabled();
-  expect(screen.getByText('Просмотр запрещён в разделе «ВЭД»')).toBeVisible();
-  expect(screen.getByRole('checkbox', { name: 'Сертификатчик · Загрузка' })).toBeDisabled();
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Загрузка для всех видимых строк' }));
-  expect(onChange).toHaveBeenLastCalledWith([...rules, { kind: 'role', subject: 'manager', rights: { write: false } }]);
+  await select('Выбор роли', 'Менеджеры');
+  const rename = screen.getByRole('checkbox', { name: 'Счета · Переименование' });
+  expect(rename).not.toBeChecked();
+  expect(rename).toBeDisabled();
+  expect(screen.getAllByLabelText('Ограничено в папке «Бухгалтерия»').length).toBeGreaterThan(0);
 });
 
-it('учитывает право просмотра при показе унаследованной загрузки сотрудника', async () => {
-  client.resource.mockReturnValue({ list: client.list });
-  client.list.mockResolvedValue({
-    data: { data: [{ id: '8', nickname: 'Сотрудник', roles: [{ name: 'certificate' }] }] },
+it('применяет оба черновика по кнопке сохранения, показывает область совпадений и удерживает правки после сбоя', async () => {
+  const request = vi.fn(async ({ url }) => {
+    if (url === 'processDocuments:getFolderPatternAccess')
+      return {
+        data: {
+          path: ['Архив'],
+          key: 'archive',
+          ownerLabel: 'во всех компаниях',
+          matches: ['Нептун / Архив'],
+          matchCount: 2,
+          rules: [],
+          constraints: [],
+        },
+      };
+    if (url === 'processDocuments:getFolderConstraints') return { data: { constraints: [] } };
+    return { data: {} };
   });
   render(
-    <DocumentPermissionsMatrix
-      rules={[{ kind: 'role', subject: 'certificate', rights: { read: false } }]}
-      onChange={vi.fn()}
+    <DocumentFolderAccessDialog
+      folder={{ id: '42', title: 'Архив' }}
+      scope={{ companyId: '1', companyArea: 'company' }}
+      api={new ProcessDocumentsApi({ request })}
+      onSave={vi.fn()}
+      onClose={vi.fn()}
     />,
   );
-  fireEvent.click(screen.getByText('Исключения для сотрудников'));
-  const upload = await screen.findByRole('checkbox', { name: 'Сотрудник · Загрузка' });
-  expect(upload).not.toBeChecked();
-  expect(screen.getByRole('checkbox', { name: 'Сотрудник · Просмотр' })).not.toBeChecked();
+  const rename = await screen.findByRole('checkbox', { name: 'Архив · Переименование' });
+  await waitFor(() => expect(rename).toBeEnabled());
+  fireEvent.click(rename);
+  await select('Применить к', 'Такие папки во всех компаниях');
+  expect(await screen.findByText(/Совпадений 2/)).toBeVisible();
+  fireEvent.click(screen.getByText('Примеры совпадений'));
+  expect(screen.getByText('Нептун / Архив')).toBeVisible();
+  const remove = screen.getByRole('checkbox', { name: 'Архив · Удаление' });
+  fireEvent.click(remove);
+  expect(request.mock.calls.some(([{ url }]) => url.includes(':set'))).toBe(false);
+  request.mockRejectedValueOnce(new Error('Конфликт сохранения'));
+  const save = screen.getByRole('button', { name: 'Сохранить права' });
+  fireEvent.click(save);
+  expect(await screen.findByText('Конфликт сохранения')).toBeVisible();
+  expect(remove).not.toBeChecked();
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(request).toHaveBeenLastCalledWith({
+      method: 'post',
+      url: 'processDocuments:saveAccessChanges',
+      data: {
+        changes: [
+          {
+            kind: 'folder',
+            folderId: '42',
+            expectedGrants: null,
+            grants: { rules: [{ kind: 'role', subject: 'manager', rights: { rename: false } }] },
+          },
+          {
+            kind: 'pattern',
+            folderId: '42',
+            key: 'archive',
+            expectedRules: [],
+            rules: [{ kind: 'role', subject: 'manager', rights: { delete: false } }],
+          },
+        ],
+      },
+    }),
+  );
+});
+
+it('показывает прежний запрет записи и снимает его при повторном включении просмотра', async () => {
+  const request = vi.fn(async () => ({ data: { constraints: [] } }));
+  render(
+    <DocumentFolderAccessDialog
+      folder={{
+        id: '18',
+        title: 'Архив',
+        grants: { rules: [{ kind: 'role', subject: 'manager', rights: { write: false } }] },
+      }}
+      api={new ProcessDocumentsApi({ request })}
+      onClose={vi.fn()}
+    />,
+  );
+  const old = await screen.findByText(/Ранее запрещена загрузка/);
+  const read = screen.getByRole('checkbox', { name: 'Архив · Просмотр' });
+  expect(read).toBeChecked();
+  fireEvent.click(read);
+  fireEvent.click(read);
+  expect(old).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить права' }));
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'processDocuments:setFolderAccess',
+        data: expect.objectContaining({ grants: null }),
+      }),
+    ),
+  );
+});
+
+it('раскрывает папки рейса и учитывает изменение родителя до сохранения', async () => {
+  const request = vi.fn(async ({ url, data }) =>
+    url === 'processDocuments:list'
+      ? {
+          data: {
+            breadcrumbs: [],
+            files: [],
+            folders: data.folderId == null ? [{ id: '1', title: 'Бухгалтерия' }] : [{ id: '2', title: 'Счета' }],
+            permissions: { canWrite: true, canDelete: true },
+          },
+        }
+      : { data: { constraints: [] } },
+  );
+  render(
+    <DocumentOwnerFoldersAccessDialog
+      api={new ProcessDocumentsApi({ request })}
+      scope={{ runId: '12' }}
+      title="Рейс №12"
+      onSaved={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  const parent = await screen.findByRole('checkbox', { name: 'Бухгалтерия · Просмотр' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Раскрыть Бухгалтерия' }));
+  const child = await screen.findByRole('checkbox', { name: 'Счета · Просмотр' });
+  expect(child).toBeEnabled();
+  fireEvent.click(parent);
+  expect(child).toBeDisabled();
+  expect(child).not.toBeChecked();
+  fireEvent.click(parent);
+  expect(child).toBeChecked();
+  expect(child).toBeEnabled();
+});
+
+it('из ПКМ «По запросу» показывает права учредительных и прежние локальные ограничения хранимой папки', async () => {
+  const request = vi.fn(async ({ url, data }) => {
+    if (url === 'processDocuments:list')
+      return {
+        data: {
+          breadcrumbs: [],
+          files: [],
+          folders: [
+            {
+              id: '1',
+              title: 'По запросу',
+              grants: { rules: [{ kind: 'role', subject: 'manager', rights: { rename: false } }] },
+            },
+          ],
+          permissions: { canWrite: true, canDelete: true },
+        },
+      };
+    if (url === 'processDocuments:getSectionAccess')
+      return {
+        data: {
+          rules: [],
+          inherited:
+            data.section === 'requests' ? [{ kind: 'role', subject: 'manager', rights: { delete: false } }] : [],
+        },
+      };
+    return { data: { constraints: [] } };
+  });
+  render(
+    <DocumentSectionAccessDialog
+      api={new ProcessDocumentsApi({ request })}
+      company={{ id: '1', title: 'Нептун' }}
+      initialSection="requests"
+      onSaved={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  const parent = await screen.findByRole('checkbox', { name: 'По запросу · Удаление' });
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: 'По запросу · Просмотр' })).toBeEnabled());
+  expect(parent).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Раскрыть По запросу' }));
+  const child = await screen.findByRole('checkbox', { name: 'Учредительные документы · Удаление' });
+  expect(child).toBeDisabled();
+  expect(screen.getByRole('checkbox', { name: 'Учредительные документы · Переименование' })).toBeDisabled();
+  const old = await screen.findByRole('checkbox', {
+    name: 'По запросу · ограничения сохранённой папки · Переименование',
+  });
+  fireEvent.click(old);
+  expect(screen.getByRole('checkbox', { name: 'Учредительные документы · Переименование' })).toBeEnabled();
+});
+
+it('при чтении старых grant-списков сохраняет права, полученные сотрудником одновременно через роль и лично', () => {
+  const rules = folderAccessRules([
+    { kind: 'role', subject: 'manager', level: 'delete' },
+    { kind: 'user', subject: '18', level: 'read' },
+  ]);
+  const person = { kind: 'user' as const, subject: '18', title: 'Анна', roles: ['manager'] };
+  expect(isChecked({ rules, defaultAllow: false }, person, 'delete')).toBe(true);
 });

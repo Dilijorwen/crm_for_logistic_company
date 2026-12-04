@@ -9,15 +9,37 @@
 
 import { ProcessDocumentsError } from './DocumentErrors';
 import type { CompanyDocumentArea } from '../../../contracts/processDocuments';
+import {
+  companyRequestFolderTypes,
+  isCompanyRequestFolder,
+  shipmentDepartmentFolders,
+} from '../../../contracts/processDocuments';
 
 export type CompanyDocumentScope = { mode: 'company'; companyId: string; companyArea?: CompanyDocumentArea };
 export type DocumentScope =
+  | { mode: 'cargo'; cargoOrderId: string }
   | { mode: 'shipment'; shipmentId: string }
   | { mode: 'draft'; draftToken: string }
   | { mode: 'run'; runId: string }
   | CompanyDocumentScope;
 
+export function documentScopeLockKey(scope: DocumentScope): string {
+  switch (scope.mode) {
+    case 'cargo':
+      return `cargo:${scope.cargoOrderId}`;
+    case 'company':
+      return `company:${scope.companyId}`;
+    case 'shipment':
+      return `shipment:${scope.shipmentId}`;
+    case 'run':
+      return `run:${scope.runId}`;
+    case 'draft':
+      return `draft:${scope.draftToken}`;
+  }
+}
+
 export interface CompanyDocumentTarget {
+  cargoOrderId?: string | null;
   companyId?: string | null;
   companyArea?: CompanyDocumentArea;
   runId?: string | null;
@@ -26,6 +48,36 @@ export interface CompanyDocumentTarget {
 export interface ScopedRecord extends CompanyDocumentTarget {
   shipmentId: string | null;
   draftToken: string | null;
+}
+
+export function isShipmentDepartmentFolder(folder: {
+  shipmentId: string | null;
+  parentFolderId: string | null;
+  title: string;
+}): boolean {
+  return (
+    folder.shipmentId !== null &&
+    folder.parentFolderId === null &&
+    shipmentDepartmentFolders.some((title) => title === folder.title)
+  );
+}
+
+export function isManagedCompanyFolder(scope: DocumentScope, path: readonly string[]): boolean {
+  return (
+    scope.mode === 'company' &&
+    scope.companyArea === 'company' &&
+    isCompanyRequestFolder(path[0] ?? '') &&
+    (path.length === 1 || (path.length === 2 && path[1] === companyRequestFolderTypes.our_companies))
+  );
+}
+
+export function assertShipmentFolderIsNotProtected(folder: Parameters<typeof isShipmentDepartmentFolder>[0]) {
+  if (isShipmentDepartmentFolder(folder)) {
+    throw new ProcessDocumentsError(
+      'DOCUMENT_ACCESS_DENIED',
+      'Стандартную папку отдела нельзя удалить или переименовать.',
+    );
+  }
 }
 
 export function parseIdentifier(value: unknown): string | null {
@@ -52,6 +104,8 @@ export function normalizeNullableIdentifier(value: unknown): string | null {
 }
 
 export function recordMatchesScope(record: ScopedRecord, scope: DocumentScope): boolean {
+  if (scope.mode === 'cargo') return record.cargoOrderId === scope.cargoOrderId;
+  if (record.cargoOrderId) return false;
   if (scope.mode === 'shipment') {
     return record.shipmentId === scope.shipmentId;
   }

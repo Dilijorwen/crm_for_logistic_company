@@ -78,27 +78,36 @@ describe('Режимы документов в компании', () => {
   });
 
   it('работает с отдельной папкой выбранной поставки и загружает папку без сохранения рейса', async () => {
-    const { container, rerender } = render(<ProcessDocumentsBlock shipmentId="42" />);
+    const { rerender } = render(<ProcessDocumentsBlock shipmentId="42" />);
     await screen.findByRole('button', { name: 'Устав.pdf' });
     expect(screen.getByRole('heading', { name: 'Документы поставки' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Документы поставки' })).toBeNull();
 
     const row = await screen.findByRole('button', { name: folder.title });
+    expect(screen.queryByRole('button', { name: 'Настроить доступ' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: `Удалить папку «${folder.title}»` })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Загрузить/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Новая папка' })).not.toBeInTheDocument();
     fireEvent.click(row);
-    expect(await screen.findByRole('button', { name: /Загрузить/ })).toBeVisible();
+    const uploadButton = await screen.findByRole('button', { name: 'Загрузить' });
     expect(screen.getByRole('button', { name: 'Новая папка' })).toBeVisible();
-    const folderInput = container.querySelector('input[webkitdirectory]');
+    expect(screen.queryByRole('button', { name: 'Переименовать папку' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Доступ к папке' })).not.toBeInTheDocument();
+    fireEvent.click(uploadButton);
+    const dialog = await screen.findByRole('dialog', { name: 'Загрузка документов' });
+    await waitFor(() => expect(within(dialog).getByText(folder.title)).toBeVisible());
+    const folderInput = dialog.querySelector('input[webkitdirectory]');
     if (!folderInput) throw new Error('Не найден выбор папки.');
     const file = new File(['test'], 'Договор.txt');
     Object.defineProperty(file, 'webkitRelativePath', { value: 'Скан/Договор.txt' });
     fireEvent.change(folderInput, { target: { files: [file] } });
-    const upload = request.mock.calls.find(([config]) => config.url === 'processDocuments:uploadFiles')?.[0];
-    const query = upload?.data;
-    expect(query?.get('shipmentId')).toBe('42');
-    expect(query?.get('folderId')).toBe(folder.id);
-    expect(JSON.parse(query?.get('filePaths'))).toEqual(['Скан/Договор.txt']);
+    await waitFor(() => {
+      const upload = request.mock.calls.find(([config]) => config.url === 'processDocuments:uploadFiles')?.[0];
+      const query = upload?.data;
+      expect(query?.get('shipmentId')).toBe('42');
+      expect(query?.get('folderId')).toBe(folder.id);
+      expect(JSON.parse(query?.get('filePaths'))).toEqual(['Скан/Договор.txt']);
+    });
 
     fireEvent.click(screen.getByRole('button', { name: 'К списку файлов' }));
     rerender(<ProcessDocumentsBlock shipmentId="43" />);
@@ -106,6 +115,41 @@ describe('Режимы документов в компании', () => {
     expect(request).toHaveBeenLastCalledWith(
       expect.objectContaining({ url: 'processDocuments:list', data: { shipmentId: '43', folderId: null } }),
     );
+  });
+
+  it.each(['ПКМ', 'троеточие'])('показывает действия только в меню подпапки поставки через %s', async (trigger) => {
+    const department = { id: '60', title: 'Менеджеры' };
+    const nested = { id: '61', title: 'Инвойсы' };
+    request.mockImplementation(async ({ data }) => ({
+      data: {
+        breadcrumbs: data.folderId ? [department] : [],
+        currentFolder: data.folderId ? department : null,
+        folders: data.folderId ? [nested] : [department],
+        files: [],
+        permissions: { ...permissions, canRename: true },
+      },
+    }));
+    render(<ProcessDocumentsBlock shipmentId="42" />);
+    const row = await screen.findByRole('button', { name: 'Менеджеры' });
+    if (trigger === 'ПКМ') fireEvent.contextMenu(row);
+    else fireEvent.click(screen.getByRole('button', { name: 'Действия: Менеджеры' }));
+    const systemMenu = await screen.findByRole('menu');
+    expect(within(systemMenu).queryByRole('menuitem', { name: 'Удалить' })).toBeNull();
+    expect(within(systemMenu).queryByRole('menuitem', { name: 'Переименовать' })).toBeNull();
+    await waitFor(() => expect(within(systemMenu).getByRole('menuitem', { name: 'Права папки' })).toBeVisible());
+    fireEvent.click(within(systemMenu).getByRole('menuitem', { name: 'Открыть' }));
+    const folderRow = await screen.findByRole('button', { name: 'Инвойсы' });
+    expect(screen.queryByRole('button', { name: 'Переименовать папку' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Доступ к папке' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Удалить папку «Инвойсы»' })).not.toBeInTheDocument();
+    if (trigger === 'ПКМ') fireEvent.contextMenu(folderRow);
+    else fireEvent.click(screen.getByRole('button', { name: 'Действия: Инвойсы' }));
+    const menu = await screen.findByRole('menu');
+    await waitFor(() => {
+      expect(within(menu).getByRole('menuitem', { name: 'Переименовать' })).toBeVisible();
+      expect(within(menu).getByRole('menuitem', { name: 'Права папки' })).toBeVisible();
+      expect(within(menu).getByRole('menuitem', { name: 'Удалить' })).toBeVisible();
+    });
   });
 
   it.each(['upload', 'view'] as const)('показывает заголовок сохранённой поставки в режиме %s', async (folderMode) => {
@@ -181,16 +225,17 @@ describe('Режимы документов в компании', () => {
       off: vi.fn(),
     };
     const form = { resource, model: { emitter: { on: vi.fn(), off: vi.fn() } } };
-    const { container, unmount } = render(
+    const { unmount } = render(
       <ProcessDocumentsBlock
         folderMode="upload"
         modelContext={{ collection: 'our_companies' }}
         findForm={() => form as unknown as DocumentFormBinding}
       />,
     );
-    await screen.findByRole('button', { name: 'Файлы' });
-    expect(screen.getByRole('button', { name: 'Папка' })).toBeTruthy();
-    const input = container.querySelector('input[type="file"][multiple]');
+    fireEvent.click(await screen.findByRole('button', { name: 'Загрузить' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Загрузка документов' });
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Выбрать папку' })).toBeVisible());
+    const input = dialog.querySelector('input[type="file"][multiple]:not([webkitdirectory])');
     if (!input) throw new Error('Не найдено поле выбора файлов');
     fireEvent.change(input, { target: { files: [new File(['test'], 'Договор.txt')] } });
     expect(
@@ -229,19 +274,21 @@ describe('Режимы документов в компании', () => {
       .mockResolvedValueOnce({ data: { data: { id: '99' } } });
     resource.setAPIClient({ request: saveRequest } as unknown as Parameters<typeof resource.setAPIClient>[0]);
     const form = { resource, model: { emitter: { on: vi.fn(), off: vi.fn() } } };
-    const { container } = render(
+    render(
       <ProcessDocumentsBlock
         folderMode="upload"
         modelContext={{ collection: 'transport_runs' }}
         findForm={() => form as unknown as DocumentFormBinding}
       />,
     );
-    expect(await screen.findByRole('button', { name: /Загрузить/ })).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: 'Загрузить' }));
     expect(screen.getByRole('button', { name: 'Новая папка' })).toBeVisible();
     expect(screen.getByText('Документы рейса')).toBeVisible();
     const file = new File(['test'], 'Договор.txt');
     Object.defineProperty(file, 'webkitRelativePath', { value: 'Машина/Документы/Договор.txt' });
-    const input = container.querySelector('input[webkitdirectory]');
+    const input = (await screen.findByRole('dialog', { name: 'Загрузка документов' })).querySelector(
+      'input[webkitdirectory]',
+    );
     if (!input) throw new Error('Не найден выбор папки.');
     fireEvent.change(input, { target: { files: [file] } });
     fireEvent.click(await screen.findByRole('button', { name: 'Машина' }));
@@ -276,8 +323,12 @@ describe('Режимы документов в компании', () => {
     expect(await screen.findByRole('heading', { name: 'Документы рейса' })).toBeVisible();
     const folderButton = await screen.findByRole('button', { name: folder.title });
     fireEvent.click(await screen.findByRole('button', { name: /Загрузить/ }));
-    expect(await screen.findByRole('menuitem', { name: 'Файлы' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Папку' })).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Загрузка документов' });
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Выбрать файлы' })).toBeVisible();
+      expect(within(dialog).getByRole('button', { name: 'Выбрать папку' })).toBeVisible();
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('button', { name: 'Новая папка' })).toBeVisible();
 
     fireEvent.click(folderButton);
@@ -362,7 +413,7 @@ describe('Режимы документов в компании', () => {
       <ProcessDocumentsBlock {...props} folderMode="upload" findForm={() => form as unknown as DocumentFormBinding} />,
     );
     const list = await screen.findByRole('region', { name: 'Список документов' });
-    expect(within(list).getByRole('button', { name: 'Файлы' })).toBeTruthy();
+    expect(within(list).getByRole('button', { name: 'Загрузить' })).toBeTruthy();
     const saved = await within(list).findByRole('button', { name: 'Устав.pdf' });
     expect(screen.queryByRole('button', { name: /Обновить/ })).toBeNull();
     fireEvent.drop(saved, {
@@ -403,30 +454,48 @@ describe('Режимы документов в компании', () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it('ставит пустую папку, сброшенную на папку поставки, в черновик с её ID', async () => {
-    const resource = new SingleRecordResource(new FlowContext()).setResourceName('shipments');
-    resource.setFilterByTk('42');
-    const form = { resource, model: { emitter: { on: vi.fn(), off: vi.fn() } } };
-    render(
-      <ProcessDocumentsBlock
-        {...props}
-        modelContext={{ collection: 'shipments', filterByTk: '42' }}
-        folderMode="upload"
-        findForm={() => form as unknown as DocumentFormBinding}
-      />,
-    );
-    const row = await screen.findByRole('button', { name: folder.title });
-    const entry = { name: 'Пустая', isDirectory: true, createReader: () => ({ readEntries: (load) => load([]) }) };
-    fireEvent.drop(row, {
-      dataTransfer: { items: [{ webkitGetAsEntry: () => entry }], types: ['Files'], files: [] },
-    });
-    await waitFor(() => {
-      const staged = request.mock.calls.find(([config]) => config.url === 'processDocumentDrafts:stage')?.[0];
-      expect(staged?.params).toEqual({ resource: 'shipments', recordId: '42', folderId: folder.id });
-      expect(staged?.data.get('emptyFolders')).toBe(JSON.stringify(['Пустая']));
-    });
-    expect(request.mock.calls.some(([config]) => config.url === 'processDocuments:uploadFiles')).toBe(false);
-  });
+  it.each(['строку папки', 'окно загрузки'])(
+    'ставит файл и папку в черновик поставки при сбросе на %s',
+    async (mode) => {
+      const resource = new SingleRecordResource(new FlowContext()).setResourceName('shipments');
+      resource.setFilterByTk('42');
+      const form = { resource, model: { emitter: { on: vi.fn(), off: vi.fn() } } };
+      render(
+        <ProcessDocumentsBlock
+          {...props}
+          modelContext={{ collection: 'shipments', filterByTk: '42' }}
+          folderMode="upload"
+          findForm={() => form as unknown as DocumentFormBinding}
+        />,
+      );
+      const row = await screen.findByRole('button', { name: folder.title });
+      let destination: HTMLElement = row;
+      if (mode === 'окно загрузки') {
+        fireEvent.click(row);
+        await screen.findByRole('button', { name: 'К списку файлов' });
+        fireEvent.click(await screen.findByRole('button', { name: 'Загрузить' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Загрузка документов' });
+        await waitFor(() => expect(within(dialog).getByText(folder.title)).toBeVisible());
+        destination = within(dialog).getByRole('region', { name: 'Зона загрузки' });
+      }
+      const entry = { name: 'Пустая', isDirectory: true, createReader: () => ({ readEntries: (load) => load([]) }) };
+      const file = new File(['test'], 'Файл.txt');
+      fireEvent.drop(destination, {
+        dataTransfer: {
+          items: [{ webkitGetAsEntry: () => entry }, { getAsFile: () => file }],
+          types: ['Files'],
+          files: [file],
+        },
+      });
+      await waitFor(() => {
+        const staged = request.mock.calls.find(([config]) => config.url === 'processDocumentDrafts:stage')?.[0];
+        expect(staged?.params).toEqual({ resource: 'shipments', recordId: '42', folderId: folder.id });
+        expect(staged?.data.get('emptyFolders')).toBe(JSON.stringify(['Пустая']));
+        expect(staged?.data.get('filePaths')).toBe(JSON.stringify(['Файл.txt']));
+      });
+      expect(request.mock.calls.some(([config]) => config.url === 'processDocuments:uploadFiles')).toBe(false);
+    },
+  );
 
   it.each(['transport_runs', 'shipments'] as const)(
     'меняет файл черновика %s через ПКМ и меню троеточия',

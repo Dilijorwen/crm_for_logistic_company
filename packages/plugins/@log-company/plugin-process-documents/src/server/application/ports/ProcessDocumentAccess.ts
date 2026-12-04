@@ -25,6 +25,12 @@ export interface ProcessDocumentAccess {
     actor: DocumentActor,
     companyId?: string | null,
   ): Promise<void>;
+  assertCargoOrderAccess?(
+    cargoOrderId: string,
+    operation: ProcessDocumentOperation,
+    actor: DocumentActor,
+    transaction?: TransactionContext,
+  ): Promise<void>;
   assertRunAccess?(
     runId: string,
     operation: ProcessDocumentOperation,

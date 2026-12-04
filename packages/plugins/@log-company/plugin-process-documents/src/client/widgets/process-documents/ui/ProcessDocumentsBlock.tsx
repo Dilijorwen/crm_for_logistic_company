@@ -26,7 +26,7 @@ import { CompanyRequestDocuments } from './CompanyRequestDocuments';
 
 type ProcessResourceKey = string | number;
 
-const shipmentHeading = { title: 'Документы поставки', titleAsHeading: true };
+const shipmentHeading = { title: 'Документы поставки', titleAsHeading: true, folderActionsInMenu: true };
 
 interface DocumentsBlockProps {
   folderMode?: 'view' | 'upload';

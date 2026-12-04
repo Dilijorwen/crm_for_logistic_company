@@ -30,15 +30,17 @@ export function useDocumentsList(
   initialFolderId = rootFolderId,
 ) {
   const ownerKey =
-    scope && 'runId' in scope && scope.runId !== undefined
-      ? `run:${scope.runId}:company:${scope.companyId ?? ''}`
-      : scope && 'companyId' in scope
-        ? `company:${scope.companyId}:${'companyArea' in scope ? scope.companyArea ?? '' : ''}`
-        : scope?.shipmentId !== undefined
-          ? `shipment:${scope.shipmentId}`
-          : scope
-            ? `draft:${scope.draftToken}`
-            : '';
+    scope && 'cargoOrderId' in scope
+      ? `cargo:${scope.cargoOrderId}`
+      : scope && 'runId' in scope && scope.runId !== undefined
+        ? `run:${scope.runId}:company:${scope.companyId ?? ''}`
+        : scope && 'companyId' in scope
+          ? `company:${scope.companyId}:${'companyArea' in scope ? scope.companyArea ?? '' : ''}`
+          : scope?.shipmentId !== undefined
+            ? `shipment:${scope.shipmentId}`
+            : scope
+              ? `draft:${scope.draftToken}`
+              : '';
   const scopeKey = JSON.stringify([ownerKey, rootFolderId]);
   const [location, setLocation] = useState<{ scopeKey: string; folderId: DocumentIdentifier | null }>({
     scopeKey: '',

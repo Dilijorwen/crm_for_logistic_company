@@ -8,6 +8,7 @@
  */
 
 import {
+  companyRequestFolderTitle,
   companyRequestFolderTypes,
   contractAreaId,
   isCompanyRequestFolder,
@@ -76,8 +77,15 @@ export class GetDocumentFolderConstraints {
       constraints.push(...(await this.companyConstraints(scope.companyId, sections)));
     }
     for (const ancestor of ancestors) {
-      if (ancestor?.grants) constraints.push({ type: 'folder', title: ancestor.title, grants: ancestor.grants });
+      if (ancestor?.grants)
+        constraints.push({ type: 'folder', folderId: ancestor.id, title: ancestor.title, grants: ancestor.grants });
     }
+    constraints.push(
+      ...(await this.scopes.folderPatternConstraints(
+        scope,
+        breadcrumbs.map(({ title }) => title),
+      )),
+    );
     return constraints;
   }
 
@@ -99,7 +107,14 @@ export class GetDocumentFolderConstraints {
       throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Неверная родительская папка.');
     }
     const constraints = await this.companyConstraints(companyId, ['company', 'requests', 'corporate']);
-    if (parent?.grants) constraints.push({ type: 'folder', title: parent.title, grants: parent.grants });
+    if (parent?.grants)
+      constraints.push({ type: 'folder', folderId: parent.id, title: parent.title, grants: parent.grants });
+    constraints.push(
+      ...(await this.scopes.folderPatternConstraints(scope, [
+        parent?.title ?? companyRequestFolderTitle,
+        companyRequestFolderTypes.our_companies,
+      ])),
+    );
     return constraints;
   }
 

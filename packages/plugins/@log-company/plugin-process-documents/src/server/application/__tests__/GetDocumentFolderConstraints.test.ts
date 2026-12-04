@@ -26,6 +26,7 @@ it('возвращает правила ВЭД компании поставки
     requireFolderById: vi.fn().mockResolvedValue(folder),
     resolveForFolder: vi.fn().mockResolvedValue(scope),
     getBreadcrumbs: vi.fn().mockResolvedValue([parent, folder]),
+    folderPatternConstraints: vi.fn().mockResolvedValue([]),
     requireFolder: vi.fn().mockResolvedValue(parent),
   } as unknown as DocumentScopeService;
   const companies = vi.fn().mockResolvedValue(['10']);
@@ -43,7 +44,7 @@ it('возвращает правила ВЭД компании поставки
       policies: [{ rules: [localRule], inherited: [] }],
       readPolicies: [{ rules: [localRule], inherited: [] }],
     },
-    { type: 'folder', title: parent.title, grants },
+    { type: 'folder', folderId: parent.id, title: parent.title, grants },
   ]);
 });
 
@@ -51,6 +52,7 @@ it('применяет к виртуальной учредительной па
   const grants = [{ kind: 'role', subject: 'clerk', level: 'read' }] as const;
   const scopes = {
     resolve: vi.fn().mockResolvedValue({ mode: 'company', companyId: '10', companyArea: 'company' }),
+    folderPatternConstraints: vi.fn().mockResolvedValue([]),
     requireFolder: vi.fn().mockResolvedValue({ id: '20', title: 'По запросу', parentFolderId: null, grants }),
   } as unknown as DocumentScopeService;
   const sectionRead = vi.fn().mockResolvedValue([]);
@@ -65,6 +67,6 @@ it('применяет к виртуальной учредительной па
     expect.objectContaining({ section: 'company' }),
     expect.objectContaining({ section: 'requests' }),
     expect.objectContaining({ section: 'corporate' }),
-    { type: 'folder', title: 'По запросу', grants },
+    { type: 'folder', folderId: '20', title: 'По запросу', grants },
   ]);
 });

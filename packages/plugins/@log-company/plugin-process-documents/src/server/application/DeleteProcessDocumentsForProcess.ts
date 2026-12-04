@@ -12,10 +12,11 @@ import type { DocumentScope } from '../domain/documents/DocumentScope';
 import type { DocumentStorage } from './ports/DocumentStorage';
 import type { ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
 
-type RemovalOwner = Extract<DocumentScope, { mode: 'shipment' | 'run' }>;
+type RemovalOwner = Extract<DocumentScope, { mode: 'shipment' | 'run' | 'cargo' }>;
 export type DeleteProcessDocumentsForProcessInput = (
-  | { shipmentId: string; runId?: never }
-  | { runId: string; shipmentId?: never }
+  | { shipmentId: string }
+  | { runId: string }
+  | { cargoOrderId: string }
 ) & { transaction?: TransactionContext };
 
 export class DeleteProcessDocumentsForProcess {
@@ -26,9 +27,11 @@ export class DeleteProcessDocumentsForProcess {
 
   async execute(input: DeleteProcessDocumentsForProcessInput): Promise<void> {
     const owner: RemovalOwner =
-      input.runId !== undefined
-        ? { mode: 'run', runId: input.runId }
-        : { mode: 'shipment', shipmentId: input.shipmentId };
+      'cargoOrderId' in input
+        ? { mode: 'cargo', cargoOrderId: input.cargoOrderId }
+        : 'runId' in input
+          ? { mode: 'run', runId: input.runId }
+          : { mode: 'shipment', shipmentId: input.shipmentId };
     if (input.transaction) return this.enqueueCleanup(owner, input.transaction);
     await this.repository.withTransaction((transaction) => this.enqueueCleanup(owner, transaction));
   }

@@ -11,6 +11,7 @@ import type { DocumentScope } from '../domain/documents/DocumentScope';
 import { contractAreaId } from '../../contracts/processDocuments';
 
 export function documentStorageOwnerPath(scope: DocumentScope): string {
+  if (scope.mode === 'cargo') return `cargo/${scope.cargoOrderId}`;
   if (scope.mode === 'run') return `runs/${scope.runId}`;
   if (scope.mode === 'company') {
     const contract = contractAreaId(scope.companyArea);

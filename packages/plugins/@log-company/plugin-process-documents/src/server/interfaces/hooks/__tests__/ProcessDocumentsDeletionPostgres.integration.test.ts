@@ -13,6 +13,12 @@ import type { Plugin } from '@nocobase/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProcessDocumentsHooks } from '../ProcessDocumentsHooks';
 import { NocoBaseProcessDocumentsRepository } from '../../../infrastructure/persistence/nocobase/NocoBaseProcessDocumentsRepository';
+import { NocoBaseFolderPatternCatalog } from '../../../infrastructure/nocobase/NocoBaseFolderPatternCatalog';
+import { NocoBaseDocumentSectionRules } from '../../../infrastructure/nocobase/NocoBaseDocumentSectionRules';
+import sectionRulesCollection from '../../../collections/processDocumentSectionRules';
+import { SaveDocumentAccessChanges } from '../../../application/SaveDocumentAccessChanges';
+import { ManageDocumentFolderPatterns } from '../../../application/ManageDocumentFolderPatterns';
+import { DocumentScopeService } from '../../../application/DocumentScopeService';
 import { DeleteProcessDocumentsForProcess } from '../../../application/DeleteProcessDocumentsForProcess';
 import type { DocumentStorage } from '../../../application/ports/DocumentStorage';
 import { FileDeletionQueue } from '../../../../../../plugin-file-storage/src/server/infrastructure/nocobase/FileDeletionQueue';
@@ -53,7 +59,14 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
     database.on('afterConnect', async (client: { query(sql: string): Promise<unknown> }) => {
       await client.query(`set search_path to ${schema}`);
     });
-    database.collection({ name: 'shipments', fields: [{ type: 'string', name: 'title' }] });
+    database.collection({
+      name: 'shipments',
+      fields: [
+        { type: 'string', name: 'title' },
+        { type: 'string', name: 'shipment_number' },
+      ],
+    });
+    database.collection(sectionRulesCollection);
     await database.sync();
     const [identity] = await database.sequelize.query('select current_database() as name, current_schema() as schema');
     expect(identity).toEqual([{ name, schema }]);
@@ -62,14 +75,14 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
       create table process_document_folders (
         id bigint primary key, title text not null,
         shipment_id bigint references shipments(id) on delete cascade,
-        draft_token text, company_id bigint, company_area text, transport_run_id bigint,
+        draft_token text, company_id bigint, company_area text, transport_run_id bigint, cargo_order_id bigint,
         parent_folder_id bigint, access_grants jsonb,
         "createdAt" timestamptz, "updatedAt" timestamptz, "createdById" bigint, "updatedById" bigint
       );
       create table process_documents (
         id bigint primary key, title text not null, original_filename text not null,
         shipment_id bigint references shipments(id) on delete cascade,
-        draft_token text, company_id bigint, company_area text, transport_run_id bigint,
+        draft_token text, company_id bigint, company_area text, transport_run_id bigint, cargo_order_id bigint,
         folder_id bigint, storage_key text not null, mime_type text, file_size bigint,
         "createdAt" timestamptz, "updatedAt" timestamptz, "createdById" bigint, "updatedById" bigint
       );
@@ -164,6 +177,51 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
     );
     return (rows as Array<{ object_key: string }>).map((row) => row.object_key);
   }
+
+  it('counts scoped folders in PostgreSQL and rolls back a shared rule with a stale local update', async () => {
+    await database.sequelize.query(`
+      insert into shipments (id, shipment_number, "createdAt", "updatedAt") values (72002, '42', now(), now());
+      insert into process_document_folders (id, shipment_id, title, parent_folder_id)
+      values (81001, 72001, 'Архив', null), (81002, 72002, 'АРХИВ', null), (81003, 72002, 'Архив', 81002);
+    `);
+    const plugin = { db: database } as unknown as Plugin;
+    const patterns = new NocoBaseDocumentSectionRules(plugin);
+    const scopes = new DocumentScopeService(repository, { assertAccess: vi.fn() }, patterns);
+    const save = new SaveDocumentAccessChanges(repository, scopes, patterns, vi.fn());
+    const editor = new ManageDocumentFolderPatterns(scopes, patterns, new NocoBaseFolderPatternCatalog(plugin));
+    const root = { isRoot: true, userId: '1', authorizationContext: {} };
+    const actor = { isRoot: false, roles: ['clerk'], userId: '2', authorizationContext: {} };
+    const rules = [{ kind: 'role' as const, subject: 'clerk', rights: { read: false } }];
+    const preview = await editor.get('81001', root);
+    expect(preview).toMatchObject({
+      matchCount: 2,
+      rules: [],
+      matches: ['Поставка №72001 / Архив', 'Поставка №42 / Архив'],
+    });
+    await save.execute([{ kind: 'pattern', folderId: '81001', key: preview.key, rules, expectedRules: [] }], root);
+    await expect(
+      save.execute(
+        [
+          { kind: 'section', section: 'ved', rules, expectedRules: [] },
+          { kind: 'pattern', folderId: '81001', key: preview.key, rules: [], expectedRules: rules },
+          { kind: 'folder', folderId: '81001', grants: null, expectedGrants: { rules } },
+        ],
+        root,
+      ),
+    ).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_CONFLICT',
+    });
+    expect((await editor.get('81002', root)).rules).toEqual(rules);
+    expect(await patterns.read('ved', null)).toEqual([]);
+    await database.sequelize.query(`
+      insert into shipments (id, "createdAt", "updatedAt") values (72003, now(), now());
+      insert into process_document_folders (id, shipment_id, title) values (81004, 72003, 'Архив');
+    `);
+    await expect(
+      scopes.assertFolderAccess('81004', { mode: 'shipment', shipmentId: '72003' }, 'read', actor),
+    ).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
+    expect((await editor.get('81001', root)).matchCount).toBe(3);
+  });
 
   it('queues attached draft keys before cascade and deletes storage objects only after commit', async () => {
     await database.sequelize.transaction(async (transaction) => {

@@ -77,6 +77,31 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     return companies.size ? [...companies] : [null];
   }
 
+  async assertCargoOrderAccess(
+    cargoOrderId: string,
+    operation: ProcessDocumentOperation,
+    actor: DocumentActor,
+    transaction?: TransactionContext,
+  ): Promise<void> {
+    const resource = 'cargo_orders';
+    const action = operation === 'read' ? 'get' : 'update';
+    const filter = await this.permissionFilter(resource, action, actor);
+    if (filter === null || !this.plugin.db.getCollection(resource)) {
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам заказа карго.');
+    }
+    const record = await this.plugin.db.getRepository(resource).findOne({
+      filter: { $and: [{ id: cargoOrderId }, filter] },
+      fields: ['id'],
+      transaction: transaction as Transaction | undefined,
+    });
+    if (!record) {
+      throw new ProcessDocumentsError(
+        actor.isRoot ? 'OWNER_NOT_FOUND' : 'DOCUMENT_ACCESS_DENIED',
+        'Заказ карго недоступен.',
+      );
+    }
+  }
+
   async assertCompanyAccess(
     scope: CompanyDocumentScope,
     operation: ProcessDocumentOperation,
@@ -95,7 +120,13 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
       const companies = await this.contractCompanies(contract, transaction);
       if (
         !companies.includes(scope.companyId) ||
-        !(await this.canAccess('contracts', contract, operation === 'read' ? 'get' : 'update', actor, transaction))
+        !(await this.canAccess(
+          'contracts',
+          contract,
+          this.companyFileAction(operation, actor, 'contracts', contract),
+          actor,
+          transaction,
+        ))
       ) {
         throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам этого контракта.');
       }
@@ -139,7 +170,7 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     actor: DocumentActor,
     transaction?: TransactionContext,
   ) {
-    const companyAction = operation === 'read' ? 'get' : 'update';
+    const companyAction = this.companyFileAction(operation, actor, 'our_companies', companyId);
     const company = await this.plugin.db
       .getRepository('our_companies')
       .findOne({ filter: { id: companyId }, transaction: transaction as Transaction | undefined });
@@ -347,6 +378,16 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
         }),
       })) ?? rawFilter
     );
+  }
+
+  private companyFileAction(
+    operation: ProcessDocumentOperation,
+    actor: DocumentActor,
+    resource: 'our_companies' | 'contracts',
+    recordId: string,
+  ): 'get' | 'update' {
+    const creating = actor.creatingOwner?.resource === resource && actor.creatingOwner.recordId === recordId;
+    return operation === 'delete' || (operation === 'write' && creating) ? 'update' : 'get';
   }
 
   private actionFor(operation: ProcessDocumentOperation): 'get' | 'update' {

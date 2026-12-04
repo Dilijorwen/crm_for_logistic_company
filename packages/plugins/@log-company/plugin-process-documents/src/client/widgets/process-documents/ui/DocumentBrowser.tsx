@@ -7,9 +7,10 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { DownOutlined, UploadOutlined } from '@ant-design/icons';
-import { Button, Dropdown, Input, Modal, Typography, message } from 'antd';
-import React from 'react';
+import { FolderOutlined, UploadOutlined } from '@ant-design/icons';
+import { Button, Input, Modal, Typography, message } from 'antd';
+import React, { useRef, useState } from 'react';
+import { readDroppedDocuments } from '../model/droppedDocuments';
 import { blockClass, useDocumentsTheme } from './styles';
 
 export function DocumentBrowser({ title, children }: { title?: string; children: React.ReactNode }) {
@@ -28,36 +29,120 @@ export function DocumentBrowser({ title, children }: { title?: string; children:
   );
 }
 
-export function DocumentUploadMenu({
+const directoryInput = { webkitdirectory: '' };
+
+export function DocumentUploadButton({
   busy,
   disabled,
-  fileInput,
-  folderInput,
+  destination,
+  upload,
   createFolder,
 }: {
   busy: boolean;
   disabled?: boolean;
-  fileInput: React.RefObject<HTMLInputElement>;
-  folderInput: React.RefObject<HTMLInputElement>;
+  destination?: string;
+  upload: (selection: () => ReturnType<typeof readDroppedDocuments>) => Promise<void>;
   createFolder?: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const themeStyle = useDocumentsTheme();
+  const unavailable = disabled || busy;
+
+  function close() {
+    setOpen(false);
+    setDragging(false);
+  }
+
+  function submit(selection: () => ReturnType<typeof readDroppedDocuments>) {
+    if (unavailable) return;
+    close();
+    return upload(selection);
+  }
+
+  function choose(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.currentTarget.files ?? [], (file) => ({
+      file,
+      name: file.webkitRelativePath || file.name,
+    }));
+    event.currentTarget.value = '';
+    if (files.length) return submit(async () => ({ files, emptyFolders: [] }));
+  }
+
   return (
     <>
-      <Dropdown
+      <Button
+        icon={<UploadOutlined aria-hidden="true" />}
+        loading={busy}
         disabled={disabled}
-        trigger={['click']}
-        menu={{
-          items: [
-            { key: 'files', label: 'Файлы' },
-            { key: 'folder', label: 'Папку' },
-          ],
-          onClick: ({ key }) => (key === 'folder' ? folderInput : fileInput).current?.click(),
-        }}
+        onClick={() => setOpen(true)}
       >
-        <Button icon={<UploadOutlined />} loading={busy} disabled={disabled}>
-          Загрузить <DownOutlined />
-        </Button>
-      </Dropdown>
+        Загрузить
+      </Button>
+      <Modal open={open && !disabled} title="Загрузка документов" footer={null} width={480} onCancel={close}>
+        <div
+          className={blockClass}
+          style={themeStyle}
+          onDragOver={(event) => {
+            if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+        >
+          {destination && (
+            <div className="process-documents-upload-destination">
+              <FolderOutlined aria-hidden="true" />
+              <span>
+                В папку <Typography.Text strong>{destination}</Typography.Text>
+              </span>
+            </div>
+          )}
+          <div
+            className={`process-documents-upload-zone${dragging ? ' is-dragging' : ''}`}
+            role="region"
+            aria-label="Зона загрузки"
+            onDragOver={(event) => {
+              if (!event.dataTransfer.types.includes('Files')) return;
+              event.preventDefault();
+              event.stopPropagation();
+              event.dataTransfer.dropEffect = unavailable ? 'none' : 'copy';
+              setDragging(!unavailable);
+            }}
+            onDragLeave={(event) => {
+              if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+                setDragging(false);
+              }
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setDragging(false);
+              if (!event.dataTransfer.types.includes('Files') && !event.dataTransfer.files.length) return;
+              const transfer = event.dataTransfer;
+              return submit(() => readDroppedDocuments(transfer));
+            }}
+          >
+            <UploadOutlined className="process-documents-upload-icon" aria-hidden="true" />
+            <Typography.Text strong>Перетащите сюда файлы или папки</Typography.Text>
+            <Typography.Text type="secondary">Вложенность папок сохранится</Typography.Text>
+          </div>
+          <div className="process-documents-upload-choices">
+            <Button type="link" disabled={unavailable} onClick={() => fileInput.current?.click()}>
+              Выбрать файлы
+            </Button>
+            <span aria-hidden="true">·</span>
+            <Button type="link" disabled={unavailable} onClick={() => folderInput.current?.click()}>
+              Выбрать папку
+            </Button>
+          </div>
+          <input type="file" ref={fileInput} hidden multiple onChange={choose} />
+          <input type="file" ref={folderInput} {...directoryInput} hidden multiple onChange={choose} />
+        </div>
+      </Modal>
       {createFolder && (
         <Button disabled={busy || disabled} onClick={createFolder}>
           Новая папка

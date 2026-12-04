@@ -9,13 +9,18 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { AttachDraftDocumentsToProcess } from '../AttachDraftDocumentsToProcess';
-import type { ProcessDocumentsRepository } from '../ports/ProcessDocumentsRepository';
+import { FolderPatternAccess } from '../FolderPatternAccess';
+import { folderPatternKey } from '../../domain/documents/FolderPattern';
+import type { TransactionContext, ProcessDocumentsRepository } from '../ports/ProcessDocumentsRepository';
 
 function repositoryStub(options: { hasForeignOwner: boolean }) {
   const draftHasRecordsOwnedByOther = vi.fn().mockResolvedValue(options.hasForeignOwner);
   const attachDraftToShipment = vi.fn().mockResolvedValue(undefined);
   return {
     repository: {
+      withTransaction: <T>(work: (transaction: TransactionContext) => Promise<T>) => work({}),
+      lockDocumentScope: vi.fn(),
+      listDraftFolders: vi.fn(async () => []),
       draftHasRecordsOwnedByOther,
       attachDraftToShipment,
     } as unknown as ProcessDocumentsRepository,
@@ -39,6 +44,34 @@ describe('AttachDraftDocumentsToProcess', () => {
     });
 
     expect(attachDraftToShipment).toHaveBeenCalledWith('draft-token-123456', 'shipment-1', transaction);
+  });
+
+  it('повторно проверяет общее правило перед публикацией ранее загруженного черновика', async () => {
+    const { repository, attachDraftToShipment } = repositoryStub({ hasForeignOwner: false });
+    const base = { shipmentId: null, draftToken: 'draft-token-123456', createdById: '7' };
+    vi.mocked(repository.listDraftFolders).mockResolvedValue([
+      { ...base, id: '1', title: 'Архив', parentFolderId: null },
+      { ...base, id: '2', title: 'Счета', parentFolderId: '1' },
+    ]);
+    const key = folderPatternKey({ mode: 'shipment', shipmentId: '42' }, ['Архив', 'Счета']);
+    const readPatterns = vi
+      .fn()
+      .mockResolvedValue(new Map([[key, [{ kind: 'role', subject: 'manager', rights: { write: false } }]]]));
+    const action = new AttachDraftDocumentsToProcess(repository, undefined, new FolderPatternAccess({ readPatterns }));
+    const request = {
+      draftToken: base.draftToken,
+      shipmentId: '42',
+      actorId: '7',
+      isRoot: false,
+      roles: ['manager'],
+      transaction: {},
+    };
+    await expect(action.execute(request)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
+    expect(attachDraftToShipment).not.toHaveBeenCalled();
+    expect(readPatterns).toHaveBeenCalledWith(expect.arrayContaining([key]), request.transaction);
+    readPatterns.mockResolvedValue(new Map());
+    await action.execute(request);
+    expect(attachDraftToShipment).toHaveBeenCalledWith(base.draftToken, '42', request.transaction);
   });
 
   it('rejects a draft containing records owned by another user', async () => {

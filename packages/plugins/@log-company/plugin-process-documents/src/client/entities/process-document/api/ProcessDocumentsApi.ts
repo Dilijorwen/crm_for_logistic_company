@@ -19,7 +19,10 @@ import type {
   FolderDeleteSummary,
   FolderAccess,
   FolderAccessConstraint,
+  FolderPatternAccessResponse,
+  LocalFolderAccessChange,
   DocumentAccessRule,
+  DocumentAccessChange,
   DocumentSection,
   SectionAccessResponse,
   SectionPermissions,
@@ -168,6 +171,44 @@ export class ProcessDocumentsApi {
     const data = responseData(await this.request('getFolderConstraints', { folderId, companyId, virtualFolder }));
     if (!Array.isArray(data.constraints)) throw new Error('Сервер не вернул унаследованные права.');
     return data.constraints;
+  }
+
+  async folderPatternAccess(folderId: DocumentIdentifier): Promise<FolderPatternAccessResponse> {
+    const data = responseData(await this.request('getFolderPatternAccess', { folderId }));
+    const { key, ownerLabel, path, matches, matchCount, rules, constraints } = data;
+    if (
+      typeof key !== 'string' ||
+      typeof ownerLabel !== 'string' ||
+      !Array.isArray(path) ||
+      !path.every((s) => typeof s === 'string') ||
+      !Array.isArray(matches) ||
+      !matches.every((s) => typeof s === 'string') ||
+      typeof matchCount !== 'number' ||
+      !Array.isArray(rules) ||
+      !Array.isArray(constraints)
+    )
+      throw new Error('Сервер не вернул общее правило папок.');
+    return { key, ownerLabel, path, matches, matchCount, rules, constraints };
+  }
+
+  async listCompanyFolderPatterns(): Promise<Array<{ id: string; title: string }>> {
+    const { folders } = responseData(await this.request('listCompanyFolderPatterns', {}));
+    if (!Array.isArray(folders) || !folders.every(isDocument)) throw new Error('Сервер не вернул папки компаний.');
+    return folders.map(({ id, title }) => ({ id: String(id), title }));
+  }
+
+  async saveAccessChanges(changes: DocumentAccessChange[]) {
+    await this.request('saveAccessChanges', { changes });
+  }
+
+  async setFolderPatternAccess(
+    folderId: DocumentIdentifier,
+    key: string,
+    rules: DocumentAccessRule[],
+    expectedRules: DocumentAccessRule[],
+    local?: LocalFolderAccessChange,
+  ) {
+    await this.request('setFolderPatternAccess', { folderId, key, rules, expectedRules, local });
   }
 
   async setFolderAccess(

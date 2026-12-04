@@ -113,7 +113,6 @@ describe('Действия с документами из общего файл�
       return { data: { data: { sections: { company: true } } } };
     });
     render(<CompanyFilesBlock root={{ type: 'company', company: { id: '10', title: 'Компания' } }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Поиск по файлам' }));
     const search = screen.getByRole('textbox', { name: 'Поиск по файлам' });
     fireEvent.change(search, { target: { value: 'устав' } });
 
@@ -126,6 +125,8 @@ describe('Действия с документами из общего файл�
     );
     fireEvent.click(screen.getByRole('button', { name: 'Компания / Учредительные документы' }));
     expect(search).toHaveValue('');
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(search).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Устав.pdf' })).toBeNull();
   });
 

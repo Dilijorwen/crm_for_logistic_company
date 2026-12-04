@@ -79,6 +79,7 @@ export class DocumentFolderService {
     }
     const existingTitles = await this.repository.listFolderTitles(scope, parentFolderId, transaction);
     const uniqueTitle = createUniqueDocumentName(title, existingTitles, false);
+    await this.scopeService.assertNewFolderAccess(scope, parentFolderId, uniqueTitle, actor, transaction);
     return this.repository.createFolder(
       {
         id: this.identifierGenerator.generate(),

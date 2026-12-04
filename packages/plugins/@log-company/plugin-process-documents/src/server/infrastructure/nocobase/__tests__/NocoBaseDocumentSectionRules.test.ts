@@ -40,3 +40,27 @@ it('отклоняет сохранение устаревшего набора 
   expect(stored).toEqual(first);
   expect(model.upsert).toHaveBeenCalledTimes(1);
 });
+
+it('читает несколько правил по путям одним запросом и использует один ключ для записи и чтения', async () => {
+  const grants = [{ kind: 'role' as const, subject: 'manager', rights: { read: false } }];
+  const entries = new Map<string, DocumentAccessRule[]>();
+  const model = {
+    findByPk: vi.fn(async (id: string) => ({ get: () => entries.get(id) })),
+    upsert: vi.fn(async ({ id, rules }: { id: string; rules: DocumentAccessRule[] }) => entries.set(id, rules)),
+    findAll: vi.fn(async ({ where }: { where: { id: string[] } }) =>
+      where.id
+        .filter((id) => entries.has(id))
+        .map((id) => ({
+          get: (name: string) => (name === 'id' ? id : entries.get(id)),
+        })),
+    ),
+  };
+  const plugin = { db: { getCollection: () => ({ model }), sequelize: { query: vi.fn() } } } as unknown as Plugin;
+  const adapter = new NocoBaseDocumentSectionRules(plugin);
+  const a = '["run","бухгалтерия"]',
+    b = '["shipment","бухгалтерия"]';
+  await adapter.savePattern(a, grants, [], {});
+  expect(await adapter.readPatterns([a, b])).toEqual(new Map([[a, grants]]));
+  expect(model.findAll).toHaveBeenCalledTimes(1);
+  await expect(adapter.savePattern(a, [], [], {})).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
+});

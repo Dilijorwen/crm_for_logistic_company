@@ -7,7 +7,6 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { FolderOpenOutlined, UploadOutlined } from '@ant-design/icons';
 import { observer } from '@formily/react';
 import { useAPIClient } from '@nocobase/client';
 import type { FlowModel, SingleRecordResource } from '@nocobase/flow-engine';
@@ -28,7 +27,7 @@ import { readDroppedDocuments } from '../model/droppedDocuments';
 import { DocumentsList, EmptyFormDocumentList, FormDocumentListContext } from './DocumentsList';
 import {
   DocumentBrowser,
-  DocumentUploadMenu,
+  DocumentUploadButton,
   openDocumentFolderDialog,
   openDocumentRenameDialog,
 } from './DocumentBrowser';
@@ -45,7 +44,6 @@ export interface ShipmentDocumentDraftBinding {
 }
 
 const attached = new WeakSet<SingleRecordResource>();
-const directoryInput = { webkitdirectory: '' };
 
 const creationFolders = ['Декларанты', 'Менеджеры'] as const;
 
@@ -94,8 +92,6 @@ function FormFolderUploadComponent({
   const canStage =
     Boolean(findForm || shipmentDraft) &&
     ((collection !== 'shipments' && collection !== 'transport_runs') || currentAccess?.canWrite === true);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const folderInput = useRef<HTMLInputElement>(null);
   const session = useRef<{
     batches: FormDocumentBatch[];
     binding?: DocumentFormBinding;
@@ -313,15 +309,6 @@ function FormFolderUploadComponent({
     deleteFile: busy ? undefined : deleteDraftFile,
   };
 
-  function onFileSelection(event: React.ChangeEvent<HTMLInputElement>) {
-    const selected = Array.from(event.currentTarget.files ?? [], (file) => ({
-      file,
-      name: file.webkitRelativePath || file.name,
-    }));
-    event.currentTarget.value = '';
-    if (selected.length) return stage(async () => ({ files: selected }));
-  }
-
   const canShowUpload = canStage && (!shipmentDraft || folder !== null);
   const clearDraftButton = batches.length > 0 && (
     <Button disabled={busy} onClick={clearDraft}>
@@ -368,15 +355,14 @@ function FormFolderUploadComponent({
         {!canStage && <Alert type="info" showIcon message="У вас нет права загружать документы в разделе ВЭД." />}
         {canShowUpload && (
           <div className="process-documents-toolbar">
-            <DocumentUploadMenu
+            <DocumentUploadButton
+              key={folder}
               busy={busy}
-              fileInput={fileInput}
-              folderInput={folderInput}
+              destination={breadcrumbs.at(-1)?.title}
+              upload={stage}
               createFolder={createFolder}
             />
             {clearDraftButton}
-            <input type="file" hidden ref={fileInput} multiple onChange={onFileSelection} />
-            <input type="file" hidden ref={folderInput} {...directoryInput} multiple onChange={onFileSelection} />
           </div>
         )}
         {folder && (
@@ -419,32 +405,25 @@ function FormFolderUploadComponent({
     );
   }
 
-  const controls = (
+  const controls: NonNullable<React.ContextType<typeof FormDocumentListContext>>['controls'] = ({
+    folderId: destinationId,
+    folderTitle,
+    canUpload,
+  }) => (
     <>
       {modalHolder}
       {error && <Alert type="error" showIcon message={error} />}
       {canShowUpload ? (
-        <>
-          <div className="process-documents-toolbar">
-            <Button
-              loading={busy}
-              icon={<UploadOutlined aria-hidden="true" />}
-              onClick={() => fileInput.current?.click()}
-            >
-              Файлы
-            </Button>
-            <Button
-              disabled={busy}
-              icon={<FolderOpenOutlined aria-hidden="true" />}
-              onClick={() => folderInput.current?.click()}
-            >
-              Папка
-            </Button>
-            {clearDraftButton}
-          </div>
-          <input type="file" hidden ref={fileInput} multiple onChange={onFileSelection} />
-          <input type="file" hidden ref={folderInput} {...directoryInput} onChange={onFileSelection} />
-        </>
+        <div className="process-documents-toolbar">
+          <DocumentUploadButton
+            key={destinationId}
+            busy={busy}
+            disabled={!canUpload}
+            destination={folderTitle}
+            upload={(selection) => stage(selection, destinationId)}
+          />
+          {clearDraftButton}
+        </div>
       ) : canStage ? null : (collection === 'shipments' || collection === 'transport_runs') &&
         currentAccess?.canRead ? (
         <>

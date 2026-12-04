@@ -44,6 +44,7 @@ function fixture(rows: DocumentFolderRecord[] = []) {
   const listDocuments = vi.fn(async () => []);
   const repository = {
     findFolderById: vi.fn(async (id: string) => rows.find((row) => row.id === id) ?? null),
+    shipmentExists: vi.fn(async () => true),
     listFolders: vi.fn(async (_scope, parent: string | null) => rows.filter((row) => row.parentFolderId === parent)),
     listDocuments,
   } as unknown as ProcessDocumentsRepository;
@@ -64,6 +65,34 @@ function fixture(rows: DocumentFolderRecord[] = []) {
 }
 
 describe('Company and run document scopes', () => {
+  it('защищает только стандартные папки в корне поставки, не их содержимое', async () => {
+    const owner = { shipmentId: '1042', runId: null };
+    const department = folder('30', { ...owner, title: 'Карго' });
+    const nested = folder('31', { ...owner, title: 'Карго', parentFolderId: department.id });
+    const custom = folder('32', { ...owner, title: 'Архив' });
+    const { scopes, list } = fixture([department, nested, custom]);
+    const root = { ...actor, isRoot: true };
+    const input = { ...request, ...owner, companyId: null, actor: root };
+
+    await expect(list.execute({ ...input, folderId: null })).resolves.toMatchObject({
+      folders: [
+        { id: '30', canDelete: false, canRename: false, canWrite: true },
+        { id: '32', canDelete: true, canRename: true },
+      ],
+    });
+    await expect(list.execute({ ...input, folderId: department.id })).resolves.toMatchObject({
+      currentFolder: { id: '30', canRename: false },
+      permissions: { canDelete: true, canRename: true },
+      folders: [{ id: '31', canDelete: true, canRename: true }],
+    });
+    for (const operation of ['delete', 'rename'] as const) {
+      await expect(scopes.resolveForFolder(department, null, operation, root)).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_DENIED',
+      });
+      await expect(scopes.resolveForFolder(nested, null, operation, root)).resolves.toMatchObject({ mode: 'shipment' });
+    }
+  });
+
   it('ограничивает папку «По запросу» отдельно от остальных папок компании', async () => {
     const owner = { runId: null, companyId: '10', companyArea: 'company' as const };
     const input = { ...request, ...owner, folderId: null };

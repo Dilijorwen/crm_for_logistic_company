@@ -61,6 +61,45 @@ describe('ProcessDocumentsApi contract', () => {
     await expect(api.search({ query: 'устав', path: [] })).resolves.toEqual({ rows: [] });
   });
 
+  it('reads the folder pattern preview and sends the expected path and rules when saving', async () => {
+    const preview = {
+      key: 'key',
+      ownerLabel: 'во всех компаниях',
+      path: ['Архив'],
+      matches: ['Нептун / Архив'],
+      matchCount: 1,
+      rules: [],
+      constraints: [],
+    };
+    const request = vi.fn().mockResolvedValue({ data: { data: preview } });
+    const api = new ProcessDocumentsApi({ request });
+    expect(await api.folderPatternAccess('42')).toEqual(preview);
+    await api.setFolderPatternAccess('42', preview.key, [], [], { grants: null, expectedGrants: null });
+    expect(request).toHaveBeenLastCalledWith({
+      method: 'post',
+      url: 'processDocuments:setFolderPatternAccess',
+      data: { folderId: '42', key: 'key', rules: [], expectedRules: [], local: { grants: null, expectedGrants: null } },
+    });
+    request.mockResolvedValue({ data: { data: { ...preview, matches: 'Нептун' } } });
+    await expect(api.folderPatternAccess('42')).rejects.toThrow('правило папок');
+  });
+
+  it('отправляет изменения разных разделов и папок одним запросом', async () => {
+    const request = vi.fn().mockResolvedValue({});
+    const api = new ProcessDocumentsApi({ request });
+    const changes = [
+      { kind: 'section' as const, section: 'ved' as const, rules: [], expectedRules: [] },
+      { kind: 'folder' as const, folderId: '7', grants: null, expectedGrants: null },
+    ];
+    await api.saveAccessChanges(changes);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith({
+      url: 'processDocuments:saveAccessChanges',
+      method: 'post',
+      data: { changes },
+    });
+  });
+
   it('uploads the folder hierarchy to the draft scope', async () => {
     const request = vi.fn().mockResolvedValue({});
     const api = new ProcessDocumentsApi({ request });

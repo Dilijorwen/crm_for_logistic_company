@@ -26,6 +26,7 @@ export default defineCollection({
     { type: 'jsonb', name: 'access_grants', hidden: true },
     { type: 'string', name: 'company_area', hidden: true },
     { type: 'bigInt', name: 'company_id', hidden: true },
+    { type: 'bigInt', name: 'cargo_order_id', hidden: true },
     { type: 'bigInt', name: 'transport_run_id', hidden: true },
     {
       type: 'snowflakeId',

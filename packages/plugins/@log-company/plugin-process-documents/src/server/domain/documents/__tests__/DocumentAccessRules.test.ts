@@ -14,13 +14,42 @@ import { allowsFolderOperation } from '../FolderAccess';
 const actor = { isRoot: false, roles: ['declarant'], userId: '12' };
 
 describe('Права раздела документов', () => {
-  it('запрещает загрузку для роли во всех компаниях по умолчанию', () => {
+  it('сохраняет запрет на загрузку для роли даже при локальном разрешении сотруднику', () => {
     const common = [{ kind: 'role', subject: 'declarant', rights: { write: false } }] as const;
     expect(allowsSectionOperation(common, [], 'write', actor)).toBe(false);
     expect(allowsSectionOperation(common, [], 'read', actor)).toBe(true);
     expect(
       allowsSectionOperation(common, [{ kind: 'user', subject: '12', rights: { write: true } }], 'write', actor),
+    ).toBe(false);
+  });
+
+  it('отделяет общий запрет от значения по умолчанию и учитывает общее исключение сотрудника', () => {
+    const local = [{ kind: 'role', subject: 'declarant', rights: { delete: true } }] as const;
+    const denied = [{ kind: 'role', subject: 'declarant', rights: { delete: false } }] as const;
+    expect(allowsSectionOperation([], local, 'delete', actor, { delete: false })).toBe(true);
+    expect(allowsSectionOperation(denied, local, 'delete', actor)).toBe(false);
+    expect(
+      allowsSectionOperation(
+        [...denied, { kind: 'user', subject: actor.userId, rights: { delete: true } }],
+        local,
+        'delete',
+        actor,
+      ),
     ).toBe(true);
+  });
+
+  it('ищет роль, разрешающую операцию одновременно в типовых и местных правилах', () => {
+    const common = [
+      { kind: 'role', subject: 'declarant', rights: { read: false } },
+      { kind: 'role', subject: 'manager', rights: { read: true } },
+    ] as const;
+    const local = [
+      { kind: 'role', subject: 'declarant', rights: { read: true } },
+      { kind: 'role', subject: 'manager', rights: { rename: false } },
+    ] as const;
+    const multiRole = { ...actor, roles: ['declarant', 'manager'] };
+    expect(allowsSectionOperation(common, local, 'read', multiRole)).toBe(true);
+    expect(allowsSectionOperation(common, local, 'rename', multiRole)).toBe(false);
   });
 
   it('проверяет просмотр перед изменением документов и сохраняет доступ администратора', () => {

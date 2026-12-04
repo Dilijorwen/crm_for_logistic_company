@@ -25,12 +25,16 @@ export function allowsSectionOperation(
   return activeRoles.some((role) => {
     const companyRole = find(local, 'role', role);
     const commonRole = find(common, 'role', role);
-    const allowed = (right: DocumentRight) =>
-      companyUser?.[right] ??
-      companyRole?.[right] ??
-      commonUser?.[right] ??
-      commonRole?.[right] ??
-      (typeof defaultAllow === 'boolean' ? defaultAllow : defaultAllow[right] ?? true);
+    const allowed = (right: DocumentRight) => {
+      const inherited = commonUser?.[right] ?? commonRole?.[right];
+      if (inherited === false) return false;
+      return (
+        companyUser?.[right] ??
+        companyRole?.[right] ??
+        inherited ??
+        (typeof defaultAllow === 'boolean' ? defaultAllow : defaultAllow[right] ?? true)
+      );
+    };
     return allowed('read') && allowed(operation);
   });
 }

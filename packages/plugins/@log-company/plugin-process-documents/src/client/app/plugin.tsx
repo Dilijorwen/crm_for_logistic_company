@@ -8,7 +8,7 @@
  */
 
 import { Plugin } from '@nocobase/client';
-import models from '../widgets/process-documents';
+import models, { CargoOrderDocuments } from '../widgets/process-documents';
 import {
   clearProcessDocumentsDraftToken,
   getProcessDocumentsDraftToken,
@@ -55,6 +55,7 @@ export class PluginProcessDocumentsClient extends Plugin {
 
   async load(): Promise<void> {
     this.flowEngine.registerModels(models);
+    this.app.addComponents({ CargoOrderDocuments });
     this.removeInterceptors();
 
     this.requestInterceptorId = this.app.apiClient.axios.interceptors.request.use((config) => {

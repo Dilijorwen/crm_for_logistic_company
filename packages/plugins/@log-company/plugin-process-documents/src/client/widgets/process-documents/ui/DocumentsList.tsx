@@ -18,7 +18,7 @@ import {
   LockOutlined,
   EditOutlined,
 } from '@ant-design/icons';
-import { Button, Dropdown, Empty, Spin, Tooltip } from 'antd';
+import { Button, Dropdown, Empty, Spin } from 'antd';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
 import type {
@@ -30,7 +30,11 @@ import { DocumentBrowser } from './DocumentBrowser';
 import { DocumentActionsButton } from './DocumentActionsButton';
 
 export const FormDocumentListContext = createContext<{
-  controls: React.ReactNode;
+  controls: (location: {
+    folderId?: FolderItem['id'] | null;
+    folderTitle?: string;
+    canUpload: boolean;
+  }) => React.ReactNode;
   files: ProcessDocumentDto[];
   emptyFolders?: string[];
   renameFile?: (file: ProcessDocumentDto) => void;
@@ -71,6 +75,7 @@ interface DocumentsListProps<FileItem extends ProcessDocumentDto> {
     folders: FolderItem[];
     folderId: string | number | null;
     breadcrumbs: DocumentsListResponse['breadcrumbs'];
+    hideActions?: (folder: FolderItem) => boolean;
     editAccess?: (folder: FolderItem) => void;
     setFolderId: (id: string | number | null) => void;
     deleteFolder?: (folder: FolderItem) => Promise<void>;
@@ -81,7 +86,6 @@ interface DocumentsListProps<FileItem extends ProcessDocumentDto> {
   downloadFile?: (file: FileItem) => void;
   previewFile?: (file: FileItem) => void;
   renameFile?: (file: FileItem) => void;
-  compactActions?: boolean;
   onDrop?: (transfer: DataTransfer, folder?: FolderItem) => Promise<void>;
   draftFolderId?: FolderItem['id'] | null;
   allowDraftDrop?: boolean;
@@ -111,7 +115,6 @@ export function DocumentsList<FileItem extends ProcessDocumentDto>({
   downloadFile,
   previewFile,
   renameFile,
-  compactActions = false,
   onDrop,
   draftFolderId,
   allowDraftDrop = true,
@@ -150,11 +153,10 @@ export function DocumentsList<FileItem extends ProcessDocumentDto>({
     title: string,
     items: MenuProps['items'],
     cells: React.ReactNode,
-    inlineActions?: React.ReactNode,
     folderIndex?: number,
   ) {
     const menu: MenuProps = { items };
-    const hasMenu = !inlineActions && !!items?.length;
+    const hasMenu = !!items?.length;
     const row = (
       <div
         key={key}
@@ -163,7 +165,7 @@ export function DocumentsList<FileItem extends ProcessDocumentDto>({
       >
         {cells}
         <span className="process-documents-actions">
-          {hasMenu ? <DocumentActionsButton menu={menu} label={`Действия: ${title}`} /> : inlineActions}
+          {hasMenu && <DocumentActionsButton menu={menu} label={`Действия: ${title}`} />}
         </span>
       </div>
     );
@@ -249,6 +251,7 @@ export function DocumentsList<FileItem extends ProcessDocumentDto>({
       }`}
       aria-label="Список документов"
       onDragOver={(event) => {
+        if (!(event.target instanceof Node && event.currentTarget.contains(event.target))) return;
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();
         event.stopPropagation();
@@ -269,6 +272,7 @@ export function DocumentsList<FileItem extends ProcessDocumentDto>({
           : undefined
       }
       onDrop={(event) => {
+        if (!(event.target instanceof Node && event.currentTarget.contains(event.target))) return;
         if (!event.dataTransfer.types.includes('Files') && !event.dataTransfer.files.length) return;
         event.preventDefault();
         event.stopPropagation();
@@ -278,7 +282,15 @@ export function DocumentsList<FileItem extends ProcessDocumentDto>({
         if (folder !== null) return handleDrop?.(event.dataTransfer, folder);
       }}
     >
-      {draft && <div className="process-documents-form-controls">{draft.controls}</div>}
+      {draft && (
+        <div className="process-documents-form-controls">
+          {draft.controls({
+            folderId: draftFolderId,
+            folderTitle: draftFolderId != null ? breadcrumbs?.at(-1)?.title : undefined,
+            canUpload: allowDraftDrop && allowDropAtCurrentFolder,
+          })}
+        </div>
+      )}
       <div className="process-documents-list-rows" role="group" tabIndex={0} aria-label="Содержимое папки">
         {loading && !rows.length && !files.length && !draftFiles.length ? (
           <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}>
@@ -312,8 +324,11 @@ export function DocumentsList<FileItem extends ProcessDocumentDto>({
           </div>
         )}
         {rows.map(({ folder, system, open, editAccess: editVirtualAccess }, index) => {
-          const items: MenuProps['items'] = [];
-          if (!system && renameFolder && folder.canRename !== false)
+          const canUseActions = !system && !folderNavigation?.hideActions?.(folder);
+          const items: NonNullable<MenuProps['items']> = [
+            { key: 'open', label: 'Открыть', icon: <FolderOutlined aria-hidden="true" />, onClick: open },
+          ];
+          if (canUseActions && renameFolder && folder.canRename !== false)
             items.push({
               key: 'rename',
               label: 'Переименовать',
@@ -334,7 +349,7 @@ export function DocumentsList<FileItem extends ProcessDocumentDto>({
               icon: <LockOutlined aria-hidden="true" />,
               onClick: editVirtualAccess,
             });
-          if (!system && deleteFolder && folder.canDelete !== false)
+          if (canUseActions && deleteFolder && folder.canDelete !== false)
             items.push({
               key: 'delete',
               label: 'Удалить',
@@ -358,31 +373,6 @@ export function DocumentsList<FileItem extends ProcessDocumentDto>({
               <span className="process-documents-meta">{formatDate(folder.createdAt) || '—'}</span>
               <span className="process-documents-meta">{system ? 'Система' : folder.author || '—'}</span>
             </>,
-            compactActions ? undefined : (
-              <>
-                {editAccess && !system ? (
-                  <Tooltip title="Настроить доступ">
-                    <Button
-                      aria-label="Настроить доступ"
-                      size="small"
-                      icon={<LockOutlined />}
-                      onClick={() => editAccess(folder)}
-                    />
-                  </Tooltip>
-                ) : null}
-                {deleteFolder && !system && folder.canDelete !== false ? (
-                  <Tooltip title="Удалить папку">
-                    <Button
-                      aria-label={`Удалить папку «${folder.title}»`}
-                      size="small"
-                      danger
-                      icon={<DeleteOutlined />}
-                      onClick={() => deleteFolder(folder)}
-                    />
-                  </Tooltip>
-                ) : null}
-              </>
-            ),
             index,
           );
         })}

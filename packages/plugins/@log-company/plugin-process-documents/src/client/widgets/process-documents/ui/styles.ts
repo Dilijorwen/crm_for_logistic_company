@@ -44,6 +44,45 @@ export const blockClass = css`
     justify-content: flex-end;
   }
 
+  .process-documents-upload-destination {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 14px;
+    color: var(--process-documents-text-secondary);
+    overflow-wrap: anywhere;
+  }
+
+  .process-documents-upload-zone {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    padding: 24px 12px;
+    text-align: center;
+    border: 1px dashed color-mix(in srgb, var(--process-documents-primary) 55%, var(--process-documents-border));
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--process-documents-primary) 5%, var(--process-documents-bg));
+  }
+
+  .process-documents-upload-zone.is-dragging {
+    border-color: var(--process-documents-primary);
+    background: color-mix(in srgb, var(--process-documents-primary) 14%, var(--process-documents-bg));
+  }
+
+  .process-documents-upload-icon {
+    color: var(--process-documents-primary);
+    font-size: 24px;
+    margin-bottom: 4px;
+  }
+
+  .process-documents-upload-choices {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+
   .process-documents-breadcrumbs {
     display: flex;
     flex-wrap: wrap;

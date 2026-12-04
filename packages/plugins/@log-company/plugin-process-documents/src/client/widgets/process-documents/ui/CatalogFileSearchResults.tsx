@@ -112,7 +112,6 @@ export function CatalogFileSearchResults({
       {(!error || results.length > 0) && (
         <div className={blockClass} style={style} aria-busy={loading}>
           <DocumentsList
-            compactActions
             allowDraftDrop={false}
             files={results}
             fileKey={(file) => `${file.target.kind}:${file.id}`}

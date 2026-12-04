@@ -12,6 +12,7 @@ import type {
   DocumentFolderRecord,
   ProcessDocumentsRepository,
 } from './ports/ProcessDocumentsRepository';
+import { folderPatternKey } from '../domain/documents/FolderPattern';
 import { allowsFolderOperation } from '../domain/documents/FolderAccess';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { DocumentScopeService } from './DocumentScopeService';
@@ -21,9 +22,11 @@ import {
   isCompanyRequestFolder,
   type CompanyRequestFolderName,
   type DocumentRight,
+  type DocumentAccessRule,
 } from '../../contracts/processDocuments';
 
 import type { CompanyDocumentTarget } from '../domain/documents/DocumentScope';
+import { isShipmentDepartmentFolder, isManagedCompanyFolder } from '../domain/documents/DocumentScope';
 
 export interface ListProcessDocumentsInput extends CompanyDocumentTarget {
   shipmentId: string | null;
@@ -87,24 +90,41 @@ export class ListProcessDocuments {
       sectionRights.set(key, allowed);
       return allowed;
     };
+    const parentPath = breadcrumbs.map(({ title }) => title);
+    const childPaths = folders.map(({ title }) => [...parentPath, title]);
+    const requestsPath = [companyRequestFolderTitle];
+    const corporatePath = [...(isRequestFolder ? parentPath : requestsPath), companyRequestFolderTypes.our_companies];
+    if (companyFolders && (!folderId || isRequestFolder)) childPaths.push(requestsPath, corporatePath);
+    const patterns = input.actor.isRoot
+      ? new Map<string, DocumentAccessRule[]>()
+      : await this.scopeService.folderPatterns.read(scope, childPaths);
+    const patternAllows = (path: string[], right: DocumentRight) => {
+      const rules = patterns.get(folderPatternKey(scope, path));
+      return !rules || allowsFolderOperation({ rules }, right, input.actor);
+    };
     if (companyFolders) {
       const corporate = companyRequestFolderTypes.our_companies;
       if (!folderId && !folders.some(({ title }) => isCompanyRequestFolder(title))) {
-        if (await allows('requests', 'read')) {
+        if (patternAllows(requestsPath, 'read') && (await allows('requests', 'read'))) {
           emptyRequestFolders = [companyRequestFolderTitle];
-          virtualFolderWrite[companyRequestFolderTitle] = canWrite && (await allows('requests', 'write'));
-          if (await allows('corporate', 'read')) {
+          virtualFolderWrite[companyRequestFolderTitle] =
+            canWrite && patternAllows(requestsPath, 'write') && (await allows('requests', 'write'));
+          if (patternAllows(corporatePath, 'read') && (await allows('corporate', 'read'))) {
             virtualFolderWrite[corporate] =
-              !!virtualFolderWrite[companyRequestFolderTitle] && (await allows('corporate', 'write'));
+              !!virtualFolderWrite[companyRequestFolderTitle] &&
+              patternAllows(corporatePath, 'write') &&
+              (await allows('corporate', 'write'));
           }
         }
       } else if (
         isRequestFolder &&
         !folders.some(({ title }) => title === corporate) &&
+        patternAllows(corporatePath, 'read') &&
         (await allows('corporate', 'read'))
       ) {
         emptyRequestFolders = [corporate];
-        virtualFolderWrite[corporate] = canWrite && (await allows('corporate', 'write'));
+        virtualFolderWrite[corporate] =
+          canWrite && patternAllows(corporatePath, 'write') && (await allows('corporate', 'write'));
       }
     }
     const visibleFolders = await Promise.all(
@@ -116,21 +136,29 @@ export class ListProcessDocuments {
             : isRequestFolder && folder.title === companyRequestFolderTypes.our_companies
               ? 'corporate'
               : undefined;
+        const path = [...parentPath, folder.title];
         const allowed = (right: DocumentRight) =>
-          allowsFolderOperation(folder.grants, right, input.actor) && (!section || allows(section, right));
+          patternAllows(path, right) &&
+          allowsFolderOperation(folder.grants, right, input.actor) &&
+          (!section || allows(section, right));
         if (!(await allowed('read'))) return [];
+        const protectedFolder = isShipmentDepartmentFolder(folder) || isManagedCompanyFolder(scope, path);
         return [
           {
             ...folder,
             canWrite: canWrite && (await allowed('write')),
-            canRename: !section && canRename && (await allowed('rename')),
-            canDelete: canDelete && (await allowed('delete')),
+            canRename: !protectedFolder && !section && canRename && (await allowed('rename')),
+            canDelete: !protectedFolder && canDelete && (await allowed('delete')),
           },
         ];
       }),
     );
     return {
-      currentFolder,
+      currentFolder: currentFolder && {
+        ...currentFolder,
+        canRename:
+          canRename && !isShipmentDepartmentFolder(currentFolder) && !isManagedCompanyFolder(scope, parentPath),
+      },
       breadcrumbs,
       folders: visibleFolders.flat(),
       files,

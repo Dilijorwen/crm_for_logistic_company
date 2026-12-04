@@ -20,18 +20,19 @@ export function CatalogRows({
   fileList,
   loading,
   download,
+  editAccess,
 }: {
   rows: CatalogItem[];
   open: (item: CatalogItem) => void;
   fileList?: boolean;
   loading?: boolean;
   download?: (item: CatalogItem) => void;
+  editAccess?: (item: CatalogItem) => void;
 }) {
   const style = useDocumentsTheme();
   return (
     <div className={blockClass} style={style}>
       <DocumentsList
-        compactActions
         files={fileList ? rows : []}
         loading={loading}
         previewFile={open}
@@ -41,6 +42,12 @@ export function CatalogRows({
             ? undefined
             : {
                 folders: rows,
+                editAccess:
+                  editAccess &&
+                  ((folder) => {
+                    const item = rows.find((row) => row.id === folder.id);
+                    if (item) editAccess(item);
+                  }),
                 folderId: null,
                 breadcrumbs: [],
                 setFolderId: (id) => {
@@ -60,12 +67,14 @@ export function DocumentsCatalogList({
   open,
   fileList = false,
   download,
+  editAccess,
 }: {
   api: DocumentsCatalogApi;
   query: CatalogQuery;
   open: (item: CatalogItem) => void;
   fileList?: boolean;
   download?: (item: CatalogItem) => void;
+  editAccess?: (item: CatalogItem) => void;
 }) {
   const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
@@ -125,7 +134,14 @@ export function DocumentsCatalogList({
           }
         />
       )}
-      <CatalogRows rows={pageRows} open={open} fileList={fileList} loading={!result} download={download} />
+      <CatalogRows
+        rows={pageRows}
+        open={open}
+        editAccess={editAccess}
+        fileList={fileList}
+        loading={!result}
+        download={download}
+      />
       {result && result.total > catalogPageSize ? (
         <Pagination
           size="small"

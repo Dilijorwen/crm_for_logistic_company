@@ -68,6 +68,20 @@ function hookFixture(existing: string[] = [], db?: Database) {
   return { handlers, deleteProcessDocumentsExecute, createFolder, titles };
 }
 
+describe('ProcessDocumentsHooks shipment folder protection', () => {
+  it('blocks direct deletion of a department folder but allows a nested folder with the same name', async () => {
+    const { handlers } = hookFixture();
+    const handler = handlers.get('process_document_folders.beforeDestroy');
+    if (!handler) throw new Error('Missing folder deletion hook');
+    const model = (parent: string | null) => {
+      const values: Record<string, unknown> = { title: 'Юристы', shipment_id: '38', parent_folder_id: parent };
+      return { get: (key: string) => values[key] };
+    };
+    await expect(handler(model(null), {})).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
+    await expect(handler(model('55'), {})).resolves.toBeUndefined();
+  });
+});
+
 describe('ProcessDocumentsHooks shipment creation', () => {
   it.each(['direct', 'inside a run'])('creates folders when a new shipment is saved %s', async (method) => {
     const db = new Database({ dialect: 'sqlite', storage: ':memory:', logging: false });

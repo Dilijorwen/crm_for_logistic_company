@@ -75,7 +75,8 @@ export interface CreateDocumentRecordInput {
 export interface ProcessDocumentsRepository {
   withTransaction<T>(work: (transaction: TransactionContext) => Promise<T>): Promise<T>;
   shipmentExists(shipmentId: string, transaction?: TransactionContext): Promise<boolean>;
-  draftHasRecordsOwnedByOther(draftToken: string, actorId: string): Promise<boolean>;
+  draftHasRecordsOwnedByOther(draftToken: string, actorId: string, transaction?: TransactionContext): Promise<boolean>;
+  listDraftFolders(draftToken: string, transaction: TransactionContext): Promise<DocumentFolderRecord[]>;
   findFolderById(id: string, transaction?: TransactionContext): Promise<DocumentFolderRecord | null>;
   findDocumentById(id: string, transaction?: TransactionContext): Promise<ProcessDocumentRecord | null>;
   listFolders(
@@ -83,7 +84,11 @@ export interface ProcessDocumentsRepository {
     parentFolderId: string | null,
     transaction?: TransactionContext,
   ): Promise<DocumentFolderRecord[]>;
-  listDocuments(scope: DocumentScope, folderId: string | null): Promise<ProcessDocumentRecord[]>;
+  listDocuments(
+    scope: DocumentScope,
+    folderId: string | null,
+    transaction?: TransactionContext,
+  ): Promise<ProcessDocumentRecord[]>;
   listChildFolders(
     scope: DocumentScope,
     parentFolderId: string,
@@ -105,22 +110,27 @@ export interface ProcessDocumentsRepository {
     transaction?: TransactionContext,
   ): Promise<ProcessDocumentRecord[]>;
   listDocumentsByOwner(
-    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' }>,
+    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' | 'cargo' }>,
     transaction?: TransactionContext,
   ): Promise<ProcessDocumentRecord[]>;
   createFolder(input: CreateFolderRecordInput, transaction?: TransactionContext): Promise<DocumentFolderRecord>;
   lockDocumentScope(scope: DocumentScope, transaction: TransactionContext): Promise<void>;
   createDocument(input: CreateDocumentRecordInput, transaction?: TransactionContext): Promise<ProcessDocumentRecord>;
-  setFolderGrants?(id: string, grants: FolderAccess | null, expectedGrants?: FolderAccess | null): Promise<void>;
+  setFolderGrants?(
+    id: string,
+    grants: FolderAccess | null,
+    expectedGrants?: FolderAccess | null,
+    transaction?: TransactionContext,
+  ): Promise<void>;
   renameEntry(kind: 'folder' | 'file', id: string, title: string, transaction: TransactionContext): Promise<void>;
   deleteFolder(id: string, transaction?: TransactionContext): Promise<void>;
   deleteDocument(id: string, transaction?: TransactionContext): Promise<void>;
   deleteDocumentsByOwner(
-    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' }>,
+    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' | 'cargo' }>,
     transaction?: TransactionContext,
   ): Promise<void>;
   deleteFoldersByOwner(
-    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' }>,
+    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' | 'cargo' }>,
     transaction?: TransactionContext,
   ): Promise<void>;
   attachDraftToShipment(draftToken: string, shipmentId: string, transaction?: TransactionContext): Promise<void>;

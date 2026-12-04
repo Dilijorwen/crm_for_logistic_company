@@ -9,7 +9,14 @@
 
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { DocumentSectionAccess } from './DocumentSectionAccess';
-import type { ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
+import type { FolderPatternAccess } from './FolderPatternAccess';
+import { allowsFolderOperation } from '../domain/documents/FolderAccess';
+import { folderPatternKey } from '../domain/documents/FolderPattern';
+import type {
+  DocumentFolderRecord,
+  ProcessDocumentsRepository,
+  TransactionContext,
+} from './ports/ProcessDocumentsRepository';
 
 export interface AttachDraftDocumentsToProcessInput {
   draftToken: string | null;
@@ -25,30 +32,80 @@ export class AttachDraftDocumentsToProcess {
   constructor(
     private readonly repository: ProcessDocumentsRepository,
     private readonly sectionAccess?: DocumentSectionAccess,
+    private readonly folderPatterns?: FolderPatternAccess,
   ) {}
 
   async execute(input: AttachDraftDocumentsToProcessInput): Promise<void> {
     if (!input.draftToken || !input.shipmentId) {
       return;
     }
-    if (
-      !input.isRoot &&
-      (!input.actorId || (await this.repository.draftHasRecordsOwnedByOther(input.draftToken, input.actorId)))
-    ) {
-      throw new ProcessDocumentsError('DRAFT_ACCESS_DENIED', 'Нет прав для переноса черновых документов в поставку.');
+    const { draftToken, shipmentId } = input;
+    const draft = { mode: 'draft', draftToken } as const;
+    const destination = { mode: 'shipment', shipmentId } as const;
+    const attach = async (transaction: TransactionContext) => {
+      await this.repository.lockDocumentScope(draft, transaction);
+      await this.repository.lockDocumentScope(destination, transaction);
+      if (!input.isRoot) {
+        if (
+          !input.actorId ||
+          (await this.repository.draftHasRecordsOwnedByOther(draftToken, input.actorId, transaction))
+        ) {
+          throw new ProcessDocumentsError(
+            'DRAFT_ACCESS_DENIED',
+            'Нет прав для переноса черновых документов в поставку.',
+          );
+        }
+        const actor = { userId: input.actorId, isRoot: false, roles: input.roles, authorizationContext: null };
+        const folders = await this.repository.listDraftFolders(draftToken, transaction);
+        if (this.sectionAccess && !(await this.sectionAccess.allows('ved', input.companyId ?? null, 'write', actor))) {
+          if (!folders.length && !(await this.repository.listDocuments(draft, null, transaction)).length) return;
+          throw new ProcessDocumentsError(
+            'DOCUMENT_ACCESS_DENIED',
+            'У вас нет права загружать документы в разделе ВЭД.',
+          );
+        }
+        if (this.folderPatterns && folders.length) {
+          const paths = this.draftFolderPaths(folders);
+          const policies = await this.folderPatterns.read(destination, paths, transaction);
+          if (
+            folders.some(({ grants }) => !allowsFolderOperation(grants, 'write', actor)) ||
+            paths.some((path) => {
+              const rules = policies.get(folderPatternKey(destination, path));
+              return rules && !allowsFolderOperation({ rules }, 'write', actor);
+            })
+          ) {
+            throw new ProcessDocumentsError(
+              'DOCUMENT_ACCESS_DENIED',
+              'Нет права на загрузку в одну из папок поставки.',
+            );
+          }
+        }
+      }
+      await this.repository.attachDraftToShipment(draftToken, shipmentId, transaction);
+    };
+    if (input.transaction) await attach(input.transaction);
+    else await this.repository.withTransaction(attach);
+  }
+
+  private draftFolderPaths(folders: DocumentFolderRecord[]) {
+    const children = new Map<string | null, DocumentFolderRecord[]>();
+    for (const folder of folders) {
+      const siblings = children.get(folder.parentFolderId);
+      if (siblings) siblings.push(folder);
+      else children.set(folder.parentFolderId, [folder]);
     }
-    if (this.sectionAccess && !input.isRoot) {
-      const actor = { userId: input.actorId, isRoot: false, roles: input.roles, authorizationContext: null };
-      if (!(await this.sectionAccess.allows('ved', input.companyId ?? null, 'write', actor))) {
-        const draft = { mode: 'draft' as const, draftToken: input.draftToken };
-        const [folders, files] = await Promise.all([
-          this.repository.listFolders(draft, null),
-          this.repository.listDocuments(draft, null),
-        ]);
-        if (!folders.length && !files.length) return;
-        throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'У вас нет права загружать документы в разделе ВЭД.');
+    const stack = (children.get(null) ?? []).map((folder) => ({ folder, path: [folder.title] }));
+    const paths: string[][] = [];
+    while (stack.length) {
+      const entry = stack.pop();
+      if (!entry) break;
+      paths.push(entry.path);
+      for (const child of children.get(entry.folder.id) ?? []) {
+        stack.push({ folder: child, path: [...entry.path, child.title] });
       }
     }
-    await this.repository.attachDraftToShipment(input.draftToken, input.shipmentId, input.transaction);
+    if (paths.length !== folders.length)
+      throw new ProcessDocumentsError('CROSS_SCOPE_FOLDER', 'Неверная структура папок в черновике.');
+    return paths;
   }
 }

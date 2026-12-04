@@ -59,7 +59,12 @@ describe('Access to shared run documents', () => {
       save: async () => undefined,
     });
     const access = new NocoBaseProcessDocumentAccess(plugin, sections);
-    const actor = { userId: '7', isRoot: false, roles: ['manager'], authorizationContext: { can: () => ({}) } };
+    const actor = {
+      userId: '7',
+      isRoot: false,
+      roles: ['manager'],
+      authorizationContext: { can: ({ action }: { action: string }) => (action === 'get' ? {} : null) },
+    };
     const scope = { mode: 'company', companyId: '10', companyArea: 'contract:40' } as const;
     await expect(access.assertCompanyAccess(scope, 'read', actor)).resolves.toBeUndefined();
     await expect(access.assertCompanyAccess(scope, 'rename', actor)).resolves.toBeUndefined();
@@ -67,6 +72,32 @@ describe('Access to shared run documents', () => {
       code: 'DOCUMENT_ACCESS_DENIED',
     });
     await expect(access.assertCompanyAccess({ ...scope, companyId: '11' }, 'read', actor)).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_DENIED',
+    });
+  });
+  it('даёт работать с файлами компании и соглашениями по просмотру связанных записей и правам документов', async () => {
+    const plugin = {
+      db: {
+        getRepository: (name: string) =>
+          name === 'contracts.importers'
+            ? { find: async () => [{ get: () => '10' }] }
+            : { findOne: async () => ({ id: '10' }) },
+      },
+    } as unknown as Plugin;
+    const sections = new DocumentSectionAccess({ read: async () => [], save: async () => undefined });
+    const access = new NocoBaseProcessDocumentAccess(plugin, sections);
+    const can = vi.fn(({ action }: { action: string; resource: string }) => (action === 'get' ? {} : null));
+    const actor = { userId: '7', roles: ['manager'], isRoot: false, authorizationContext: { can } };
+    const scope = { mode: 'company', companyId: '10', companyArea: 'contract:40' } as const;
+    await expect(access.assertCompanyAccess(scope, 'write', actor)).resolves.toBeUndefined();
+    await expect(
+      access.assertCompanyAccess({ ...scope, companyArea: 'company' }, 'rename', actor),
+    ).resolves.toBeUndefined();
+    await expect(access.assertCompanyAccess(scope, 'delete', actor)).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_DENIED',
+    });
+    can.mockImplementation(({ resource }) => (resource === 'contracts' ? null : {}));
+    await expect(access.assertCompanyAccess(scope, 'write', actor)).rejects.toMatchObject({
       code: 'DOCUMENT_ACCESS_DENIED',
     });
   });

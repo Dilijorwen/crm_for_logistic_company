@@ -10,7 +10,7 @@
 import type { Plugin } from '@nocobase/server';
 import type { Transaction } from '@nocobase/database';
 import { ProcessDocumentsError } from '../../../domain/documents/DocumentErrors';
-import type { DocumentScope } from '../../../domain/documents/DocumentScope';
+import { documentScopeLockKey, type DocumentScope } from '../../../domain/documents/DocumentScope';
 import type {
   CreateDocumentRecordInput,
   CreateFolderRecordInput,
@@ -35,6 +35,7 @@ interface FolderRow {
   company_id?: string | number | null;
   company_area?: CompanyDocumentArea | null;
   transport_run_id?: string | number | null;
+  cargo_order_id?: string | number | null;
   parent_folder_id: string | number | bigint | null;
   createdById: string | number | bigint | null;
   createdAt?: Date | string | null;
@@ -51,6 +52,7 @@ interface DocumentRow {
   company_id?: string | number | null;
   company_area?: CompanyDocumentArea | null;
   transport_run_id?: string | number | null;
+  cargo_order_id?: string | number | null;
   folder_id: string | number | bigint | null;
   storage_key: string;
   mime_type: string | null;
@@ -69,14 +71,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
   }
 
   async lockDocumentScope(scope: DocumentScope, transaction: TransactionContext): Promise<void> {
-    const owner =
-      scope.mode === 'company'
-        ? `company:${scope.companyId}`
-        : scope.mode === 'shipment'
-          ? `shipment:${scope.shipmentId}`
-          : scope.mode === 'run'
-            ? `run:${scope.runId}`
-            : `draft:${scope.draftToken}`;
+    const owner = documentScopeLockKey(scope);
     await this.plugin.db.sequelize.query('select pg_advisory_xact_lock(hashtextextended(:owner, 0))', {
       replacements: { owner: `log-company:documents:${owner}` },
       transaction: this.asTransaction(transaction),
@@ -94,7 +89,11 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     return rows.length > 0;
   }
 
-  async draftHasRecordsOwnedByOther(draftToken: string, actorId: string): Promise<boolean> {
+  async draftHasRecordsOwnedByOther(
+    draftToken: string,
+    actorId: string,
+    transaction?: TransactionContext,
+  ): Promise<boolean> {
     const [rows] = (await this.plugin.db.sequelize.query(
       `
         select 1
@@ -106,9 +105,17 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
         where "createdById" is null or "createdById" <> :actorId
         limit 1
       `,
-      { replacements: { draftToken, actorId } },
+      { replacements: { draftToken, actorId }, transaction: this.asTransaction(transaction) },
     )) as [Array<{ value: number }>, unknown];
     return rows.length > 0;
+  }
+
+  async listDraftFolders(draftToken: string, transaction: TransactionContext): Promise<DocumentFolderRecord[]> {
+    const [rows] = (await this.plugin.db.sequelize.query(
+      `select * from ${FOLDERS_COLLECTION} where shipment_id is null and draft_token = :draftToken`,
+      { replacements: { draftToken }, transaction: this.asTransaction(transaction) },
+    )) as [FolderRow[], unknown];
+    return rows.map((row) => this.mapFolder(row));
   }
 
   async findFolderById(id: string, transaction?: TransactionContext): Promise<DocumentFolderRecord | null> {
@@ -149,7 +156,11 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     return rows.map((row) => this.mapFolder(row));
   }
 
-  async listDocuments(scope: DocumentScope, folderId: string | null): Promise<ProcessDocumentRecord[]> {
+  async listDocuments(
+    scope: DocumentScope,
+    folderId: string | null,
+    transaction?: TransactionContext,
+  ): Promise<ProcessDocumentRecord[]> {
     const [rows] = (await this.plugin.db.sequelize.query(
       `
         select d.*, coalesce(u.nickname, u.username, '') as author
@@ -159,7 +170,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
           and ((:folderId is null and d.folder_id is null) or d.folder_id = :folderId)
         order by d.title asc, d.id asc
       `,
-      { replacements: { ...this.scopeReplacements(scope), folderId } },
+      { replacements: { ...this.scopeReplacements(scope), folderId }, transaction: this.asTransaction(transaction) },
     )) as [DocumentRow[], unknown];
     return rows.map((row) => this.mapDocument(row));
   }
@@ -246,7 +257,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
   }
 
   async listDocumentsByOwner(
-    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' }>,
+    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' | 'cargo' }>,
     transaction?: TransactionContext,
   ): Promise<ProcessDocumentRecord[]> {
     const [rows] = (await this.plugin.db.sequelize.query(
@@ -265,13 +276,14 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     const companyId = 'companyId' in input.scope ? input.scope.companyId : null;
     const companyArea = input.scope.mode === 'company' ? input.scope.companyArea ?? null : null;
     const runId = input.scope.mode === 'run' ? input.scope.runId : null;
+    const cargoOrderId = input.scope.mode === 'cargo' ? input.scope.cargoOrderId : null;
     const draftToken = input.scope.mode === 'draft' ? input.scope.draftToken : null;
     const [rows] = (await this.plugin.db.sequelize.query(
       `
         insert into ${FOLDERS_COLLECTION}
-          (id, title, shipment_id, draft_token, company_id, company_area, transport_run_id, parent_folder_id, "createdAt", "updatedAt", "createdById", "updatedById")
+          (id, title, shipment_id, draft_token, company_id, company_area, cargo_order_id, transport_run_id, parent_folder_id, "createdAt", "updatedAt", "createdById", "updatedById")
         values
-          (:id, :title, :shipmentId, :draftToken, :companyId, :companyArea, :runId, :parentFolderId, :now, :now, :actorId, :actorId)
+          (:id, :title, :shipmentId, :draftToken, :companyId, :companyArea, :cargoOrderId, :runId, :parentFolderId, :now, :now, :actorId, :actorId)
         returning *
       `,
       {
@@ -282,6 +294,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
           draftToken,
           companyId,
           companyArea,
+          cargoOrderId,
           runId,
           parentFolderId: input.parentFolderId,
           actorId: input.actorId,
@@ -302,17 +315,18 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     const companyId = 'companyId' in input.scope ? input.scope.companyId : null;
     const companyArea = input.scope.mode === 'company' ? input.scope.companyArea ?? null : null;
     const runId = input.scope.mode === 'run' ? input.scope.runId : null;
+    const cargoOrderId = input.scope.mode === 'cargo' ? input.scope.cargoOrderId : null;
     const draftToken = input.scope.mode === 'draft' ? input.scope.draftToken : null;
     const [rows] = (await this.plugin.db.sequelize.query(
       `
         insert into ${DOCUMENTS_COLLECTION}
           (
-            id, title, original_filename, shipment_id, draft_token, company_id, company_area, transport_run_id, folder_id, storage_key, mime_type,
+            id, title, original_filename, shipment_id, draft_token, company_id, company_area, cargo_order_id, transport_run_id, folder_id, storage_key, mime_type,
             file_size, "createdAt", "updatedAt", "createdById", "updatedById"
           )
         values
           (
-            :id, :title, :originalFilename, :shipmentId, :draftToken, :companyId, :companyArea, :runId, :folderId, :storageKey, :mimeType,
+            :id, :title, :originalFilename, :shipmentId, :draftToken, :companyId, :companyArea, :cargoOrderId, :runId, :folderId, :storageKey, :mimeType,
             :fileSize, :now, :now, :actorId, :actorId
           )
         returning *
@@ -326,6 +340,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
           draftToken,
           companyId,
           companyArea,
+          cargoOrderId,
           runId,
           folderId: input.folderId,
           storageKey: input.storageKey,
@@ -340,7 +355,12 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     return this.mapDocument(rows[0]);
   }
 
-  async setFolderGrants(id: string, grants: FolderAccess | null, expectedGrants?: FolderAccess | null): Promise<void> {
+  async setFolderGrants(
+    id: string,
+    grants: FolderAccess | null,
+    expectedGrants?: FolderAccess | null,
+    transaction?: TransactionContext,
+  ): Promise<void> {
     const [rows] = await this.plugin.db.sequelize.query(
       `update ${FOLDERS_COLLECTION} set access_grants = cast(:grants as jsonb), "updatedAt" = now()
        where id = :id and (not :hasExpected or access_grants is not distinct from cast(:expected as jsonb))
@@ -352,6 +372,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
           hasExpected: expectedGrants !== undefined,
           expected: expectedGrants == null ? null : JSON.stringify(expectedGrants),
         },
+        transaction: this.asTransaction(transaction),
       },
     );
     if (!rows.length) {
@@ -399,7 +420,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
   }
 
   async deleteDocumentsByOwner(
-    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' }>,
+    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' | 'cargo' }>,
     transaction?: TransactionContext,
   ): Promise<void> {
     await this.plugin.db.sequelize.query(`delete from ${DOCUMENTS_COLLECTION} where ${this.scopePredicate(owner)}`, {
@@ -409,7 +430,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
   }
 
   async deleteFoldersByOwner(
-    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' }>,
+    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' | 'cargo' }>,
     transaction?: TransactionContext,
   ): Promise<void> {
     await this.plugin.db.sequelize.query(`delete from ${FOLDERS_COLLECTION} where ${this.scopePredicate(owner)}`, {
@@ -443,6 +464,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
 
   private scopePredicate(scope: DocumentScope, alias = ''): string {
     const prefix = alias ? `${alias}.` : '';
+    if (scope.mode === 'cargo') return `${prefix}cargo_order_id = :cargoOrderId`;
     if (scope.mode === 'run') return `${prefix}transport_run_id = :runId`;
     if (scope.mode === 'company') {
       const area = scope.companyArea ? '= :companyArea' : 'is null';
@@ -454,6 +476,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
   }
 
   private scopeReplacements(scope: DocumentScope): Record<string, string> {
+    if (scope.mode === 'cargo') return { cargoOrderId: scope.cargoOrderId };
     if (scope.mode === 'run') return { runId: scope.runId };
     if (scope.mode === 'company') {
       return { companyId: scope.companyId, ...(scope.companyArea && { companyArea: scope.companyArea }) };
@@ -473,6 +496,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
       draftToken: row.draft_token || null,
       companyId: row.company_id == null ? null : String(row.company_id),
       ...(row.company_area && { companyArea: row.company_area }),
+      ...(row.cargo_order_id != null && { cargoOrderId: String(row.cargo_order_id) }),
       runId: row.transport_run_id == null ? null : String(row.transport_run_id),
       grants: row.access_grants ?? null,
       parentFolderId: row.parent_folder_id == null ? null : String(row.parent_folder_id),
@@ -492,6 +516,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
       draftToken: row.draft_token || null,
       companyId: row.company_id == null ? null : String(row.company_id),
       ...(row.company_area && { companyArea: row.company_area }),
+      ...(row.cargo_order_id != null && { cargoOrderId: String(row.cargo_order_id) }),
       runId: row.transport_run_id == null ? null : String(row.transport_run_id),
       folderId: row.folder_id == null ? null : String(row.folder_id),
       storageKey: row.storage_key,

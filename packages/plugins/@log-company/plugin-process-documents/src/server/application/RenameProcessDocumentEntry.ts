@@ -48,12 +48,14 @@ export class RenameProcessDocumentEntry {
           const isReserved = (name: string) =>
             !parent
               ? isCompanyRequestFolder(name)
-              : isCompanyRequestFolder(parent.title) &&
+              : parent.parentFolderId === null &&
+                isCompanyRequestFolder(parent.title) &&
                 Object.values(companyRequestFolderTypes).some((type) => type === name);
           if (isReserved(folder.title) || isReserved(title)) {
             throw new ProcessDocumentsError('INVALID_DOCUMENT_NAME', 'Эта папка используется CRM.');
           }
         }
+        await this.scopes.assertFolderPatternRename(folder, scope, title, input.actor, transaction);
         existingTitle = folder.title;
         siblingTitles = await this.repository.listFolderTitles(scope, folder.parentFolderId, transaction);
       } else {

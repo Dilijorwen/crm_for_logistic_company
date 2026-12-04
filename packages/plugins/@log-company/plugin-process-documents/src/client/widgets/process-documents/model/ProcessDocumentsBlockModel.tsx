@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { BlockModel, CreateFormModel, EditFormModel } from '@nocobase/client';
+import { BlockModel, CreateFormModel, EditFormModel, useApp } from '@nocobase/client';
 import { SingleRecordResource, type FlowModel } from '@nocobase/flow-engine';
 import React from 'react';
 import {
@@ -30,6 +30,11 @@ function tabUid(model: FlowModel): unknown {
   return model.context.view?.inputArgs?.tabUid;
 }
 
+function ShipmentCargoOrders({ shipmentId }: { shipmentId: string }) {
+  const Orders = useApp().getComponent?.<{ shipmentId: string }>('CargoShipmentOrders', false);
+  return Orders ? <Orders shipmentId={shipmentId} /> : null;
+}
+
 export class ProcessDocumentsBlockModel extends BlockModel {
   renderComponent() {
     const view: { type?: string; inputArgs?: Record<string, unknown> } | undefined = this.context.view;
@@ -47,11 +52,14 @@ export class ProcessDocumentsBlockModel extends BlockModel {
     const scopedShipmentId = view?.type === 'block' ? documentRecordId(inputArgs?.workspaceShipmentId) : undefined;
     if (scopedShipmentId) {
       return (
-        <ProcessDocumentsBlock
-          shipmentId={scopedShipmentId}
-          dataSourceKey={dataSourceKey}
-          folderMode={configuredMode === 'view' ? 'view' : undefined}
-        />
+        <>
+          <ProcessDocumentsBlock
+            shipmentId={scopedShipmentId}
+            dataSourceKey={dataSourceKey}
+            folderMode={configuredMode === 'view' ? 'view' : undefined}
+          />
+          {dataSourceKey === 'main' && <ShipmentCargoOrders shipmentId={scopedShipmentId} />}
+        </>
       );
     }
 
@@ -75,7 +83,7 @@ export class ProcessDocumentsBlockModel extends BlockModel {
     const isNew =
       binding?.resource.isNewRecord ??
       ((collectionName !== 'shipments' || mode !== undefined) && popupMode === 'create');
-    return (
+    const documents = (
       <ProcessDocumentsBlock
         modelContext={isNew ? { ...recordContext, record: null, filterByTk: undefined } : recordContext}
         dataSourceKey={dataSourceKey}
@@ -84,6 +92,14 @@ export class ProcessDocumentsBlockModel extends BlockModel {
         folderMode={mode}
         findForm={findForm}
       />
+    );
+    if (this.uid !== 'lcwspagedocs' || collectionName !== 'shipments' || !recordId || isNew || dataSourceKey !== 'main')
+      return documents;
+    return (
+      <>
+        {documents}
+        <ShipmentCargoOrders shipmentId={recordId} />
+      </>
     );
   }
 

@@ -15,6 +15,9 @@ import type PluginFileStorage from '@log-company/plugin-file-storage';
 import { DeleteRecordAttachment } from '../application/DeleteRecordAttachment';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { AttachDraftDocumentsToProcess } from '../application/AttachDraftDocumentsToProcess';
+import { SaveDocumentAccessChanges } from '../application/SaveDocumentAccessChanges';
+import { ManageDocumentFolderPatterns } from '../application/ManageDocumentFolderPatterns';
+import { NocoBaseFolderPatternCatalog } from '../infrastructure/nocobase/NocoBaseFolderPatternCatalog';
 import { CreateProcessDocumentFolder } from '../application/CreateProcessDocumentFolder';
 import { DeleteProcessDocument } from '../application/DeleteProcessDocument';
 import { DeleteProcessDocumentFolder } from '../application/DeleteProcessDocumentFolder';
@@ -60,9 +63,10 @@ export class ProcessDocumentsModule {
     const storage = new MinioDocumentStorage(fileStorage);
     const logger = new NocoBaseApplicationLogger(this.plugin);
     const identifierGenerator = new NocoBaseIdentifierGenerator(this.plugin);
-    const sectionAccess = new DocumentSectionAccess(new NocoBaseDocumentSectionRules(this.plugin));
+    const rules = new NocoBaseDocumentSectionRules(this.plugin);
+    const sectionAccess = new DocumentSectionAccess(rules);
     const access = new NocoBaseProcessDocumentAccess(this.plugin, sectionAccess);
-    const scopeService = new DocumentScopeService(repository, access);
+    const scopeService = new DocumentScopeService(repository, access, rules);
     const folderService = new DocumentFolderService(repository, scopeService, identifierGenerator);
     const deleteProcessDocuments = new DeleteProcessDocumentsForProcess(repository, storage);
 
@@ -71,6 +75,14 @@ export class ProcessDocumentsModule {
       search: new SearchCatalogDocuments(
         (actor, request) => new NocoBaseCatalogSearch(this.plugin.db, scopeService, access, actor, request),
         createCatalogSearchCursorCodec(this.plugin.app.name),
+      ),
+      saveAccessChanges: new SaveDocumentAccessChanges(repository, scopeService, rules, (id, actor, transaction) =>
+        access.assertCompanyRecord(id, 'read', actor, transaction),
+      ),
+      folderPatterns: new ManageDocumentFolderPatterns(
+        scopeService,
+        rules,
+        new NocoBaseFolderPatternCatalog(this.plugin),
       ),
       setFolderAccess: new SetDocumentFolderAccess(repository, scopeService),
       getFolderConstraints: new GetDocumentFolderConstraints(scopeService, sectionAccess, (scope) =>
@@ -115,7 +127,7 @@ export class ProcessDocumentsModule {
       ),
       folderDeleteSummary: new GetProcessDocumentFolderDeleteSummary(repository, scopeService),
       deleteFolder: new DeleteProcessDocumentFolder(repository, scopeService, storage),
-      attachDraftDocuments: new AttachDraftDocumentsToProcess(repository, sectionAccess),
+      attachDraftDocuments: new AttachDraftDocumentsToProcess(repository, sectionAccess, scopeService.folderPatterns),
     };
 
     new ProcessDocumentsController(this.plugin, actions, logger, access, sectionAccess).register();

@@ -7,9 +7,16 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { assertDraftOwner, assertRecordMatchesScope } from '../domain/documents/DocumentScope';
+import {
+  assertDraftOwner,
+  isManagedCompanyFolder,
+  assertRecordMatchesScope,
+  assertShipmentFolderIsNotProtected,
+} from '../domain/documents/DocumentScope';
 import { companyRequestFolderTypes, isCompanyRequestFolder } from '../../contracts/processDocuments';
 import type { CompanyDocumentTarget, DocumentScope, ScopedRecord } from '../domain/documents/DocumentScope';
+import { FolderPatternAccess } from './FolderPatternAccess';
+import type { FolderPatternReader } from './ports/FolderPatternReader';
 import { allowsFolderOperation } from '../domain/documents/FolderAccess';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { ProcessDocumentAccess, ProcessDocumentOperation } from './ports/ProcessDocumentAccess';
@@ -29,10 +36,14 @@ export interface ResolveDocumentScopeInput extends CompanyDocumentTarget {
 }
 
 export class DocumentScopeService {
+  readonly folderPatterns: FolderPatternAccess;
   constructor(
     private readonly repository: ProcessDocumentsRepository,
     private readonly access: ProcessDocumentAccess,
-  ) {}
+    private readonly patterns?: FolderPatternReader,
+  ) {
+    this.folderPatterns = new FolderPatternAccess(patterns);
+  }
 
   async assertShipmentFormAccess(
     shipmentId: string | null,
@@ -66,6 +77,20 @@ export class DocumentScopeService {
   }
 
   async resolve(input: ResolveDocumentScopeInput, transaction?: TransactionContext): Promise<DocumentScope> {
+    if (input.cargoOrderId) {
+      if (
+        input.companyId ||
+        input.companyArea ||
+        input.runId ||
+        input.shipmentId ||
+        input.draftToken ||
+        !this.access.assertCargoOrderAccess
+      ) {
+        throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите один раздел для документов заказа.');
+      }
+      await this.access.assertCargoOrderAccess(input.cargoOrderId, input.operation, input.actor, transaction);
+      return { mode: 'cargo', cargoOrderId: input.cargoOrderId };
+    }
     if (input.companyId || input.runId) {
       if (input.shipmentId || input.draftToken) {
         throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите один раздел для документов.');
@@ -142,6 +167,23 @@ export class DocumentScopeService {
   ): Promise<DocumentScope> {
     const scope = await this.resolveForExistingRecord(folder, draftToken, operation, actor);
     await this.assertFolderAccess(folder.id, scope, operation, actor);
+    if (operation === 'delete' || operation === 'rename') {
+      assertShipmentFolderIsNotProtected(folder);
+      if (scope.mode === 'company' && scope.companyArea === 'company') {
+        const path = await this.getBreadcrumbs(folder.id, scope);
+        if (
+          isManagedCompanyFolder(
+            scope,
+            path.map(({ title }) => title),
+          )
+        ) {
+          throw new ProcessDocumentsError(
+            'DOCUMENT_ACCESS_DENIED',
+            'Системную папку нельзя удалить или переименовать.',
+          );
+        }
+      }
+    }
     return scope;
   }
 
@@ -152,27 +194,66 @@ export class DocumentScopeService {
     actor: DocumentActor,
     transaction?: TransactionContext,
   ): Promise<void> {
-    if (actor.isRoot) return;
-    const seen = new Set<string>();
-    let current = folderId;
-    let childTitle: string | undefined;
-    while (current) {
-      if (seen.has(current)) throw new ProcessDocumentsError('FOLDER_CYCLE', 'Обнаружен цикл папок.');
-      seen.add(current);
-      const folder = await this.requireFolder(current, scope, transaction);
-      if (!folder) return;
-      if (!allowsFolderOperation(folder.grants, operation, actor)) {
-        throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к папке.');
-      }
-      if (folder.parentFolderId === null && isCompanyRequestFolder(folder.title)) {
-        await this.assertCompanyFolderSection(scope, 'requests', operation, actor);
-        if (childTitle === companyRequestFolderTypes.our_companies) {
-          await this.assertCompanyFolderSection(scope, 'corporate', operation, actor);
-        }
-      }
-      childTitle = folder.title;
-      current = folder.parentFolderId;
+    if (actor.isRoot || !folderId) return;
+    const chain = await this.folderChain(folderId, scope, transaction);
+    if (chain.some((folder) => !allowsFolderOperation(folder.grants, operation, actor))) {
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к папке.');
     }
+    if (isCompanyRequestFolder(chain[0].title)) {
+      await this.assertCompanyFolderSection(scope, 'requests', operation, actor);
+      if (chain[1]?.title === companyRequestFolderTypes.our_companies) {
+        await this.assertCompanyFolderSection(scope, 'corporate', operation, actor);
+      }
+    }
+    await this.folderPatterns.assertPath(
+      scope,
+      chain.map(({ title }) => title),
+      operation,
+      actor,
+      transaction,
+    );
+  }
+
+  folderPatternConstraints(scope: DocumentScope, titles: readonly string[], transaction?: TransactionContext) {
+    return this.folderPatterns.constraints(scope, titles, transaction);
+  }
+
+  async assertNewFolderAccess(
+    scope: DocumentScope,
+    parentFolderId: string | null,
+    title: string,
+    actor: DocumentActor,
+    transaction?: TransactionContext,
+  ) {
+    if (!this.patterns || actor.isRoot) return;
+    const parent = await this.getBreadcrumbs(parentFolderId, scope, transaction);
+    await this.folderPatterns.assertPath(
+      scope,
+      [...parent.map((item) => item.title), title],
+      'write',
+      actor,
+      transaction,
+    );
+  }
+
+  async assertFolderPatternRename(
+    folder: DocumentFolderRecord,
+    scope: DocumentScope,
+    title: string,
+    actor: DocumentActor,
+    transaction: TransactionContext,
+  ) {
+    if (!this.patterns || actor.isRoot) return;
+    const parent = await this.getBreadcrumbs(folder.parentFolderId, scope, transaction);
+    const currentPath = [...parent.map((item) => item.title), folder.title];
+    await this.folderPatterns.assertRename(
+      scope,
+      folder.id,
+      currentPath,
+      title,
+      () => this.collectDescendants(folder.id, scope, transaction),
+      transaction,
+    );
   }
 
   async allowsCompanyFolderSection(
@@ -252,8 +333,17 @@ export class DocumentScopeService {
     return folders;
   }
 
-  async getBreadcrumbs(folderId: string | null, scope: DocumentScope): Promise<Array<{ id: string; title: string }>> {
-    const breadcrumbs: Array<{ id: string; title: string }> = [];
+  async getBreadcrumbs(folderId: string | null, scope: DocumentScope, transaction?: TransactionContext) {
+    const chain = await this.folderChain(folderId, scope, transaction);
+    return chain.map(({ id, title }) => ({ id, title }));
+  }
+
+  private async folderChain(
+    folderId: string | null,
+    scope: DocumentScope,
+    transaction?: TransactionContext,
+  ): Promise<DocumentFolderRecord[]> {
+    const folders: DocumentFolderRecord[] = [];
     const seen = new Set<string>();
     let currentId = folderId;
     while (currentId) {
@@ -261,14 +351,14 @@ export class DocumentScopeService {
         throw new ProcessDocumentsError('FOLDER_CYCLE', 'Нельзя создать цикл в структуре папок.');
       }
       seen.add(currentId);
-      const folder = await this.requireFolder(currentId, scope);
+      const folder = await this.requireFolder(currentId, scope, transaction);
       if (!folder) {
         break;
       }
-      breadcrumbs.unshift({ id: folder.id, title: folder.title });
+      folders.push(folder);
       currentId = folder.parentFolderId;
     }
-    return breadcrumbs;
+    return folders.reverse();
   }
 
   private async resolveForExistingRecord(
@@ -277,10 +367,11 @@ export class DocumentScopeService {
     operation: ProcessDocumentOperation,
     actor: DocumentActor,
   ): Promise<DocumentScope> {
-    if (record.companyId || record.runId) {
+    if (record.cargoOrderId || record.companyId || record.runId) {
       return this.resolve({
         shipmentId: null,
         draftToken: null,
+        ...(record.cargoOrderId && { cargoOrderId: record.cargoOrderId }),
         companyId: record.companyId,
         companyArea: record.companyArea,
         runId: record.runId,

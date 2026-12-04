@@ -8,3 +8,4 @@
  */
 
 export { default } from './model';
+export { CargoOrderDocuments } from './ui/CargoOrderDocuments';

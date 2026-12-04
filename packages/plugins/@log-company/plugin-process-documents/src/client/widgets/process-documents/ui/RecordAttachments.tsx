@@ -9,12 +9,11 @@
 
 import { useAPIClient } from '@nocobase/client';
 import { Alert, Button, Modal, Select, Space, Spin, message } from 'antd';
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RecordAttachmentsApi, getDocumentErrorText, isDocumentAccessDenied } from '../../../entities/process-document';
 import type { CatalogId, RecordAttachment, RecordAttachmentField } from '../../../entities/process-document';
 import { DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
 import { DocumentsList } from './DocumentsList';
-import { DocumentCatalogContext } from './DocumentCatalogContext';
 import { blockClass, useDocumentsTheme } from './styles';
 
 interface RecordAttachmentsProps {
@@ -61,7 +60,6 @@ function AttachmentFieldDocuments({
   canUpdateField,
   readOnly = false,
 }: Omit<RecordAttachmentsProps, 'fields'> & { field: RecordAttachmentField }) {
-  const catalog = useContext(DocumentCatalogContext);
   const client = useAPIClient();
   const themeStyle = useDocumentsTheme();
   const { name, multiple } = field;
@@ -185,7 +183,6 @@ function AttachmentFieldDocuments({
       <div className="process-documents-shell">
         <DocumentsList<RecordAttachment>
           files={files}
-          compactActions={!!catalog}
           extraFolders={extraFolders}
           folderNavigation={folderNavigation}
           previewFile={setPreview}

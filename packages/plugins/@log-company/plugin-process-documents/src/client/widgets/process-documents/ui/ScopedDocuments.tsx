@@ -25,7 +25,7 @@ import type {
 } from '../../../entities/process-document';
 import {
   DocumentBrowser,
-  DocumentUploadMenu,
+  DocumentUploadButton,
   openDocumentFolderDialog,
   openDocumentRenameDialog,
 } from './DocumentBrowser';
@@ -34,15 +34,15 @@ import { DocumentFolderAccessDialog } from './DocumentFolderAccessDialog';
 import { DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
 import { readDroppedDocuments } from '../model/droppedDocuments';
 import { DocumentCatalogContext } from './DocumentCatalogContext';
-import { companyRequestFolderTitle, companyRequestFolderTypes } from '../../../../contracts/processDocuments';
+import {
+  companyRequestFolderTitle,
+  companyRequestFolderTypes,
+  shipmentDepartmentFolders,
+} from '../../../../contracts/processDocuments';
 import type { CompanyRequestFolderName } from '../../../../contracts/processDocuments';
 import { isCompanyRequestFolder } from '../../../../contracts/processDocuments';
 
 type ProcessResourceKey = string | number;
-
-const directoryInputProps: React.InputHTMLAttributes<HTMLInputElement> & { webkitdirectory: string } = {
-  webkitdirectory: '',
-};
 
 export function ScopedDocuments({
   requestScope,
@@ -52,8 +52,10 @@ export function ScopedDocuments({
   readOnly = false,
   allowUpload = true,
   uploadInsideFoldersOnly = false,
+  folderActionsInMenu = false,
   showRefresh = true,
   showRequestFolders = false,
+  editRequestAccess,
   extraFolders = [],
   children,
   hasPendingDraft = false,
@@ -66,9 +68,11 @@ export function ScopedDocuments({
   readOnly?: boolean;
   allowUpload?: boolean;
   uploadInsideFoldersOnly?: boolean;
+  folderActionsInMenu?: boolean;
   showRefresh?: boolean;
   showRequestFolders?: boolean;
-  extraFolders?: Array<{ id: string; title: string; open(): void }>;
+  editRequestAccess?: () => void;
+  extraFolders?: Array<{ id: string; title: string; open(): void; editAccess?(): void }>;
   children?: React.ReactNode;
   hasPendingDraft?: boolean;
   fixedFolderMessage?: boolean;
@@ -81,8 +85,6 @@ export function ScopedDocuments({
   const [accessFolder, setAccessFolder] = useState<FolderItem>();
   const [preview, setPreview] = useState<FileItem>();
   const [emptyTrail, setEmptyTrail] = useState<CompanyRequestFolderName[]>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
   const pendingUpload = useRef(false);
 
   const {
@@ -125,9 +127,28 @@ export function ScopedDocuments({
 
   const reportFolder = catalog?.onFolderLocationChange;
   const reportChange = catalog?.onDocumentsChanged;
+  const openFolder = useCallback(
+    (id: FolderItem['id'] | null) => {
+      setEmptyTrail([]);
+      setFolderId(id);
+    },
+    [setFolderId],
+  );
+  const folderBreadcrumbs = useMemo(
+    () => [
+      ...breadcrumbs.map(({ id, title }) => ({ title, open: () => openFolder(id) })),
+      ...emptyTrail.map((title, index) => ({ title, open: () => setEmptyTrail(emptyTrail.slice(0, index + 1)) })),
+    ],
+    [breadcrumbs, emptyTrail, openFolder],
+  );
   useEffect(
-    () => reportFolder?.(folderId == null ? undefined : String(folderId), isVirtual),
-    [reportFolder, folderId, isVirtual],
+    () =>
+      reportFolder?.({
+        id: folderId == null ? undefined : String(folderId),
+        isVirtual,
+        breadcrumbs: atRoot || forbidden ? [] : folderBreadcrumbs,
+      }),
+    [reportFolder, folderId, isVirtual, atRoot, forbidden, folderBreadcrumbs],
   );
   const onFolderLocationChange = showRequestFolders ? catalog?.onCompanyFolderLocationChange : undefined;
   useEffect(() => onFolderLocationChange?.(atRoot), [atRoot, onFolderLocationChange]);
@@ -167,12 +188,6 @@ export function ScopedDocuments({
       } finally {
         pendingUpload.current = false;
         setUploading(false);
-        if (fileInputRef.current) {
-          fileInputRef.current.value = '';
-        }
-        if (folderInputRef.current) {
-          folderInputRef.current.value = '';
-        }
       }
     },
     [
@@ -188,13 +203,6 @@ export function ScopedDocuments({
       setFolderId,
     ],
   );
-
-  function uploadFiles(selected: FileList | null) {
-    if (!selected?.length) return;
-    return uploadSelection(() => ({
-      files: Array.from(selected, (file) => ({ file, name: file.webkitRelativePath || file.name })),
-    }));
-  }
 
   const loadFile = useCallback(
     async (file: FileItem, signal?: AbortSignal): Promise<Blob> => {
@@ -324,6 +332,7 @@ export function ScopedDocuments({
     !error &&
     !effectiveCanWrite;
   const rootLabel = title ?? rootTitle ?? 'Документы';
+  const showFolderToolbar = !compact && !folderActionsInMenu && !isVirtual;
   const isCompanyFolder = requestScope && 'companyArea' in requestScope && requestScope.companyArea === 'company';
   const isManagedFolder =
     isCompanyFolder &&
@@ -342,7 +351,7 @@ export function ScopedDocuments({
     ? canUpload || (allowUpload && uploadDenied)
     : showRefresh ||
       (allowUpload && canWriteAtLocation && !readOnly) ||
-      (currentFolder && (canManageAccess || canRename));
+      (showFolderToolbar && currentFolder && (canManageAccess || canRename));
   const toolbar = hasToolbar && (
     <div
       className="process-documents-toolbar"
@@ -353,18 +362,19 @@ export function ScopedDocuments({
       }
     >
       {(canUpload || (allowUpload && uploadDenied)) && (
-        <DocumentUploadMenu
+        <DocumentUploadButton
+          key={destinationKey}
           busy={uploading}
           disabled={!canUpload}
-          fileInput={fileInputRef}
-          folderInput={folderInputRef}
+          destination={folderBreadcrumbs.at(-1)?.title}
+          upload={uploadSelection}
           createFolder={canUpload ? createFolder : undefined}
         />
       )}
-      {!compact && canRename && currentFolder && !isManagedFolder && !isVirtual && (
+      {showFolderToolbar && canRename && currentFolder && currentFolder.canRename !== false && !isManagedFolder && (
         <Button onClick={() => renameEntry('folder', currentFolder)}>Переименовать папку</Button>
       )}
-      {!compact && canManageAccess && currentFolder && !isVirtual ? (
+      {showFolderToolbar && canManageAccess && currentFolder ? (
         <Button icon={<LockOutlined />} onClick={() => setAccessFolder(currentFolder)}>
           Доступ к папке
         </Button>
@@ -373,19 +383,6 @@ export function ScopedDocuments({
         <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>
           Обновить
         </Button>
-      )}
-      {allowUpload && canWriteAtLocation && !readOnly && (
-        <>
-          <input ref={fileInputRef} type="file" multiple hidden onChange={(event) => uploadFiles(event.target.files)} />
-          <input
-            {...directoryInputProps}
-            ref={folderInputRef}
-            type="file"
-            multiple
-            hidden
-            onChange={(event) => uploadFiles(event.target.files)}
-          />
-        </>
       )}
     </div>
   );
@@ -399,49 +396,19 @@ export function ScopedDocuments({
       ) : null}
       {catalog?.toolbarTarget ? createPortal(toolbar, catalog.toolbarTarget) : toolbar}
 
-      {(folderId !== rootFolderId || isVirtual) && (
+      {!catalog && !atRoot && (
         <div className="process-documents-breadcrumbs">
-          <Button
-            type="link"
-            className="process-documents-crumb"
-            onClick={() => {
-              setEmptyTrail([]);
-              setFolderId(null);
-            }}
-          >
+          <Button type="link" className="process-documents-crumb" onClick={() => openFolder(null)}>
             {titleAsHeading ? 'К списку файлов' : rootLabel}
           </Button>
-          {breadcrumbs.map((crumb, index) => (
-            <React.Fragment key={String(crumb.id)}>
+          {folderBreadcrumbs.map((crumb, index) => (
+            <React.Fragment key={index}>
               <span>/</span>
-              {index === breadcrumbs.length - 1 && !isVirtual ? (
+              {index === folderBreadcrumbs.length - 1 ? (
                 <Typography.Text strong>{crumb.title}</Typography.Text>
               ) : (
-                <Button
-                  type="link"
-                  className="process-documents-crumb"
-                  onClick={() => {
-                    setEmptyTrail([]);
-                    setFolderId(crumb.id);
-                  }}
-                >
+                <Button type="link" className="process-documents-crumb" onClick={crumb.open}>
                   {crumb.title}
-                </Button>
-              )}
-            </React.Fragment>
-          ))}
-          {emptyTrail.map((name, index) => (
-            <React.Fragment key={name}>
-              <span>/</span>
-              {index === emptyTrail.length - 1 ? (
-                <Typography.Text strong>{name}</Typography.Text>
-              ) : (
-                <Button
-                  type="link"
-                  className="process-documents-crumb"
-                  onClick={() => setEmptyTrail(emptyTrail.slice(0, index + 1))}
-                >
-                  {name}
                 </Button>
               )}
             </React.Fragment>
@@ -451,7 +418,6 @@ export function ScopedDocuments({
 
       {!isVirtual && folderId === rootFolderId ? children : null}
       <DocumentsList
-        compactActions={compact}
         allowDropAtCurrentFolder={canWriteAtLocation}
         onDrop={
           canDrop && !uploading
@@ -470,6 +436,7 @@ export function ScopedDocuments({
             id: `virtual-folder:${name}`,
             title: name,
             open: () => setEmptyTrail((previous) => [...previous, name]),
+            ...(name === companyRequestFolderTitle && { editAccess: editRequestAccess }),
             ...(compact &&
               canManageAccess &&
               name === companyRequestFolderTypes.our_companies && {
@@ -482,7 +449,17 @@ export function ScopedDocuments({
           folders: isVirtual ? [] : folders,
           folderId: isVirtual || folderId === rootFolderId ? null : folderId,
           breadcrumbs,
-          editAccess: canManageAccess ? setAccessFolder : undefined,
+          hideActions:
+            folderActionsInMenu && atRoot && requestScope?.shipmentId != null
+              ? (folder) => shipmentDepartmentFolders.some((name) => name === folder.title)
+              : undefined,
+          editAccess: canManageAccess
+            ? (folder) => {
+                if (atRoot && isCompanyFolder && editRequestAccess && isCompanyRequestFolder(folder.title))
+                  editRequestAccess();
+                else setAccessFolder(folder);
+              }
+            : undefined,
           setFolderId,
           renameFolder: canRename ? (folder) => renameEntry('folder', folder) : undefined,
           deleteFolder: canDeleteEntries ? deleteFolder : undefined,
@@ -502,6 +479,11 @@ export function ScopedDocuments({
       {canManageAccess && accessFolder ? (
         <DocumentFolderAccessDialog
           key={String(accessFolder.id)}
+          scope={requestScope ?? undefined}
+          onPatternSaved={async () => {
+            reportChange?.();
+            await load();
+          }}
           folder={accessFolder}
           api={api}
           companyId={requestScope && 'companyId' in requestScope ? requestScope.companyId : undefined}

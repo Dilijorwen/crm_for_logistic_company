@@ -25,6 +25,7 @@ function setup() {
     renameEntry: vi.fn(),
   };
   const scopes = {
+    assertFolderPatternRename: vi.fn(),
     requireDocument: vi.fn(async () => ({
       companyId: '10',
       companyArea: 'company',
