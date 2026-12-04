@@ -188,7 +188,9 @@ export default class extends Migration {
     for (const definition of FOREIGN_KEYS) {
       await this.ensureForeignKey(definition);
     }
+    const runColumns = await this.queryInterface.describeTable('transport_runs');
     for (const definition of CHECKS) {
+      if (definition.name === 'transport_runs_status_check' && !runColumns.status) continue;
       await this.ensureCheck(definition.table, definition.name, definition.expression);
     }
   }

@@ -42,7 +42,7 @@ export default class extends Migration {
       update shipments shipment
       set status = coalesce(
         (
-          select run.status
+          select to_jsonb(run)->>'status'
           from transport_run_shipments link
           join transport_runs run on run.id = link.transport_run_id
           where link.shipment_id = shipment.id

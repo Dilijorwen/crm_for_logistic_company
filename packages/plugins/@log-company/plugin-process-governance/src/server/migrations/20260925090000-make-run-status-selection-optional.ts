@@ -32,9 +32,7 @@ export default class extends Migration {
   async up(): Promise<void> {
     const fields = this.db.getRepository('fields') as unknown as FieldsMetadataRepository;
     const status = await fields.findOne({ filter: { collectionName: 'transport_runs', name: 'status' } });
-    if (!status) {
-      throw new Error('В коллекции transport_runs отсутствует поле status.');
-    }
+    if (!status) return;
 
     const options = asRecord(status.get('options'));
     const uiSchema = asRecord(options.uiSchema);
