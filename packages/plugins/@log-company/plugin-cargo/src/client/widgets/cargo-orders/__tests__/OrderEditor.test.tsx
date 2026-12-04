@@ -1,0 +1,143 @@
+/**
+ * This file is part of the NocoBase (R) project.
+ * Copyright (c) 2020-2024 NocoBase Co., Ltd.
+ * Authors: NocoBase Team.
+ *
+ * This project is dual-licensed under AGPL-3.0 and NocoBase Commercial License.
+ * For more information, please refer to: https://www.nocobase.com/agreement.
+ */
+
+import React from 'react';
+import { FlowEngine } from '@nocobase/flow-engine';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { OrderEditor } from '../ui/OrderEditor';
+import { shipmentFilter, type Order } from '../../../entities/cargo';
+
+const { update, create, access } = vi.hoisted(() => ({ update: vi.fn(), create: vi.fn(), access: { allowAll: true } }));
+
+const engine = new FlowEngine();
+const api = {
+  auth: { role: 'test', token: 'test-session' },
+  resource: () => ({ update, create }),
+  request: async () => ({
+    data: {
+      data: {
+        allowAll: access.allowAll,
+        resources: ['cargo_orders'],
+        actions: {
+          'cargo_orders:list': {},
+          'cargo_orders:create': { whitelist: ['goods'] },
+          'cargo_orders:update': { whitelist: ['upd_number'] },
+        },
+      },
+    },
+  }),
+};
+engine.context.defineProperty('api', { value: api });
+const nativeApp = { getComponent: () => undefined, flowEngine: engine, context: engine.context };
+
+vi.mock('@nocobase/client', async (importOriginal) => ({
+  DatePicker: (await importOriginal<typeof import('@nocobase/client')>()).DatePicker,
+  useApp: () => nativeApp,
+  useAPIClient: () => api,
+  useRequest: () => ({ data: undefined, loading: false, error: undefined }),
+}));
+vi.mock('../ui/ReferenceSelect', () => ({
+  ReferenceSelect: ({
+    value,
+    onChange,
+    id,
+    disabled,
+  }: {
+    value?: string;
+    onChange?: (value: string) => void;
+    id?: string;
+    disabled?: boolean;
+  }) => (
+    <select value={value ?? ''} disabled={disabled} id={id} onChange={(event) => onChange?.(event.target.value)}>
+      <option value="">Выбрать</option>
+      <option value="12">Тестовый клиент</option>
+    </select>
+  ),
+}));
+
+const order: Order = {
+  id: 8,
+  client_id: '12',
+  status: 'calculation',
+  goods: [{ name: 'Лампа', quantity: 1 }],
+  upd_number: '00013',
+  upd_date: '2026-12-03',
+  payments: [{ date: '2026-11-15', number: '0042', amount: '400.15', company_id: '3' }],
+};
+
+describe('карточка карго', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    access.allowAll = true;
+  });
+  it('creates an order with a client from the directory and its goods, without a shipment or responsible', async () => {
+    create.mockResolvedValue({ data: { data: order } });
+    const saved = vi.fn();
+    render(<OrderEditor onSaved={saved} />);
+    fireEvent.change(await screen.findByLabelText('Клиент'), { target: { value: '12' } });
+    fireEvent.change(screen.getByLabelText('Товар'), { target: { value: 'Лампа' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Создать заказ' }));
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(8));
+    expect(create).toHaveBeenCalledWith({ values: { client_id: '12', goods: [{ name: 'Лампа', quantity: 1 }] } });
+  });
+  it('only writes edited allowed fields, leaves payments intact and keeps the edit on a failed save', async () => {
+    access.allowAll = false;
+    update.mockRejectedValueOnce(new Error('Ошибка')).mockResolvedValueOnce({});
+    const saved = vi.fn();
+    render(<OrderEditor onSaved={saved} order={order} />);
+    expect(((await screen.findByLabelText('Товар')) as HTMLInputElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Номер УПД'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+    expect(await screen.findByText(/Не удалось сохранить заказ/)).toBeTruthy();
+    expect(saved).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(8));
+    expect(update.mock.calls).toEqual([
+      [{ filterByTk: 8, values: { upd_number: null } }],
+      [{ filterByTk: 8, values: { upd_number: null } }],
+    ]);
+  });
+  it('opens an order outside the current write scope in read-only mode', async () => {
+    render(<OrderEditor order={{ ...order, canUpdate: false }} onSaved={vi.fn()} />);
+    expect(((await screen.findByLabelText('Номер УПД')) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Сохранить заказ' })).toBeNull();
+  });
+
+  it('отображает даты УПД и платежа в формате ДД.ММ.ГГГГ и сохраняет календарную дату', async () => {
+    update.mockResolvedValue({});
+    render(<OrderEditor order={order} onSaved={vi.fn()} />);
+    const updDate = (await screen.findByLabelText('Дата УПД')) as HTMLInputElement;
+    expect(updDate.value).toBe('03.12.2026');
+    expect((screen.getByLabelText('Дата платежа') as HTMLInputElement).value).toBe('15.11.2026');
+
+    fireEvent.focus(updDate);
+    fireEvent.change(updDate, { target: { value: '07.12.2026' } });
+    fireEvent.keyDown(updDate, { key: 'Enter', code: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ filterByTk: 8, values: { upd_date: '2026-12-07' } }));
+  });
+
+  it('prevents submission from the native create popup when the role cannot set the required client', async () => {
+    access.allowAll = false;
+    render(<OrderEditor onSaved={vi.fn()} />);
+    expect(await screen.findByText(/Для создания заказа нужен доступ/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Создать заказ' })).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('searches by shipment number, invoice and declaration without passing an oversized integer to PostgreSQL', () => {
+    expect(shipmentFilter(' № 33 ')?.$or).toContainEqual({ shipment_number: 33 });
+    expect(shipmentFilter('99999999999')?.$or).toEqual([
+      { invoice_number: { $includes: '99999999999' } },
+      { declaration_number: { $includes: '99999999999' } },
+    ]);
+  });
+});
