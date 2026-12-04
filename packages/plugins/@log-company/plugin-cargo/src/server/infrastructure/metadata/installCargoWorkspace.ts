@@ -35,9 +35,7 @@ export async function installCargoWorkspace(app: Application) {
   };
   await db.sequelize.transaction(async (transaction) => {
     const workspace = await routes.findOne({ filter: { schemaUid: 'lclogworkspace' }, transaction });
-    const parentId = workspace?.get('parentId');
-    if (!parentId)
-      throw new Error('Для установки карго нужен раздел «Рейсы и поставки» в меню таможенного оформления.');
+    const parentId = workspace?.get('parentId') ?? null;
     for (const { uid, title, afterTitle, block } of pages) {
       // Existing pages, including their designer customizations and role grants, belong to the administrator.
       if (await routes.findOne({ filter: { schemaUid: uid }, transaction })) continue;
