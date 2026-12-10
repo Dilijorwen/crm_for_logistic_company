@@ -55,6 +55,8 @@ import { MinioDocumentStorage } from '../infrastructure/storage/minio/MinioDocum
 import { ProcessDocumentsHooks } from '../interfaces/hooks/ProcessDocumentsHooks';
 import { ProcessDocumentsController } from '../interfaces/http/ProcessDocumentsController';
 import { TemporaryDocumentDrafts } from '../infrastructure/storage/TemporaryDocumentDrafts';
+import { MountedDocumentShare } from '../infrastructure/storage/MountedDocumentShare';
+import { SharedProcessDocuments } from '../application/SharedProcessDocuments';
 import { FormDocumentDraftsController } from '../interfaces/http/FormDocumentDraftsController';
 
 export class ProcessDocumentsModule {
@@ -70,12 +72,24 @@ export class ProcessDocumentsModule {
     const rules = new NocoBaseDocumentSectionRules(this.plugin);
     const sectionAccess = new DocumentSectionAccess(rules);
     const access = new NocoBaseProcessDocumentAccess(this.plugin, sectionAccess);
+    const smbEnabled = this.plugin.app.name === 'main' && process.env.PROCESS_DOCUMENTS_SMB_ENABLED === 'true';
     const scopeService = new DocumentScopeService(repository, access, rules);
-    const folderService = new DocumentFolderService(repository, scopeService, identifierGenerator);
+    const share = new MountedDocumentShare('/mnt/crm-files', '/run/log-company-smb.id');
+    const shared = smbEnabled
+      ? new SharedProcessDocuments(
+          share,
+          repository,
+          scopeService,
+          identifierGenerator,
+          (path, document) => share.importFile(path, () => storage.open(document.storageKey), document.fileSize),
+          logger,
+        )
+      : undefined;
+    const folderService = new DocumentFolderService(repository, scopeService, identifierGenerator, shared);
     const deleteProcessDocuments = new DeleteProcessDocumentsForProcess(repository, storage);
 
     const actions = {
-      list: new ListProcessDocuments(repository, scopeService),
+      list: new ListProcessDocuments(repository, scopeService, shared),
       companyFileCatalog: new ReadCompanyFileCatalog(
         new NocoBaseCompanyFileCatalog(this.plugin.db, fileManager),
         access,
@@ -99,7 +113,7 @@ export class ProcessDocumentsModule {
       getFolderConstraints: new GetDocumentFolderConstraints(scopeService, sectionAccess, (scope) =>
         access.documentCompanies(scope),
       ),
-      renameEntry: new RenameProcessDocumentEntry(repository, scopeService),
+      renameEntry: new RenameProcessDocumentEntry(repository, scopeService, shared),
       createFolder: new CreateProcessDocumentFolder(repository, scopeService, folderService),
       uploadFiles: new UploadProcessDocuments(
         repository,
@@ -109,9 +123,10 @@ export class ProcessDocumentsModule {
         scopeService,
         folderService,
         logger,
+        shared,
       ),
-      download: new DownloadProcessDocument(scopeService, storage),
-      deleteFile: new DeleteProcessDocument(repository, scopeService, storage),
+      download: new DownloadProcessDocument(scopeService, storage, shared),
+      deleteFile: new DeleteProcessDocument(repository, scopeService, storage, shared),
       deleteAttachment: new DeleteRecordAttachment(
         new NocoBaseRecordAttachmentRepository(
           this.plugin.db,
@@ -137,7 +152,7 @@ export class ProcessDocumentsModule {
         ),
       ),
       folderDeleteSummary: new GetProcessDocumentFolderDeleteSummary(repository, scopeService),
-      deleteFolder: new DeleteProcessDocumentFolder(repository, scopeService, storage),
+      deleteFolder: new DeleteProcessDocumentFolder(repository, scopeService, storage, shared),
       attachDraftDocuments: new AttachDraftDocumentsToProcess(repository, sectionAccess, scopeService.folderPatterns),
     };
 

@@ -17,6 +17,8 @@ import {
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { DocumentFolderService } from './DocumentFolderService';
 import { DocumentScopeService } from './DocumentScopeService';
+import type { SharedProcessDocuments } from './SharedProcessDocuments';
+import { sharedDocumentKey } from './ports/DocumentShare';
 import type {
   ApplicationLogger,
   DocumentStorage,
@@ -63,6 +65,7 @@ export class UploadProcessDocuments {
     private readonly scopeService: DocumentScopeService,
     private readonly folderService: DocumentFolderService,
     private readonly logger: ApplicationLogger,
+    private readonly shared?: SharedProcessDocuments,
   ) {}
 
   async assertDestination(input: Omit<UploadProcessDocumentsInput, 'files'>, transaction?: TransactionContext) {
@@ -91,11 +94,13 @@ export class UploadProcessDocuments {
     for (const folder of emptyFolders) assertSafeUploadName(folder);
 
     const storedKeys: string[] = [];
+    const rollbackSharedUploads: Array<() => Promise<void>> = [];
 
     const persist = async (transaction: TransactionContext) => {
       const destination = await this.scopeService.resolve({ ...input, operation: 'write' }, transaction);
       await this.repository.lockDocumentScope(destination, transaction);
       const scope = await this.assertDestination(input, transaction);
+      const shared = this.shared?.supports(scope) ? this.shared : undefined;
       const createdFolders: DocumentFolderRecord[] = [];
       const createdFiles: ProcessDocumentRecord[] = [];
       const folderCache = new Map<string, string>();
@@ -126,18 +131,25 @@ export class UploadProcessDocuments {
 
         const existingTitles = await this.repository.listDocumentTitles(scope, uploadFolder.folderId, transaction);
         const title = createUniqueDocumentName(filename, existingTitles, true);
-        const ownerPath = documentStorageOwnerPath(scope);
-        const storageKey = this.storageKeyGenerator.generate(ownerPath, filename);
+        const id = this.identifierGenerator.generate();
+        const storageKey = shared
+          ? sharedDocumentKey(id)
+          : this.storageKeyGenerator.generate(documentStorageOwnerPath(scope), filename);
 
         try {
-          await this.storage.store({
-            key: storageKey,
-            filePath: file.path,
-            size: file.size,
-            contentType: file.mimeType,
-          });
-          storedKeys.push(storageKey);
+          if (shared) {
+            rollbackSharedUploads.push(await shared.store(scope, uploadFolder.folderId, title, file.path, transaction));
+          } else {
+            await this.storage.store({
+              key: storageKey,
+              filePath: file.path,
+              size: file.size,
+              contentType: file.mimeType,
+            });
+            storedKeys.push(storageKey);
+          }
         } catch (error) {
+          if (shared && error instanceof ProcessDocumentsError) throw error;
           this.logger.error('Не удалось загрузить объект в хранилище документов', error, { storageKey });
           throw new ProcessDocumentsError('STORAGE_UPLOAD_FAILED', 'Не удалось загрузить файл в хранилище документов.');
         }
@@ -145,7 +157,7 @@ export class UploadProcessDocuments {
         createdFiles.push(
           await this.repository.createDocument(
             {
-              id: this.identifierGenerator.generate(),
+              id,
               title,
               originalFilename: filename,
               scope,
@@ -163,6 +175,13 @@ export class UploadProcessDocuments {
       return { folders: createdFolders, files: createdFiles };
     };
     const compensate = async () => {
+      for (const rollback of rollbackSharedUploads) {
+        try {
+          await rollback();
+        } catch (error) {
+          this.logger.error('Не удалось завершить откат загрузки в сетевую папку.', error);
+        }
+      }
       await Promise.all(
         storedKeys.map(async (storageKey) => {
           try {

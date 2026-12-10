@@ -8,6 +8,7 @@
  */
 
 import { documentStorageOwnerPath } from './documentStorageOwnerPath';
+import { isSharedDocumentKey } from './ports/DocumentShare';
 import type { DocumentScope } from '../domain/documents/DocumentScope';
 import type { DocumentStorage } from './ports/DocumentStorage';
 import type { ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
@@ -43,7 +44,7 @@ export class DeleteProcessDocumentsForProcess {
     await this.repository.deleteDocumentsByOwner(owner, transaction);
     await this.repository.deleteFoldersByOwner(owner, transaction);
     await this.storage.enqueueDeletion(
-      documents.map((document) => document.storageKey),
+      documents.map((document) => document.storageKey).filter((key) => !isSharedDocumentKey(key)),
       transaction,
     );
     await this.storage.enqueuePrefixDeletion(prefix, transaction);

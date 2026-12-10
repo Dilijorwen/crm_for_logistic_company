@@ -7,13 +7,26 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { AttachDraftDocumentsToProcess } from '../AttachDraftDocumentsToProcess';
+import { DownloadProcessDocument } from '../DownloadProcessDocument';
 import { DeleteProcessDocumentsForProcess } from '../DeleteProcessDocumentsForProcess';
+import { DeleteProcessDocument } from '../DeleteProcessDocument';
+import { DeleteProcessDocumentFolder } from '../DeleteProcessDocumentFolder';
 import { DocumentFolderService } from '../DocumentFolderService';
 import { DocumentScopeService } from '../DocumentScopeService';
+import { ListProcessDocuments } from '../ListProcessDocuments';
+import { RenameProcessDocumentEntry } from '../RenameProcessDocumentEntry';
+import { SharedProcessDocuments } from '../SharedProcessDocuments';
 import { UploadProcessDocuments } from '../UploadProcessDocuments';
+import type { DocumentShare, SharedDocumentFile } from '../ports/DocumentShare';
 import type { DocumentStorage } from '../ports/DocumentStorage';
+import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
+import { recordMatchesScope, type DocumentScope } from '../../domain/documents/DocumentScope';
+import { MountedDocumentShare } from '../../infrastructure/storage/MountedDocumentShare';
 import type {
   CreateDocumentRecordInput,
   CreateFolderRecordInput,
@@ -26,7 +39,24 @@ import type {
 
 const actor: DocumentActor = { userId: 'user-1', isRoot: true, authorizationContext: null };
 
-function dependencies() {
+function scopeRecord(scope: DocumentScope) {
+  return {
+    shipmentId: scope.mode === 'shipment' ? scope.shipmentId : null,
+    runId: scope.mode === 'run' ? scope.runId : null,
+    draftToken: scope.mode === 'draft' ? scope.draftToken : null,
+    cargoOrderId: scope.mode === 'cargo' ? scope.cargoOrderId : null,
+    companyId: scope.mode === 'company' ? scope.companyId : null,
+    companyArea: scope.mode === 'company' ? scope.companyArea : undefined,
+  };
+}
+
+function dependencies(
+  share?: DocumentShare,
+  importDocument = vi.fn<
+    Parameters<ConstructorParameters<typeof SharedProcessDocuments>[4]>,
+    Promise<() => Promise<void>>
+  >(),
+) {
   const documents: ProcessDocumentRecord[] = [];
   const folders: DocumentFolderRecord[] = [];
   const storedKeys = new Set<string>();
@@ -35,8 +65,7 @@ function dependencies() {
       id: input.id,
       title: input.title,
       originalFilename: input.originalFilename,
-      shipmentId: input.scope.mode === 'shipment' ? input.scope.shipmentId : null,
-      draftToken: input.scope.mode === 'draft' ? input.scope.draftToken : null,
+      ...scopeRecord(input.scope),
       folderId: input.folderId,
       storageKey: input.storageKey,
       mimeType: input.mimeType,
@@ -50,23 +79,51 @@ function dependencies() {
     withTransaction: async <T>(work: (transaction: TransactionContext) => Promise<T>) => work({}),
     lockDocumentScope: async () => undefined,
     shipmentExists: async () => true,
-    listDocumentTitles: async () => [],
-    listFolderTitles: async (_scope: unknown, parentFolderId: string | null) =>
-      folders.filter((folder) => folder.parentFolderId === parentFolderId).map((folder) => folder.title),
-    listFolders: async (_scope: unknown, parentFolderId: string | null) =>
-      folders.filter((folder) => folder.parentFolderId === parentFolderId),
+    listDocumentTitles: async (scope: DocumentScope, folderId: string | null) =>
+      documents
+        .filter((item) => item.folderId === folderId && recordMatchesScope(item, scope))
+        .map(({ title }) => title),
+    listDocuments: async (scope: DocumentScope, folderId: string | null) =>
+      documents.filter((item) => item.folderId === folderId && recordMatchesScope(item, scope)),
+    listDocumentsInFolders: async (scope: DocumentScope, folderIds: string[]) =>
+      documents.filter((item) => item.folderId && folderIds.includes(item.folderId) && recordMatchesScope(item, scope)),
+    findDocumentById: async (id: string) => documents.find((item) => item.id === id) ?? null,
+    deleteDocument: async (id: string) => {
+      const index = documents.findIndex((item) => item.id === id);
+      if (index >= 0) documents.splice(index, 1);
+    },
+    replaceDocumentStorageKey: async (id: string, key: string) => {
+      const index = documents.findIndex((item) => item.id === id);
+      if (index >= 0) documents[index] = { ...documents[index], storageKey: key };
+    },
+    listFolderTitles: async (scope: DocumentScope, parentFolderId: string | null) =>
+      folders
+        .filter((folder) => folder.parentFolderId === parentFolderId && recordMatchesScope(folder, scope))
+        .map(({ title }) => title),
+    listFolders: async (scope: DocumentScope, parentFolderId: string | null) =>
+      folders.filter((folder) => folder.parentFolderId === parentFolderId && recordMatchesScope(folder, scope)),
+    listChildFolders: async (scope: DocumentScope, parentFolderId: string) =>
+      folders.filter((folder) => folder.parentFolderId === parentFolderId && recordMatchesScope(folder, scope)),
     findFolderById: async (id: string) => folders.find((folder) => folder.id === id) ?? null,
     createFolder: async (input: CreateFolderRecordInput) => {
       const folder = {
         id: input.id,
         title: input.title,
-        shipmentId: input.scope.mode === 'shipment' ? input.scope.shipmentId : null,
-        draftToken: input.scope.mode === 'draft' ? input.scope.draftToken : null,
+        ...scopeRecord(input.scope),
         parentFolderId: input.parentFolderId,
         createdById: input.actorId,
       };
       folders.push(folder);
       return folder;
+    },
+    deleteFolder: async (id: string) => {
+      const index = folders.findIndex((item) => item.id === id);
+      if (index >= 0) folders.splice(index, 1);
+    },
+    renameEntry: async (kind: 'file' | 'folder', id: string, title: string) => {
+      const entries = kind === 'file' ? documents : folders;
+      const item = entries.find((entry) => entry.id === id);
+      if (item) item.title = title;
     },
     createDocument,
     listDocumentsByOwner: async (owner: { shipmentId: string }) =>
@@ -96,8 +153,17 @@ function dependencies() {
   const logger = { warn: vi.fn(), error: vi.fn() };
   let nextId = 0;
   const identifiers = { generate: () => `document-${++nextId}` };
-  const scopeService = new DocumentScopeService(repository, { assertAccess: async () => undefined });
-  const folderService = new DocumentFolderService(repository, scopeService, identifiers);
+  const assertAccess = vi.fn(async () => undefined);
+  const scopeService = new DocumentScopeService(repository, {
+    assertAccess,
+    assertRunAccess: assertAccess,
+    assertCompanyAccess: assertAccess,
+    assertCargoOrderAccess: assertAccess,
+  });
+  const shared = share
+    ? new SharedProcessDocuments(share, repository, scopeService, identifiers, importDocument, logger)
+    : undefined;
+  const folderService = new DocumentFolderService(repository, scopeService, identifiers, shared);
   const upload = new UploadProcessDocuments(
     repository,
     storage,
@@ -106,6 +172,7 @@ function dependencies() {
     scopeService,
     folderService,
     logger,
+    shared,
   );
   return {
     repository,
@@ -113,11 +180,179 @@ function dependencies() {
     createDocument,
     upload,
     folderService,
+    assertAccess,
+    list: new ListProcessDocuments(repository, scopeService, shared),
+    download: new DownloadProcessDocument(scopeService, storage, shared),
+    rename: new RenameProcessDocumentEntry(repository, scopeService, shared),
+    deleteFile: new DeleteProcessDocument(repository, scopeService, storage, shared),
+    deleteFolder: new DeleteProcessDocumentFolder(repository, scopeService, storage, shared),
     cleanup: new DeleteProcessDocumentsForProcess(repository, storage),
   };
 }
 
 describe('document storage lifecycle', () => {
+  it('показывает в поставке файлы из SMB и читает их текущую версию', async () => {
+    const snapshot: SharedDocumentFile[] = [];
+    const store = vi.fn(async (path: readonly string[]) => {
+      snapshot.push({ title: path[path.length - 1], size: 2, updatedAt: new Date(), mimeType: 'text/plain' });
+      return async () => {
+        snapshot.pop();
+      };
+    });
+    const ensureFolder = vi.fn(async () => undefined);
+    const open = vi.fn(async () => ({ content: 'new body', size: 8 }));
+    const share = {
+      list: vi.fn(async () => ({ exists: true, files: [...snapshot], present: snapshot.map(({ title }) => title) })),
+      store,
+      ensureFolder,
+      open,
+      rename: vi.fn(),
+      remove: vi.fn(),
+    };
+    const deps = dependencies(share);
+    const input = { shipmentId: '42', draftToken: null, folderId: null, actor };
+    const { files, folders } = await deps.upload.execute({
+      ...input,
+      files: [{ path: '/tmp/upload.txt', originalName: 'Акты/Первый.txt', mimeType: 'text/plain', size: 2 }],
+    });
+    expect(store).toHaveBeenCalledWith(['Поставки', '42', 'Акты', 'Первый.txt'], '/tmp/upload.txt');
+    expect(ensureFolder).toHaveBeenCalledWith(['Поставки', '42', 'Акты']);
+    expect(deps.storedKeys.size).toBe(0);
+    snapshot.push({ title: 'Второй.txt', size: 5, updatedAt: new Date(), mimeType: 'text/plain' });
+    const listed = await deps.list.execute({ ...input, folderId: folders[0].id });
+    expect(listed.files.map(({ title }) => title)).toEqual(['Первый.txt', 'Второй.txt']);
+    expect(listed.permissions).toMatchObject({ canWrite: true, canDelete: true, canRename: true });
+    expect((await deps.list.execute({ ...input, folderId: folders[0].id })).files.map(({ id }) => id)).toEqual(
+      listed.files.map(({ id }) => id),
+    );
+    expect(await deps.download.execute({ documentId: files[0].id, draftToken: null, actor })).toMatchObject({
+      size: 8,
+    });
+    expect(open).toHaveBeenCalledWith(['Поставки', '42', 'Акты', 'Первый.txt']);
+    snapshot.shift();
+    expect((await deps.list.execute({ ...input, folderId: folders[0].id })).files.map(({ title }) => title)).toEqual([
+      'Второй.txt',
+    ]);
+
+    share.list.mockClear();
+    deps.assertAccess.mockRejectedValueOnce(new ProcessDocumentsError('SHIPMENT_ACCESS_DENIED', 'Нет доступа'));
+    await expect(deps.list.execute(input)).rejects.toMatchObject({ code: 'SHIPMENT_ACCESS_DENIED' });
+    expect(share.list).not.toHaveBeenCalled();
+
+    await deps.upload.execute({
+      ...input,
+      shipmentId: null,
+      draftToken: 'unsaved-shipment-draft',
+      files: [{ path: '/tmp/upload.txt', originalName: 'Другой.txt', mimeType: 'text/plain', size: 2 }],
+    });
+    expect(deps.storedKeys.size).toBe(1);
+    expect(store).toHaveBeenCalledTimes(1);
+  });
+
+  it('копирует прежний документ рейса и сохраняет его ID после переключения на SMB', async () => {
+    const entry = { title: 'Акт.txt', size: 4, mimeType: 'text/plain', updatedAt: new Date() };
+    const snapshot: SharedDocumentFile[] = [];
+    const open = vi.fn(async () => ({ content: 'edited', size: 6 }));
+    const importDocument = vi.fn(async (_path: readonly string[], _document: ProcessDocumentRecord) => {
+      snapshot.push(entry);
+      return async () => undefined;
+    });
+    const deps = dependencies(
+      {
+        list: async (folder) => {
+          const files = folder[1] === '12' ? [...snapshot] : [];
+          return { exists: true, files, present: files.map(({ title }) => title) };
+        },
+        store: vi.fn(),
+        ensureFolder: vi.fn(),
+        open,
+        rename: vi.fn(),
+        remove: vi.fn(),
+      },
+      importDocument,
+    );
+    const scope = { mode: 'run', runId: '12' } as const;
+    await deps.createDocument({
+      ...entry,
+      originalFilename: entry.title,
+      fileSize: entry.size,
+      id: 'existing-id',
+      scope,
+      folderId: null,
+      storageKey: 'runs/12/original.txt',
+      actorId: actor.userId,
+    });
+    expect(await deps.download.execute({ documentId: 'existing-id', draftToken: null, actor })).toMatchObject({
+      content: 'edited',
+      size: 6,
+    });
+    expect(importDocument).toHaveBeenCalledWith(
+      ['Рейсы', '12', entry.title],
+      expect.objectContaining({ storageKey: 'runs/12/original.txt' }),
+    );
+    const request = { runId: '12', shipmentId: null, draftToken: null, folderId: null, actor };
+    expect((await deps.list.execute(request)).files).toMatchObject([
+      { id: 'existing-id', storageKey: 'smb:existing-id' },
+    ]);
+    expect(importDocument).toHaveBeenCalledTimes(1);
+    expect((await deps.list.execute({ ...request, runId: '13' })).files).toEqual([]);
+  });
+
+  it.each([
+    [{ shipmentId: '42' }, ['Поставки', '42']],
+    [{ runId: '12' }, ['Рейсы', '12']],
+    [{ cargoOrderId: '8' }, ['Карго', '8']],
+    [{ companyId: '10', companyArea: 'company' as const }, ['Компании', '10', 'Файлы']],
+    [{ companyId: '10', companyArea: 'permits' as const }, ['Компании', '10', 'Разрешительные документы']],
+    [
+      { companyId: '10', companyArea: 'contract:7' as const },
+      ['Компании', '10', 'Договоры', '7', 'Дополнительные соглашения'],
+    ],
+  ])('делит одни файлы с Проводником для %j', async (owner, segments) => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-files-test-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), '');
+      const upload = join(root, 'upload.txt');
+      await writeFile(upload, 'CRM');
+      const deps = dependencies(new MountedDocumentShare(root));
+      const request = { shipmentId: null, draftToken: null, folderId: null, actor, ...owner };
+      const { files, folders } = await deps.upload.execute({
+        ...request,
+        files: [{ path: upload, originalName: 'Акты/Первый.txt', mimeType: 'text/plain', size: 3 }],
+      });
+      const folder = join(root, ...segments, 'Акты');
+      expect(await readFile(join(folder, 'Первый.txt'), 'utf8')).toBe('CRM');
+      await writeFile(join(folder, 'Первый.txt'), 'Проводник');
+      await writeFile(join(folder, 'Второй.txt'), 'Новый');
+      const list = await deps.list.execute({ ...request, folderId: folders[0].id });
+      expect(list.files.map(({ title }) => title)).toEqual(expect.arrayContaining(['Первый.txt', 'Второй.txt']));
+
+      const file = await deps.download.execute({ documentId: files[0].id, draftToken: null, actor });
+      const bytes: Buffer[] = [];
+      for await (const chunk of file.content as AsyncIterable<Buffer>) bytes.push(chunk);
+      expect(Buffer.concat(bytes).toString()).toBe('Проводник');
+      const rename = { kind: 'file' as const, id: files[0].id, title: 'Акт', draftToken: null, actor };
+      vi.spyOn(deps.repository, 'renameEntry').mockRejectedValueOnce(new Error('База недоступна'));
+      await expect(deps.rename.execute(rename)).rejects.toThrow('База недоступна');
+      expect(await readFile(join(folder, 'Первый.txt'), 'utf8')).toBe('Проводник');
+      await expect(readFile(join(folder, 'Акт.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+      await deps.rename.execute(rename);
+      expect(await readFile(join(folder, 'Акт.txt'), 'utf8')).toBe('Проводник');
+      await expect(readFile(join(folder, 'Первый.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+      await deps.deleteFile.execute({ documentId: files[0].id, draftToken: null, actor });
+      await expect(readFile(join(folder, 'Акт.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+      await deps.rename.execute({ kind: 'folder', id: folders[0].id, title: 'Проверка', draftToken: null, actor });
+      const renamed = join(root, ...segments, 'Проверка');
+      expect(await readFile(join(renamed, 'Второй.txt'), 'utf8')).toBe('Новый');
+      await deps.deleteFolder.execute({ folderId: folders[0].id, draftToken: null, actor });
+      await expect(readFile(join(renamed, 'Второй.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(deps.storedKeys.size).toBe(0);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it('использует готовую папку отдела, если её перетащили при создании поставки', async () => {
     const deps = dependencies();
     const shipmentId = '1043';

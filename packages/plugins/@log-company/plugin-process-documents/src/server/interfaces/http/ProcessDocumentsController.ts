@@ -889,7 +889,7 @@ export class ProcessDocumentsController {
   private statusFor(code: ProcessDocumentsErrorCode): number {
     if (code === 'DOCUMENT_NAME_CONFLICT' || code === 'DOCUMENT_ACCESS_CONFLICT') return 409;
     if (code === 'ATTACHMENT_IN_USE' || code === 'ATTACHMENT_STORAGE_UNSUPPORTED') return 409;
-    if (code === 'ATTACHMENT_STORAGE_FAILED') return 503;
+    if (code === 'ATTACHMENT_STORAGE_FAILED' || code === 'DOCUMENT_SHARE_UNAVAILABLE') return 503;
     if (code === 'DOCUMENT_ACCESS_DENIED' || code === 'SHIPMENT_ACCESS_DENIED' || code === 'DRAFT_ACCESS_DENIED') {
       return 403;
     }

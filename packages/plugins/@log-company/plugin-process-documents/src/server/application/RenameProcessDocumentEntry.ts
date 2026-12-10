@@ -9,15 +9,18 @@
 
 import { companyRequestFolderTypes, isCompanyRequestFolder } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
-import { assertRecordMatchesScope } from '../domain/documents/DocumentScope';
+import { assertRecordMatchesScope, type DocumentScope } from '../domain/documents/DocumentScope';
 import { isDocumentNameSegment, renamedDocumentFileTitle } from '../domain/documents/DocumentName';
 import { DocumentScopeService } from './DocumentScopeService';
-import type { DocumentActor, ProcessDocumentsRepository } from './ports/ProcessDocumentsRepository';
+import { isSharedDocumentKey, type SharedEntryChange } from './ports/DocumentShare';
+import type { DocumentActor, ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
+import type { SharedProcessDocuments } from './SharedProcessDocuments';
 
 export class RenameProcessDocumentEntry {
   constructor(
     private readonly repository: ProcessDocumentsRepository,
     private readonly scopes: DocumentScopeService,
+    private readonly shared?: SharedProcessDocuments,
   ) {}
 
   async execute(input: {
@@ -32,10 +35,11 @@ export class RenameProcessDocumentEntry {
       throw new ProcessDocumentsError('INVALID_DOCUMENT_NAME', 'Укажите допустимое имя файла или папки.');
     }
 
-    await this.repository.withTransaction(async (transaction) => {
+    const execute = async (transaction: TransactionContext, record?: (change: SharedEntryChange | null) => void) => {
       let existingTitle: string;
       let nextTitle = title;
       let siblingTitles: string[];
+      let shareTarget: { scope: DocumentScope; parentId: string | null } | undefined;
       if (input.kind === 'folder') {
         const target = await this.scopes.requireFolderById(input.id, transaction);
         const scope = await this.scopes.resolveForFolder(target, input.draftToken, 'rename', input.actor);
@@ -58,6 +62,7 @@ export class RenameProcessDocumentEntry {
         await this.scopes.assertFolderPatternRename(folder, scope, title, input.actor, transaction);
         existingTitle = folder.title;
         siblingTitles = await this.repository.listFolderTitles(scope, folder.parentFolderId, transaction);
+        if (this.shared?.supports(scope)) shareTarget = { scope, parentId: folder.parentFolderId };
       } else {
         const target = await this.scopes.requireDocument(input.id, transaction);
         const scope = await this.scopes.resolveForDocument(target, input.draftToken, 'rename', input.actor);
@@ -65,16 +70,40 @@ export class RenameProcessDocumentEntry {
         const file = await this.scopes.requireDocument(input.id, transaction);
         assertRecordMatchesScope(file, scope);
         await this.scopes.resolveForDocument(file, input.draftToken, 'rename', input.actor);
+        if (isSharedDocumentKey(file.storageKey)) {
+          if (!this.shared) {
+            throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Переименуйте этот файл в сетевой папке.');
+          }
+          shareTarget = { scope, parentId: file.folderId };
+        }
         existingTitle = file.title;
         nextTitle = renamedDocumentFileTitle(title, file.originalFilename);
         siblingTitles = await this.repository.listDocumentTitles(scope, file.folderId, transaction);
       }
 
       if (existingTitle === nextTitle) return;
-      if (siblingTitles.includes(nextTitle)) {
+      if (
+        siblingTitles.some((name) =>
+          shareTarget ? name !== existingTitle && name.toLowerCase() === nextTitle.toLowerCase() : name === nextTitle,
+        )
+      ) {
         throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'Такое имя уже используется в этой папке.');
       }
+      if (shareTarget && this.shared && record) {
+        record(
+          await this.shared.rename(
+            shareTarget.scope,
+            shareTarget.parentId,
+            existingTitle,
+            nextTitle,
+            input.kind,
+            transaction,
+          ),
+        );
+      }
       await this.repository.renameEntry(input.kind, input.id, nextTitle, transaction);
-    });
+    };
+    if (this.shared) await this.shared.edit(execute);
+    else await this.repository.withTransaction(execute);
   }
 }

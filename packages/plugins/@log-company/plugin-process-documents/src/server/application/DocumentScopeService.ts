@@ -380,11 +380,7 @@ export class DocumentScopeService {
       });
     }
     if (record.shipmentId) {
-      if (!(await this.repository.shipmentExists(record.shipmentId))) {
-        throw new ProcessDocumentsError('SHIPMENT_NOT_FOUND', 'Поставка не найдена.');
-      }
-      await this.access.assertAccess(record.shipmentId, operation, actor);
-      return { mode: 'shipment', shipmentId: record.shipmentId };
+      return this.resolve({ shipmentId: record.shipmentId, draftToken: null, operation, actor });
     }
 
     if (!draftToken) {

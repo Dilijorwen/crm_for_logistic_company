@@ -1,0 +1,339 @@
+/**
+ * This file is part of the NocoBase (R) project.
+ * Copyright (c) 2020-2024 NocoBase Co., Ltd.
+ * Authors: NocoBase Team.
+ *
+ * This project is dual-licensed under AGPL-3.0 and NocoBase Commercial License.
+ * For more information, please refer to: https://www.nocobase.com/agreement.
+ */
+
+import { createHash } from 'node:crypto';
+import { constants, createWriteStream } from 'node:fs';
+import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { inspectUpload, InvalidUploadError, processDocumentUpload } from '@log-company/plugin-file-storage';
+import type { DocumentShare, SharedDocumentFile, SharedEntryChange } from '../../application/ports/DocumentShare';
+import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
+import { isDocumentNameSegment } from '../../domain/documents/DocumentName';
+
+const marker = '.crm-smb-share';
+
+function isName(name: string): boolean {
+  return (
+    isDocumentNameSegment(name) &&
+    Buffer.byteLength(name) <= 255 &&
+    !/[<>:"|?*]|[. ]$/.test(name) &&
+    !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name) &&
+    !name.startsWith('.') &&
+    !name.startsWith('~$')
+  );
+}
+
+function errorCode(error: unknown): string | undefined {
+  return error instanceof Error && 'code' in error ? String(error.code) : undefined;
+}
+
+function unavailable(): ProcessDocumentsError {
+  return new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Сетевая папка документов недоступна.');
+}
+
+export class MountedDocumentShare implements DocumentShare {
+  constructor(
+    private readonly mount: string,
+    private readonly identityFile?: string,
+  ) {}
+
+  async list(segments: readonly string[]): ReturnType<DocumentShare['list']> {
+    return this.run(async () => {
+      const directory = await this.directory(segments, 'optional');
+      if (!directory) return { exists: false, files: [], present: [] };
+      const files: SharedDocumentFile[] = [];
+      const present: string[] = [];
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        if (!entry.isFile() || !isName(entry.name)) continue;
+        const path = join(directory, entry.name);
+        const stat = await lstat(path);
+        if (!stat.isFile()) continue;
+        present.push(entry.name);
+        if (stat.size > processDocumentUpload.maxFileBytes) continue;
+        try {
+          const mimeType = await inspectUpload({ path, originalName: entry.name, size: stat.size }, processDocumentUpload);
+          files.push({ title: entry.name, size: stat.size, updatedAt: stat.mtime, mimeType });
+        } catch (error) {
+          if (!(error instanceof InvalidUploadError)) throw error;
+        }
+      }
+      return { exists: true, files, present };
+    });
+  }
+
+  async ensureFolder(segments: readonly string[]): Promise<void> {
+    await this.run(() => this.directory(segments, 'create'));
+  }
+
+  async store(segments: readonly string[], source: string): Promise<() => Promise<void>> {
+    this.validate(segments);
+    const title = segments[segments.length - 1];
+    const parents = segments.slice(0, -1);
+    return this.run(async () => {
+      const directory = await this.directory(parents, 'create');
+      const path = join(directory, title);
+      await copyFile(source, path, constants.COPYFILE_EXCL);
+      const original = await lstat(path);
+      return () =>
+        this.run(async () => {
+          const currentDirectory = await this.directory(parents, 'optional');
+          if (!currentDirectory) return;
+          const currentPath = join(currentDirectory, title);
+          const current = await lstat(currentPath).catch((error: unknown) => {
+            if (errorCode(error) === 'ENOENT') return null;
+            throw error;
+          });
+          if (
+            current?.isFile() &&
+            current.dev === original.dev &&
+            current.ino === original.ino &&
+            current.size === original.size &&
+            current.mtimeMs === original.mtimeMs &&
+            current.ctimeMs === original.ctimeMs
+          ) {
+            await unlink(currentPath);
+          }
+        });
+    });
+  }
+
+  async importFile(segments: readonly string[], source: () => Promise<AsyncIterable<Uint8Array>>, size: number) {
+    this.validate(segments);
+    if (size < 0 || size > processDocumentUpload.maxFileBytes) throw unavailable();
+    return this.run(async () => {
+      const temporary = await mkdtemp(join(tmpdir(), 'crm-smb-'));
+      const staged = join(temporary, 'document');
+      try {
+        const digest = createHash('sha256');
+        let length = 0;
+        await pipeline(
+          await source(),
+          async function* (chunks: AsyncIterable<Uint8Array>) {
+            for await (const chunk of chunks) {
+              length += chunk.byteLength;
+              if (length > size) throw unavailable();
+              digest.update(chunk);
+              yield chunk;
+            }
+          },
+          createWriteStream(staged, { flags: 'wx', mode: 0o600 }),
+        );
+        if (length !== size) throw unavailable();
+        try {
+          return await this.store(segments, staged);
+        } catch (error) {
+          if (!(error instanceof ProcessDocumentsError) || error.code !== 'DOCUMENT_NAME_CONFLICT') throw error;
+          const existing = await this.open(segments);
+          const existingHash = createHash('sha256');
+          for await (const chunk of existing.content) existingHash.update(chunk);
+          if (existing.size !== size || existingHash.digest('hex') !== digest.digest('hex')) throw error;
+          // A previous attempt can have copied the file before committing the database transaction.
+          return async () => {};
+        }
+      } finally {
+        await rm(temporary, { recursive: true, force: true });
+      }
+    });
+  }
+
+  async open(segments: readonly string[]) {
+    this.validate(segments);
+    return this.run(async () => {
+      const directory = await this.directory(segments.slice(0, -1), 'optional');
+      if (directory) {
+        try {
+          const path = join(directory, segments[segments.length - 1]);
+          const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+          try {
+            const stat = await file.stat();
+            if (!stat.isFile() || stat.size > processDocumentUpload.maxFileBytes) throw unavailable();
+            return { content: file.createReadStream({ end: Math.max(stat.size - 1, 0) }), size: stat.size };
+          } catch (error) {
+            await file.close();
+            throw error;
+          }
+        } catch (error) {
+          if (errorCode(error) !== 'ENOENT') throw error;
+        }
+      }
+      throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Файл в сетевой папке не найден.');
+    });
+  }
+
+  async rename(segments: readonly string[], title: string, kind: 'file' | 'folder'): Promise<SharedEntryChange | null> {
+    this.validate([...segments.slice(0, -1), title]);
+    return this.run(async () => {
+      const staged = await this.stageEntry(segments, kind);
+      if (!staged) {
+        if (kind === 'folder') return null;
+        throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Файл в сетевой папке не найден.');
+      }
+      const destination = join(staged.parent, title);
+      try {
+        if (kind === 'file') {
+          const undoCopy = await this.store([...segments.slice(0, -1), title], staged.stagedPath);
+          return {
+            rollback: async () => {
+              await undoCopy();
+              await staged.rollback();
+            },
+            commit: staged.commit,
+          };
+        }
+        await this.moveFolder(staged.stagedPath, destination);
+        return {
+          rollback: async () => {
+            const current = await lstat(destination);
+            if (!current.isDirectory() || current.ino !== staged.entry.ino || current.dev !== staged.entry.dev) {
+              throw unavailable();
+            }
+            await this.moveFolder(destination, staged.original);
+            await staged.commit();
+          },
+          commit: staged.commit,
+        };
+      } catch (error) {
+        await staged.rollback();
+        throw error;
+      }
+    });
+  }
+
+  async remove(
+    segments: readonly string[],
+    kind: 'file' | 'folder',
+    knownPaths?: ReadonlySet<string>,
+  ): Promise<SharedEntryChange | null> {
+    return this.run(async () => {
+      const staged = await this.stageEntry(segments, kind);
+      if (!staged || !knownPaths) return staged;
+      try {
+        await this.assertKnownEntries(staged.stagedPath, knownPaths);
+        return staged;
+      } catch (error) {
+        await staged.rollback();
+        throw error;
+      }
+    });
+  }
+
+  private async stageEntry(segments: readonly string[], kind: 'file' | 'folder') {
+    this.validate(segments);
+    const parent = await this.directory(segments.slice(0, -1), 'optional');
+    const title = segments[segments.length - 1];
+    if (!parent || !(await readdir(parent)).includes(title)) return null;
+    const original = join(parent, title);
+    const entry = await lstat(original);
+    if (kind === 'file' ? !entry.isFile() : !entry.isDirectory()) throw unavailable();
+    const temporary = await mkdtemp(join(parent, '.crm-change-'));
+    const temporaryEntry = await lstat(temporary);
+    const stagedPath = join(temporary, 'entry');
+    try {
+      await rename(original, stagedPath);
+    } catch (error) {
+      await rmdir(temporary);
+      throw error;
+    }
+
+    const commit = async () => {
+      const current = await lstat(temporary);
+      if (!current.isDirectory() || current.dev !== temporaryEntry.dev || current.ino !== temporaryEntry.ino) {
+        throw unavailable();
+      }
+      await rm(temporary, { recursive: true, force: true });
+    };
+    const rollback = async () => {
+      if (kind === 'file') await copyFile(stagedPath, original, constants.COPYFILE_EXCL);
+      else await this.moveFolder(stagedPath, original);
+      await commit();
+    };
+    return { parent, original, stagedPath, entry, rollback, commit };
+  }
+
+  private async moveFolder(source: string, destination: string) {
+    const target = await lstat(destination).catch((error: unknown) => {
+      if (errorCode(error) === 'ENOENT') return null;
+      throw error;
+    });
+    if (target) {
+      throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке уже есть файл или каталог с таким именем.');
+    }
+    await rename(source, destination);
+  }
+
+  private async assertKnownEntries(directory: string, known: ReadonlySet<string>, parent = '') {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = parent + entry.name;
+      const expected = entry.isDirectory() ? path + '/' : path;
+      if ((!entry.isFile() && !entry.isDirectory()) || !known.has(expected)) {
+        throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке есть элементы, отсутствующие в CRM.');
+      }
+      if (entry.isDirectory()) await this.assertKnownEntries(join(directory, entry.name), known, expected);
+    }
+  }
+
+  private validate(segments: readonly string[]) {
+    if (segments.length < 2 || !segments.every(isName)) {
+      throw new ProcessDocumentsError('INVALID_DOCUMENT_NAME', 'Укажите имя, допустимое для сетевой папки Windows.');
+    }
+  }
+
+  private async directory(segments: readonly string[], mode: 'create'): Promise<string>;
+  private async directory(segments: readonly string[], mode: 'optional'): Promise<string | null>;
+  private async directory(segments: readonly string[], mode: 'create' | 'optional'): Promise<string | null> {
+    this.validate(segments);
+    let path = await realpath(this.mount);
+    const markerPath = join(path, marker);
+    if (!(await lstat(markerPath)).isFile()) throw unavailable();
+    if (this.identityFile) {
+      const expected = (await readFile(this.identityFile, 'utf8')).trim();
+      const markerFile = await open(markerPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const stat = await markerFile.stat();
+        if (!stat.isFile() || stat.size > 64 || !/^[0-9a-f]{32}$/.test(expected) ||
+            (await markerFile.readFile('utf8')).trim() !== expected) throw unavailable();
+      } finally {
+        await markerFile.close();
+      }
+    }
+    for (const segment of segments) {
+      const parent = path;
+      path = join(parent, segment);
+      if (mode === 'create') {
+        await mkdir(path).catch((error: unknown) => {
+          if (errorCode(error) !== 'EEXIST') throw error;
+        });
+      }
+      try {
+        if (!(await lstat(path)).isDirectory() || (await realpath(path)) !== path) throw unavailable();
+        if (!(await readdir(parent)).includes(segment)) {
+          throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке уже есть каталог с таким именем.');
+        }
+      } catch (error) {
+        if (mode === 'optional' && errorCode(error) === 'ENOENT') return null;
+        throw error;
+      }
+    }
+    return path;
+  }
+
+  private async run<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      if (error instanceof ProcessDocumentsError) throw error;
+      if (errorCode(error) === 'EEXIST') {
+        throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке уже есть файл с таким именем.');
+      }
+      throw unavailable();
+    }
+  }
+}

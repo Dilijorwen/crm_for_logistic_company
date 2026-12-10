@@ -16,7 +16,7 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
-  ca-certificates curl gnupg git build-essential pkg-config python3 openssl gzip
+  ca-certificates curl gnupg git build-essential pkg-config python3 openssl gzip cifs-utils
 
 if ! command -v docker >/dev/null; then
   apt-get install -y --no-install-recommends docker.io docker-compose-v2 docker-buildx

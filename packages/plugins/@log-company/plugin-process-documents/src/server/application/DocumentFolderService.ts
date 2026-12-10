@@ -23,12 +23,14 @@ import type {
   TransactionContext,
 } from './ports/ProcessDocumentsRepository';
 import { DocumentScopeService } from './DocumentScopeService';
+import type { SharedProcessDocuments } from './SharedProcessDocuments';
 
 export class DocumentFolderService {
   constructor(
     private readonly repository: ProcessDocumentsRepository,
     private readonly scopeService: DocumentScopeService,
     private readonly identifierGenerator: IdentifierGenerator,
+    private readonly shared?: SharedProcessDocuments,
   ) {}
 
   async ensureShipmentDepartmentFolders(shipmentId: string, actorId: string | null, transaction?: TransactionContext) {
@@ -80,7 +82,7 @@ export class DocumentFolderService {
     const existingTitles = await this.repository.listFolderTitles(scope, parentFolderId, transaction);
     const uniqueTitle = createUniqueDocumentName(title, existingTitles, false);
     await this.scopeService.assertNewFolderAccess(scope, parentFolderId, uniqueTitle, actor, transaction);
-    return this.repository.createFolder(
+    const folder = await this.repository.createFolder(
       {
         id: this.identifierGenerator.generate(),
         title: uniqueTitle,
@@ -90,6 +92,8 @@ export class DocumentFolderService {
       },
       transaction,
     );
+    await this.shared?.ensureFolder(scope, folder.id, transaction);
+    return folder;
   }
 
   async createPath(

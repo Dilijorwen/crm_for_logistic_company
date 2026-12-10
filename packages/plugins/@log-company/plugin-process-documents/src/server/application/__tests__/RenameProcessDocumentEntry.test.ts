@@ -33,6 +33,7 @@ function setup() {
       title: 'Акт.pdf',
       originalFilename: 'Акт.pdf',
       folderId: '4',
+      storageKey: 'companies/10/act.pdf',
     })),
     requireFolderById: vi.fn(async () => ({
       companyId: '10',
@@ -64,6 +65,16 @@ describe('Переименование в файловом менеджере', 
     const { rename, repository } = setup();
     await rename.execute({ kind: 'folder', id: '4', title: 'Скан-копии', actor, draftToken: null });
     expect(repository.renameEntry).toHaveBeenCalledWith('folder', '4', 'Скан-копии', transaction);
+  });
+
+  it('сохраняет название сетевого файла, если пилот отключили', async () => {
+    const { rename, repository, scopes } = setup();
+    const document = { ...(await scopes.requireDocument()), storageKey: 'smb:1' };
+    scopes.requireDocument.mockResolvedValue(document);
+    await expect(
+      rename.execute({ kind: 'file', id: '1', title: 'Новое имя', actor, draftToken: null }),
+    ).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
+    expect(repository.renameEntry).not.toHaveBeenCalled();
   });
 
   it('не пишет данные при запрете или конфликте', async () => {

@@ -123,6 +123,7 @@ export interface ProcessDocumentsRepository {
     transaction?: TransactionContext,
   ): Promise<void>;
   renameEntry(kind: 'folder' | 'file', id: string, title: string, transaction: TransactionContext): Promise<void>;
+  replaceDocumentStorageKey(id: string, key: string, transaction: TransactionContext): Promise<void>;
   deleteFolder(id: string, transaction?: TransactionContext): Promise<void>;
   deleteDocument(id: string, transaction?: TransactionContext): Promise<void>;
   deleteDocumentsByOwner(

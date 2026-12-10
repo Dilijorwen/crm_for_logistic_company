@@ -412,6 +412,14 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     });
   }
 
+  async replaceDocumentStorageKey(id: string, key: string, transaction: TransactionContext): Promise<void> {
+    const [rows] = await this.plugin.db.sequelize.query(
+      `update ${DOCUMENTS_COLLECTION} set storage_key = :key where id = :id returning id`,
+      { replacements: { id, key }, transaction: this.asTransaction(transaction) },
+    );
+    if (!rows.length) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ больше не существует.');
+  }
+
   async deleteDocument(id: string, transaction?: TransactionContext): Promise<void> {
     await this.plugin.db.sequelize.query(`delete from ${DOCUMENTS_COLLECTION} where id = :id`, {
       replacements: { id },

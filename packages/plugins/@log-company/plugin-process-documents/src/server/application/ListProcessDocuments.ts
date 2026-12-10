@@ -16,6 +16,7 @@ import { folderPatternKey } from '../domain/documents/FolderPattern';
 import { allowsFolderOperation } from '../domain/documents/FolderAccess';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { DocumentScopeService } from './DocumentScopeService';
+import type { SharedProcessDocuments } from './SharedProcessDocuments';
 import {
   companyRequestFolderTitle,
   companyRequestFolderTypes,
@@ -39,6 +40,7 @@ export class ListProcessDocuments {
   constructor(
     private readonly repository: ProcessDocumentsRepository,
     private readonly scopeService: DocumentScopeService,
+    private readonly shared?: SharedProcessDocuments,
   ) {}
 
   async execute(input: ListProcessDocumentsInput) {
@@ -71,7 +73,9 @@ export class ListProcessDocuments {
     };
     const [folders, files, breadcrumbs, canWrite, canDelete, canRename] = await Promise.all([
       this.repository.listFolders(scope, folderId),
-      this.repository.listDocuments(scope, folderId),
+      this.shared?.supports(scope)
+        ? this.shared.refresh(scope, folderId, input.actor)
+        : this.repository.listDocuments(scope, folderId),
       this.scopeService.getBreadcrumbs(folderId, scope),
       can('write'),
       can('delete'),

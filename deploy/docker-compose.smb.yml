@@ -1,0 +1,16 @@
+services:
+  app:
+    environment:
+      PROCESS_DOCUMENTS_SMB_ENABLED: "true"
+    volumes:
+      - type: bind
+        source: /mnt/crm-files
+        target: /mnt/crm-files
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /etc/log-company/smb.id
+        target: /run/log-company-smb.id
+        read_only: true
+        bind:
+          create_host_path: false

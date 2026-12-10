@@ -198,6 +198,12 @@ node_major="$(node -p "process.versions.node.split('.')[0]")"
 validate_environment
 
 compose=(docker compose --env-file "${env_file}" -f "${compose_file}")
+smb_enabled="$(read_env_value PROCESS_DOCUMENTS_SMB_ENABLED)"
+case "${smb_enabled}" in
+  true) compose+=(-f "${project_root}/deploy/docker-compose.smb.yml") ;;
+  false|'') ;;
+  *) fail 'В PROCESS_DOCUMENTS_SMB_ENABLED укажите true или false.' ;;
+esac
 "${compose[@]}" config --quiet
 
 if [[ "${check_only}" == true ]]; then
@@ -218,6 +224,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [[ ${smb_enabled} == true ]]; then
+  bash "${project_root}/deploy/prepare-smb.sh"
+fi
 build_context="$(mktemp -d "${project_root}/backups/.build.XXXXXXXX")"
 
 plugin_prefixes="${PLUGIN_PACKAGE_PREFIX:-@nocobase/plugin-,@nocobase/preset-,@nocobase/plugin-pro-}"

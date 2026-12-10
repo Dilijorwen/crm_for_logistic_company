@@ -8,10 +8,13 @@
  */
 
 import { calculateFolderDepth } from '../domain/documents/FolderHierarchy';
+import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { assertRecordMatchesScope } from '../domain/documents/DocumentScope';
 import { DocumentScopeService } from './DocumentScopeService';
 import type { DocumentStorage } from './ports/DocumentStorage';
-import type { DocumentActor, ProcessDocumentsRepository } from './ports/ProcessDocumentsRepository';
+import { isSharedDocumentKey, type SharedEntryChange } from './ports/DocumentShare';
+import type { DocumentActor, ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
+import type { SharedProcessDocuments } from './SharedProcessDocuments';
 
 export interface DeleteProcessDocumentFolderInput {
   folderId: string;
@@ -24,12 +27,13 @@ export class DeleteProcessDocumentFolder {
     private readonly repository: ProcessDocumentsRepository,
     private readonly scopeService: DocumentScopeService,
     private readonly storage: DocumentStorage,
+    private readonly shared?: SharedProcessDocuments,
   ) {}
 
   async execute(input: DeleteProcessDocumentFolderInput): Promise<void> {
     const folder = await this.scopeService.requireFolderById(input.folderId);
     const scope = await this.scopeService.resolveForFolder(folder, input.draftToken, 'delete', input.actor);
-    await this.repository.withTransaction(async (transaction) => {
+    const execute = async (transaction: TransactionContext, record?: (change: SharedEntryChange | null) => void) => {
       await this.repository.lockDocumentScope(scope, transaction);
       const current = await this.scopeService.requireFolderById(input.folderId, transaction);
       assertRecordMatchesScope(current, scope);
@@ -47,6 +51,19 @@ export class DeleteProcessDocumentFolder {
         orderedFolders.map((item) => item.id),
         transaction,
       );
+      if (this.shared?.supports(scope) && record) {
+        record(
+          await this.shared.removeFolder(
+            scope,
+            folder.id,
+            orderedFolders.map(({ id }) => id),
+            affectedDocuments,
+            transaction,
+          ),
+        );
+      } else if (affectedDocuments.some((document) => isSharedDocumentKey(document.storageKey))) {
+        throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Папка содержит документы из сетевого хранилища.');
+      }
       for (const document of affectedDocuments) {
         await this.repository.deleteDocument(document.id, transaction);
       }
@@ -54,9 +71,11 @@ export class DeleteProcessDocumentFolder {
         await this.repository.deleteFolder(currentFolder.id, transaction);
       }
       await this.storage.enqueueDeletion(
-        affectedDocuments.map((document) => document.storageKey),
+        affectedDocuments.map((document) => document.storageKey).filter((key) => !isSharedDocumentKey(key)),
         transaction,
       );
-    });
+    };
+    if (this.shared) await this.shared.edit(execute);
+    else await this.repository.withTransaction(execute);
   }
 }
