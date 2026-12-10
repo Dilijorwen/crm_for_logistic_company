@@ -27,7 +27,11 @@ function PopupOrder({ model, initialId }: { model: CargoOrderEditorBlockModel; i
       model.context.view.close();
     }
   }
-  return id == null ? <OrderEditor onSaved={onSaved} /> : <SavedOrder key={id} id={id} onSaved={onSaved} />;
+  return id == null ? (
+    <OrderEditor onSaved={onSaved} />
+  ) : (
+    <SavedOrder key={id} id={id} onSaved={onSaved} onClose={() => model.context.view.close()} />
+  );
 }
 
 export class CargoOrderEditorBlockModel extends BlockModel {

@@ -8,18 +8,35 @@
  */
 
 import React, { useRef, useState } from 'react';
+import { CloseOutlined } from '@ant-design/icons';
 import { DatePicker, useAPIClient, useApp } from '@nocobase/client';
-import { Alert, Button, Card, Col, Descriptions, Form, Input, InputNumber, Row, Select, Space, Spin } from 'antd';
+import { Alert, Button, Card, Collapse, Flex, Form, Input, InputNumber, Select, Spin, Typography, theme } from 'antd';
 import { CARGO_STATUS_LABELS } from '../../../../contracts/cargo';
 import { createOrder, Identifier, Order, OrderValues, updateOrder } from '../../../entities/cargo';
 import { useCargoAccess, changedOrderValues } from '../model';
 import { CargoAccessError, ChinaCost, GoodsFields, PaymentFields, required } from './OrderElements';
 import { ReferenceSelect } from './ReferenceSelect';
 import { ShipmentField } from './ShipmentField';
+import './OrderEditor.css';
 
-export function OrderEditor({ order, onSaved }: { order?: Order; onSaved: (id: Identifier) => void }) {
+const fieldGrid = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))',
+  columnGap: 16,
+};
+
+export function OrderEditor({
+  order,
+  onSaved,
+  onClose,
+}: {
+  order?: Order;
+  onSaved: (id: Identifier) => void;
+  onClose?: () => void;
+}) {
   const api = useAPIClient();
   const app = useApp();
+  const { token } = theme.useToken();
   const [form] = Form.useForm<OrderValues>();
   const {
     canRead,
@@ -72,24 +89,36 @@ export function OrderEditor({ order, onSaved }: { order?: Order; onSaved: (id: I
 
   const money = (name: keyof OrderValues, label: string, precision = 2) =>
     show(name) && (
-      <Col xs={24} sm={12}>
-        <Form.Item name={name} label={label}>
-          <InputNumber
-            stringMode
-            min={name === 'china_purchase_rate' ? '0.00000001' : '0'}
-            precision={precision}
-            disabled={!canWrite(name)}
-            style={{ width: '100%' }}
-          />
-        </Form.Item>
-      </Col>
+      <Form.Item name={name} label={label}>
+        <InputNumber
+          stringMode
+          min={name === 'china_purchase_rate' ? '0.00000001' : '0'}
+          precision={precision}
+          disabled={!canWrite(name)}
+          style={{ width: '100%' }}
+        />
+      </Form.Item>
     );
+  const hasIdentity = show('client_id') || (order && show('status'));
+  const hasShipment = order && show('shipment_id');
+  const hasBilling = ['billed_rub', 'billed_usd', 'upd_number', 'upd_date'].some(show);
+  const hasExpenses = ['china_payment', 'china_currency', 'china_purchase_rate', 'russia_costs'].some(show);
+  const goods = show('goods') && <GoodsFields editable={canWrite('goods')} />;
+  const saveButton = canSave && (
+    <Button type="primary" htmlType="submit" loading={saving}>
+      {order ? 'Сохранить заказ' : 'Создать заказ'}
+    </Button>
+  );
+
   return (
     <Form
       form={form}
       layout="vertical"
+      className="cargo-order-editor"
+      style={{ width: '100%', maxWidth: order ? undefined : 680, marginInline: 'auto' }}
       disabled={saving}
       initialValues={initialValues}
+      scrollToFirstError
       onFinish={save}
       onValuesChange={(change: Partial<OrderValues>) => {
         for (const field of Object.keys(change)) dirtyFields.current.add(field);
@@ -99,140 +128,146 @@ export function OrderEditor({ order, onSaved }: { order?: Order; onSaved: (id: I
         }
       }}
     >
-      <Space direction="vertical" style={{ width: '100%' }} size="middle">
+      <Flex vertical gap="middle">
+        {order && (
+          <Flex wrap align="center" justify="space-between" gap="small">
+            <Typography.Title level={3} style={{ margin: 0 }}>
+              Заказ КГ-{order.id}
+            </Typography.Title>
+            <Flex align="center" gap="small">
+              {saveButton}
+              {onClose && (
+                <Button
+                  type="text"
+                  icon={<CloseOutlined />}
+                  aria-label="Закрыть заказ"
+                  title="Закрыть заказ"
+                  onClick={onClose}
+                />
+              )}
+            </Flex>
+          </Flex>
+        )}
         {error && (
           <Alert
             type="error"
             message="Не удалось сохранить заказ. Проверьте значения и права доступа, затем повторите."
           />
         )}
-        <Row gutter={16}>
-          {show('client_id') && (
-            <Col xs={24} sm={12}>
-              <Form.Item name="client_id" label="Клиент" rules={[required]}>
-                <ReferenceSelect directory="russian_clients" disabled={!canWrite('client_id')} />
+        {(hasIdentity || hasShipment) && (
+          <Card>
+            {hasIdentity && (
+              <div style={{ ...fieldGrid, maxWidth: 680 }}>
+                {show('client_id') && (
+                  <Form.Item name="client_id" label="Клиент" rules={[required]}>
+                    <ReferenceSelect directory="russian_clients" disabled={!canWrite('client_id')} />
+                  </Form.Item>
+                )}
+                {order && show('status') && (
+                  <Form.Item name="status" label="Статус заказа" rules={[required]}>
+                    <Select
+                      disabled={!canWrite('status')}
+                      options={Object.entries(CARGO_STATUS_LABELS).map(([value, label]) => ({ value, label }))}
+                    />
+                  </Form.Item>
+                )}
+              </div>
+            )}
+            {hasShipment && (
+              <Form.Item noStyle name="shipment_id">
+                <ShipmentField disabled={!canWrite('shipment_id')} />
               </Form.Item>
-            </Col>
-          )}
-          {order && show('status') && (
-            <Col xs={24} sm={12}>
-              <Form.Item name="status" label="Статус заказа" rules={[required]}>
-                <Select
-                  disabled={!canWrite('status')}
-                  options={Object.entries(CARGO_STATUS_LABELS).map(([value, label]) => ({ value, label }))}
-                />
-              </Form.Item>
-            </Col>
-          )}
-        </Row>
-        {show('goods') && <GoodsFields editable={canWrite('goods')} />}
-        {order && (
-          <>
-            <Row gutter={[16, 16]}>
-              <Col xs={24} lg={12}>
-                <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-                  <Card title="Расчёты с клиентом" size="small">
-                    <Row gutter={12}>
+            )}
+          </Card>
+        )}
+        {order ? (
+          <div className="cargo-order-editor-columns" style={{ gap: token.margin }}>
+            {(hasBilling || show('payments')) && (
+              <Flex vertical gap="middle">
+                {hasBilling && (
+                  <Card title="Расчёты с клиентом">
+                    <div style={fieldGrid}>
                       {money('billed_rub', 'Выставлено клиенту, ₽')}
                       {money('billed_usd', 'Выставлено клиенту, $')}
+                    </div>
+                    <div style={fieldGrid}>
                       {show('upd_number') && (
-                        <Col xs={24} sm={12}>
-                          <Form.Item name="upd_number" label="Номер УПД">
-                            <Input disabled={!canWrite('upd_number')} />
-                          </Form.Item>
-                        </Col>
+                        <Form.Item name="upd_number" label="Номер УПД">
+                          <Input disabled={!canWrite('upd_number')} />
+                        </Form.Item>
                       )}
                       {show('upd_date') && (
-                        <Col xs={24} sm={12}>
-                          <Form.Item name="upd_date" label="Дата УПД">
-                            <DatePicker
-                              dateOnly
-                              dateFormat="DD.MM.YYYY"
-                              placeholder="ДД.ММ.ГГГГ"
-                              disabled={!canWrite('upd_date')}
-                              style={{ width: '100%' }}
-                            />
-                          </Form.Item>
-                        </Col>
+                        <Form.Item name="upd_date" label="Дата УПД">
+                          <DatePicker
+                            dateOnly
+                            dateFormat="DD.MM.YYYY"
+                            placeholder="ДД.ММ.ГГГГ"
+                            disabled={!canWrite('upd_date')}
+                            style={{ width: '100%' }}
+                          />
+                        </Form.Item>
                       )}
-                    </Row>
+                    </div>
                   </Card>
-                  {show('payments') && <PaymentFields editable={canWrite('payments')} />}
-                  {show('billed_rub') && show('russia_costs') && (
-                    <Card size="small" title="Итоги">
-                      <Descriptions size="small" column={1}>
-                        <Descriptions.Item label="Итого наши расходы по поставке">
-                          Ожидает расчёта эффективности
-                        </Descriptions.Item>
-                        <Descriptions.Item label="Эффективность">Формула пока не задана</Descriptions.Item>
-                      </Descriptions>
-                    </Card>
-                  )}
-                </Space>
-              </Col>
-              <Col xs={24} lg={12}>
-                <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-                  <Card title="Расходы" size="small">
-                    <Row gutter={12}>
+                )}
+                {show('payments') && <PaymentFields editable={canWrite('payments')} />}
+              </Flex>
+            )}
+            {(hasExpenses || goods) && (
+              <Flex vertical gap="middle">
+                {hasExpenses && (
+                  <Card title="Расходы">
+                    <div style={fieldGrid}>
                       {money('china_payment', 'Оплата в КНР (без %)')}
                       {show('china_currency') && (
-                        <Col xs={24} sm={12}>
-                          <Form.Item
-                            name="china_currency"
-                            label="Валюта оплаты в КНР"
-                            dependencies={['china_payment', 'china_purchase_rate']}
-                            rules={[
-                              ({ getFieldValue }) => ({
-                                required: ['china_payment', 'china_purchase_rate'].some((field) => {
-                                  const value = getFieldValue(field);
-                                  return value != null && value !== '';
-                                }),
-                                message: 'Выберите валюту',
+                        <Form.Item
+                          name="china_currency"
+                          label="Валюта оплаты в КНР"
+                          dependencies={['china_payment', 'china_purchase_rate']}
+                          rules={[
+                            ({ getFieldValue }) => ({
+                              required: ['china_payment', 'china_purchase_rate'].some((field) => {
+                                const value = getFieldValue(field);
+                                return value != null && value !== '';
                               }),
+                              message: 'Выберите валюту',
+                            }),
+                          ]}
+                        >
+                          <Select
+                            allowClear
+                            disabled={!canWrite('china_currency')}
+                            options={[
+                              { value: 'USD', label: 'Доллары (USD)' },
+                              { value: 'CNY', label: 'Юани (CNY)' },
                             ]}
-                          >
-                            <Select
-                              allowClear
-                              disabled={!canWrite('china_currency')}
-                              options={[
-                                { value: 'USD', label: 'Доллары (USD)' },
-                                { value: 'CNY', label: 'Юани (CNY)' },
-                              ]}
-                            />
-                          </Form.Item>
-                        </Col>
+                          />
+                        </Form.Item>
                       )}
+                    </div>
+                    <div style={fieldGrid}>
                       {money('china_purchase_rate', 'Курс покупки', 8)}
                       {money('russia_costs', 'Расходы в России, ₽')}
-                    </Row>
+                    </div>
                     {show('china_payment') && show('china_purchase_rate') && show('china_currency') && <ChinaCost />}
-                    {show('china_payment') && (
-                      <Descriptions size="small" column={1}>
-                        <Descriptions.Item label="Оплата китайцу за груз">Источник данных уточняется</Descriptions.Item>
-                      </Descriptions>
-                    )}
                   </Card>
-                  {show('shipment_id') && (
-                    <Form.Item noStyle name="shipment_id">
-                      <ShipmentField disabled={!canWrite('shipment_id')} />
-                    </Form.Item>
-                  )}
-                </Space>
-              </Col>
-            </Row>
+                )}
+                {goods}
+              </Flex>
+            )}
+          </div>
+        ) : (
+          <>
+            {goods}
+            <Flex justify="end">{saveButton}</Flex>
           </>
         )}
-        {canSave && (
-          <Button type="primary" htmlType="submit" loading={saving}>
-            {order ? 'Сохранить заказ' : 'Создать заказ'}
-          </Button>
+        {order && Docs && (
+          <Collapse
+            items={[{ key: 'documents', label: 'Документы заказа', children: <Docs orderId={String(order.id)} /> }]}
+          />
         )}
-      </Space>
-      {order && Docs && (
-        <Card size="small" title="Документы заказа" style={{ marginTop: 16 }}>
-          <Docs orderId={String(order.id)} />
-        </Card>
-      )}
+      </Flex>
     </Form>
   );
 }

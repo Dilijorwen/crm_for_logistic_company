@@ -35,7 +35,15 @@ const api = {
   }),
 };
 engine.context.defineProperty('api', { value: api });
-const nativeApp = { getComponent: () => undefined, flowEngine: engine, context: engine.context };
+const nativeApp = {
+  getComponent: (name: string) => (name === 'CargoOrderDocuments' ? OrderDocuments : undefined),
+  flowEngine: engine,
+  context: engine.context,
+};
+
+function OrderDocuments({ orderId }: { orderId: string }) {
+  return <div>Папка Карго / КГ-{orderId}</div>;
+}
 
 vi.mock('@nocobase/client', async (importOriginal) => ({
   DatePicker: (await importOriginal<typeof import('@nocobase/client')>()).DatePicker,
@@ -105,9 +113,27 @@ describe('карточка карго', () => {
     ]);
   });
   it('opens an order outside the current write scope in read-only mode', async () => {
-    render(<OrderEditor order={{ ...order, canUpdate: false }} onSaved={vi.fn()} />);
+    const close = vi.fn();
+    render(<OrderEditor order={{ ...order, canUpdate: false }} onSaved={vi.fn()} onClose={close} />);
     expect(((await screen.findByLabelText('Номер УПД')) as HTMLInputElement).disabled).toBe(true);
     expect(screen.queryByRole('button', { name: 'Сохранить заказ' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть заказ' }));
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('открывает документы по запросу и сохраняет введённые данные формы', async () => {
+    update.mockResolvedValue({});
+    render(<OrderEditor order={order} onSaved={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText('Номер УПД'), { target: { value: '00014' } });
+    expect(screen.queryByText('Папка Карго / КГ-8')).toBeNull();
+
+    const documents = screen.getByRole('button', { name: /Документы заказа/ });
+    fireEvent.click(documents);
+    expect(await screen.findByText('Папка Карго / КГ-8')).toBeTruthy();
+    fireEvent.click(documents);
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ filterByTk: 8, values: { upd_number: '00014' } }));
   });
 
   it('отображает даты УПД и платежа в формате ДД.ММ.ГГГГ и сохраняет календарную дату', async () => {

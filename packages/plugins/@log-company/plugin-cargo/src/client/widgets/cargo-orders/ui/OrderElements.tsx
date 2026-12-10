@@ -9,7 +9,8 @@
 
 import React from 'react';
 import { DatePicker } from '@nocobase/client';
-import { Alert, Button, Card, Col, Form, Input, InputNumber, Row, Space, Typography } from 'antd';
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Flex, Form, Input, InputNumber, Typography, theme } from 'antd';
 import type { CargoPayment } from '../../../../contracts/cargo';
 import { calculateChinaCost, totalPayments } from '../../../entities/cargo';
 import { ReferenceSelect } from './ReferenceSelect';
@@ -26,32 +27,46 @@ export function CargoAccessError({ retry }: { retry: () => void }) {
 }
 export function GoodsFields({ editable }: { editable: boolean }) {
   return (
-    <Card size="small" title="Товары для расчёта">
+    <Card title="Товары для расчёта">
       <Form.List name="goods">
         {(fields, { add, remove }) => (
           <>
             {fields.map((field, index) => (
-              <Row key={field.key} gutter={12} align="middle">
-                <Col xs={24} md={13}>
-                  <Form.Item name={[field.name, 'name']} label="Товар" rules={[{ ...required, whitespace: true }]}>
-                    <Input disabled={!editable} />
-                  </Form.Item>
-                </Col>
-                <Col xs={16} md={7}>
-                  <Form.Item name={[field.name, 'quantity']} label="Количество, шт." rules={[required]}>
-                    <InputNumber min={1} precision={0} disabled={!editable} style={{ width: '100%' }} />
-                  </Form.Item>
-                </Col>
+              <Flex key={field.key} wrap align="start" gap="small">
+                <Form.Item
+                  name={[field.name, 'name']}
+                  label="Товар"
+                  rules={[{ ...required, whitespace: true }]}
+                  style={{ flex: '1 1 124px', minWidth: 0, marginBottom: 12 }}
+                >
+                  <Input disabled={!editable} />
+                </Form.Item>
+                <Form.Item
+                  name={[field.name, 'quantity']}
+                  label="Кол-во, шт."
+                  rules={[required]}
+                  style={{ flex: '0 1 112px', marginBottom: 12 }}
+                >
+                  <InputNumber min={1} precision={0} disabled={!editable} style={{ width: '100%' }} />
+                </Form.Item>
                 {editable && fields.length > 1 && (
-                  <Col>
-                    <Button type="link" aria-label={'Убрать товар ' + (index + 1)} onClick={() => remove(field.name)}>
-                      Убрать
-                    </Button>
-                  </Col>
+                  <Form.Item label=" " colon={false} style={{ marginBottom: 12 }}>
+                    <Button
+                      type="text"
+                      danger
+                      icon={<DeleteOutlined />}
+                      aria-label={'Убрать товар ' + (index + 1)}
+                      onClick={() => remove(field.name)}
+                    />
+                  </Form.Item>
                 )}
-              </Row>
+              </Flex>
             ))}
-            {editable && <Button onClick={() => add({ name: '', quantity: 1 })}>Добавить товар</Button>}
+            {editable && (
+              <Button icon={<PlusOutlined />} onClick={() => add({ name: '', quantity: 1 })}>
+                Добавить товар
+              </Button>
+            )}
           </>
         )}
       </Form.List>
@@ -70,16 +85,23 @@ export function Rubles({ value }: { value?: string | null }) {
 }
 
 export function ChinaCost() {
+  const { token } = theme.useToken();
   const amount = Form.useWatch('china_payment');
   const rate = Form.useWatch('china_purchase_rate');
   const currency = Form.useWatch('china_currency');
   return (
-    <Typography.Text>
-      Расход на оплату в КНР{' '}
-      <strong>
+    <Flex
+      wrap
+      align="center"
+      justify="space-between"
+      gap="small"
+      style={{ background: token.colorFillQuaternary, padding: token.paddingSM, borderRadius: token.borderRadius }}
+    >
+      <Typography.Text>Расход на оплату в КНР</Typography.Text>
+      <Typography.Text strong>
         <Rubles value={currency && calculateChinaCost(amount, rate)} />
-      </strong>
-    </Typography.Text>
+      </Typography.Text>
+    </Flex>
   );
 }
 
@@ -87,10 +109,20 @@ export function PaymentFields({ editable }: { editable: boolean }) {
   const payments: (CargoPayment | undefined)[] = Form.useWatch('payments') ?? [];
   const amounts = payments.filter((payment): payment is CargoPayment => !!payment?.amount);
   return (
-    <Card size="small" title="Поступления от клиента" extra={<Rubles value={totalPayments(amounts)} />}>
+    <Card
+      title="Поступления от клиента"
+      extra={
+        amounts.length > 0 && (
+          <Typography.Text strong>
+            <Rubles value={totalPayments(amounts)} />
+          </Typography.Text>
+        )
+      }
+    >
       <Form.List name="payments">
         {(fields, { add, remove }) => (
-          <Space direction="vertical" style={{ width: '100%' }}>
+          <Flex vertical align="stretch" gap="small">
+            {!fields.length && <Typography.Text type="secondary">Поступлений пока нет</Typography.Text>}
             {fields.map((field, index) => (
               <Card
                 key={field.key}
@@ -98,50 +130,61 @@ export function PaymentFields({ editable }: { editable: boolean }) {
                 title={'Платёж ' + (index + 1)}
                 extra={
                   editable && (
-                    <Button type="link" aria-label={'Убрать платёж ' + (index + 1)} onClick={() => remove(field.name)}>
-                      Убрать
-                    </Button>
+                    <Button
+                      type="text"
+                      danger
+                      icon={<DeleteOutlined />}
+                      aria-label={'Убрать платёж ' + (index + 1)}
+                      onClick={() => remove(field.name)}
+                    />
                   )
                 }
               >
-                <Row gutter={12}>
-                  <Col xs={24} md={8}>
-                    <Form.Item name={[field.name, 'date']} label="Дата платежа" rules={[required]}>
-                      <DatePicker
-                        dateOnly
-                        dateFormat="DD.MM.YYYY"
-                        placeholder="ДД.ММ.ГГГГ"
-                        disabled={!editable}
-                        style={{ width: '100%' }}
-                      />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={12} md={8}>
-                    <Form.Item name={[field.name, 'number']} label="№ ПП" rules={[{ ...required, whitespace: true }]}>
-                      <Input disabled={!editable} />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={12} md={8}>
-                    <Form.Item name={[field.name, 'amount']} label="Сумма, ₽" rules={[required]}>
-                      <InputNumber style={{ width: '100%' }} stringMode min="0.01" precision={2} disabled={!editable} />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} md={12}>
-                    <Form.Item name={[field.name, 'company_id']} label="Компания-получатель" rules={[required]}>
-                      <ReferenceSelect directory="our_companies" disabled={!editable} />
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} md={12}>
-                    <Form.Item name={[field.name, 'description']} label="Описание платежа">
-                      <Input disabled={!editable} />
-                    </Form.Item>
-                  </Col>
-                </Row>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 130px), 1fr))',
+                    columnGap: 12,
+                  }}
+                >
+                  <Form.Item name={[field.name, 'date']} label="Дата платежа" rules={[required]}>
+                    <DatePicker
+                      dateOnly
+                      dateFormat="DD.MM.YYYY"
+                      placeholder="ДД.ММ.ГГГГ"
+                      disabled={!editable}
+                      style={{ width: '100%' }}
+                    />
+                  </Form.Item>
+                  <Form.Item name={[field.name, 'number']} label="№ ПП" rules={[{ ...required, whitespace: true }]}>
+                    <Input disabled={!editable} />
+                  </Form.Item>
+                  <Form.Item name={[field.name, 'amount']} label="Сумма, ₽" rules={[required]}>
+                    <InputNumber style={{ width: '100%' }} stringMode min="0.01" precision={2} disabled={!editable} />
+                  </Form.Item>
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))',
+                    columnGap: 12,
+                  }}
+                >
+                  <Form.Item name={[field.name, 'company_id']} label="Компания-получатель" rules={[required]}>
+                    <ReferenceSelect directory="our_companies" disabled={!editable} />
+                  </Form.Item>
+                  <Form.Item name={[field.name, 'description']} label="Описание платежа">
+                    <Input disabled={!editable} />
+                  </Form.Item>
+                </div>
               </Card>
             ))}
-            {editable && <Button onClick={() => add({})}>Добавить поступление</Button>}
-            {!editable && !fields.length && <Typography.Text type="secondary">Поступлений пока нет</Typography.Text>}
-          </Space>
+            {editable && (
+              <Button icon={<PlusOutlined />} style={{ alignSelf: 'start' }} onClick={() => add({})}>
+                Добавить поступление
+              </Button>
+            )}
+          </Flex>
         )}
       </Form.List>
     </Card>

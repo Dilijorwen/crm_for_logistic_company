@@ -9,7 +9,7 @@
 
 import React, { useState } from 'react';
 import { useAPIClient, useRequest } from '@nocobase/client';
-import { Alert, Button, Card, Descriptions, Input, Modal, Space, Spin, Table, Typography } from 'antd';
+import { Alert, Button, Collapse, Descriptions, Flex, Input, Modal, Space, Spin, Table, Typography, theme } from 'antd';
 import { getShipment, Identifier, listShipments, Page, Shipment } from '../../../entities/cargo';
 
 function ShipmentPicker({
@@ -98,6 +98,7 @@ function ShipmentPicker({
 
 function ShipmentDetails({ id, actions }: { id?: Identifier | null; actions: React.ReactNode }) {
   const api = useAPIClient();
+  const { token } = theme.useToken();
   const result = useRequest<Shipment | undefined>(
     () => (id == null ? Promise.resolve(undefined) : getShipment(api, id)),
     {
@@ -107,50 +108,65 @@ function ShipmentDetails({ id, actions }: { id?: Identifier | null; actions: Rea
   );
   const record = result.data;
   return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      <Card title="Данные поставки" size="small">
-        <Space direction="vertical">
-          {id == null ? (
-            <Typography.Text type="secondary">Поставка не привязана</Typography.Text>
-          ) : result.loading ? (
-            <Spin />
-          ) : result.error || !record ? (
-            <Alert
-              type="error"
-              message="Не удалось открыть данные поставки"
-              action={<Button onClick={result.refresh}>Повторить</Button>}
-            />
-          ) : (
-            <Descriptions size="small" column={1}>
-              <Descriptions.Item label="Поставка">№{record.shipment_number}</Descriptions.Item>
-              <Descriptions.Item label="Рейс">
-                {record.runs?.map((run) => run.run_number).join(', ') || '—'}
-              </Descriptions.Item>
-              <Descriptions.Item label="Номер авто">
-                {record.runs
-                  ?.map((run) => run.vehicle?.registration_number)
-                  .filter(Boolean)
-                  .join(', ') || '—'}
-              </Descriptions.Item>
-            </Descriptions>
-          )}
-          {actions}
-        </Space>
-      </Card>
-      {id != null && record && (
-        <Card size="small" title="Данные из ДТ">
-          <Descriptions size="small" column={1}>
+    <Flex
+      vertical
+      gap="small"
+      style={{ background: token.colorFillQuaternary, borderRadius: token.borderRadius, padding: token.paddingSM }}
+    >
+      <Flex wrap align="center" justify="space-between" gap="small">
+        {id == null ? (
+          <Typography.Text type="secondary">Поставка не привязана</Typography.Text>
+        ) : result.loading ? (
+          <Spin size="small" />
+        ) : result.error || !record ? (
+          <Alert
+            type="error"
+            message="Не удалось открыть данные поставки"
+            action={<Button onClick={result.refresh}>Повторить</Button>}
+          />
+        ) : (
+          <Typography.Text strong>Поставка №{record.shipment_number}</Typography.Text>
+        )}
+        {actions}
+      </Flex>
+      {id != null && !result.loading && !result.error && record && (
+        <>
+          <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }}>
+            <Descriptions.Item label="Рейс">
+              {record.runs?.map((run) => run.run_number).join(', ') || '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="Номер авто">
+              {record.runs
+                ?.map((run) => run.vehicle?.registration_number)
+                .filter(Boolean)
+                .join(', ') || '—'}
+            </Descriptions.Item>
             <Descriptions.Item label="Номер ДТ">{record.declaration_number || '—'}</Descriptions.Item>
-            <Descriptions.Item label="Дата выпуска ДТ">—</Descriptions.Item>
-            <Descriptions.Item label="Таможенные платежи по ДТ">—</Descriptions.Item>
-            <Descriptions.Item label="Инвойс ДТ">—</Descriptions.Item>
-            <Descriptions.Item label="Курс выпуска ($)">—</Descriptions.Item>
-            <Descriptions.Item label="Курс выпуска (¥)">—</Descriptions.Item>
           </Descriptions>
-          <Typography.Text type="secondary">Автозаполнение из ДТ пока не подключено.</Typography.Text>
-        </Card>
+          <Collapse
+            size="small"
+            items={[
+              {
+                key: 'declaration',
+                label: 'Данные из ДТ',
+                children: (
+                  <>
+                    <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }}>
+                      <Descriptions.Item label="Дата выпуска ДТ">—</Descriptions.Item>
+                      <Descriptions.Item label="Таможенные платежи по ДТ">—</Descriptions.Item>
+                      <Descriptions.Item label="Инвойс ДТ">—</Descriptions.Item>
+                      <Descriptions.Item label="Курс выпуска ($)">—</Descriptions.Item>
+                      <Descriptions.Item label="Курс выпуска (¥)">—</Descriptions.Item>
+                    </Descriptions>
+                    <Typography.Text type="secondary">Автозаполнение из ДТ пока не подключено.</Typography.Text>
+                  </>
+                ),
+              },
+            ]}
+          />
+        </>
       )}
-    </Space>
+    </Flex>
   );
 }
 

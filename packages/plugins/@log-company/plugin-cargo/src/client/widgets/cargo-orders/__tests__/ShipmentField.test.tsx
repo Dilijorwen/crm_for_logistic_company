@@ -32,6 +32,8 @@ describe('привязка поставки', () => {
   it('показывает номер ДТ из поставки и отделяет его от сведений, ожидающих загрузки из ДТ', () => {
     render(<ShipmentField value={shipment.id} disabled />);
     expect(screen.getByText(shipment.declaration_number)).toBeTruthy();
+    expect(screen.queryByText('Курс выпуска ($)')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Данные из ДТ/ }));
     expect(screen.getByText('Курс выпуска ($)')).toBeTruthy();
     expect(screen.getByText('Курс выпуска (¥)')).toBeTruthy();
     expect(screen.queryByText(shipment.invoice_number)).toBeNull();

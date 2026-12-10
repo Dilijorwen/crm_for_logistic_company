@@ -13,7 +13,15 @@ import { Alert, Button, Spin } from 'antd';
 import { getOrder, type Identifier, type Order } from '../../../entities/cargo';
 import { OrderEditor } from './OrderEditor';
 
-export function SavedOrder({ id, onSaved }: { id: Identifier; onSaved: (id: Identifier) => void }) {
+export function SavedOrder({
+  id,
+  onSaved,
+  onClose,
+}: {
+  id: Identifier;
+  onSaved: (id: Identifier) => void;
+  onClose?: () => void;
+}) {
   const api = useAPIClient();
   const result = useRequest<Order>(() => getOrder(api, id), { refreshDeps: [id] });
   if (result.loading) return <Spin />;
@@ -25,5 +33,5 @@ export function SavedOrder({ id, onSaved }: { id: Identifier; onSaved: (id: Iden
         action={<Button onClick={result.refresh}>Повторить</Button>}
       />
     );
-  return <OrderEditor order={result.data} onSaved={onSaved} />;
+  return <OrderEditor order={result.data} onSaved={onSaved} onClose={onClose} />;
 }
