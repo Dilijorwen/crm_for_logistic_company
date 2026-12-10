@@ -13,56 +13,57 @@ import { DocumentsCatalogApi } from '../DocumentsCatalogApi';
 import { ProcessDocumentsApi } from '../ProcessDocumentsApi';
 
 describe('Documents catalog', () => {
-  it('uses existing company and run links to open the same shipment from multiple runs', async () => {
-    const list = vi
-      .fn()
-      .mockResolvedValue({ data: { data: [{ id: '42', shipment_number: 1042 }], meta: { count: 1 } } });
-    const resource = vi.fn().mockReturnValue({ list });
-    const api = new DocumentsCatalogApi({ resource } as unknown as APIClient);
-
-    const first = await api.list({ kind: 'shipments', companyId: '10', runId: '87' }, 1);
-    const second = await api.list({ kind: 'shipments', companyId: '10', runId: '88' }, 1);
-
-    expect(resource).toHaveBeenCalledWith('shipments', undefined);
-    expect(list).toHaveBeenNthCalledWith(1, expect.objectContaining({ filter: { company_id: '10', 'runs.id': '87' } }));
-    expect(list).toHaveBeenNthCalledWith(2, expect.objectContaining({ filter: { company_id: '10', 'runs.id': '88' } }));
-    expect(first.rows[0]).toEqual({ id: '42', title: 'Поставка №1042' });
-    expect(second.rows[0]).toEqual(first.rows[0]);
+  it('запрашивает только объекты файлового менеджера и сохраняет контекст компании и рейса', async () => {
+    const row = { id: '42', title: 'Поставка №1042' };
+    const request = vi.fn().mockResolvedValue({ data: { data: [row], meta: { total: 26 } } });
+    const api = new DocumentsCatalogApi({ request } as unknown as APIClient);
+    const queries = [
+      { kind: 'companies' },
+      { kind: 'runs', companyId: '10' },
+      { kind: 'shipments', companyId: '10', runId: '87' },
+      { kind: 'shipments', companyId: '11', runId: '87' },
+      { kind: 'shipments', companyId: '10' },
+      { kind: 'shipments', runId: '88' },
+      { kind: 'contracts', companyId: '10', active: false },
+      { kind: 'contractAttachments', companyId: '10', contractId: '17' },
+    ] as const;
+    for (const query of queries) {
+      await expect(api.list(query, 2)).resolves.toEqual({ rows: [row], total: 26 });
+      expect(request).toHaveBeenLastCalledWith({
+        url: 'processDocuments:catalogList',
+        method: 'post',
+        data: { ...query, page: 2 },
+      });
+    }
   });
 
-  it('lists the same run in both companies and restricts its shipments to the current company', async () => {
-    const list = vi.fn(async ({ filter }) => ({
-      data: {
-        data:
-          'shipments.company_id' in filter
-            ? [{ id: '99', run_number: 99 }]
-            : filter.company_id === '10'
-              ? [{ id: '101', shipment_number: 101 }]
-              : filter.company_id === '11'
-                ? [{ id: '100', shipment_number: 100 }]
-                : [],
+  it('сохраняет номер машины в дереве рейсов и передаёт принадлежность при открытии вложения', async () => {
+    const folders = [
+      {
+        id: '2026',
+        title: '2026',
+        children: [{ id: '2026-11', title: 'Ноябрь', items: [{ id: '87', title: 'Рейс №87 - А123ВС' }] }],
       },
-    }));
-    const api = new DocumentsCatalogApi({ resource: () => ({ list }) } as unknown as APIClient);
-
-    for (const [companyId, shipmentId] of [
-      ['10', '101'],
-      ['11', '100'],
-    ]) {
-      const run = await api.list({ kind: 'runs', companyId }, 1);
-      expect(run.rows.map(({ id }) => id)).toEqual(['99']);
-      const shipments = await api.list({ kind: 'shipments', companyId, runId: '99' }, 1);
-      expect(shipments.rows.map(({ id }) => id)).toEqual([shipmentId]);
-    }
-    await api.list({ kind: 'shipments', runId: '99' }, 1);
-
-    expect(list.mock.calls.map(([params]) => params.filter)).toEqual([
-      { 'shipments.company_id': '10' },
-      { company_id: '10', 'runs.id': '99' },
-      { 'shipments.company_id': '11' },
-      { company_id: '11', 'runs.id': '99' },
-      { 'runs.id': '99' },
-    ]);
+    ];
+    const blob = new Blob(['файл']);
+    const request = vi.fn().mockResolvedValueOnce({ data: { folders } }).mockResolvedValue({ data: blob });
+    const api = new DocumentsCatalogApi({ request } as unknown as APIClient);
+    const signal = new AbortController().signal;
+    await expect(api.folders('runs', '20')).resolves.toEqual(folders);
+    expect(request).toHaveBeenLastCalledWith({
+      url: 'processDocuments:catalogRunFolders',
+      method: 'post',
+      data: { companyId: '20' },
+    });
+    const owner = { companyId: '20', contractId: '15' };
+    await expect(api.openCatalogAttachment(owner, '90', signal)).resolves.toBe(blob);
+    expect(request).toHaveBeenLastCalledWith({
+      url: 'processDocuments:openCatalogAttachment',
+      method: 'post',
+      data: { ...owner, attachmentId: '90' },
+      responseType: 'blob',
+      signal,
+    });
   });
 
   it('показывает вложения доступной карточки без права на общий список файлов', async () => {
@@ -144,14 +145,10 @@ describe('Documents catalog', () => {
     ]);
   });
 
-  it('uses only the selected company attachment association', async () => {
-    const list = vi.fn().mockResolvedValue({ data: { data: [], meta: { count: 0 } } });
-    const resource = vi.fn().mockReturnValue({ list });
-    await new DocumentsCatalogApi({ resource } as unknown as APIClient).list(
-      { kind: 'companyAttachments', companyId: '11' },
-      1,
-    );
-    expect(resource).toHaveBeenLastCalledWith('our_companies.documents', '11');
+  it('сообщает об ошибке сервера, когда получена страница без общего количества', async () => {
+    const request = vi.fn().mockResolvedValue({ data: { data: [], meta: {} } });
+    const api = new DocumentsCatalogApi({ request } as unknown as APIClient);
+    await expect(api.list({ kind: 'companies' }, 1)).rejects.toThrow('некорректный список');
   });
 
   it('sends the run and company IDs with a directory upload', async () => {

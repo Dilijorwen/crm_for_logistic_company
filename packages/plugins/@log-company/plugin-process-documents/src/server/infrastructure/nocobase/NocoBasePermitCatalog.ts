@@ -9,26 +9,27 @@
 
 import type { Database, Model, MultipleRelationRepository, Transaction } from '@nocobase/database';
 import type PluginFileManager from '@nocobase/plugin-file-manager/server';
-import type { AttachmentModel } from '@nocobase/plugin-file-manager/server';
+import { catalogAttachment, openCatalogAttachment } from './catalogAttachment';
 import { permitCatalogFolders } from '../../../contracts/catalogFolders';
 import type { CatalogItem } from '../../../contracts/documentCatalog';
 import type { PermitCatalogReader } from '../../application/ReadPermitCatalog';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 
 export async function readPermitCatalogFolders(database: Database, companyId: string) {
-  if (!database.getCollection('permit_documents')) return [];
+  const collection = database.getCollection('permit_documents');
+  if (!collection) return [];
+  const hasWorkspaceSection = Boolean(collection.getField('workspace_section'));
+  const fields = ['id', 'status', 'internal_number', 'document_type', 'title'];
+  if (hasWorkspaceSection) fields.push('workspace_section');
   const permits: Model[] = await database.getRepository('permit_documents').find({
-    fields: ['id', 'status', 'internal_number', 'document_type'],
+    fields,
     filter: { company_id: companyId },
     sort: ['id'],
   });
-  return permitCatalogFolders(permits.map((permit) => permit.get({ plain: true })));
-}
-
-function fileTitle(file: Model): string {
-  const name = String(file.get('title') || file.get('filename') || 'Документ');
-  const ext = String(file.get('extname') || '');
-  return /^\.[a-z0-9]+$/i.test(ext) && !name.toLowerCase().endsWith(ext.toLowerCase()) ? name + ext : name;
+  return permitCatalogFolders(
+    permits.map((permit) => permit.get({ plain: true })),
+    hasWorkspaceSection,
+  );
 }
 
 export class NocoBasePermitCatalog implements PermitCatalogReader {
@@ -49,22 +50,7 @@ export class NocoBasePermitCatalog implements PermitCatalogReader {
         sort: ['title', 'id'],
         transaction,
       });
-      return files.map((file) => {
-        const creator = file.get('createdBy') as Model | null;
-        const author: unknown = creator?.get('nickname') || creator?.get('username');
-        const date: unknown = file.get('createdAt');
-        const size: unknown = file.get('size');
-        return {
-          id: String(file.get('id')),
-          title: fileTitle(file),
-          attachmentOwnerId: permitId,
-          ...(typeof author === 'string' && { author }),
-          ...(date instanceof Date
-            ? { createdAt: date.toISOString() }
-            : typeof date === 'string' && { createdAt: date }),
-          ...(typeof size === 'number' && { file_size: size }),
-        };
-      });
+      return files.map((file) => catalogAttachment(file, permitId));
     });
   }
 
@@ -74,16 +60,7 @@ export class NocoBasePermitCatalog implements PermitCatalogReader {
       if (!files.length) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Вложение не найдено.');
       return files[0];
     });
-    try {
-      const record = file.get({ plain: true }) as AttachmentModel;
-      const { stream } = await this.storage.getFileStream(record);
-      return { filename: fileTitle(file), content: stream };
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && ['ENOENT', 'not-found'].includes(String(error.code))) {
-        throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Файл не найден в хранилище.');
-      }
-      throw new ProcessDocumentsError('ATTACHMENT_STORAGE_FAILED', 'Не удалось прочитать файл из хранилища.');
-    }
+    return openCatalogAttachment(this.storage, file);
   }
 
   private async withPermit<T>(

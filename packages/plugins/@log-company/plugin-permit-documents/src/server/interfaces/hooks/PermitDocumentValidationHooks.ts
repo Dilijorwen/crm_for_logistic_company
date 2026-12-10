@@ -10,7 +10,10 @@
 import type { Transaction } from 'sequelize';
 import type { MultipleRelationRepository } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
-import type { PermitDocumentRepository } from '../../application/ports/PermitDocumentRepository';
+import type {
+  PermitDocumentRepository,
+  PermitDocumentVoluntaryStatusRepository,
+} from '../../application/ports/PermitDocumentRepository';
 import { buildPermitDocumentName } from '../../domain/permit-document/RegistryDocument';
 import {
   permitDocumentCategory,
@@ -25,7 +28,14 @@ import {
   PermitDocumentValidationError,
   type PermitDocumentValidationErrorCode,
   validatePermitDocument,
+  isPermitDocumentStatus,
+  toCalendarDate,
 } from '../../domain/permit-document/PermitDocumentPolicy';
+
+import {
+  PERMIT_DOCUMENT_WORKSPACE_FIELDS,
+  permitDocumentWorkspaceSection,
+} from '../../domain/permit-document/PermitDocumentWorkspacePolicy';
 
 const COLLECTION_NAME = 'permit_documents';
 const MANAGED_FIELDS = [
@@ -73,7 +83,8 @@ interface HookOptions {
 export class PermitDocumentValidationHooks {
   constructor(
     private readonly plugin: Plugin,
-    private readonly repository: PermitDocumentRepository,
+    private readonly repository: Pick<PermitDocumentRepository, 'clearTechnicalRegulations'> &
+      PermitDocumentVoluntaryStatusRepository,
   ) {}
 
   register(): void {
@@ -87,6 +98,7 @@ export class PermitDocumentValidationHooks {
       ) {
         return;
       }
+      this.preserveWorkspace(model, options);
       this.normalizeIdentity(model);
       let category: PermitDocumentCategory;
       const today = permitDocumentToday(new Date());
@@ -111,7 +123,11 @@ export class PermitDocumentValidationHooks {
         model.set('external_status', null);
         model.set('last_checked_at', null);
         model.set('last_sync_error', null);
-        model.set('status', voluntaryDocumentStatus(String(model.get('valid_until')), today));
+        const status = voluntaryDocumentStatus(String(model.get('valid_until')), today);
+        model.set('status', status);
+        if (model.isNewRecord) {
+          model.set('workspace_section', permitDocumentWorkspaceSection('active', false, null, status));
+        }
         model.set(
           'name',
           buildPermitDocumentName(
@@ -145,6 +161,25 @@ export class PermitDocumentValidationHooks {
         if (options.fields && model.changed(name) && !options.fields.includes(name)) options.fields.push(name);
       }
       this.validate(model);
+    });
+    this.plugin.db.on(`${COLLECTION_NAME}.beforeUpdate`, async (model: NocoBaseModel, options: HookOptions) => {
+      const status = model.get('status');
+      if (
+        !options.transaction ||
+        model.get('category') !== 'voluntary' ||
+        !isPermitDocumentStatus(status) ||
+        !['status', 'valid_until', 'category'].some((field) => model.changed(field))
+      ) {
+        return;
+      }
+      // Compare against the locked row before the ORM persists edited dates.
+      await this.repository.recordVoluntaryStatusChange(
+        String(model.get('id')),
+        String(model.get('title')),
+        status,
+        toCalendarDate(model.get('valid_until')),
+        options.transaction,
+      );
     });
     this.plugin.db.on(`${COLLECTION_NAME}.afterUpdate`, async (model: NocoBaseModel, options: HookOptions) => {
       if (
@@ -208,6 +243,19 @@ export class PermitDocumentValidationHooks {
       regulationCount: category === 'voluntary' ? await count('technical_regulations') : 0,
       attachmentCount: category === 'voluntary' ? await count('documents') : 0,
     });
+  }
+
+  private preserveWorkspace(model: NocoBaseModel, options: HookOptions): void {
+    if (model.isNewRecord) {
+      model.set('workspace_section', 'active');
+      model.set('workspace_manual', false);
+      return;
+    }
+    for (const field of PERMIT_DOCUMENT_WORKSPACE_FIELDS) {
+      if (model.changed(field)) model.set(field, model.previous(field));
+      const index = options.fields?.indexOf(field) ?? -1;
+      if (index >= 0) options.fields?.splice(index, 1);
+    }
   }
 
   private normalizeIdentity(model: NocoBaseModel): void {

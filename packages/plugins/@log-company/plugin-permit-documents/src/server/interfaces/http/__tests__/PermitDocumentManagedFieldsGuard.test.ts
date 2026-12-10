@@ -92,6 +92,14 @@ describe('permit document manual association guard', () => {
     });
     expect(next).not.toHaveBeenCalled();
   });
+  it.each(['create', 'update'] as const)('protects workspace metadata on %s', async (action) => {
+    const { handler, context } = fixture(action);
+    const next = vi.fn(async () => {});
+    await expect(handler(context({ workspace_section: 'archived' }), next)).rejects.toMatchObject({ status: 403 });
+    await expect(handler(context({ workspace_manual: false }), next)).rejects.toMatchObject({ status: 403 });
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it('keeps direct relation and join-table actions protected', async () => {
     const { handlers, context } = fixture('update');
     for (const [name, handler] of handlers) {

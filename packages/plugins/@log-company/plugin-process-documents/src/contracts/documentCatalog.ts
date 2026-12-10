@@ -7,6 +7,14 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { SectionPermissions } from './processDocuments';
+
+export const catalogCompanySections = ['company', 'ved', 'permits', 'contracts'] as const;
+
+export function isCatalogCompanyVisible(sections: SectionPermissions['sections']): boolean {
+  return catalogCompanySections.some((section) => sections[section]);
+}
+
 export type CatalogId = string | number;
 export interface CatalogItem {
   id: CatalogId;

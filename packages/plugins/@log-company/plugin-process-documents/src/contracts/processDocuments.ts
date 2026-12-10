@@ -92,8 +92,14 @@ export type DocumentSection = (typeof documentSections)[number];
 export type DocumentRight = (typeof documentRights)[number];
 export type DocumentRights = Partial<Record<DocumentRight, boolean>>;
 
-export function defaultDocumentSectionRights(section: DocumentSection): DocumentRights {
-  return section === 'ved' ? { delete: false } : {};
+export function defaultDocumentSectionRights(_section: DocumentSection): DocumentRights {
+  return { read: false, rename: false, delete: false };
+}
+
+export function documentSectionPath(section: DocumentSection): DocumentSection[] {
+  if (section === 'corporate') return ['company', 'requests', 'corporate'];
+  if (section === 'requests') return ['company', 'requests'];
+  return [section];
 }
 
 export interface DocumentAccessRule {

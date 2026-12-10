@@ -12,7 +12,12 @@ import { RelationField } from '@nocobase/database';
 import type { Context } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
 import type { BelongsToManyRepository, Filter, Model, Transaction } from '@nocobase/database';
-import { contractAreaId, documentRecordId, documentSections } from '../../../contracts/processDocuments';
+import {
+  contractAreaId,
+  defaultDocumentSectionRights,
+  documentRecordId,
+  documentSections,
+} from '../../../contracts/processDocuments';
 import type { DocumentSection, SectionPermissions } from '../../../contracts/processDocuments';
 import type { DocumentSectionAccess } from '../../application/DocumentSectionAccess';
 import type { CompanyDocumentScope, DocumentScope } from '../../domain/documents/DocumentScope';
@@ -39,7 +44,7 @@ interface NocoBaseAuthorizationContext extends Context {
 export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
   constructor(
     private readonly plugin: Plugin,
-    private readonly sectionAccess?: DocumentSectionAccess,
+    private readonly sectionAccess: DocumentSectionAccess,
   ) {}
 
   async assertAccess(
@@ -48,17 +53,20 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     actor: DocumentActor,
     transaction?: TransactionContext,
   ): Promise<void> {
-    if (!(await this.canAccess(SHIPMENTS_COLLECTION, shipmentId, this.actionFor(operation), actor, transaction))) {
-      throw new ProcessDocumentsError('SHIPMENT_ACCESS_DENIED', 'Нет прав для действия с документами поставки.');
+    const shipment = await this.plugin.db.getRepository(SHIPMENTS_COLLECTION).findOne({
+      filterByTk: shipmentId,
+      fields: ['company_id'],
+      transaction: transaction as Transaction | undefined,
+    });
+    if (!shipment) throw new ProcessDocumentsError('SHIPMENT_NOT_FOUND', 'Поставка не найдена.');
+    const companyId = this.companyKey(shipment.get('company_id'));
+    if (
+      !companyId &&
+      !(await this.canAccess(SHIPMENTS_COLLECTION, shipmentId, this.actionFor(operation), actor, transaction))
+    ) {
+      throw new ProcessDocumentsError('SHIPMENT_ACCESS_DENIED', 'Нет доступа к поставке без компании.');
     }
-    if (this.sectionAccess && !actor.isRoot) {
-      const shipment = await this.plugin.db.getRepository(SHIPMENTS_COLLECTION).findOne({
-        filterByTk: shipmentId,
-        fields: ['company_id'],
-        transaction: transaction as Transaction | undefined,
-      });
-      await this.sectionAccess.assert('ved', this.companyKey(shipment?.get('company_id')), operation, actor);
-    }
+    await this.sectionAccess.assert('ved', companyId, operation, actor);
   }
 
   async documentCompanies(scope: Extract<DocumentScope, { mode: 'shipment' | 'run' }>): Promise<Array<string | null>> {
@@ -114,36 +122,26 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
         'Раздел разрешительных документов доступен для просмотра.',
       );
     }
-    await this.assertCompanyRecord(scope.companyId, operation, actor, transaction);
+    await this.assertCompanyExists(scope.companyId, transaction);
     const contract = contractAreaId(scope.companyArea);
     if (contract) {
       const companies = await this.contractCompanies(contract, transaction);
-      if (
-        !companies.includes(scope.companyId) ||
-        !(await this.canAccess(
-          'contracts',
-          contract,
-          this.companyFileAction(operation, actor, 'contracts', contract),
-          actor,
-          transaction,
-        ))
-      ) {
+      if (!companies.includes(scope.companyId)) {
         throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам этого контракта.');
       }
-      await this.sectionAccess?.assert('contracts', scope.companyId, operation, actor);
+      await this.sectionAccess.assert('contracts', scope.companyId, operation, actor);
       return;
     }
     const section =
       scope.companyArea === 'company' || scope.companyArea === 'permits' ? scope.companyArea : 'corporate';
-    await this.sectionAccess?.assert(section, scope.companyId, operation, actor);
+    await this.sectionAccess.assert(section, scope.companyId, operation, actor);
   }
 
   async sectionPermissions(companyId: string | null, actor: DocumentActor): Promise<SectionPermissions> {
-    if (companyId) await this.assertCompanyRecord(companyId, 'read', actor);
+    if (companyId) await this.assertCompanyExists(companyId);
     const sections = await Promise.all(
       documentSections.map(
-        async (section) =>
-          [section, (await this.sectionAccess?.allows(section, companyId, 'read', actor)) ?? true] as const,
+        async (section) => [section, await this.sectionAccess.allows(section, companyId, 'read', actor)] as const,
       ),
     );
     return { sections: Object.fromEntries(sections) as SectionPermissions['sections'], canManageAccess: actor.isRoot };
@@ -155,29 +153,25 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     operation: ProcessDocumentOperation,
     actor: DocumentActor,
   ) {
-    return (await this.sectionAccess?.allows(section, companyId, operation, actor)) ?? true;
+    return this.sectionAccess.allows(section, companyId, operation, actor);
   }
 
   async assertDraftAccess(operation: ProcessDocumentOperation, actor: DocumentActor, companyId: string | null = null) {
     // В своём черновике можно убрать файл и без права удаления сохранённых документов.
-    if (companyId) await this.assertCompanyRecord(companyId, 'read', actor);
-    await this.sectionAccess?.assert('ved', companyId, operation, actor, {});
+    if (companyId) await this.assertCompanyExists(companyId);
+    await this.sectionAccess.assert('ved', companyId, operation, actor, {
+      ...defaultDocumentSectionRights('ved'),
+      delete: true,
+    });
   }
 
-  async assertCompanyRecord(
-    companyId: string,
-    operation: ProcessDocumentOperation,
-    actor: DocumentActor,
-    transaction?: TransactionContext,
-  ) {
-    const companyAction = this.companyFileAction(operation, actor, 'our_companies', companyId);
-    const company = await this.plugin.db
-      .getRepository('our_companies')
-      .findOne({ filter: { id: companyId }, transaction: transaction as Transaction | undefined });
+  async assertCompanyExists(companyId: string, transaction?: TransactionContext) {
+    const company = await this.plugin.db.getRepository('our_companies').findOne({
+      filterByTk: companyId,
+      fields: ['id'],
+      transaction: transaction as Transaction | undefined,
+    });
     if (!company) throw new ProcessDocumentsError('OWNER_NOT_FOUND', 'Компания не найдена.');
-    if (!(await this.canAccess('our_companies', companyId, companyAction, actor, transaction))) {
-      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам компании.');
-    }
   }
 
   async assertRunAccess(
@@ -187,37 +181,37 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     companyId: string | null,
     transaction?: TransactionContext,
   ) {
-    if (companyId) await this.assertCompanyRecord(companyId, 'read', actor, transaction);
     const run = await this.plugin.db.getRepository('transport_runs').findOne({
-      filter: { id: runId, ...(companyId && { 'shipments.company_id': companyId }) },
-      ...(this.sectionAccess && !actor.isRoot && { appends: ['shipments.company_id'] }),
+      filterByTk: runId,
+      appends: ['shipments.company_id'],
       transaction: transaction as Transaction | undefined,
     });
-    if (!run) {
+    const companies = this.runCompanies(run?.get('shipments'));
+    if (!run || (companyId && !companies.has(companyId))) {
       throw new ProcessDocumentsError(
         'OWNER_NOT_FOUND',
         companyId ? 'Рейс не относится к этой компании.' : 'Рейс не найден.',
       );
     }
-    const runAction = this.actionFor(operation);
-    if (!(await this.canAccess('transport_runs', runId, runAction, actor, transaction))) {
+    if (actor.isRoot) return;
+    if (operation === 'read' && companyId) {
+      await this.sectionAccess.assert('ved', companyId, operation, actor);
+      return;
+    }
+    if (!companies.size) {
+      if (!(await this.canAccess('transport_runs', runId, this.actionFor(operation), actor, transaction))) {
+        throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к рейсу без компании.');
+      }
+      await this.sectionAccess.assert('ved', null, operation, actor);
+      return;
+    }
+    if (operation === 'read') {
+      for (const company of companies) {
+        if (await this.sectionAccess.allows('ved', company, operation, actor)) return;
+      }
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам рейса.');
     }
-    if (this.sectionAccess && !actor.isRoot) {
-      if (operation === 'read' && companyId) {
-        await this.sectionAccess.assert('ved', companyId, operation, actor);
-        return;
-      }
-      const companies = this.runCompanies(run.get('shipments'));
-      if (!companies.size) companies.add(companyId);
-      if (operation === 'read') {
-        for (const company of companies) {
-          if (await this.sectionAccess.allows('ved', company, operation, actor)) return;
-        }
-        throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам рейса.');
-      }
-      for (const company of companies) await this.sectionAccess.assert('ved', company, operation, actor);
-    }
+    for (const company of companies) await this.sectionAccess.assert('ved', company, operation, actor);
   }
 
   async assertAttachmentSection(
@@ -227,7 +221,7 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     actor: DocumentActor,
     transaction?: TransactionContext,
   ) {
-    if (actor.isRoot || !this.sectionAccess) return;
+    if (actor.isRoot) return;
     if (section === 'contracts') {
       const companies = await this.contractCompanies(id, transaction);
       for (const company of companies.length ? companies : [null]) {
@@ -269,8 +263,8 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     const can = async (operation: ProcessDocumentOperation) =>
       (
         await Promise.all(
-          (companies.length ? companies : [null]).map(
-            (company) => this.sectionAccess?.allows(section, company, operation, actor) ?? true,
+          (companies.length ? companies : [null]).map((company) =>
+            this.sectionAccess.allows(section, company, operation, actor),
           ),
         )
       ).every(Boolean);
@@ -311,13 +305,12 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
   }
 
   private runCompanies(shipments: unknown) {
-    return new Set(
-      (Array.isArray(shipments) ? shipments : []).map((shipment: unknown) =>
-        this.companyKey(
-          shipment && typeof shipment === 'object' && 'company_id' in shipment ? shipment.company_id : null,
-        ),
-      ),
-    );
+    const companies = new Set<string>();
+    for (const shipment of Array.isArray(shipments) ? shipments : []) {
+      const id = this.companyKey(shipment?.company_id);
+      if (id) companies.add(id);
+    }
+    return companies;
   }
 
   private companyKey(value: unknown): string | null {
@@ -378,16 +371,6 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
         }),
       })) ?? rawFilter
     );
-  }
-
-  private companyFileAction(
-    operation: ProcessDocumentOperation,
-    actor: DocumentActor,
-    resource: 'our_companies' | 'contracts',
-    recordId: string,
-  ): 'get' | 'update' {
-    const creating = actor.creatingOwner?.resource === resource && actor.creatingOwner.recordId === recordId;
-    return operation === 'delete' || (operation === 'write' && creating) ? 'update' : 'get';
   }
 
   private actionFor(operation: ProcessDocumentOperation): 'get' | 'update' {

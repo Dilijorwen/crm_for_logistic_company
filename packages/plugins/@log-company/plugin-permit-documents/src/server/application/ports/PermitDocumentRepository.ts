@@ -49,6 +49,16 @@ export interface TechnicalRegulationCandidate {
 
 export type ApplySyncResult = 'UPDATED' | 'STALE' | 'MISSING';
 
+export interface PermitDocumentVoluntaryStatusRepository {
+  recordVoluntaryStatusChange(
+    documentId: string,
+    title: string,
+    status: PermitDocumentStatus,
+    validUntil: string | null,
+    transaction: TransactionContext,
+  ): Promise<void>;
+}
+
 export interface PermitDocumentRepository {
   findById(documentId: string): Promise<PermitDocumentSnapshot | null>;
   findTechnicalRegulationsByFsaIds(fsaIds: readonly number[]): Promise<TechnicalRegulationRecord[]>;

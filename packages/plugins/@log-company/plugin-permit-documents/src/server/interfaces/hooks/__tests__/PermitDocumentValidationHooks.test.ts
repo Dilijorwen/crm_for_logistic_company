@@ -9,7 +9,6 @@
 
 import type { Plugin } from '@nocobase/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { PermitDocumentRepository } from '../../../application/ports/PermitDocumentRepository';
 import { PermitDocumentValidationHooks } from '../PermitDocumentValidationHooks';
 
 type HookHandler = (model: MutableModel, options: HookOptions) => void | Promise<void>;
@@ -36,7 +35,10 @@ function hookFixture() {
       }),
     },
   } as unknown as Plugin;
-  const repository = { clearTechnicalRegulations: vi.fn() } as unknown as PermitDocumentRepository;
+  const repository = {
+    clearTechnicalRegulations: vi.fn().mockResolvedValue(undefined),
+    recordVoluntaryStatusChange: vi.fn(),
+  };
   new PermitDocumentValidationHooks(plugin, repository).register();
   return { handlers, repository };
 }

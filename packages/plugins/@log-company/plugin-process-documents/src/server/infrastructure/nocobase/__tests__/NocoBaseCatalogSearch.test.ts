@@ -14,6 +14,7 @@ import type { NocoBaseProcessDocumentAccess } from '../NocoBaseProcessDocumentAc
 import { NocoBaseCatalogSearch } from '../NocoBaseCatalogSearch';
 import { createCatalogSearchCursorCodec } from '../CatalogSearchCursorCodec';
 import { SearchCatalogDocuments } from '../../../application/SearchCatalogDocuments';
+import { ProcessDocumentsError } from '../../../domain/documents/DocumentErrors';
 
 const actor = { userId: '10', isRoot: false, authorizationContext: {} };
 
@@ -85,7 +86,7 @@ describe('Поиск вложений разрешительных докуме�
   const document = {
     id: '32',
     company_id: '10',
-    title: 'ДС',
+    title: 'Д-32/2026',
     status: 'valid',
     internal_number: 5,
     document_type: 'declaration_of_conformity',
@@ -98,29 +99,38 @@ describe('Поиск вложений разрешительных докуме�
   function fixture({
     section = true,
     company = true,
-    listCompanies = true,
     card = false,
     companyId = '10' as string | null,
+    mixed = false,
+    workspaceSection = undefined as string | undefined,
   } = {}) {
-    const permit = { ...document, company_id: companyId };
+    const permit = { ...document, company_id: companyId, workspace_section: workspaceSection };
     const find = vi.fn().mockResolvedValue([asModel(permit)]);
+    if (mixed) {
+      find.mockImplementation(async ({ fields }) =>
+        fields.includes('internal_number')
+          ? [
+              asModel(permit),
+              asModel({ ...permit, id: '33', document_type: 'certificate_of_conformity', title: 'С-33' }),
+            ]
+          : [asModel(permit)],
+      );
+    }
     const findOne = vi.fn().mockResolvedValue(asModel({ id: '10', name: 'Компания' }));
-    const permissionFilter = vi.fn(async (resource: string, action: string) =>
-      (resource === 'our_companies' && company && (action !== 'list' || listCompanies)) ||
-      (resource === 'permit_documents' && card)
-        ? {}
-        : null,
-    );
+    const permissionFilter = vi.fn(async (resource: string) => (resource === 'permit_documents' && card ? {} : null));
     const access = {
       permissionFilter,
-      sectionPermissions: vi.fn(async () => ({ sections: { permits: section } })),
+      sectionPermissions: vi.fn(async () => ({ sections: { permits: company && section, company } })),
       assertAttachmentSection: vi.fn(),
     } as unknown as NocoBaseProcessDocumentAccess;
     const database = {
       hasCollection: () => true,
       getCollection: (name: string) =>
         ['attachments', 'permit_documents'].includes(name)
-          ? { getField: () => ({}), model: { getTableName: () => name } }
+          ? {
+              getField: (field: string) => (field !== 'workspace_section' || workspaceSection ? {} : undefined),
+              model: { getTableName: () => name },
+            }
           : undefined,
       getRepository: (name: string) =>
         name === 'our_companies' ? { findOne } : { find, findOne: async () => asModel(permit) },
@@ -133,13 +143,13 @@ describe('Поиск вложений разрешительных докуме�
       (actor, request) => new NocoBaseCatalogSearch(database, {} as DocumentScopeService, access, actor, request),
       createCatalogSearchCursorCodec('main', 'fixture-secret'),
     );
-    return { search: (path: string[]) => search.execute({ query: 'Декларация', path }, actor) };
+    return { search: (path: string[]) => search.execute({ query: 'Декларация', path }, actor), permissionFilter };
   }
 
   it.each([[], ['company:10', 'permits:10', 'permitGroup:valid', 'permitGroup:5']].map((path) => ({ path })))(
     'находит файл в разрешённой компании без доступа к карточкам, путь $path',
     async ({ path }) => {
-      const { search } = fixture();
+      const { search, permissionFilter } = fixture();
       const { rows } = await search(path);
       expect(rows).toHaveLength(1);
       expect(rows[0].target).toEqual({ kind: 'attachment', collection: 'permit_documents', ownerId: '32' });
@@ -149,6 +159,10 @@ describe('Поиск вложений разрешительных докуме�
         { type: 'permitGroup', folder: { title: 'Действителен' } },
         { type: 'permitGroup', folder: { title: '5' } },
       ]);
+      for (const node of rows[0].nodes) {
+        if (node.type === 'permitGroup') expect(Object.keys(node.folder).sort()).toEqual(['id', 'title']);
+      }
+      expect(permissionFilter).not.toHaveBeenCalled();
     },
   );
 
@@ -163,11 +177,146 @@ describe('Поиск вложений разрешительных докуме�
     expect(rows[0].nodes).toMatchObject([{ type: 'permit', permit: { id: '32' } }]);
   });
 
-  it('ищет из доступной карточки компании без права на список компаний, сохраняя ограничения глобального поиска', async () => {
-    const { search } = fixture({ listCompanies: false });
+  it('находит разрешённый файл в общем каталоге и только в его компании', async () => {
+    const { search } = fixture();
     expect((await search(['company:10'])).rows).toHaveLength(1);
     expect((await search(['company:11'])).rows).toEqual([]);
-    expect((await search([])).rows).toEqual([]);
+    expect((await search([])).rows).toHaveLength(1);
+  });
+
+  it('показывает номер документа в пути поиска и находит файл внутри этой подпапки', async () => {
+    const { search } = fixture({ mixed: true });
+    const { rows } = await search([
+      'company:10',
+      'permits:10',
+      'permitGroup:valid',
+      'permitGroup:5',
+      'permitGroup:document-32',
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].nodes.at(-1)).toMatchObject({
+      type: 'permitGroup',
+      folder: { id: 'document-32', title: 'ДС — Д-32/2026' },
+    });
+  });
+
+  it('показывает вкладку, статус, внутренний номер и номер документа в пути поиска', async () => {
+    const { search } = fixture({ mixed: true, workspaceSection: 'resumed' });
+    const path = [
+      'company:10',
+      'permits:10',
+      'permitGroup:resumed',
+      'permitGroup:valid',
+      'permitGroup:5',
+      'permitGroup:document-32',
+    ];
+    const { rows } = await search(path);
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].nodes.slice(2).map((node) => (node.type === 'permitGroup' ? node.folder.title : node.type))).toEqual(
+      ['Возобновлённые', 'Действителен', '5', 'ДС — Д-32/2026'],
+    );
+    expect((await search([...path.slice(0, 2), 'permitGroup:archived', ...path.slice(3)])).rows).toEqual([]);
+  });
+});
+
+describe('Файловые права в общем поиске', () => {
+  const file = { source: 'scoped' as const, id: '90', title: 'Документ.pdf' };
+  const contractFile = { ...file, source: 'attachment' as const };
+  const model = (row: Record<string, unknown>) => ({ toJSON: () => row });
+
+  function fixture({ section = true, folder = true } = {}) {
+    const importers = ['10', '20'].map((id) => ({ id }));
+    const companies = vi.fn(async ({ filter }: { filter: { $and: Array<{ id?: string }> } }) =>
+      model({ id: filter.$and[0].id, name: 'Компания' }),
+    );
+    const contracts = {
+      find: vi.fn(async () => [model({ id: '30', importers })]),
+      findOne: vi.fn(async () => model({ id: '30', name: 'Договор №30', is_active: true })),
+    };
+    const shipments = vi.fn(async () =>
+      model({ id: '50', company_id: '10', shipment_number: '5', runs: [{ id: '40' }] }),
+    );
+    const run = vi.fn(async () =>
+      model({ id: '40', shipments: importers.map(({ id }) => ({ company_id: id, createdAt: '2026-01-15' })) }),
+    );
+    const repositories = {
+      contracts,
+      our_companies: { findOne: companies },
+      shipments: { findOne: shipments },
+      transport_runs: { findOne: run },
+    };
+    const database = {
+      hasCollection: (name: string) => Object.prototype.hasOwnProperty.call(repositories, name),
+      getCollection: (name: string) => (name === 'contracts' ? { getField: () => ({}) } : undefined),
+      getRepository: (name: keyof typeof repositories) => repositories[name],
+    } as unknown as Database;
+    const permissionFilter = vi.fn(async () => null);
+    const access = {
+      permissionFilter,
+      sectionPermissions: vi.fn(async (id: string) => ({
+        sections: { company: true, contracts: id === '10' && section, ved: id === '10' && section },
+      })),
+    } as unknown as NocoBaseProcessDocumentAccess;
+    const scopes = {
+      resolve: vi.fn(async () => ({})),
+      assertFolderAccess: vi.fn(async (id: string | null) => {
+        if (id && !folder) throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к папке.');
+      }),
+      getBreadcrumbs: vi.fn(async () => []),
+    } as unknown as DocumentScopeService;
+    return {
+      reader: (path: string[] = []) =>
+        new NocoBaseCatalogSearch(database, scopes, access, actor, { path, query: 'Документ' }),
+      contracts,
+      permissionFilter,
+    };
+  }
+
+  it('основное вложение контракта доступно только по связи с компанией и праву на её раздел', async () => {
+    const { reader, contracts, permissionFilter } = fixture();
+    const places = await reader().locations(contractFile);
+    expect(places).toHaveLength(1);
+    expect(places[0].nodes).toMatchObject([
+      { type: 'company', company: { id: '10' } },
+      { type: 'contracts' },
+      { type: 'contractStatus', active: true },
+      { type: 'contract', contract: { id: '30' } },
+    ]);
+    expect(places[0].target).toEqual({ kind: 'attachment', collection: 'contracts', ownerId: '30' });
+    expect(contracts.find).toHaveBeenCalledWith(
+      expect.objectContaining({ filter: { $and: [{}, { 'documents.id': '90' }] } }),
+    );
+    expect(contracts.findOne).toHaveBeenCalledWith(
+      expect.objectContaining({ filter: { $and: [{ id: '30' }, { 'importers.id': '10' }] } }),
+    );
+    expect(permissionFilter).not.toHaveBeenCalled();
+    expect(await fixture({ section: false }).reader().locations(contractFile)).toEqual([]);
+  });
+
+  it('показывает файлы рейса и поставки только в ветке разрешённой компании и скрывает закрытые подпапки', async () => {
+    for (const owner of [{ runId: '40' }, { shipmentId: '50' }]) {
+      const { reader, permissionFilter } = fixture();
+      const locations = await reader().locations({ ...file, ...owner, folderId: '61' });
+      expect(locations).toHaveLength(1);
+      expect(locations[0].nodes[0]).toMatchObject({ type: 'company', company: { id: '10' } });
+      const groups = locations[0].nodes.filter((node) => node.type === 'runGroup');
+      expect(groups.map((node) => Object.keys(node.folder).sort())).toEqual([
+        ['id', 'title'],
+        ['id', 'title'],
+      ]);
+      expect(permissionFilter).not.toHaveBeenCalled();
+      expect(
+        await fixture({ section: false })
+          .reader()
+          .locations({ ...file, ...owner }),
+      ).toEqual([]);
+      expect(
+        await fixture({ folder: false })
+          .reader()
+          .locations({ ...file, ...owner, folderId: '61' }),
+      ).toEqual([]);
+    }
   });
 });
 

@@ -1,0 +1,189 @@
+/**
+ * This file is part of the NocoBase (R) project.
+ * Copyright (c) 2020-2024 NocoBase Co., Ltd.
+ * Authors: NocoBase Team.
+ *
+ * This project is dual-licensed under AGPL-3.0 and NocoBase Commercial License.
+ * For more information, please refer to: https://www.nocobase.com/agreement.
+ */
+
+import type { Database, Filter, Model, MultipleRelationRepository } from '@nocobase/database';
+import { Op, Transaction } from '@nocobase/database';
+import type PluginFileManager from '@nocobase/plugin-file-manager/server';
+import {
+  catalogListPageSize,
+  type CatalogCompanyVisibility,
+  type CatalogListQuery,
+  type CatalogSectionRuleSet,
+} from '../../application/ReadCompanyFileCatalog';
+import { runCatalogFolders, runCatalogTitle } from '../../../contracts/catalogFolders';
+import type { CatalogItem } from '../../../contracts/documentCatalog';
+import type { DocumentSection } from '../../../contracts/processDocuments';
+import { documentSectionRulesCollection } from '../../collections/processDocumentSectionRules';
+import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
+import { catalogAttachment, catalogMetadata, openCatalogAttachment } from './catalogAttachment';
+
+const authorFields = ['createdBy.nickname', 'createdBy.username'];
+
+function visibilityFilter(field: string, visibility?: CatalogCompanyVisibility): Filter {
+  if (!visibility) return {};
+  if (visibility.defaultVisible && !visibility.exceptions.length) return {};
+  return { [field]: { [visibility.defaultVisible ? '$notIn' : '$in']: visibility.exceptions } };
+}
+
+export class NocoBaseCompanyFileCatalog {
+  constructor(
+    private readonly database: Database,
+    private readonly storage: Pick<PluginFileManager, 'getFileStream'>,
+  ) {}
+
+  async sectionRules(sections: readonly DocumentSection[]): Promise<CatalogSectionRuleSet[]> {
+    const rows = await this.database.getCollection(documentSectionRulesCollection).model.findAll({
+      where: { [Op.or]: sections.map((section) => ({ id: { [Op.like]: `${section}:%` } })) },
+      attributes: ['id', 'rules'],
+    });
+    return rows.flatMap((row) => {
+      const [name, id] = String(row.get('id')).split(':');
+      const section = sections.find((key) => key === name);
+      return section ? [{ section, companyId: id === 'all' ? null : id, rules: row.get('rules') }] : [];
+    });
+  }
+
+  async list(query: CatalogListQuery, page: number, visibility?: CatalogCompanyVisibility) {
+    const limit = catalogListPageSize;
+    const offset = (page - 1) * limit;
+    if (query.kind === 'contractAttachments') {
+      return this.withContract(query.companyId, query.contractId, async (relation, transaction) => {
+        const [files, total] = await relation.findAndCount({
+          fields: ['id', 'title', 'extname', 'filename', 'size', 'createdAt'],
+          appends: authorFields,
+          sort: ['title', 'id'],
+          limit,
+          offset,
+          transaction,
+        });
+        return { rows: files.map((file: Model) => catalogAttachment(file, query.contractId)), total };
+      });
+    }
+    const { collection, label, filter } = this.ownerQuery(query, visibility);
+    const [owners, total] = await this.database.getRepository(collection).findAndCount({
+      fields: ['id', label, 'createdAt'],
+      appends: [
+        ...(this.database.getCollection(collection).getField('createdBy') ? authorFields : []),
+        ...(query.kind === 'runs' ? ['vehicle.registration_number'] : []),
+      ],
+      sort: [label, 'id'],
+      limit,
+      offset,
+      filter,
+    });
+    const rows: CatalogItem[] = owners.map((owner) => {
+      const id = String(owner.get('id'));
+      const value = owner.get(label) ?? id;
+      const title =
+        query.kind === 'runs'
+          ? runCatalogTitle(owner.get({ plain: true }), id)
+          : query.kind === 'shipments'
+            ? `Поставка №${value}`
+            : String(value);
+      return { id, title, ...catalogMetadata(owner) };
+    });
+    return { rows, total };
+  }
+
+  private ownerQuery(
+    query: Exclude<CatalogListQuery, { kind: 'contractAttachments' }>,
+    visibility?: CatalogCompanyVisibility,
+  ): { collection: string; label: string; filter: Filter } {
+    switch (query.kind) {
+      case 'companies':
+        return {
+          collection: 'our_companies',
+          label: 'name',
+          filter: { ...visibilityFilter('id', visibility), ...(query.runId && { 'shipments.runs.id': query.runId }) },
+        };
+      case 'contracts':
+        return {
+          collection: 'contracts',
+          label: 'name',
+          filter: {
+            'importers.id': query.companyId,
+            ...(query.active ? { is_active: true } : { $or: [{ is_active: false }, { is_active: null }] }),
+          },
+        };
+      case 'runs':
+        return {
+          collection: 'transport_runs',
+          label: 'run_number',
+          filter: { 'shipments.company_id': query.companyId },
+        };
+      case 'shipments': {
+        let companies = query.companyId ? { company_id: query.companyId } : visibilityFilter('company_id', visibility);
+        if (visibility?.readableOrphans) {
+          companies = {
+            $or: [
+              { $and: [companies, { company_id: { $ne: null } }] },
+              { company_id: null, id: { $in: visibility.readableOrphans } },
+            ],
+          };
+        }
+        return {
+          collection: 'shipments',
+          label: 'shipment_number',
+          filter: { 'runs.id': query.runId ?? null, ...companies },
+        };
+      }
+    }
+  }
+
+  async orphanRunShipments(runId: string) {
+    const rows: Model[] = await this.database.getRepository('shipments').find({
+      fields: ['id'],
+      filter: { 'runs.id': runId, company_id: null },
+    });
+    return rows.map((row) => String(row.get('id')));
+  }
+
+  async runFolders(companyId: string) {
+    const runs = this.database.getRepository('transport_runs');
+    const rows: Model[] = await runs.find({
+      filter: { 'shipments.company_id': companyId },
+      fields: ['id', 'run_number'],
+      appends: ['shipments.createdAt', 'vehicle.registration_number'],
+      sort: ['id'],
+    });
+    return runCatalogFolders(rows.map((run) => run.get({ plain: true })));
+  }
+
+  async open(companyId: string, contractId: string, attachmentId: string) {
+    const file = await this.withContract(companyId, contractId, async (relation, transaction) => {
+      const [match]: Model[] = await relation.find({ filter: { id: attachmentId }, limit: 1, transaction });
+      if (!match) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Вложение не найдено.');
+      return match;
+    });
+    return openCatalogAttachment(this.storage, file);
+  }
+
+  private withContract<T>(
+    companyId: string,
+    contractId: string,
+    read: (relation: MultipleRelationRepository, transaction: Transaction) => Promise<T>,
+  ) {
+    // Membership in importers and membership in documents must describe the same version of the contract.
+    return this.database.sequelize.transaction(
+      { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
+      async (transaction) => {
+        const owner = await this.database.getRepository('contracts').findOne({
+          fields: ['id'],
+          filter: { id: contractId, 'importers.id': companyId },
+          transaction,
+        });
+        if (!owner) throw new ProcessDocumentsError('OWNER_NOT_FOUND', 'Контракт не найден в компании.');
+        return read(
+          this.database.getRepository<MultipleRelationRepository>('contracts.documents', contractId),
+          transaction,
+        );
+      },
+    );
+  }
+}

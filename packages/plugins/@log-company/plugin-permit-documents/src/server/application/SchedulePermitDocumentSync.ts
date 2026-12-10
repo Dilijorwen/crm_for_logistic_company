@@ -10,6 +10,7 @@
 import type { PermitDocumentRepository } from './ports/PermitDocumentRepository';
 import type { PermitDocumentSyncMode, PermitDocumentSyncQueue } from './ports/PermitDocumentSyncQueue';
 import type { SyncClock, SyncLogger } from './ports/PermitDocumentSyncSupport';
+import { permitDocumentToday } from '../domain/permit-document/PermitDocumentCategoryPolicy';
 
 const MAXIMUM_SCHEDULED_DOCUMENTS = 10_000;
 
@@ -34,6 +35,14 @@ export class SchedulePermitDocumentSync {
   async recoverPending(): Promise<number> {
     const ids = await this.repository.listPendingIds(MAXIMUM_SCHEDULED_DOCUMENTS);
     return this.enqueue(ids, 'FULL');
+  }
+
+  async enqueueFinalDayChecks(deadlines: {
+    listFinalDayStatusCheckIds(today: string, limit: number): Promise<string[]>;
+  }): Promise<number> {
+    const today = permitDocumentToday(this.clock.now());
+    const ids = await deadlines.listFinalDayStatusCheckIds(today, MAXIMUM_SCHEDULED_DOCUMENTS);
+    return this.enqueue(ids, 'STATUS_ONLY');
   }
 
   private async enqueue(ids: readonly string[], mode: PermitDocumentSyncMode): Promise<number> {

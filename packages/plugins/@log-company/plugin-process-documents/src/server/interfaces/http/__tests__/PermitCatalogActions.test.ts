@@ -18,6 +18,11 @@ it('проверяет авторизацию и идентификаторы д
     files: vi.fn(async () => []),
     open: vi.fn(async () => ({ filename: 'Пример.pdf', content: Buffer.from('PDF') })),
   };
+  const companyCatalog = {
+    runFolders: catalog.folders,
+    open: catalog.open,
+    list: vi.fn(async () => ({ rows: [], total: 0 })),
+  };
   const plugin = {
     app: {
       resourceManager: {
@@ -27,13 +32,21 @@ it('проверяет авторизацию и идентификаторы д
       acl: { allow: vi.fn() },
     },
   };
-  const args = [plugin, { permitCatalog: catalog }, {}, {}, {}] as unknown as ConstructorParameters<
-    typeof ProcessDocumentsController
-  >;
+  const args = [
+    plugin,
+    { permitCatalog: catalog, companyFileCatalog: companyCatalog },
+    {},
+    {},
+    {},
+  ] as unknown as ConstructorParameters<typeof ProcessDocumentsController>;
   new ProcessDocumentsController(...args).register();
   async function call(name: string, body: Record<string, unknown>, signedIn = true) {
     const ctx = {
-      state: { currentUser: signedIn ? { id: 4 } : null, currentRole: 'certifier' },
+      state: {
+        currentUser: signedIn ? { id: 4 } : null,
+        currentRole: 'certifier',
+        currentRoles: ['root', 'certifier'],
+      },
       request: { body },
       set: vi.fn(),
       throw(status: number, message: string) {
@@ -43,8 +56,10 @@ it('проверяет авторизацию и идентификаторы д
     await actions[name](ctx as unknown as Context, vi.fn());
     return ctx as typeof ctx & { body: unknown };
   }
-  const ids = { companyId: '10', permitId: '50', attachmentId: '60' };
+  const ids = { companyId: '10', contractId: '40', permitId: '50', attachmentId: '60' };
   for (const [action, field] of [
+    ['catalogRunFolders', 'companyId'],
+    ['openCatalogAttachment', 'contractId'],
     ['permitCatalogFolders', 'companyId'],
     ['permitCatalogFiles', 'permitId'],
     ['openPermitCatalogFile', 'attachmentId'],
@@ -52,10 +67,33 @@ it('проверяет авторизацию и идентификаторы д
     await expect(call(action, ids, false)).rejects.toMatchObject({ status: 401 });
     await expect(call(action, { ...ids, [field]: 'abc' })).rejects.toMatchObject({ status: 400 });
   }
+  await expect(call('catalogList', { kind: 'companies', page: 1 }, false)).rejects.toMatchObject({ status: 401 });
+  for (const body of [
+    { kind: 'unknown', page: 1 },
+    { kind: 'companies', page: 0 },
+    { kind: 'shipments', page: 1 },
+    { kind: 'contracts', page: 1, companyId: 10, active: 'false' },
+  ])
+    await expect(call('catalogList', body)).rejects.toMatchObject({ status: 400 });
+  expect(companyCatalog.list).not.toHaveBeenCalled();
+  expect((await call('catalogList', { kind: 'contracts', page: 2, active: false, companyId: 10 })).body).toEqual({
+    rows: [],
+    total: 0,
+  });
+  expect(companyCatalog.list).toHaveBeenCalledWith(
+    { kind: 'contracts', companyId: '10', active: false },
+    2,
+    expect.objectContaining({ userId: '4' }),
+  );
   expect(catalog.folders).not.toHaveBeenCalled();
   expect(catalog.files).not.toHaveBeenCalled();
   expect(catalog.open).not.toHaveBeenCalled();
+  expect((await call('catalogRunFolders', ids)).body).toEqual({ folders: [] });
+  const contractFile = await call('openCatalogAttachment', ids);
+  expect(contractFile.set).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
+  expect(companyCatalog.open).toHaveBeenCalledWith('10', '40', '60', expect.objectContaining({ roles: ['certifier'] }));
   expect((await call('permitCatalogFolders', ids)).body).toEqual({ folders: [] });
+  expect(catalog.folders).toHaveBeenCalledWith('10', expect.objectContaining({ roles: ['certifier'], isRoot: false }));
   expect((await call('permitCatalogFiles', ids)).body).toEqual({ files: [] });
   const result = await call('openPermitCatalogFile', ids);
   expect(catalog.open).toHaveBeenCalledWith('10', '50', '60', expect.objectContaining({ roles: ['certifier'] }));

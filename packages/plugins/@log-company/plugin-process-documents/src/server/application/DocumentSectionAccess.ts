@@ -9,6 +9,7 @@
 
 import {
   defaultDocumentSectionRights,
+  documentSectionPath,
   type DocumentAccessRule,
   type DocumentRight,
   type DocumentRights,
@@ -53,11 +54,23 @@ export class DocumentSectionAccess {
     companyId: string | null,
     operation: DocumentRight,
     actor: DocumentActor,
-    defaults = defaultDocumentSectionRights(section),
+    defaults?: DocumentRights,
   ) {
     if (actor.isRoot) return true;
-    const { rules, inherited } = await this.get(section, companyId);
-    return allowsSectionOperation(companyId ? inherited : rules, companyId ? rules : [], operation, actor, defaults);
+    for (const part of documentSectionPath(section)) {
+      const { rules, inherited } = await this.get(part, companyId);
+      if (
+        !allowsSectionOperation(
+          companyId ? inherited : rules,
+          companyId ? rules : [],
+          operation,
+          actor,
+          part === section && defaults ? defaults : defaultDocumentSectionRights(part),
+        )
+      )
+        return false;
+    }
+    return true;
   }
 
   async assert(

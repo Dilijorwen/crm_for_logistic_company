@@ -79,6 +79,33 @@ export const permitDocumentNumberingFields: FieldOptions[] = [
   },
 ];
 
+export const permitDocumentWorkspaceFields: FieldOptions[] = [
+  {
+    name: 'workspace_section',
+    type: 'string',
+    interface: 'select',
+    allowNull: false,
+    defaultValue: 'active',
+    uiSchema: {
+      type: 'string',
+      title: 'Вкладка',
+      'x-component': 'Select',
+      'x-component-props': readOnlyProps,
+      enum: [
+        { value: 'active', label: 'Действующие' },
+        { value: 'archived', label: 'Архив' },
+        { value: 'resumed', label: 'Возобновлённые' },
+      ],
+    },
+  },
+  { name: 'workspace_manual', type: 'boolean', allowNull: false, defaultValue: false },
+];
+
+export const permitDocumentWorkspaceIndex = {
+  name: 'permit_documents_workspace_section_idx',
+  fields: ['workspace_section'],
+};
+
 export const permitDocumentFields: FieldOptions[] = [
   {
     type: 'snowflakeId',
@@ -111,6 +138,7 @@ export const permitDocumentFields: FieldOptions[] = [
   },
   permitDocumentNameField,
   ...permitDocumentCategoryFields,
+  ...permitDocumentWorkspaceFields,
   ...permitDocumentNumberingFields,
   {
     type: 'string',
@@ -307,6 +335,7 @@ export default defineCollection({
     { name: 'permit_documents_internal_number_idx', fields: ['internal_number'] },
     { name: 'permit_documents_related_document_unique', unique: true, fields: ['related_document_id'] },
     { name: 'permit_documents_category_period_idx', fields: ['category', 'period_until', 'period_from'] },
+    permitDocumentWorkspaceIndex,
   ],
   fields: permitDocumentFields.map((field) => {
     if (

@@ -8,4 +8,5 @@
  */
 
 export { usePermitDocumentSyncActionProps } from './model/usePermitDocumentSyncActionProps';
+export { syncRequestErrorMessage, syncResultMessage } from './model/syncMessages';
 export { PermitDocumentSyncError, PermitDocumentSyncErrorFieldModel } from './ui/PermitDocumentSyncError';

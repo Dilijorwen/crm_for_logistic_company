@@ -77,20 +77,22 @@ export function CatalogFileSearchResults({
   function target(file: CatalogSearchHit): DocumentPreviewTarget {
     if (file.target.kind === 'attachment') {
       const { collection, ownerId } = file.target;
-      if (collection === 'permit_documents' && request.path[0] !== `permit:${ownerId}`) {
-        const company = file.nodes.find((node) => node.type === 'company' || node.type === 'permits');
-        const companyId = company && 'company' in company ? company.company?.id : undefined;
-        return {
-          name: file.title,
-          size: file.file_size,
-          load: async (signal) => {
-            if (companyId === undefined) throw new Error('Не удалось определить компанию документа.');
-            return catalog.openPermitCatalogFile(companyId, ownerId, file.id, signal);
-          },
-        };
+      if (collection === 'permit_documents' && request.path[0] === `permit:${ownerId}`) {
+        const attachments = new RecordAttachmentsApi(client, collection, ownerId, 'documents', true, 'main');
+        return { name: file.title, size: file.file_size, load: (signal) => attachments.open(file.id, signal) };
       }
-      const attachments = new RecordAttachmentsApi(client, collection, ownerId, 'documents', true, 'main');
-      return { name: file.title, size: file.file_size, load: (signal) => attachments.open(file.id, signal) };
+      const node = file.nodes.find((entry) => 'company' in entry && entry.company);
+      const companyId = node && 'company' in node ? node.company?.id : undefined;
+      return {
+        name: file.title,
+        size: file.file_size,
+        load: async (signal) => {
+          if (companyId === undefined) throw new Error('Не удалось определить компанию документа.');
+          if (collection === 'contracts')
+            return catalog.openCatalogAttachment({ companyId, contractId: ownerId }, file.id, signal);
+          return catalog.openPermitCatalogFile(companyId, ownerId, file.id, signal);
+        },
+      };
     }
     return {
       name: file.title,

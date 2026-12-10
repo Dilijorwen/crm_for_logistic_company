@@ -104,7 +104,7 @@ infrastructure (FSA/EAEU/SWIS clients, NocoBase repository, clock, queue adapter
 
 ## Периодическая и ручная проверка
 
-- Cron запускается в `00:00` по `Asia/Vladivostok`.
+- Ежедневная проверка реестров запускается в `01:00` по `Europe/Moscow`.
 - `TODAY` для API СГР вычисляется по календарю `Europe/Moscow`.
 - Ежедневно документы `SUCCESS` и документы `ERROR` с сохранённым `external_id` проходят облегчённую проверку:
   выполняется точный поиск по номеру, проверяется совпадение внешнего ID и обновляются только `status`,

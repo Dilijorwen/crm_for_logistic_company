@@ -50,6 +50,8 @@ import { DownloadProcessDocument } from '../../application/DownloadProcessDocume
 import { GetProcessDocumentFolderDeleteSummary } from '../../application/GetProcessDocumentFolderDeleteSummary';
 import { parseCatalogSearch, type SearchCatalogDocuments } from '../../application/SearchCatalogDocuments';
 import { ListProcessDocuments } from '../../application/ListProcessDocuments';
+import type { ReadCompanyFileCatalog } from '../../application/ReadCompanyFileCatalog';
+import { parseCatalogList } from './parseCatalogList';
 import type { ReadPermitCatalog } from '../../application/ReadPermitCatalog';
 import { UploadProcessDocuments } from '../../application/UploadProcessDocuments';
 import type { UploadedDocumentFile } from '../../application/UploadProcessDocuments';
@@ -88,6 +90,7 @@ type UploadContext = Context & { files?: UploadedFile[] };
 export interface ProcessDocumentsActions {
   list: ListProcessDocuments;
   permitCatalog: ReadPermitCatalog;
+  companyFileCatalog: ReadCompanyFileCatalog;
   search: SearchCatalogDocuments;
   createFolder: CreateProcessDocumentFolder;
   uploadFiles: UploadProcessDocuments;
@@ -129,6 +132,9 @@ export class ProcessDocumentsController {
       name: RESOURCE,
       actions: {
         list: this.list,
+        catalogList: this.catalogList,
+        catalogRunFolders: this.catalogRunFolders,
+        openCatalogAttachment: this.openCatalogAttachment,
         permitCatalogFolders: this.permitCatalogFolders,
         permitCatalogFiles: this.permitCatalogFiles,
         openPermitCatalogFile: this.openPermitCatalogFile,
@@ -155,6 +161,9 @@ export class ProcessDocumentsController {
     });
     for (const action of [
       'list',
+      'catalogList',
+      'catalogRunFolders',
+      'openCatalogAttachment',
       'permitCatalogFolders',
       'permitCatalogFiles',
       'openPermitCatalogFile',
@@ -230,6 +239,36 @@ export class ProcessDocumentsController {
     return id;
   }
 
+  private readonly catalogList = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      const { query, page } = parseCatalogList(this.actionValues(context));
+      context.body = await this.actions.companyFileCatalog.list(query, page, this.actor(context));
+      await next();
+    });
+  };
+
+  private readonly catalogRunFolders = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      const companyId = this.catalogIdentifier(this.actionValues(context).companyId);
+      context.body = { folders: await this.actions.companyFileCatalog.runFolders(companyId, this.actor(context)) };
+      await next();
+    });
+  };
+
+  private readonly openCatalogAttachment = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      const { companyId, contractId, attachmentId } = this.actionValues(context);
+      const file = await this.actions.companyFileCatalog.open(
+        this.catalogIdentifier(companyId),
+        this.catalogIdentifier(contractId),
+        this.catalogIdentifier(attachmentId),
+        this.actor(context),
+      );
+      this.sendCatalogFile(context, file);
+      await next();
+    });
+  };
+
   private readonly permitCatalogFolders = async (context: Context, next: Next): Promise<void> => {
     await this.handle(context, async () => {
       const { companyId } = this.actionValues(context);
@@ -263,14 +302,18 @@ export class ProcessDocumentsController {
         this.catalogIdentifier(attachmentId),
         this.actor(context),
       );
-      for (const [name, value] of Object.entries(
-        fileResponseHeaders({ fileName: file.filename, mimeType: 'application/octet-stream' }),
-      ))
-        context.set(name, value);
-      context.body = file.content;
+      this.sendCatalogFile(context, file);
       await next();
     });
   };
+
+  private sendCatalogFile(context: Context, file: { filename: string; content: unknown }) {
+    for (const [name, value] of Object.entries(
+      fileResponseHeaders({ fileName: file.filename, mimeType: 'application/octet-stream' }),
+    ))
+      context.set(name, value);
+    context.body = file.content;
+  }
 
   private readonly search = async (context: Context, next: Next): Promise<void> => {
     await this.handle(context, async () => {
@@ -616,7 +659,7 @@ export class ProcessDocumentsController {
     await this.handle(context, async () => {
       this.assertSettingsAccess(context);
       const { section, companyId } = this.sectionTarget(this.actionValues(context));
-      if (companyId) await this.access.assertCompanyRecord(companyId, 'read', this.actor(context));
+      if (companyId) await this.access.assertCompanyExists(companyId);
       context.body = await this.sectionAccess.get(section, companyId);
       await next();
     });
@@ -628,7 +671,7 @@ export class ProcessDocumentsController {
       this.assertSettingsAccess(context);
       const values = this.actionValues(context);
       const { section, companyId } = this.sectionTarget(values);
-      if (companyId) await this.access.assertCompanyRecord(companyId, 'read', this.actor(context));
+      if (companyId) await this.access.assertCompanyExists(companyId);
       const expectedRules =
         values.expectedRules === undefined ? undefined : this.parseSectionRules(values.expectedRules);
       await this.sectionAccess.save(section, companyId, this.parseSectionRules(values.rules), expectedRules);
@@ -725,16 +768,15 @@ export class ProcessDocumentsController {
   }
 
   private actor(context: Context): DocumentActor {
-    const roles = Array.isArray(context.state?.currentRoles) ? context.state.currentRoles.map(String) : [];
+    const currentRole = context.state?.currentRole;
+    const roles =
+      currentRole && currentRole !== 'union' ? [String(currentRole)] : (context.state?.currentRoles ?? []).map(String);
     return {
       userId: parseIdentifier(
         context.state?.currentUser?.id ?? context.state?.currentUserId ?? context.state?.user?.id,
       ),
-      isRoot: roles.includes('root') || context.state?.currentRole === 'root',
-      roles:
-        context.state?.currentRole && context.state.currentRole !== 'union'
-          ? [String(context.state.currentRole)]
-          : roles,
+      isRoot: roles.includes('root'),
+      roles,
       authorizationContext: context,
     };
   }

@@ -10,6 +10,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Select, Space, Spin, Typography } from 'antd';
 import {
+  documentSectionPath,
   isCompanyRequestFolder,
   type DocumentFolderDto,
   type DocumentSection,
@@ -20,11 +21,20 @@ import { targetKey, usePermissionEditor, type PermissionTarget } from '../model/
 import { DocumentPermissionsMatrix, type PermissionMatrixRow } from './DocumentPermissionsMatrix';
 
 const sections = [
+  { section: 'company', title: 'Файлы в корне компании' },
   { section: 'ved', title: 'ВЭД' },
   { section: 'permits', title: 'Разрешительные документы' },
   { section: 'contracts', title: 'Контракты' },
   { section: 'requests', title: 'По запросу' },
 ] as const;
+
+function parentSections(target: PermissionTarget) {
+  const path =
+    target.type === 'section'
+      ? documentSectionPath(target.section).slice(0, -1)
+      : documentSectionPath(isCompanyRequestFolder(target.folder.title) ? 'requests' : 'company');
+  return sections.filter(({ section }) => path.includes(section));
+}
 
 export function DocumentSectionAccessDialog({
   api,
@@ -78,51 +88,71 @@ export function DocumentSectionAccessDialog({
         target: matching ? { type: 'pattern' as const, folder } : { type: 'folder' as const, folder, companyId },
       })),
   ];
-  if (initialSection === 'requests' && showRequestDocuments && !matching) {
-    for (const folder of result?.folders ?? []) {
-      if (isCompanyRequestFolder(folder.title) && folder.grants)
-        nodes.push({
-          title: folder.title + ' · ограничения сохранённой папки',
-          depth: 1,
-          target: { type: 'folder', folder, companyId },
-        });
-    }
-  }
-  if (initialSection === 'corporate' || (initialSection === 'requests' && showRequestDocuments))
+  const targetCompanyId = matching ? undefined : companyId;
+  if (initialSection === 'corporate') {
     nodes.push({
       title: 'Учредительные документы',
-      depth: initialSection === 'requests' ? 1 : 0,
-      target: { type: 'section', section: 'corporate', companyId: matching ? undefined : companyId },
+      target: { type: 'section', section: 'corporate', companyId: targetCompanyId },
     });
+  } else if (showRequestDocuments) {
+    const index = nodes.findIndex(({ target }) => target.type === 'section' && target.section === 'requests');
+    const restrictions = matching
+      ? []
+      : (result?.folders ?? []).filter((folder) => isCompanyRequestFolder(folder.title) && folder.grants);
+    nodes.splice(
+      index + 1,
+      0,
+      ...restrictions.map((folder) => ({
+        title: folder.title + ' · ограничения сохранённой папки',
+        depth: 1,
+        target: { type: 'folder' as const, folder, companyId },
+      })),
+      {
+        title: 'Учредительные документы',
+        depth: 1,
+        target: { type: 'section', section: 'corporate', companyId: targetCompanyId },
+      },
+    );
+  }
   const editor = usePermissionEditor(
     api,
-    nodes.map(({ target }) => target),
+    nodes.flatMap(({ target }) => [
+      target,
+      ...parentSections(target).map(({ section }) => ({
+        type: 'section' as const,
+        section,
+        companyId: targetCompanyId,
+      })),
+    ]),
   );
   const rows: PermissionMatrixRow[] = nodes.map(({ title, target, depth }) => {
     const key = targetKey(target);
-    const values = editor.values(key);
-    if (values && initialSection === 'requests' && depth === 1) {
-      const parent = editor.values(
-        targetKey({ type: 'section', section: 'requests', companyId: matching ? undefined : companyId }),
-      );
-      if (parent) {
-        values.constraints = [
-          ...(values.constraints ?? []),
-          {
-            type: 'section',
-            title: 'По запросу',
-            section: 'requests',
-            policies: [{ rules: parent.rules, inherited: parent.inherited ?? [] }],
-          },
-        ];
+    let values = editor.values(key);
+    let pending = key;
+    for (const parent of parentSections(target)) {
+      if (!values) break;
+      pending = targetKey({ type: 'section', section: parent.section, companyId: targetCompanyId });
+      const rights = editor.values(pending);
+      if (!rights) {
+        values = undefined;
+        break;
       }
-      if (!matching && target.type === 'section') {
-        for (const folder of result?.folders ?? []) {
-          if (!isCompanyRequestFolder(folder.title) || !folder.grants) continue;
-          const state = editor.values(targetKey({ type: 'folder', folder, companyId }));
-          const grants = state ? folderAccessValue(folder.grants, state.rules) : folder.grants;
-          if (grants) values.constraints?.push({ type: 'folder', title: folder.title, grants });
-        }
+      values.constraints = [
+        ...(values.constraints ?? []).filter((item) => item.type !== 'section' || item.section !== parent.section),
+        {
+          type: 'section',
+          title: parent.title,
+          section: parent.section,
+          policies: [{ rules: rights.rules, inherited: rights.inherited ?? [] }],
+        },
+      ];
+    }
+    if (values && !matching && target.type === 'section' && target.section === 'corporate') {
+      for (const folder of result?.folders ?? []) {
+        if (!isCompanyRequestFolder(folder.title) || !folder.grants) continue;
+        const state = editor.values(targetKey({ type: 'folder', folder, companyId }));
+        const grants = state ? folderAccessValue(folder.grants, state.rules) : folder.grants;
+        if (grants) values.constraints?.push({ type: 'folder', title: folder.title, grants });
       }
     }
     const pattern = values?.pattern;
@@ -132,12 +162,12 @@ export function DocumentSectionAccessDialog({
       depth,
       expanded: showRequestDocuments,
       onExpand:
-        initialSection === 'requests' && target.type === 'section' && target.section === 'requests'
+        target.type === 'section' && target.section === 'requests'
           ? () => setShowRequestDocuments((open) => !open)
           : undefined,
       values,
-      error: editor.errors[key],
-      reload: () => editor.retry(key),
+      error: editor.errors[pending],
+      reload: () => editor.retry(pending),
       note: pattern ? 'Совпадений ' + pattern.matchCount + ' · ' + pattern.ownerLabel : undefined,
       matches: pattern?.matches,
     };

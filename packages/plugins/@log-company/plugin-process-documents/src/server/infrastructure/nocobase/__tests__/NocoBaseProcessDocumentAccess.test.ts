@@ -16,13 +16,22 @@ import { DocumentSectionAccess } from '../../../application/DocumentSectionAcces
 
 function fixture() {
   const findCompany = vi.fn(async () => ({ id: '10' }));
-  const findRun = vi.fn(async (): Promise<{ id: string } | null> => ({ id: '87' }));
+  const findRun = vi.fn(
+    async (): Promise<{ get: (name: string) => unknown } | null> => ({
+      get: (name) => (name === 'shipments' ? [{ company_id: '10' }] : '10'),
+    }),
+  );
   const plugin = {
     db: { getRepository: (name: string) => ({ findOne: name === 'our_companies' ? findCompany : findRun }) },
   } as unknown as Plugin;
   const can = vi.fn(({ action }: { resource: string; action: string }) => (action === 'get' ? {} : null));
   const actor = { userId: '7', isRoot: false, authorizationContext: { can } };
-  return { actor, can, findCompany, findRun, access: new NocoBaseProcessDocumentAccess(plugin) };
+  const sections = new DocumentSectionAccess({
+    read: async (_section, company) =>
+      company === null ? [{ kind: 'user', subject: '7', rights: { read: true } }] : [],
+    save: vi.fn(),
+  });
+  return { actor, can, findCompany, findRun, access: new NocoBaseProcessDocumentAccess(plugin, sections) };
 }
 
 it('различает разрешённые колонки и вложенные поля NocoBase при просмотре', async () => {
@@ -33,7 +42,10 @@ it('различает разрешённые колонки и вложенны
       }),
     },
   } as unknown as Plugin;
-  const access = new NocoBaseProcessDocumentAccess(plugin);
+  const access = new NocoBaseProcessDocumentAccess(
+    plugin,
+    new DocumentSectionAccess({ read: async () => [], save: vi.fn() }),
+  );
   const can = vi.fn().mockReturnValue({ params: { fields: ['id', 'name'], appends: [] } });
   const actor = { userId: '7', isRoot: false, authorizationContext: { can } };
   await expect(access.permissionFilter('contracts', 'get', actor, 'documents')).resolves.toBeNull();
@@ -55,7 +67,9 @@ describe('Access to shared run documents', () => {
     } as unknown as Plugin;
     const sections = new DocumentSectionAccess({
       read: async (section) =>
-        section === 'contracts' ? [{ kind: 'role', subject: 'manager', rights: { write: false, rename: true } }] : [],
+        section === 'contracts'
+          ? [{ kind: 'role', subject: 'manager', rights: { read: true, write: false, rename: true } }]
+          : [],
       save: async () => undefined,
     });
     const access = new NocoBaseProcessDocumentAccess(plugin, sections);
@@ -75,7 +89,7 @@ describe('Access to shared run documents', () => {
       code: 'DOCUMENT_ACCESS_DENIED',
     });
   });
-  it('даёт работать с файлами компании и соглашениями по просмотру связанных записей и правам документов', async () => {
+  it('выдаёт доступ к файлам компании и соглашениям без доступа к карточкам', async () => {
     const plugin = {
       db: {
         getRepository: (name: string) =>
@@ -84,7 +98,11 @@ describe('Access to shared run documents', () => {
             : { findOne: async () => ({ id: '10' }) },
       },
     } as unknown as Plugin;
-    const sections = new DocumentSectionAccess({ read: async () => [], save: async () => undefined });
+    const sections = new DocumentSectionAccess({
+      read: async (_section, company) =>
+        company === '10' ? [{ kind: 'role', subject: 'manager', rights: { read: true, rename: true } }] : [],
+      save: vi.fn(),
+    });
     const access = new NocoBaseProcessDocumentAccess(plugin, sections);
     const can = vi.fn(({ action }: { action: string; resource: string }) => (action === 'get' ? {} : null));
     const actor = { userId: '7', roles: ['manager'], isRoot: false, authorizationContext: { can } };
@@ -97,15 +115,18 @@ describe('Access to shared run documents', () => {
       code: 'DOCUMENT_ACCESS_DENIED',
     });
     can.mockImplementation(({ resource }) => (resource === 'contracts' ? null : {}));
-    await expect(access.assertCompanyAccess(scope, 'write', actor)).rejects.toMatchObject({
+    await expect(access.assertCompanyAccess(scope, 'write', actor)).resolves.toBeUndefined();
+    await expect(access.assertCompanyAccess(scope, 'read', { ...actor, roles: ['other'] })).rejects.toMatchObject({
       code: 'DOCUMENT_ACCESS_DENIED',
     });
+    expect(can).not.toHaveBeenCalled();
   });
   it('проверяет право загрузки в разделе разрешительных документов компании', async () => {
     const plugin = { db: { getRepository: () => ({ findOne: async () => ({ id: '10' }) }) } } as unknown as Plugin;
     const sections = new DocumentSectionAccess({
-      read: async (section) =>
-        section === 'permits' ? [{ kind: 'role', subject: 'manager', rights: { write: false } }] : [],
+      read: async (section) => [
+        { kind: 'role', subject: 'manager', rights: { read: true, write: section !== 'permits' } },
+      ],
       save: async () => undefined,
     });
     const access = new NocoBaseProcessDocumentAccess(plugin, sections);
@@ -125,8 +146,9 @@ describe('Access to shared run documents', () => {
     }));
     const plugin = { db: { getRepository: () => ({ findOne }) } } as unknown as Plugin;
     const sections = new DocumentSectionAccess({
-      read: async (_section, company) =>
-        company === '10' ? [{ kind: 'role', subject: 'declarant', rights: { write: false } }] : [],
+      read: async (_section, company) => [
+        { kind: 'role', subject: 'declarant', rights: { read: true, write: company !== '10' } },
+      ],
       save: async () => undefined,
     });
     const access = new NocoBaseProcessDocumentAccess(plugin, sections);
@@ -140,44 +162,29 @@ describe('Access to shared run documents', () => {
       code: 'DOCUMENT_ACCESS_DENIED',
     });
   });
-  it('checks run access with no company context and requires update rights to modify files', async () => {
-    const { actor, access, can, findRun, findCompany } = fixture();
-    await access.assertRunAccess('87', 'read', actor, null);
-    expect(findRun).toHaveBeenCalledWith({ filter: { id: '87' } });
-    expect(findCompany).not.toHaveBeenCalled();
-    await expect(access.assertRunAccess('87', 'write', actor, null)).rejects.toMatchObject({
+  it('открывает файлы связанного рейса без права на карточку, в том числе по ID', async () => {
+    const { actor, access, can } = fixture();
+    can.mockReturnValue(null);
+    await expect(access.assertRunAccess('87', 'read', actor, null)).resolves.toBeUndefined();
+    await expect(access.assertRunAccess('87', 'write', actor, '10')).resolves.toBeUndefined();
+    await expect(access.assertRunAccess('87', 'read', actor, '11')).rejects.toMatchObject({ code: 'OWNER_NOT_FOUND' });
+    await expect(access.assertRunAccess('87', 'delete', actor, null)).rejects.toMatchObject({
       code: 'DOCUMENT_ACCESS_DENIED',
     });
-    expect(can).toHaveBeenLastCalledWith({ resource: 'transport_runs', action: 'update' });
+    expect(can).not.toHaveBeenCalled();
   });
 
-  it('requires a visible linked company when opening documents from the catalog', async () => {
+  it('для рейса вне каталога учитывает видимость исходной записи и точное назначение черновика', async () => {
     const { actor, access, can, findRun } = fixture();
-    await access.assertRunAccess('87', 'read', actor, '10');
-    expect(can).toHaveBeenCalledWith({ resource: 'our_companies', action: 'get' });
-    expect(findRun).toHaveBeenCalledWith({ filter: { id: '87', 'shipments.company_id': '10' } });
-    findRun.mockResolvedValueOnce(null);
-    await expect(access.assertRunAccess('87', 'read', actor, '11')).rejects.toMatchObject({
-      code: 'OWNER_NOT_FOUND',
-    });
-  });
-
-  it('does not grant run document access from company permissions alone', async () => {
-    const { actor, access, can } = fixture();
-    can.mockImplementation(({ resource }) => (resource === 'our_companies' ? {} : null));
-    await expect(access.assertRunAccess('87', 'read', actor, '10')).rejects.toMatchObject({
-      code: 'DOCUMENT_ACCESS_DENIED',
-    });
-  });
-
-  it('allows a create-only user to write only the record saved in the current transaction', async () => {
-    const { actor, access, can } = fixture();
+    findRun.mockResolvedValue({ get: () => [] });
     can.mockImplementation(({ action }) => (action === 'create' ? {} : null));
     const creator = { ...actor, creatingOwner: { resource: 'transport_runs' as const, recordId: '87' } };
     await expect(access.assertRunAccess('87', 'write', creator, null, {})).resolves.toBeUndefined();
     await expect(access.assertRunAccess('88', 'write', creator, null, {})).rejects.toMatchObject({
       code: 'DOCUMENT_ACCESS_DENIED',
     });
+    findRun.mockResolvedValue(null);
+    await expect(access.assertRunAccess('87', 'read', actor, null)).rejects.toMatchObject({ code: 'OWNER_NOT_FOUND' });
   });
 
   it('does not allow a permit upload when access to the attachments field is excluded', async () => {
@@ -221,7 +228,7 @@ describe('Удаление документов ВЭД', () => {
     return { access: new NocoBaseProcessDocumentAccess(plugin, sections), can, actor };
   }
 
-  const allowDelete: DocumentAccessRule = { kind: 'role', subject: 'manager', rights: { delete: true } };
+  const allowDelete: DocumentAccessRule = { kind: 'role', subject: 'manager', rights: { read: true, delete: true } };
 
   it('позволяет удалять документы поставки и рейса без изменения или удаления самих записей', async () => {
     const { access, actor } = fixture({ common: [allowDelete] });
@@ -247,29 +254,24 @@ describe('Удаление документов ВЭД', () => {
     await expect(access.assertRunAccess('87', 'delete', actor, '11')).rejects.toMatchObject({
       code: 'DOCUMENT_ACCESS_DENIED',
     });
-    expect(can).toHaveBeenCalledWith({ resource: 'transport_runs', action: 'get' });
+    expect(can).not.toHaveBeenCalled();
   });
 
-  it('не разрешает удалять документы записи без права просмотра', async () => {
+  it('проверяет файловое разрешение независимо от штатной видимости записи и её фильтра данных', async () => {
     const { access, actor, can } = fixture({ common: [allowDelete] });
-    can.mockImplementation(({ action }) => (action === 'get' ? null : { params: {} }));
-    await expect(access.assertAccess('42', 'delete', actor)).rejects.toMatchObject({ code: 'SHIPMENT_ACCESS_DENIED' });
-    await expect(access.assertRunAccess('87', 'delete', actor, null)).rejects.toMatchObject({
-      code: 'DOCUMENT_ACCESS_DENIED',
-    });
-  });
-
-  it('проверяет область просмотра конкретной записи даже при разрешении ВЭД', async () => {
-    const { access, actor, can } = fixture({ common: [allowDelete] });
+    can.mockReturnValue(null);
+    await expect(access.assertAccess('42', 'delete', actor)).resolves.toBeUndefined();
     can.mockReturnValue({ params: { filter: { id: '100' } } });
-    await expect(access.assertAccess('42', 'delete', actor)).rejects.toMatchObject({ code: 'SHIPMENT_ACCESS_DENIED' });
-    await expect(access.assertRunAccess('87', 'delete', actor, null)).rejects.toMatchObject({
+    await expect(access.assertRunAccess('87', 'delete', actor, null)).resolves.toBeUndefined();
+    await expect(access.assertAccess('42', 'read', { ...actor, roles: ['other'] })).rejects.toMatchObject({
       code: 'DOCUMENT_ACCESS_DENIED',
     });
+    expect(can).not.toHaveBeenCalled();
   });
 
   it('наследует право просмотра ВЭД выбранной компании в новой поставке', async () => {
     const { access, actor } = fixture({
+      common: [{ kind: 'role', subject: 'manager', rights: { read: true } }],
       '10': [{ kind: 'role', subject: 'manager', rights: { read: false } }],
     });
     await expect(access.assertDraftAccess('read', actor, '11')).resolves.toBeUndefined();
@@ -282,11 +284,34 @@ describe('Удаление документов ВЭД', () => {
   });
 
   it('сохраняет прежние права удаления файлов из несохранённого черновика', async () => {
-    const unrestricted = fixture();
+    const unrestricted = fixture({ common: [{ ...allowDelete, rights: { read: true } }] });
     await expect(unrestricted.access.assertDraftAccess('delete', unrestricted.actor)).resolves.toBeUndefined();
     const restricted = fixture({ common: [{ ...allowDelete, rights: { delete: false } }] });
     await expect(restricted.access.assertDraftAccess('delete', restricted.actor)).rejects.toMatchObject({
       code: 'DOCUMENT_ACCESS_DENIED',
     });
   });
+});
+
+it('учитывает запрет родителя для старых учредительных файлов и для списка разрешений', async () => {
+  const plugin = { db: { getRepository: () => ({ findOne: async () => ({ id: '10' }) }) } } as unknown as Plugin;
+  const sections = new DocumentSectionAccess({
+    read: async (section, company) =>
+      company === '10' ? [{ kind: 'role', subject: 'manager', rights: { read: section !== 'requests' } }] : [],
+    save: vi.fn(),
+  });
+  const access = new NocoBaseProcessDocumentAccess(plugin, sections);
+  const actor = { userId: '7', isRoot: false, roles: ['manager'], authorizationContext: {} };
+  await expect(access.assertCompanyAccess({ mode: 'company', companyId: '10' }, 'read', actor)).rejects.toMatchObject({
+    code: 'DOCUMENT_ACCESS_DENIED',
+  });
+  expect((await access.sectionPermissions('10', actor)).sections.corporate).toBe(false);
+});
+
+it('одинаково определяет компании общего рейса для редактора прав и для файла', async () => {
+  const { access, findRun, actor, can } = fixture();
+  findRun.mockResolvedValue({ get: () => [{ company_id: '10' }, { company_id: null }, { company_id: '10' }] });
+  expect(await access.documentCompanies({ mode: 'run', runId: '87' })).toEqual(['10']);
+  await expect(access.assertRunAccess('87', 'read', actor, null)).resolves.toBeUndefined();
+  expect(can).not.toHaveBeenCalled();
 });

@@ -27,7 +27,6 @@ import { ScopedDocuments } from './ScopedDocuments';
 import { CompanyRequestDocuments } from './CompanyRequestDocuments';
 import { DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
 import type { DocumentPreviewTarget } from './DocumentPreviewDialog';
-import { RecordAttachments } from './RecordAttachments';
 import { CatalogFileSearchResults } from './CatalogFileSearchResults';
 import {
   catalogNodeKey,
@@ -101,11 +100,9 @@ function Contents({
       );
     case 'contract':
       return (
-        <RecordAttachments
-          recordId={node.contract.id}
-          collection="contracts"
-          dataSourceKey="main"
-          fields={[{ name: 'documents', title: 'Основной документ', multiple: true, readOnly: true }]}
+        <CatalogAttachments
+          api={api}
+          query={{ kind: 'contractAttachments', companyId: node.company.id, contractId: node.contract.id }}
           extraFolders={[
             {
               id: 'agreements',
@@ -113,7 +110,6 @@ function Contents({
               open: () => open({ ...node, type: 'agreements' }),
             },
           ]}
-          readOnly
         />
       );
     case 'agreements':
@@ -153,12 +149,12 @@ function Contents({
         />
       );
     case 'permits':
-      return <PermitFiles api={api} company={node.company} open={open} />;
+      return <StandardFolders api={api} company={node.company} kind="permits" open={open} />;
     case 'runGroup':
     case 'permitGroup':
       if (node.folder.attachments) {
         return (
-          <NativeAttachments
+          <CatalogAttachments
             api={api}
             query={{ kind: 'permitAttachments', companyId: node.company.id, permitIds: node.folder.attachments }}
           />
@@ -183,7 +179,7 @@ function Contents({
         />
       );
     case 'permit':
-      return <NativeAttachments api={api} query={{ kind: 'attachments', permitId: node.permit.id }} />;
+      return <CatalogAttachments api={api} query={{ kind: 'attachments', permitId: node.permit.id }} />;
   }
 }
 
@@ -245,6 +241,7 @@ function StandardFolders({
   const [folders, setFolders] = useState<CatalogFolder[]>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
+  const permitsScope = useMemo(() => ({ companyId: company.id, companyArea: 'permits' as const }), [company.id]);
   useEffect(() => {
     let active = true;
     setError(undefined);
@@ -260,23 +257,39 @@ function StandardFolders({
       active = false;
     };
   }, [api, kind, company.id, attempt]);
-  if (error) {
+  const status = error ? (
+    <Alert type="error" message={error} action={<Button onClick={() => setAttempt(attempt + 1)}>Повторить</Button>} />
+  ) : !folders ? (
+    <Spin size="small" />
+  ) : null;
+  if (kind === 'permits') {
+    const extraFolders = (folders ?? []).map((folder) => ({
+      id: folder.id,
+      title: folder.title,
+      author: 'Система',
+      open: () => open({ type: 'permitGroup', company, folder }),
+    }));
     return (
-      <Alert type="error" message={error} action={<Button onClick={() => setAttempt(attempt + 1)}>Повторить</Button>} />
+      <ScopedDocuments
+        title="Разрешительные документы"
+        requestScope={permitsScope}
+        extraFolders={extraFolders}
+        readOnly
+      >
+        {status}
+      </ScopedDocuments>
     );
   }
-  if (!folders) return <Spin size="small" />;
-  if (!folders.length && kind === 'permits') return null;
-  const type = kind === 'runs' ? 'runGroup' : 'permitGroup';
-  const rows = folders.map((folder) => ({ id: folder.id, title: folder.title, author: 'Система' }));
-  if (kind === 'runs') rows.push({ id: 'unassigned', title: 'Поставки без рейса', author: 'Система' });
+  if (status) return status;
+  const rows = (folders ?? []).map((folder) => ({ id: folder.id, title: folder.title, author: 'Система' }));
+  rows.push({ id: 'unassigned', title: 'Поставки без рейса', author: 'Система' });
   return (
     <CatalogRows
       rows={rows}
       open={({ id }) => {
         if (id === 'unassigned') return open({ type: 'unassigned', company });
-        const folder = folders.find((item) => item.id === id);
-        if (folder) open({ type, company, folder });
+        const folder = folders?.find((item) => item.id === id);
+        if (folder) open({ type: 'runGroup', company, folder });
       }}
     />
   );
@@ -301,23 +314,6 @@ function ContractAgreements({
     [company.id, contract.id],
   );
   return <ScopedDocuments title="Доп. соглашение" requestScope={scope} readOnly={readOnly} />;
-}
-
-function PermitFiles({
-  api,
-  company,
-  open,
-}: {
-  api: DocumentsCatalogApi;
-  company: CatalogItem;
-  open: (node: CatalogNode) => void;
-}) {
-  const scope = useMemo(() => ({ companyId: company.id, companyArea: 'permits' as const }), [company.id]);
-  return (
-    <ScopedDocuments title="Разрешительные документы" requestScope={scope} readOnly>
-      <StandardFolders api={api} company={company} kind="permits" open={open} />
-    </ScopedDocuments>
-  );
 }
 
 function CorporateFiles({
@@ -346,32 +342,43 @@ function CorporateFiles({
   );
 }
 
-function NativeAttachments({
+function CatalogAttachments({
   api,
   query,
+  extraFolders,
 }: {
   api: DocumentsCatalogApi;
-  query: Extract<CatalogQuery, { kind: 'attachments' | 'permitAttachments' }>;
+  query: Extract<CatalogQuery, { kind: 'attachments' | 'permitAttachments' | 'contractAttachments' }>;
+  extraFolders?: Array<{ id: string; title: string; open(): void }>;
 }) {
   const client = useAPIClient();
   const [preview, setPreview] = useState<DocumentPreviewTarget>();
   function target(file: CatalogItem): DocumentPreviewTarget | undefined {
-    const owner = query.kind === 'permitAttachments' ? file.attachmentOwnerId : query.permitId;
-    if (owner === undefined) return;
+    if (query.kind === 'contractAttachments') {
+      const owner = { companyId: query.companyId, contractId: query.contractId };
+      return {
+        name: file.title,
+        size: file.file_size,
+        load: (signal) => api.openCatalogAttachment(owner, file.id, signal),
+      };
+    }
     if (query.kind === 'permitAttachments') {
+      const owner = file.attachmentOwnerId;
+      if (owner === undefined) return;
       return {
         name: file.title,
         size: file.file_size,
         load: (signal) => api.openPermitCatalogFile(query.companyId, owner, file.id, signal),
       };
     }
-    const files = new RecordAttachmentsApi(client, 'permit_documents', owner, 'documents', true, 'main');
+    const files = new RecordAttachmentsApi(client, 'permit_documents', query.permitId, 'documents', true, 'main');
     return { name: file.title, size: file.file_size, load: (signal) => files.open(file.id, signal) };
   }
   return (
     <>
       <DocumentsCatalogList
         fileList
+        extraFolders={extraFolders}
         api={api}
         query={query}
         open={(file) => setPreview(target(file))}

@@ -17,9 +17,7 @@ import { NocoBasePermitCatalog } from '../NocoBasePermitCatalog';
 import { NocoBaseProcessDocumentAccess } from '../NocoBaseProcessDocumentAccess';
 
 describe('Файлы разрешительных документов компании', () => {
-  const can = vi.fn(({ resource, action }: { resource: string; action: string }) =>
-    resource === 'our_companies' && action === 'get' ? { params: {} } : null,
-  );
+  const can = vi.fn(() => null);
   const actor = { userId: '4', roles: ['certifier'], isRoot: false, authorizationContext: { can } };
   const stream = vi.fn(async () => ({ stream: Readable.from('PDF') }));
   let db: Database;
@@ -40,7 +38,7 @@ describe('Файлы разрешительных документов комп�
     db.collection({
       name: 'permit_documents',
       fields: [
-        ...['status', 'document_type'].map((name) => ({ name, type: 'string' })),
+        ...['status', 'document_type', 'title'].map((name) => ({ name, type: 'string' })),
         { name: 'company_id', type: 'integer' },
         { name: 'internal_number', type: 'integer' },
         { name: 'documents', type: 'belongsToMany', target: 'attachments' },
@@ -64,13 +62,14 @@ describe('Файлы разрешительных документов комп�
           internal_number: 5,
           status: 'valid',
           document_type: type,
+          title: `RU-${id}/2026`,
           documents: [attachment],
         },
       });
     }
     const sections = new DocumentSectionAccess({
       read: async (_section, company) =>
-        company === '11' ? [{ kind: 'role', subject: 'certifier', rights: { read: false } }] : [],
+        company ? [{ kind: 'role', subject: 'certifier', rights: { read: company === '10' } }] : [],
       save: vi.fn(),
     });
     const access = new NocoBaseProcessDocumentAccess({ db } as Plugin, sections);
@@ -87,8 +86,8 @@ describe('Файлы разрешительных документов комп�
     expect(folders[0].children?.[0]).toMatchObject({
       title: '5',
       children: [
-        { title: 'ДС', attachments: [50] },
-        { title: 'СС', attachments: [52] },
+        { title: 'ДС — RU-50/2026', attachments: [50] },
+        { title: 'СС — RU-52/2026', attachments: [52] },
       ],
     });
     const files = await catalog.files('10', '50', actor);
@@ -99,7 +98,7 @@ describe('Файлы разрешительных документов комп�
     const result = await catalog.open('10', '50', '60', actor);
     expect(result.filename).toBe('Скан.pdf');
     expect(stream).toHaveBeenCalledTimes(1);
-    expect(can.mock.calls.every(([call]) => call.resource === 'our_companies')).toBe(true);
+    expect(can).not.toHaveBeenCalled();
   });
 
   it('учитывает запрет компании и принадлежность файла именно выбранной карточке', async () => {

@@ -14,6 +14,8 @@ import type { CatalogItem, CatalogQuery, DocumentsCatalogApi } from '../../../en
 import { DocumentsList } from './DocumentsList';
 import { blockClass, useDocumentsTheme } from './styles';
 
+type ExtraCatalogFolder = { id: string; title: string; open(): void };
+
 export function CatalogRows({
   rows,
   open,
@@ -21,6 +23,7 @@ export function CatalogRows({
   loading,
   download,
   editAccess,
+  extraFolders,
 }: {
   rows: CatalogItem[];
   open: (item: CatalogItem) => void;
@@ -28,6 +31,7 @@ export function CatalogRows({
   loading?: boolean;
   download?: (item: CatalogItem) => void;
   editAccess?: (item: CatalogItem) => void;
+  extraFolders?: ExtraCatalogFolder[];
 }) {
   const style = useDocumentsTheme();
   return (
@@ -35,6 +39,7 @@ export function CatalogRows({
       <DocumentsList
         files={fileList ? rows : []}
         loading={loading}
+        extraFolders={extraFolders}
         previewFile={open}
         downloadFile={download}
         folderNavigation={
@@ -68,6 +73,7 @@ export function DocumentsCatalogList({
   fileList = false,
   download,
   editAccess,
+  extraFolders,
 }: {
   api: DocumentsCatalogApi;
   query: CatalogQuery;
@@ -75,6 +81,7 @@ export function DocumentsCatalogList({
   fileList?: boolean;
   download?: (item: CatalogItem) => void;
   editAccess?: (item: CatalogItem) => void;
+  extraFolders?: ExtraCatalogFolder[];
 }) {
   const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
@@ -138,6 +145,7 @@ export function DocumentsCatalogList({
       )}
       <CatalogRows
         rows={pageRows}
+        extraFolders={extraFolders}
         open={open}
         editAccess={editAccess}
         fileList={fileList}

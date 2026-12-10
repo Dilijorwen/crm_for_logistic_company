@@ -8,7 +8,7 @@
  */
 
 import type { APIClient } from '@nocobase/client';
-import { catalogIdentifier, runCatalogFolders, runCatalogTitle } from './catalogFolders';
+import { catalogIdentifier } from './catalogFolders';
 import { RecordAttachmentsApi } from './RecordAttachmentsApi';
 
 export { catalogIdentifier };
@@ -21,13 +21,10 @@ export type CatalogQuery =
   | { kind: 'runs'; companyId: CatalogId }
   | { kind: 'shipments'; companyId: CatalogId; runId?: CatalogId }
   | { kind: 'shipments'; companyId?: undefined; runId: CatalogId }
-  | { kind: 'permits'; companyId: CatalogId }
   | { kind: 'contracts'; companyId: CatalogId; active: boolean }
   | { kind: 'permitAttachments'; companyId: CatalogId; permitIds: CatalogId[] }
   | { kind: 'attachments'; permitId: CatalogId }
-  | { kind: 'companyAttachments'; companyId: CatalogId };
-
-type AttachmentQuery = Extract<CatalogQuery, { kind: 'attachments' | 'companyAttachments' }>;
+  | { kind: 'contractAttachments'; companyId: CatalogId; contractId: CatalogId };
 
 export const catalogPageSize = 25;
 
@@ -39,12 +36,13 @@ function catalogResponse(data: unknown): Record<string, unknown> {
   return record(record(data).data ?? data);
 }
 
-function isPermitFolder(value: unknown): value is CatalogFolder {
-  const { id, title, children, attachments } = record(value);
+function isCatalogFolder(value: unknown): value is CatalogFolder {
+  const { id, title, children, items, attachments } = record(value);
   return (
     typeof id === 'string' &&
     typeof title === 'string' &&
-    (children === undefined || (Array.isArray(children) && children.every(isPermitFolder))) &&
+    (children === undefined || (Array.isArray(children) && children.every(isCatalogFolder))) &&
+    (items === undefined || (Array.isArray(items) && items.every(isCatalogFile))) &&
     (attachments === undefined ||
       (Array.isArray(attachments) && attachments.every((value) => catalogIdentifier(value) !== undefined)))
   );
@@ -61,75 +59,19 @@ function isCatalogFile(value: unknown): value is CatalogItem {
   );
 }
 
-function queryOptions(query: Exclude<CatalogQuery, { kind: 'permitAttachments' | 'attachments' }>) {
-  switch (query.kind) {
-    case 'companies':
-      return {
-        resource: 'our_companies',
-        label: 'name',
-        filter: query.runId ? { 'shipments.runs.id': query.runId } : undefined,
-      };
-    case 'runs':
-      return { resource: 'transport_runs', label: 'run_number', filter: { 'shipments.company_id': query.companyId } };
-    case 'shipments':
-      return {
-        resource: 'shipments',
-        label: 'shipment_number',
-        filter: {
-          ...(query.companyId !== undefined && { company_id: query.companyId }),
-          'runs.id': query.runId ?? null,
-        },
-      };
-    case 'permits':
-      return { resource: 'permit_documents', label: 'title', filter: { company_id: query.companyId } };
-    case 'contracts':
-      return {
-        resource: 'contracts',
-        label: 'name',
-        filter: {
-          'importers.id': query.companyId,
-          ...(query.active ? { is_active: true } : { $or: [{ is_active: false }, { is_active: null }] }),
-        },
-      };
-    case 'companyAttachments':
-      return { resource: 'our_companies.documents', label: 'title', parentId: query.companyId };
-  }
-}
-
 export class DocumentsCatalogApi {
   constructor(private readonly api: APIClient) {}
 
   async folders(kind: 'runs' | 'permits', companyId: CatalogId): Promise<CatalogFolder[]> {
-    if (kind === 'permits') {
-      const { data } = await this.api.request({
-        url: 'processDocuments:permitCatalogFolders',
-        method: 'post',
-        data: { companyId },
-      });
-      const { folders } = catalogResponse(data);
-      if (!Array.isArray(folders) || !folders.every(isPermitFolder))
-        throw new Error('Сервер вернул некорректный список папок.');
-      return folders;
-    }
-    const resource = queryOptions({ kind, companyId });
-    const rows: Record<string, unknown>[] = [];
-    const pageSize = 100;
-    for (let page = 1; ; page++) {
-      const response = await this.api.resource(resource.resource).list({
-        page,
-        pageSize,
-        sort: ['id'],
-        filter: resource.filter,
-        fields: ['id', 'run_number'],
-        appends: ['shipments.createdAt', 'vehicle.registration_number'],
-      });
-      const data = record(response.data);
-      if (!Array.isArray(data.data)) throw new Error('Сервер вернул некорректный список.');
-      rows.push(...data.data.map(record));
-      const count = record(data.meta).count;
-      if (!data.data.length || (typeof count === 'number' ? rows.length >= count : data.data.length < pageSize)) break;
-    }
-    return runCatalogFolders(rows);
+    const { data } = await this.api.request({
+      url: kind === 'permits' ? 'processDocuments:permitCatalogFolders' : 'processDocuments:catalogRunFolders',
+      method: 'post',
+      data: { companyId },
+    });
+    const { folders } = catalogResponse(data);
+    if (!Array.isArray(folders) || !folders.every(isCatalogFolder))
+      throw new Error('Сервер вернул некорректный список папок.');
+    return folders;
   }
 
   async list(query: CatalogQuery, page: number): Promise<{ rows: CatalogItem[]; total: number; incomplete?: boolean }> {
@@ -154,44 +96,22 @@ export class DocumentsCatalogApi {
         incomplete: false,
       };
     }
-    const options = queryOptions(query);
-    const isAttachment = query.kind === 'companyAttachments';
-    const response = await this.api.resource(options.resource, options.parentId).list({
-      page,
-      pageSize: catalogPageSize,
-      sort: [options.label, 'id'],
-      filter: options.filter,
-      ...(isAttachment ? {} : { fields: ['id', options.label, 'createdAt'] }),
-      appends: [
-        'createdBy.nickname',
-        'createdBy.username',
-        ...(query.kind === 'runs' ? ['vehicle.registration_number'] : []),
-      ],
+    const { data } = await this.api.request({
+      url: 'processDocuments:catalogList',
+      method: 'post',
+      data: { ...query, page },
     });
-    const data = record(response.data);
-    if (!Array.isArray(data.data)) throw new Error('Сервер вернул некорректный список.');
-    const rows = data.data.flatMap((value) => {
-      const item = record(value);
-      const id = catalogIdentifier(item.id);
-      if (id === undefined) return [];
-      const creator = record(item.createdBy);
-      const author = creator.nickname || creator.username;
-      const metadata = {
-        ...(typeof item.createdAt === 'string' && { createdAt: item.createdAt }),
-        ...(typeof author === 'string' && { author }),
-        ...(typeof item.size === 'number' && { file_size: item.size }),
-      };
-      if (query.kind === 'runs') return [{ id, title: runCatalogTitle(item, id), ...metadata }];
-      const name = item[options.label] ?? (isAttachment ? item.filename : undefined);
-      const prefix = query.kind === 'shipments' ? 'Поставка №' : '';
-      const title = typeof name === 'string' || typeof name === 'number' ? `${prefix}${name}` : String(id);
-      const extension = isAttachment && typeof item.extname === 'string' ? item.extname : '';
-      return [
-        { id, title: title.toLowerCase().endsWith(extension.toLowerCase()) ? title : title + extension, ...metadata },
-      ];
-    });
-    const count = record(data.meta).count;
-    return { rows, total: typeof count === 'number' ? count : rows.length };
+    const { data: rows, meta } = record(data);
+    const { total } = record(meta);
+    if (
+      !Array.isArray(rows) ||
+      !rows.every(isCatalogFile) ||
+      typeof total !== 'number' ||
+      !Number.isSafeInteger(total) ||
+      total < 0
+    )
+      throw new Error('Сервер вернул некорректный список.');
+    return { rows, total };
   }
 
   async listPermitAttachments(
@@ -250,19 +170,18 @@ export class DocumentsCatalogApi {
     return new RecordAttachmentsApi(this.api, 'permit_documents', id, 'documents', true, 'main');
   }
 
-  async attachmentDownload(query: AttachmentQuery, attachmentId: CatalogId): Promise<string> {
-    let url: unknown;
-    if (query.kind === 'attachments') {
-      const { files } = await this.permitFiles(query.permitId).load();
-      url = files.find((file) => String(file.id) === String(attachmentId))?.url;
-    } else {
-      const { resource, parentId } = queryOptions(query);
-      const response = await this.api.resource(resource, parentId).get({ filterByTk: attachmentId });
-      url = record(record(response.data).data).url;
-    }
-    if (typeof url !== 'string' || !url) throw new Error('Ссылка на файл недоступна.');
-    const target = new URL(url, window.location.origin);
-    if (target.protocol !== 'https:' && target.protocol !== 'http:') throw new Error('Недопустимый адрес файла.');
-    return target.href;
+  async openCatalogAttachment(
+    owner: { companyId: CatalogId; contractId: CatalogId },
+    attachmentId: CatalogId,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const response = await this.api.request<Blob>({
+      url: 'processDocuments:openCatalogAttachment',
+      method: 'post',
+      data: { ...owner, attachmentId },
+      responseType: 'blob',
+      signal,
+    });
+    return response.data;
   }
 }

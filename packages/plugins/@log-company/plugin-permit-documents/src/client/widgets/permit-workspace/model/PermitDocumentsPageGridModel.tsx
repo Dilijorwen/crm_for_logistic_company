@@ -8,12 +8,14 @@
  */
 
 import React from 'react';
-import { BlockGridModel, type TableBlockModel } from '@nocobase/client';
+import { BlockGridModel, TableBlockModel } from '@nocobase/client';
 import { decoratePermitTable } from '../ui/PermitWorkspaceTable';
+import { initializeWorkspaceSection } from './workspaceSection';
 
 export class PermitDocumentsPageGridModel extends BlockGridModel {
   onInit(options: unknown): void {
     super.onInit(options);
+    this.emitter.on('onSubModelAdded', this.initializeWorkspaceTable);
     this.context.defineMethod('decorateTableElement', (element: React.ReactElement, table: TableBlockModel) =>
       this.isWorkspaceTable(table) ? decoratePermitTable(element, table) : element,
     );
@@ -21,6 +23,22 @@ export class PermitDocumentsPageGridModel extends BlockGridModel {
       this.isWorkspaceTable(table),
     );
   }
+
+  async onDispatchEventStart(eventName: string): Promise<void> {
+    await super.onDispatchEventStart(eventName);
+    // Apply the default section before the native child table fetches its first page.
+    if (eventName === 'beforeRender') this.mapSubModels('items', this.initializeWorkspaceTable);
+  }
+
+  private readonly initializeWorkspaceTable = (item: unknown): void => {
+    if (
+      item instanceof TableBlockModel &&
+      item.collection?.name === 'permit_documents' &&
+      this.isWorkspaceTable(item)
+    ) {
+      initializeWorkspaceSection(item);
+    }
+  };
 
   private isWorkspaceTable(table: TableBlockModel): boolean {
     const name = table.collection?.name;

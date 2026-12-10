@@ -31,6 +31,7 @@ vi.mock('../DocumentsCatalogList', async (importOriginal) => ({
       runs: { id: '87', title: 'Рейс №87' },
       shipments: { id: '42', title: 'Поставка №1042' },
       permitAttachments: { id: '90', title: 'ДС.pdf', attachmentOwnerId: '51' },
+      contractAttachments: { id: '92', title: 'Контракт.pdf' },
     };
     const item = results[query.kind];
     return item ? (
@@ -131,6 +132,14 @@ describe('Действия с документами из общего файл�
     expect(screen.queryByRole('button', { name: 'Устав.pdf' })).toBeNull();
   });
 
+  it('оставляет вход в права для администратора при закрытых разделах компании', async () => {
+    client.request.mockResolvedValue({ data: { sections: {}, canManageAccess: true } });
+    render(<CompanyFilesBlock root={{ type: 'company', company: { id: '10', title: 'Компания' } }} />);
+    expect(await screen.findByRole('button', { name: /Права на документы/ })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Контракты' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Загрузить' })).toBeNull();
+  });
+
   it('показывает загрузку сразу в компании и скрывает разделы без права просмотра', async () => {
     client.request.mockResolvedValue({
       data: { data: { sections: { company: true, corporate: true, permits: false, ved: false } } },
@@ -186,6 +195,55 @@ describe('Действия с документами из общего файл�
           expect.objectContaining({
             url: 'processDocuments:openPermitCatalogFile',
             data: { companyId: '10', permitId: '51', attachmentId: '90' },
+            responseType: 'blob',
+          }),
+        ),
+      );
+    },
+  );
+
+  it.each(['папка', 'поиск'])(
+    'открывает основной документ контракта в пределах выбранной компании (%s)',
+    async (mode) => {
+      client.request.mockClear();
+      const company = { id: '20', title: 'Компания' };
+      const contract = { id: '17', title: 'Контракт №17' };
+      client.request.mockImplementation(async ({ url }) => {
+        if (url === 'processDocuments:search')
+          return {
+            data: {
+              data: [
+                {
+                  id: '92',
+                  title: 'Контракт.pdf',
+                  nodes: [
+                    { type: 'company', company },
+                    { type: 'contracts', company },
+                    { type: 'contract', company, contract },
+                  ],
+                  folders: [],
+                  target: { kind: 'attachment', collection: 'contracts', ownerId: contract.id },
+                },
+              ],
+            },
+          };
+        if (url === 'processDocuments:sectionPermissions') return { data: { sections: { contracts: true } } };
+        if (url === 'processDocuments:openCatalogAttachment') return { data: new Blob(['PDF']) };
+        throw new Error('В этом сценарии разрешены только запросы файлового менеджера.');
+      });
+      render(
+        <CompanyFilesBlock
+          root={mode === 'поиск' ? { type: 'company', company } : { type: 'contract', company, contract }}
+        />,
+      );
+      if (mode === 'поиск')
+        fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по файлам' }), { target: { value: 'Контракт' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Контракт.pdf' }));
+      await waitFor(() =>
+        expect(client.request).toHaveBeenCalledWith(
+          expect.objectContaining({
+            url: 'processDocuments:openCatalogAttachment',
+            data: { companyId: '20', contractId: '17', attachmentId: '92' },
             responseType: 'blob',
           }),
         ),

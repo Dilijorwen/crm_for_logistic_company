@@ -11,9 +11,7 @@ import { createMockDatabase, SnowflakeIdField, type Database, type FieldOptions,
 import actions from '@nocobase/actions';
 import { ResourceManager } from '@nocobase/resourcer';
 import type { Plugin } from '@nocobase/server';
-import type { Transaction } from 'sequelize';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PermitDocumentRepository } from '../application/ports/PermitDocumentRepository';
 import documentTechnicalRegulationsDefinition from '../collections/documentTechnicalRegulations';
 import permitDocumentsDefinition from '../collections/permitDocuments';
 import technicalRegulationsDefinition from '../collections/technicalRegulations';
@@ -26,11 +24,17 @@ import { AssignPermitDocumentNumber } from '../application/AssignPermitDocumentN
 import { NocoBasePermitDocumentNumberingRepository } from '../infrastructure/nocobase/NocoBasePermitDocumentNumberingRepository';
 import { PermitDocumentNumberingHooks } from '../interfaces/hooks/PermitDocumentNumberingHooks';
 import { PermitDocumentManagedFieldsGuard } from '../interfaces/http/PermitDocumentManagedFieldsGuard';
+import {
+  NocoBasePermitDocumentRepository,
+  PERMIT_DOCUMENT_WORKSPACE_STATUS_CHANGED,
+} from '../infrastructure/nocobase/NocoBasePermitDocumentRepository';
+import type { RegistryDocument } from '../domain/permit-document/RegistryDocument';
 import { PermitDocumentNumberingError } from '../domain/permit-document/PermitDocumentNumbering';
 
 describe('permit documents persistence', () => {
   let database: Database;
   let resourcer: ResourceManager;
+  let registryRepository: NocoBasePermitDocumentRepository;
   const assertCanLink = vi.fn(async (_id: string) => {});
 
   beforeEach(async () => {
@@ -65,14 +69,9 @@ describe('permit documents persistence', () => {
     const { name: reverseFieldName, ...reverseField } = companyPermitDocumentsField;
     permitDocuments.addField(companyFieldName, companyField as FieldOptions);
     companies.addField(reverseFieldName, reverseField as FieldOptions);
-    const repository = {
-      clearTechnicalRegulations: async (documentId: string, transaction?: Transaction) => {
-        await database
-          .getRepository('document_technical_regulations')
-          .destroy({ filter: { document_id: documentId }, transaction });
-      },
-    } as unknown as PermitDocumentRepository;
-    new PermitDocumentValidationHooks({ db: database } as unknown as Plugin, repository).register();
+    const pluginForDatabase = { db: database } as unknown as Plugin;
+    registryRepository = new NocoBasePermitDocumentRepository(pluginForDatabase);
+    new PermitDocumentValidationHooks(pluginForDatabase, registryRepository).register();
     resourcer = new ResourceManager();
     resourcer.define({ name: 'permit_documents', actions: { create: actions.create, update: actions.update } });
     const plugin = { db: database, app: { resourcer } } as unknown as Plugin;
@@ -91,6 +90,101 @@ describe('permit documents persistence', () => {
 
   afterEach(async () => {
     await database.close();
+  });
+
+  it('archives and resumes status changes from both registry paths, preserving manual moves', async () => {
+    const documents = database.getRepository('permit_documents');
+    const record = await documents.create({
+      values: { title: 'ДС-1', document_type: 'declaration_of_conformity' },
+    });
+    const id = String(record.get('id'));
+    const identity = { id, title: 'ДС-1', documentType: 'declaration_of_conformity' } as const;
+    const valid: RegistryDocument = {
+      externalId: '51',
+      externalStatus: '6',
+      documentName: identity.title,
+      documentType: identity.documentType,
+      status: 'valid',
+      validFrom: '2026-02-01',
+      validUntil: '2027-01-31',
+      productInformation: 'Продукт',
+      technicalRegulations: [],
+    };
+    const reloaded = () => documents.findOne({ filterByTk: id });
+    const checkedAt = new Date('2026-12-01T10:00:00Z');
+    const listener = vi.fn();
+    database.on(PERMIT_DOCUMENT_WORKSPACE_STATUS_CHANGED, listener);
+
+    expect(await registryRepository.applySuccess(identity, valid, identity.title, [], checkedAt)).toBe('UPDATED');
+    expect((await reloaded()).get('workspace_section')).toBe('active');
+    expect(listener).not.toHaveBeenCalled();
+
+    const suspended = { ...valid, status: 'suspended', externalStatus: '15' } as const;
+    expect(await registryRepository.applyStatusCheck(identity, '51', suspended, checkedAt)).toBe('UPDATED');
+    expect((await reloaded()).get('workspace_section')).toBe('archived');
+    expect(listener).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        documentId: id,
+        previousStatus: 'valid',
+        status: 'suspended',
+        previousSection: 'active',
+        section: 'archived',
+        validUntil: valid.validUntil,
+        transaction: expect.anything(),
+      }),
+    );
+    expect(await registryRepository.applySuccess(identity, valid, identity.title, [], checkedAt)).toBe('UPDATED');
+    expect((await reloaded()).get('workspace_section')).toBe('resumed');
+    expect(listener).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        previousStatus: 'suspended',
+        status: 'valid',
+        previousSection: 'archived',
+        section: 'resumed',
+      }),
+    );
+
+    expect(await registryRepository.moveWorkspaceSection(id, 'archived', { title: 'Другая запись' })).toBe(false);
+    expect(await registryRepository.moveWorkspaceSection(id, 'active', { title: identity.title })).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(await registryRepository.applyStatusCheck(identity, '51', suspended, checkedAt)).toBe('UPDATED');
+    expect(await registryRepository.applyStatusCheck(identity, '51', valid, checkedAt)).toBe('UPDATED');
+    expect((await reloaded()).get('workspace_section')).toBe('active');
+    expect((await reloaded()).get('workspace_manual')).toBe(true);
+    expect(await registryRepository.applyStatusCheck(identity, '51', valid, checkedAt)).toBe('UPDATED');
+    expect(listener).toHaveBeenCalledTimes(4);
+  });
+
+  it('rolls back a factual change and section move if notification enqueue fails', async () => {
+    const documents = database.getRepository('permit_documents');
+    const record = await documents.create({
+      values: { title: 'ДС-2', document_type: 'declaration_of_conformity' },
+    });
+    const id = String(record.get('id'));
+    const identity = { id, title: 'ДС-2', documentType: 'declaration_of_conformity' } as const;
+    const valid: RegistryDocument = {
+      externalId: '52',
+      externalStatus: '6',
+      documentName: identity.title,
+      documentType: identity.documentType,
+      status: 'valid',
+      validFrom: '2026-02-01',
+      validUntil: '2027-01-31',
+      productInformation: 'Продукт',
+      technicalRegulations: [],
+    };
+    const checkedAt = new Date('2026-12-01T10:00:00Z');
+    await registryRepository.applySuccess(identity, valid, identity.title, [], checkedAt);
+    database.on(PERMIT_DOCUMENT_WORKSPACE_STATUS_CHANGED, async () => {
+      throw new Error('test outbox failure');
+    });
+
+    await expect(
+      registryRepository.applyStatusCheck(identity, '52', { ...valid, status: 'terminated' }, checkedAt),
+    ).rejects.toThrow('test outbox failure');
+    const saved = await documents.findOne({ filterByTk: id });
+    expect(saved.get('status')).toBe('valid');
+    expect(saved.get('workspace_section')).toBe('active');
   });
 
   it.each(['initial', 'rebound'])(
@@ -237,7 +331,11 @@ describe('permit documents persistence', () => {
   it('creates a complete voluntary document, keeps manual values on edit and requires all associations', async () => {
     const repository = database.getRepository('permit_documents');
     const values = await manualValues();
+    const listener = vi.fn();
+    database.on(PERMIT_DOCUMENT_WORKSPACE_STATUS_CHANGED, listener);
     const document = await repository.create({ values });
+    expect(listener).not.toHaveBeenCalled();
+    expect(document.get('workspace_section')).toBe('active');
     expect(document.get('sync_status')).toBe('NOT_REQUIRED');
     expect(document.get('status')).toBe('valid');
     expect(document.get('period_until')).toBe('2099-12-31');
@@ -250,6 +348,17 @@ describe('permit documents persistence', () => {
     const updated = await repository.findOne({ filterByTk: '2001' });
     expect(updated.get('product_information')).toBe('Новая продукция');
     expect(updated.get('status')).toBe('terminated');
+    expect(updated.get('workspace_section')).toBe('archived');
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({
+        previousStatus: 'valid',
+        status: 'terminated',
+        previousSection: 'active',
+        section: 'archived',
+        validUntil: '2020-12-31',
+      }),
+    );
     await expect(repository.update({ filterByTk: '2001', values: { technical_regulations: [] } })).rejects.toThrow(
       'Заполните',
     );
@@ -261,6 +370,29 @@ describe('permit documents persistence', () => {
       }),
     ).rejects.toThrow('нельзя связывать');
     expect(await repository.count()).toBe(1);
+  });
+
+  it('moves voluntary documents when their local term expires and keeps a manual section', async () => {
+    const documents = database.getRepository('permit_documents');
+    const values = await manualValues();
+    await documents.create({ values });
+    const date = '2099-12-31';
+    const listener = vi.fn();
+    database.on(PERMIT_DOCUMENT_WORKSPACE_STATUS_CHANGED, listener);
+
+    await registryRepository.applyLocalState('2001', 'voluntary', '2000-12-31', 'terminated');
+    expect(listener).not.toHaveBeenCalled();
+    await registryRepository.applyLocalState('2001', 'voluntary', date, 'terminated');
+    const expired = await documents.findOne({ filterByTk: '2001' });
+    expect(expired.get('status')).toBe('terminated');
+    expect(expired.get('workspace_section')).toBe('archived');
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    await registryRepository.moveWorkspaceSection('2001', 'active');
+    await registryRepository.applyLocalState('2001', 'voluntary', date, 'terminated');
+    const manuallyMoved = await documents.findOne({ filterByTk: '2001' });
+    expect(manuallyMoved.get('workspace_section')).toBe('active');
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it('stores rental dates independently, permits renewal and rejects company and invalid periods', async () => {

@@ -58,7 +58,16 @@ it('меняет просмотр для всех страниц справоч�
       type: 'section' as const,
       section: 'ved' as const,
       title: 'ВЭД',
-      policies: [{ rules: [{ kind: 'role' as const, subject: 'denied', rights: { read: false } }], inherited: [] }],
+      policies: [
+        {
+          rules: roles.map(({ name }) => ({
+            kind: 'role' as const,
+            subject: name,
+            rights: { read: name !== 'denied' },
+          })),
+          inherited: [],
+        },
+      ],
     },
   ];
   render(
@@ -93,7 +102,11 @@ it('сохраняет выбор получателя и правки при п
   }
   render(<Editor />);
   await select('Выбор роли', 'Менеджеры');
+  const read = screen.getByRole('checkbox', { name: 'ВЭД · Просмотр' });
+  expect(read).not.toBeChecked();
   const remove = screen.getByRole('checkbox', { name: 'ВЭД · Удаление' });
+  expect(remove).toBeDisabled();
+  fireEvent.click(read);
   expect(remove).not.toBeChecked();
   fireEvent.click(remove);
   await select('Кому', 'Сотрудник');
@@ -293,8 +306,13 @@ it('из ПКМ «По запросу» показывает права учре
       return {
         data: {
           rules: [],
-          inherited:
-            data.section === 'requests' ? [{ kind: 'role', subject: 'manager', rights: { delete: false } }] : [],
+          inherited: [
+            {
+              kind: 'role',
+              subject: 'manager',
+              rights: { read: true, rename: true, delete: data.section !== 'requests' },
+            },
+          ],
         },
       };
     return { data: { constraints: [] } };
@@ -321,6 +339,50 @@ it('из ПКМ «По запросу» показывает права учре
   fireEvent.click(old);
   expect(screen.getByRole('checkbox', { name: 'Учредительные документы · Переименование' })).toBeEnabled();
 });
+
+it.each(['общие', 'локальные'])(
+  'выдаёт первые права на корень компании и показывает наследование до сохранения (%s)',
+  async (mode) => {
+    const request = vi.fn(async ({ url }) => {
+      if (url === 'processDocuments:getSectionAccess') return { data: { inherited: [], rules: [] } };
+      if (url === 'processDocuments:list')
+        return { data: { folders: [], files: [], breadcrumbs: [], permissions: {} } };
+      if (url === 'processDocuments:listCompanyFolderPatterns') return { data: { folders: [] } };
+      return { data: {} };
+    });
+    const company = mode === 'локальные' ? { id: '1', title: 'Нептун' } : undefined;
+    render(
+      <DocumentSectionAccessDialog
+        api={new ProcessDocumentsApi({ request })}
+        company={company}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    const parent = await screen.findByRole('checkbox', { name: 'Файлы в корне компании · Просмотр' });
+    const child = await screen.findByRole('checkbox', { name: 'По запросу · Просмотр' });
+    expect(child).toBeDisabled();
+    expect(parent).not.toBeChecked();
+    await waitFor(() => expect(parent).toBeEnabled());
+    fireEvent.click(parent);
+    await waitFor(() => expect(child).toBeEnabled());
+    expect(child).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить права' }));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: 'processDocuments:setSectionAccess',
+          data: {
+            section: 'company',
+            companyId: company?.id,
+            expectedRules: [],
+            rules: [{ kind: 'role', subject: 'manager', rights: { read: true, write: true } }],
+          },
+        }),
+      ),
+    );
+  },
+);
 
 it('при чтении старых grant-списков сохраняет права, полученные сотрудником одновременно через роль и лично', () => {
   const rules = folderAccessRules([

@@ -12,6 +12,7 @@ import {
   permitDocumentIdentifier,
   PermitDocumentNumberingError,
 } from '../../domain/permit-document/PermitDocumentNumbering';
+import { PERMIT_DOCUMENT_WORKSPACE_FIELDS } from '../../domain/permit-document/PermitDocumentWorkspacePolicy';
 
 const PROTECTED_ACTIONS = [
   'permit_documents.technical_regulations:add',
@@ -60,6 +61,9 @@ export class PermitDocumentManagedFieldsGuard {
         for (const raw of Array.isArray(payload) ? payload : [payload]) {
           if (!raw || typeof raw !== 'object') continue;
           const values = raw as Record<string, unknown>;
+          if (PERMIT_DOCUMENT_WORKSPACE_FIELDS.some((field) => field in values)) {
+            context.throw(403, 'Перемещайте документ между вкладками через действие в таблице.');
+          }
           const current =
             action === 'update' && parameters?.filterByTk != null
               ? await this.plugin.db

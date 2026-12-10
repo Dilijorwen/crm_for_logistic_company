@@ -9,6 +9,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { Plugin } from '@nocobase/server';
+import { DocumentSectionAccess } from '../DocumentSectionAccess';
 import { DocumentScopeService } from '../DocumentScopeService';
 import { documentStorageOwnerPath } from '../documentStorageOwnerPath';
 import type { DocumentFolderRecord, ProcessDocumentsRepository } from '../ports/ProcessDocumentsRepository';
@@ -45,7 +46,10 @@ describe('Документы заказа карго', () => {
   it('для изменений требует update и применяет область данных заказа', async () => {
     const findOne = vi.fn().mockResolvedValue(null);
     const plugin = { db: { getCollection: () => ({}), getRepository: () => ({ findOne }) } } as unknown as Plugin;
-    const access = new NocoBaseProcessDocumentAccess(plugin);
+    const access = new NocoBaseProcessDocumentAccess(
+      plugin,
+      new DocumentSectionAccess({ read: async () => [], save: vi.fn() }),
+    );
     const permissionFilter = vi.spyOn(access, 'permissionFilter').mockResolvedValue({ russian_client_id: '14' });
     await expect(access.assertCargoOrderAccess('19', 'read', actor)).rejects.toMatchObject({
       code: 'DOCUMENT_ACCESS_DENIED',

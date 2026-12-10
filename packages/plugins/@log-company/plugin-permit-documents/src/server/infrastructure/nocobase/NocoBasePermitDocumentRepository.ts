@@ -8,6 +8,7 @@
  */
 
 import type { Model, Transaction } from 'sequelize';
+import type { Filter } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import type {
   ApplySyncResult,
@@ -22,7 +23,14 @@ import {
   isPermitDocumentStatus,
   isPermitDocumentSyncStatus,
   isPermitDocumentType,
+  type PermitDocumentStatus,
+  toCalendarDate,
 } from '../../domain/permit-document/PermitDocumentPolicy';
+import {
+  type ManualPermitDocumentWorkspaceSection,
+  type PermitDocumentWorkspaceSection,
+  permitDocumentWorkspaceSection,
+} from '../../domain/permit-document/PermitDocumentWorkspacePolicy';
 import type { RegistryDocument, RegistryDocumentStatus } from '../../domain/permit-document/RegistryDocument';
 import { RegistryError } from '../../domain/permit-document/RegistryErrors';
 
@@ -39,6 +47,32 @@ interface PermitDocumentRow {
   status: unknown;
   last_checked_at: Date | string | null;
   category: 'ordinary' | 'rented' | 'voluntary';
+}
+
+interface LockedPermitDocumentRow {
+  id: string | number | bigint;
+  title: string;
+  document_type: string;
+  external_id: string | null;
+  category: string;
+  status: PermitDocumentStatus | null;
+  valid_until: string | Date | null;
+  workspace_section: PermitDocumentWorkspaceSection;
+  workspace_manual: boolean;
+}
+
+export const PERMIT_DOCUMENT_WORKSPACE_STATUS_CHANGED = 'permit_documents.workspaceStatusChanged';
+
+export interface PermitDocumentWorkspaceStatusChanged {
+  documentId: string;
+  title: string;
+  previousStatus: PermitDocumentStatus;
+  status: PermitDocumentStatus;
+  previousSection: PermitDocumentWorkspaceSection;
+  section: PermitDocumentWorkspaceSection;
+  validUntil: string | null;
+  checkedAt: Date;
+  transaction: Transaction;
 }
 
 interface TechnicalRegulationRow {
@@ -138,6 +172,7 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
       if (current === 'MISSING' || current === 'STALE') {
         return current;
       }
+      const section = this.sectionForStatus(current, document.status);
       const regulationIds: string[] = [];
       for (const candidate of this.uniqueCandidates(regulations)) {
         regulationIds.push(await this.resolveTechnicalRegulation(candidate, transaction));
@@ -148,6 +183,7 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
              external_id = :externalId,
              external_status = :externalStatus,
              status = :status,
+             workspace_section = :section,
              valid_from = :validFrom,
              valid_until = :validUntil,
              product_information = :productInformation,
@@ -169,6 +205,7 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
             externalId: document.externalId,
             externalStatus: document.externalStatus,
             status: document.status,
+            section,
             validFrom: document.validFrom,
             validUntil: document.validUntil,
             productInformation: document.productInformation,
@@ -180,6 +217,7 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
         },
       );
       await this.replaceTechnicalRegulations(identity.id, regulationIds, transaction);
+      await this.publishStatusChange(current, document.status, section, document.validUntil, checkedAt, transaction);
       return 'UPDATED';
     });
   }
@@ -195,10 +233,12 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
       if (current === 'MISSING' || current === 'STALE') {
         return current;
       }
+      const section = this.sectionForStatus(current, document.status);
       await this.plugin.db.sequelize.query(
         `update permit_documents
          set external_status = :externalStatus,
              status = :status,
+             workspace_section = :section,
              sync_status = 'SUCCESS',
              last_checked_at = :checkedAt,
              last_sync_error = null,
@@ -209,12 +249,46 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
             id: identity.id,
             externalStatus: document.externalStatus,
             status: document.status,
+            section,
             checkedAt,
           },
           transaction,
         },
       );
+      await this.publishStatusChange(
+        current,
+        document.status,
+        section,
+        toCalendarDate(current.valid_until),
+        checkedAt,
+        transaction,
+      );
       return 'UPDATED';
+    });
+  }
+
+  async moveWorkspaceSection(
+    id: string,
+    section: ManualPermitDocumentWorkspaceSection,
+    filter?: Filter,
+  ): Promise<boolean> {
+    return this.plugin.db.sequelize.transaction(async (transaction) => {
+      if (!(await this.lockDocument(id, transaction))) return false;
+      if (filter) {
+        const permitted = await this.plugin.db.getRepository('permit_documents').findOne({
+          filterByTk: id,
+          filter,
+          fields: ['id'],
+          transaction,
+        });
+        if (!permitted) return false;
+      }
+      await this.plugin.db.sequelize.query(
+        `update permit_documents set workspace_section = :section, workspace_manual = true, "updatedAt" = :updatedAt
+         where id = :id and (workspace_section <> :section or not workspace_manual)`,
+        { replacements: { id, section, updatedAt: new Date() }, transaction },
+      );
+      return true;
     });
   }
 
@@ -266,14 +340,55 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
   }
 
   async applyLocalState(id: string, category: 'rented' | 'voluntary', until: string, state: string): Promise<void> {
-    const field = category === 'rented' ? 'rental_status' : 'status';
-    const dateField = category === 'rented' ? 'rental_until' : 'valid_until';
+    if (category === 'rented') {
+      await this.plugin.db.sequelize.query(
+        `update permit_documents set rental_status = :state
+         where id = :id and category = 'rented' and rental_until = :until
+         and (rental_status is null or rental_status <> :state)`,
+        { replacements: { id, until, state } },
+      );
+      return;
+    }
+    if (!isPermitDocumentStatus(state)) return;
+    await this.plugin.db.sequelize.transaction(async (transaction) => {
+      const current = await this.lockDocument(id, transaction);
+      if (
+        current?.category !== 'voluntary' ||
+        toCalendarDate(current.valid_until) !== until ||
+        current.status === state
+      ) {
+        return;
+      }
+      await this.updateVoluntaryStatus(current, state, until, transaction);
+    });
+  }
+
+  async recordVoluntaryStatusChange(
+    documentId: string,
+    title: string,
+    status: PermitDocumentStatus,
+    validUntil: string | null,
+    transaction: TransactionContext,
+  ): Promise<void> {
+    const current = await this.lockDocument(documentId, transaction as Transaction);
+    if (!current || current.status === status) return;
+    await this.updateVoluntaryStatus({ ...current, title }, status, validUntil, transaction as Transaction);
+  }
+
+  private async updateVoluntaryStatus(
+    current: LockedPermitDocumentRow,
+    status: PermitDocumentStatus,
+    validUntil: string | null,
+    transaction: Transaction,
+  ): Promise<void> {
+    const section = this.sectionForStatus(current, status);
+    const checkedAt = new Date();
     await this.plugin.db.sequelize.query(
-      `update permit_documents set ${field} = :state
-      where id = :id and category = :category and ${dateField} = :until
-      and (${field} is null or ${field} <> :state)`,
-      { replacements: { id, category, until, state } },
+      `update permit_documents set status = :status, workspace_section = :section, "updatedAt" = :checkedAt
+       where id = :id`,
+      { replacements: { id: String(current.id), status, section, checkedAt }, transaction },
     );
+    await this.publishStatusChange(current, status, section, validUntil, checkedAt, transaction);
   }
 
   async clearTechnicalRegulations(documentId: string, transaction?: TransactionContext): Promise<void> {
@@ -316,30 +431,56 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
     identity: PermitDocumentIdentity,
     transaction: Transaction,
     expectedExternalId?: string,
-  ): Promise<'UPDATED' | 'STALE' | 'MISSING'> {
-    const [rows] = (await this.plugin.db.sequelize.query(
-      `select id, title, document_type, external_id, category from permit_documents where id = :id limit 1 for update`,
-      { replacements: { id: identity.id }, transaction },
-    )) as unknown as [
-      Array<{
-        id: string | number | bigint;
-        title: string;
-        document_type: string;
-        external_id: string | null;
-        category: string;
-      }>,
-      unknown,
-    ];
-    if (!rows[0]) {
-      return 'MISSING';
-    }
+  ): Promise<LockedPermitDocumentRow | 'STALE' | 'MISSING'> {
+    const current = await this.lockDocument(identity.id, transaction);
+    if (!current) return 'MISSING';
     const identityMatches =
-      rows[0].category !== 'voluntary' &&
-      (identity.category === undefined || rows[0].category === identity.category) &&
-      rows[0].title === identity.title &&
-      rows[0].document_type === identity.documentType;
-    const externalIdMatches = expectedExternalId === undefined || rows[0].external_id === expectedExternalId;
-    return identityMatches && externalIdMatches ? 'UPDATED' : 'STALE';
+      current.category !== 'voluntary' &&
+      (identity.category === undefined || current.category === identity.category) &&
+      current.title === identity.title &&
+      current.document_type === identity.documentType;
+    const externalIdMatches = expectedExternalId === undefined || current.external_id === expectedExternalId;
+    return identityMatches && externalIdMatches ? current : 'STALE';
+  }
+
+  private async lockDocument(id: string, transaction: Transaction): Promise<LockedPermitDocumentRow | undefined> {
+    const lock = this.plugin.db.sequelize.getDialect() === 'sqlite' ? '' : ' for update';
+    const [rows] = (await this.plugin.db.sequelize.query(
+      `select id, title, document_type, external_id, category, status, valid_until, workspace_section, workspace_manual
+       from permit_documents where id = :id${lock}`,
+      { replacements: { id }, transaction },
+    )) as unknown as [LockedPermitDocumentRow[], unknown];
+    return rows[0];
+  }
+
+  private sectionForStatus(
+    current: LockedPermitDocumentRow,
+    status: PermitDocumentStatus,
+  ): PermitDocumentWorkspaceSection {
+    return permitDocumentWorkspaceSection(current.workspace_section, current.workspace_manual, current.status, status);
+  }
+
+  private async publishStatusChange(
+    current: LockedPermitDocumentRow,
+    status: PermitDocumentStatus,
+    section: PermitDocumentWorkspaceSection,
+    validUntil: string | null,
+    checkedAt: Date,
+    transaction: Transaction,
+  ): Promise<void> {
+    if (!isPermitDocumentStatus(current.status) || current.status === status) return;
+    const event: PermitDocumentWorkspaceStatusChanged = {
+      documentId: String(current.id),
+      title: current.title,
+      previousStatus: current.status,
+      status,
+      previousSection: current.workspace_section,
+      section,
+      validUntil,
+      checkedAt,
+      transaction,
+    };
+    await this.plugin.db.emitAsync(PERMIT_DOCUMENT_WORKSPACE_STATUS_CHANGED, event);
   }
 
   private async resolveTechnicalRegulation(

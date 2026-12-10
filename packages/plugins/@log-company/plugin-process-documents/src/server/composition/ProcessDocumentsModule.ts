@@ -33,6 +33,8 @@ import { RenameProcessDocumentEntry } from '../application/RenameProcessDocument
 import { SearchCatalogDocuments } from '../application/SearchCatalogDocuments';
 import { NocoBaseCatalogSearch } from '../infrastructure/nocobase/NocoBaseCatalogSearch';
 import { NocoBasePermitCatalog } from '../infrastructure/nocobase/NocoBasePermitCatalog';
+import { ReadCompanyFileCatalog } from '../application/ReadCompanyFileCatalog';
+import { NocoBaseCompanyFileCatalog } from '../infrastructure/nocobase/NocoBaseCompanyFileCatalog';
 import { ReadPermitCatalog } from '../application/ReadPermitCatalog';
 import { createCatalogSearchCursorCodec } from '../infrastructure/nocobase/CatalogSearchCursorCodec';
 import { ListProcessDocuments } from '../application/ListProcessDocuments';
@@ -74,6 +76,10 @@ export class ProcessDocumentsModule {
 
     const actions = {
       list: new ListProcessDocuments(repository, scopeService),
+      companyFileCatalog: new ReadCompanyFileCatalog(
+        new NocoBaseCompanyFileCatalog(this.plugin.db, fileManager),
+        access,
+      ),
       permitCatalog: new ReadPermitCatalog(new NocoBasePermitCatalog(this.plugin.db, fileManager), (companyId, actor) =>
         access.assertCompanyAccess({ mode: 'company', companyId, companyArea: 'permits' }, 'read', actor),
       ),
@@ -81,8 +87,8 @@ export class ProcessDocumentsModule {
         (actor, request) => new NocoBaseCatalogSearch(this.plugin.db, scopeService, access, actor, request),
         createCatalogSearchCursorCodec(this.plugin.app.name),
       ),
-      saveAccessChanges: new SaveDocumentAccessChanges(repository, scopeService, rules, (id, actor, transaction) =>
-        access.assertCompanyRecord(id, 'read', actor, transaction),
+      saveAccessChanges: new SaveDocumentAccessChanges(repository, scopeService, rules, (id, _actor, transaction) =>
+        access.assertCompanyExists(id, transaction),
       ),
       folderPatterns: new ManageDocumentFolderPatterns(
         scopeService,

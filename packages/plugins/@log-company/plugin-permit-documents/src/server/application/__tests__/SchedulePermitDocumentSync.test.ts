@@ -33,4 +33,17 @@ describe('SchedulePermitDocumentSync', () => {
     expect(queue.enqueue).toHaveBeenNthCalledWith(2, '2', 'STATUS_ONLY');
     expect(logger.error).toHaveBeenCalled();
   });
+
+  it('uses the Vladivostok date and queues a status-only check on the final day', async () => {
+    const repository = {} as PermitDocumentRepository;
+    const queue = { enqueue: vi.fn().mockResolvedValue(undefined) };
+    const clock = { now: () => new Date('2026-12-09T14:00:00Z') };
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const listFinalDayStatusCheckIds = vi.fn().mockResolvedValue(['42']);
+    const schedule = new SchedulePermitDocumentSync(repository, queue, clock, logger);
+
+    await expect(schedule.enqueueFinalDayChecks({ listFinalDayStatusCheckIds })).resolves.toBe(1);
+    expect(listFinalDayStatusCheckIds).toHaveBeenCalledWith('2026-12-10', 10_000);
+    expect(queue.enqueue).toHaveBeenCalledWith('42', 'STATUS_ONLY');
+  });
 });

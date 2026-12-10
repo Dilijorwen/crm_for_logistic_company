@@ -10,6 +10,7 @@
 import type { Plugin } from '@nocobase/server';
 import { AssignPermitDocumentNumber } from '../application/AssignPermitDocumentNumber';
 import { CheckPermitDocumentStatus } from '../application/CheckPermitDocumentStatus';
+import { NotifyPermitDocumentDeadlines } from '../application/NotifyPermitDocumentDeadlines';
 import { SchedulePermitDocumentSync } from '../application/SchedulePermitDocumentSync';
 import { SynchronizePermitDocument } from '../application/SynchronizePermitDocument';
 import { RefreshPermitDocumentLifecycle } from '../application/RefreshPermitDocumentLifecycle';
@@ -17,6 +18,7 @@ import { FetchJsonTransport } from '../infrastructure/http/FetchJsonTransport';
 import { FetchTextTransport } from '../infrastructure/http/FetchTextTransport';
 import { NocoBasePermitDocumentRepository } from '../infrastructure/nocobase/NocoBasePermitDocumentRepository';
 import { NocoBasePermitDocumentNumberingRepository } from '../infrastructure/nocobase/NocoBasePermitDocumentNumberingRepository';
+import { NocoBasePermitDocumentNotifications } from '../infrastructure/nocobase/NocoBasePermitDocumentNotifications';
 import { NocoBasePermitDocumentPairAccess } from '../infrastructure/nocobase/NocoBasePermitDocumentPairAccess';
 import { NocoBasePermitDocumentSyncQueue } from '../infrastructure/nocobase/NocoBasePermitDocumentSyncQueue';
 import { NocoBaseSyncLogger, SystemSyncClock } from '../infrastructure/nocobase/SystemSyncSupport';
@@ -30,9 +32,11 @@ import { SwisPermitRegistryClient } from '../infrastructure/registry/SwisPermitR
 import { SwisResponseParser } from '../infrastructure/registry/SwisResponseParser';
 import { PermitDocumentValidationHooks } from '../interfaces/hooks/PermitDocumentValidationHooks';
 import { PermitDocumentNumberingHooks } from '../interfaces/hooks/PermitDocumentNumberingHooks';
+import { PermitDocumentStatusNotifications } from '../interfaces/hooks/PermitDocumentStatusNotifications';
 import { PermitDocumentManagedFieldsGuard } from '../interfaces/http/PermitDocumentManagedFieldsGuard';
 import { PermitDocumentSubmitSyncMiddleware } from '../interfaces/http/PermitDocumentSubmitSyncMiddleware';
 import { PermitDocumentSyncController } from '../interfaces/http/PermitDocumentSyncController';
+import { PermitDocumentWorkspaceController } from '../interfaces/http/PermitDocumentWorkspaceController';
 import { PermitDocumentSyncScheduler } from '../interfaces/scheduling/PermitDocumentSyncScheduler';
 
 const DEFAULT_FSA_BASE_URL = 'https://pub.fsa.gov.ru';
@@ -41,6 +45,7 @@ const DEFAULT_SWIS_BASE_URL = 'https://swis.trade.kg';
 
 export class PermitDocumentsModule {
   private scheduler: PermitDocumentSyncScheduler | null = null;
+  private statusNotifications: PermitDocumentStatusNotifications | null = null;
 
   constructor(private readonly plugin: Plugin) {}
 
@@ -83,6 +88,10 @@ export class PermitDocumentsModule {
     new PermitDocumentManagedFieldsGuard(this.plugin).register();
     new PermitDocumentSubmitSyncMiddleware(this.plugin, repository, synchronize, logger).register();
     new PermitDocumentSyncController(this.plugin, synchronize).register();
+    new PermitDocumentWorkspaceController(this.plugin, repository).register();
+    const notifications = new NocoBasePermitDocumentNotifications(this.plugin);
+    this.statusNotifications = new PermitDocumentStatusNotifications(this.plugin, notifications);
+    this.statusNotifications.register();
     this.scheduler = new PermitDocumentSyncScheduler(
       this.plugin,
       synchronize,
@@ -90,6 +99,8 @@ export class PermitDocumentsModule {
       schedule,
       logger,
       new RefreshPermitDocumentLifecycle(repository, clock),
+      new NotifyPermitDocumentDeadlines(notifications, clock),
+      notifications,
     );
     this.scheduler.register();
   }
@@ -97,6 +108,8 @@ export class PermitDocumentsModule {
   dispose(): void {
     this.scheduler?.dispose();
     this.scheduler = null;
+    this.statusNotifications?.dispose();
+    this.statusNotifications = null;
   }
 
   private urlFromEnvironment(name: string, fallback: string): string {

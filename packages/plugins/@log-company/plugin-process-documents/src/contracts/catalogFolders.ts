@@ -27,6 +27,11 @@ const calendar = new Intl.DateTimeFormat('ru-RU', {
   month: '2-digit',
 });
 const months = new Intl.DateTimeFormat('ru-RU', { month: 'long', timeZone: catalogTimeZone });
+const permitSections: Record<string, string> = {
+  active: 'В работе',
+  archived: 'Архив',
+  resumed: 'Возобновлённые',
+};
 const permitStatuses: Record<string, string> = {
   valid: 'Действителен',
   suspended: 'Приостановлен',
@@ -74,34 +79,69 @@ export function runCatalogFolders(rows: Record<string, unknown>[]): CatalogFolde
   return folders;
 }
 
-export function permitCatalogFolders(rows: Record<string, unknown>[]): CatalogFolder[] {
-  const byStatus = new Map<string, Map<CatalogId, Map<string, CatalogId[]>>>();
+type CatalogPermit = { id: CatalogId; type: string; number: string };
+
+export function permitCatalogFolders(
+  rows: Record<string, unknown>[],
+  includeWorkspaceSections = false,
+): CatalogFolder[] {
+  if (!includeWorkspaceSections) return permitStatusFolders(rows);
+
+  const bySection = new Map<string, Record<string, unknown>[]>();
+  for (const row of rows) {
+    const section = String(row.workspace_section);
+    const defaultSection = row.status === 'suspended' || row.status === 'terminated' ? 'archived' : 'active';
+    const sectionKey = Object.prototype.hasOwnProperty.call(permitSections, section) ? section : defaultSection;
+    const documents = bySection.get(sectionKey) ?? [];
+    documents.push(row);
+    bySection.set(sectionKey, documents);
+  }
+  return Object.entries(permitSections).map(([id, title]) => ({
+    id,
+    title,
+    children: permitStatusFolders(bySection.get(id) ?? []),
+  }));
+}
+
+function permitStatusFolders(rows: Record<string, unknown>[]): CatalogFolder[] {
+  const byStatus = new Map<string, Map<string, CatalogPermit[]>>();
   for (const row of rows) {
     const id = catalogIdentifier(row.id);
     if (id === undefined) continue;
     const status = String(row.status);
     const statusKey = Object.prototype.hasOwnProperty.call(permitStatuses, status) ? status : 'unspecified';
-    const number = String(catalogIdentifier(row.internal_number) ?? id);
+    const internalNumber = String(catalogIdentifier(row.internal_number) ?? id);
     const typeKey = String(row.document_type);
-    const type = Object.prototype.hasOwnProperty.call(permitTypes, typeKey) ? permitTypes[typeKey] : 'Без типа';
-    const byNumber = byStatus.get(statusKey) || new Map<CatalogId, Map<string, CatalogId[]>>();
-    const byType = byNumber.get(number) || new Map<string, CatalogId[]>();
-    byType.set(type, [...(byType.get(type) || []), id]);
-    byNumber.set(number, byType);
+    const type = Object.prototype.hasOwnProperty.call(permitTypes, typeKey) ? typeKey : 'unspecified';
+    const number = typeof row.title === 'string' ? row.title.trim() : '';
+    const byNumber = byStatus.get(statusKey) ?? new Map<string, CatalogPermit[]>();
+    const documents = byNumber.get(internalNumber) ?? [];
+    documents.push({ id, type, number });
+    byNumber.set(internalNumber, documents);
     byStatus.set(statusKey, byNumber);
   }
   return [...Object.keys(permitStatuses), 'unspecified'].flatMap((status) => {
     const byNumber = byStatus.get(status);
     if (!byNumber) return [];
-    const children = [...byNumber].map(
-      ([id, byType]): CatalogFolder => ({
-        id: String(id),
-        title: String(id),
-        ...(byType.size === 1
-          ? { attachments: [...byType.values()][0] }
-          : { children: [...byType].map(([type, attachments]) => ({ id: type, title: type, attachments })) }),
-      }),
-    );
+    const children = [...byNumber].map(([id, documents]) => permitNumberFolder(id, documents));
     return [{ id: status, title: permitStatuses[status] || 'Без статуса', children }];
   });
+}
+
+function permitNumberFolder(id: string, documents: CatalogPermit[]): CatalogFolder {
+  if (documents.every(({ type }) => type === documents[0].type)) {
+    return { id, title: id, attachments: documents.map((document) => document.id) };
+  }
+  return {
+    id,
+    title: id,
+    children: documents.map(({ id: documentId, type, number }) => {
+      const typeTitle = permitTypes[type] ?? 'Без типа';
+      return {
+        id: `document-${documentId}`,
+        title: number ? `${typeTitle} — ${number}` : typeTitle,
+        attachments: [documentId],
+      };
+    }),
+  };
 }

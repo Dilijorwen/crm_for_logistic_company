@@ -11,6 +11,7 @@ import {
   companyRequestFolderTitle,
   companyRequestFolderTypes,
   contractAreaId,
+  documentSectionPath,
   isCompanyRequestFolder,
   type DocumentSection,
   type FolderAccessConstraint,
@@ -67,9 +68,9 @@ export class GetDocumentFolderConstraints {
       constraints.push({ type: 'section', section: 'ved', title: titles.ved, policies, readPolicies });
     } else if (scope.mode === 'company') {
       const area = scope.companyArea;
-      const sections: DocumentSection[] = [
+      const sections = documentSectionPath(
         contractAreaId(area) ? 'contracts' : area === 'permits' || area === 'company' ? area : 'corporate',
-      ];
+      );
       if (area === 'company' && breadcrumbs[0] && isCompanyRequestFolder(breadcrumbs[0].title)) {
         sections.push('requests');
         if (breadcrumbs[1]?.title === companyRequestFolderTypes.our_companies) sections.push('corporate');

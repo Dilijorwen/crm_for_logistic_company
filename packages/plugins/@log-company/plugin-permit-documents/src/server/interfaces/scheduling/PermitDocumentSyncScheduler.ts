@@ -13,17 +13,19 @@ import { CheckPermitDocumentStatus } from '../../application/CheckPermitDocument
 import { SchedulePermitDocumentSync } from '../../application/SchedulePermitDocumentSync';
 import { SynchronizePermitDocument } from '../../application/SynchronizePermitDocument';
 import type { RefreshPermitDocumentLifecycle } from '../../application/RefreshPermitDocumentLifecycle';
+import type { NotifyPermitDocumentDeadlines } from '../../application/NotifyPermitDocumentDeadlines';
 import type { PermitDocumentSyncMode } from '../../application/ports/PermitDocumentSyncQueue';
 import type { SyncLogger } from '../../application/ports/PermitDocumentSyncSupport';
 import {
   PERMIT_DOCUMENT_SYNC_CHANNEL,
   type PermitDocumentSyncMessage,
 } from '../../infrastructure/nocobase/NocoBasePermitDocumentSyncQueue';
+import type { NocoBasePermitDocumentNotifications } from '../../infrastructure/nocobase/NocoBasePermitDocumentNotifications';
 
 const SCHEDULE_TIME_ZONE = 'Asia/Vladivostok';
 
 export class PermitDocumentSyncScheduler {
-  private cronJob: CronJob | null = null;
+  private readonly cronJobs: CronJob[] = [];
 
   constructor(
     private readonly plugin: Plugin,
@@ -32,6 +34,8 @@ export class PermitDocumentSyncScheduler {
     private readonly schedule: SchedulePermitDocumentSync,
     private readonly logger: SyncLogger,
     private readonly lifecycle: RefreshPermitDocumentLifecycle,
+    private readonly deadlines: NotifyPermitDocumentDeadlines,
+    private readonly notifications: NocoBasePermitDocumentNotifications,
   ) {}
 
   register(): void {
@@ -51,46 +55,64 @@ export class PermitDocumentSyncScheduler {
         await this.synchronize.execute(syncMessage.documentId);
       },
     });
-    this.cronJob = this.plugin.app.cronJobManager.addJob({
-      cronTime: '0 0 0 * * *',
-      timeZone: SCHEDULE_TIME_ZONE,
-      onTick: async () => {
-        try {
-          await this.lifecycle.execute();
+    this.addJob('0 0 0 * * *', async () => {
+      await this.runSafely('refresh local permit document status', () => this.lifecycle.execute());
+      await this.runSafely('queue permit document deadline notices', () => this.deadlines.execute());
+    });
+    this.addJob(
+      '0 0 1 * * *',
+      () =>
+        this.runSafely('schedule daily permit document synchronization', async () => {
           const count = await this.schedule.enqueueDailyDue();
           this.logger.info('Daily permit document synchronization scheduled.', { count });
-        } catch (error) {
-          this.logger.error('Daily permit document synchronization scheduling failed.', {
-            errorName: error instanceof Error ? error.name : 'UnknownError',
-          });
-        }
-      },
-    });
+        }),
+      'Europe/Moscow',
+    );
+    this.addJob('0 0 18 * * *', () =>
+      this.runSafely('schedule final-day permit document status checks', async () => {
+        const count = await this.schedule.enqueueFinalDayChecks(this.notifications);
+        this.logger.info('Final-day permit document status checks scheduled.', { count });
+      }),
+    );
+    this.addJob('15 * * * * *', this.deliverNotifications);
     this.plugin.app.on('afterStart', this.recoverPending);
     this.plugin.app.on('beforeStop', this.unsubscribeQueue);
   }
 
   dispose(): void {
     this.unsubscribeQueue();
-    if (this.cronJob) {
-      this.plugin.app.cronJobManager.removeJob(this.cronJob);
-      this.cronJob = null;
-    }
+    for (const job of this.cronJobs) this.plugin.app.cronJobManager.removeJob(job);
+    this.cronJobs.length = 0;
     this.plugin.app.off('afterStart', this.recoverPending);
     this.plugin.app.off('beforeStop', this.unsubscribeQueue);
   }
 
   private readonly recoverPending = async (): Promise<void> => {
-    try {
-      await this.lifecycle.execute();
+    await this.runSafely('refresh local permit document status', () => this.lifecycle.execute());
+    await this.runSafely('recover pending permit document synchronizations', async () => {
       const count = await this.schedule.recoverPending();
       this.logger.info('Pending permit document synchronizations recovered.', { count });
-    } catch (error) {
-      this.logger.error('Pending permit document synchronization recovery failed.', {
-        errorName: error instanceof Error ? error.name : 'UnknownError',
-      });
-    }
+    });
+    await this.runSafely('queue permit document deadline notices', () => this.deadlines.execute());
+    await this.deliverNotifications();
   };
+
+  private readonly deliverNotifications = (): Promise<void> =>
+    this.runSafely('deliver permit document notices', async () => {
+      await this.notifications.deliverPending();
+    });
+
+  private addJob(cronTime: string, onTick: () => Promise<void>, timeZone = SCHEDULE_TIME_ZONE): void {
+    this.cronJobs.push(this.plugin.app.cronJobManager.addJob({ cronTime, timeZone, onTick }));
+  }
+
+  private async runSafely(operation: string, run: () => Promise<unknown>): Promise<void> {
+    try {
+      await run();
+    } catch (error) {
+      this.logger.error(`Failed to ${operation}.`, { errorName: error instanceof Error ? error.name : 'UnknownError' });
+    }
+  }
 
   private readonly unsubscribeQueue = (): void => {
     this.plugin.app.eventQueue.unsubscribe(PERMIT_DOCUMENT_SYNC_CHANNEL);

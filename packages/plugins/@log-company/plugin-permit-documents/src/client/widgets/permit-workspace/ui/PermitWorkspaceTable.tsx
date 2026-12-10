@@ -12,21 +12,17 @@ import { css } from '@emotion/css';
 import { App, Tabs, theme } from 'antd';
 import type { TableBlockModel } from '@nocobase/client';
 import { attachPermitTableClipboard, COPY_CELL, COPY_ROW } from '../lib/permitTableClipboard';
-
-const CATEGORY_FILTER = 'permitDocumentsWorkspaceCategory';
-const activeCategories = new WeakMap<TableBlockModel['resource'], string>();
-const categories = [
-  { key: 'all', label: 'Все документы' },
-  { key: 'ordinary', label: 'Обычные' },
-  { key: 'rented', label: 'Арендованные' },
-  { key: 'voluntary', label: 'Добровольные' },
-];
+import { getWorkspaceSection, setWorkspaceSection, workspaceSections } from '../model/workspaceSection';
+import { PermitWorkspaceActions } from './PermitWorkspaceActions';
 
 type NativeColumn = {
   key?: React.Key;
   dataIndex?: unknown;
   className?: string;
+  title?: string;
+  width?: number;
   children?: NativeColumn[];
+  render?: (_value: unknown, record: React.ComponentProps<typeof PermitWorkspaceActions>['record']) => React.ReactNode;
 };
 
 interface NativeTableProps {
@@ -44,51 +40,71 @@ function markColumns(columns: NativeColumn[]): NativeColumn[] {
   });
 }
 
-function CategoryTabs({ table }: { table: TableBlockModel }) {
+function PermitWorkspaceSections({
+  table,
+  nativeTable,
+}: {
+  table: TableBlockModel;
+  nativeTable: React.ReactElement<NativeTableProps>;
+}) {
   const { message } = App.useApp();
-  const [category, setCategory] = useState(() => activeCategories.get(table.resource) ?? 'all');
+  const [section, setSection] = useState(() => getWorkspaceSection(table));
   const changing = useRef(false);
   const [loading, setLoading] = useState(false);
 
-  function applyCategory(value: string): void {
-    if (value === 'all') table.resource.removeFilterGroup(CATEGORY_FILTER);
-    else table.resource.addFilterGroup(CATEGORY_FILTER, { category: { $eq: value } });
-    table.setFilterActive(CATEGORY_FILTER, value !== 'all');
-  }
-
-  async function changeCategory(value: string): Promise<void> {
-    if (changing.current || value === category) return;
+  async function changeSection(value: string): Promise<void> {
+    const next = workspaceSections.find(({ key }) => key === value)?.key;
+    if (!next || changing.current || next === section) return;
     changing.current = true;
     setLoading(true);
     const previousPage = table.resource.getPage();
-    applyCategory(value);
+    setWorkspaceSection(table, next);
     table.resource.setPage(1);
     try {
       await table.resource.refresh();
-      activeCategories.set(table.resource, value);
-      setCategory(value);
+      table.resource.setSelectedRows([]);
+      setSection(next);
     } catch {
-      applyCategory(category);
+      setWorkspaceSection(table, section);
       table.resource.setPage(previousPage);
-      message.error('Не удалось загрузить документы выбранной категории');
+      message.error('Не удалось загрузить документы выбранной вкладки');
     } finally {
       changing.current = false;
       setLoading(false);
     }
   }
 
+  const actionsColumn = React.useMemo<NativeColumn>(
+    () => ({
+      key: 'lc-permit-workspace-actions',
+      title: 'Действия',
+      width: 144,
+      render: (_value, record) => <PermitWorkspaceActions table={table} section={section} record={record} />,
+    }),
+    [table, section],
+  );
+
   return (
-    <Tabs
-      aria-label="Категории документов"
-      size="small"
-      activeKey={category}
-      items={categories.map((item) => ({ ...item, disabled: loading }))}
-      onChange={changeCategory}
-    />
+    <>
+      <Tabs
+        aria-label="Разделы разрешительных документов"
+        size="small"
+        activeKey={section}
+        items={workspaceSections.map((item) => ({ ...item, disabled: loading }))}
+        onChange={changeSection}
+      />
+      <PermitTableSelection table={nativeTable} actionsColumn={actionsColumn} />
+    </>
   );
 }
 
-function PermitTableSelection({ table }: { table: React.ReactElement<NativeTableProps> }) {
+function PermitTableSelection({
+  table,
+  actionsColumn,
+}: {
+  table: React.ReactElement<NativeTableProps>;
+  actionsColumn?: NativeColumn;
+}) {
   const { token } = theme.useToken();
   const container = useRef<HTMLDivElement>(null);
   const { columns, dataSource } = table.props;
@@ -110,8 +126,9 @@ function PermitTableSelection({ table }: { table: React.ReactElement<NativeTable
         ),
       },
       ...markColumns(columns),
+      ...(actionsColumn ? [actionsColumn] : []),
     ],
-    [columns],
+    [columns, actionsColumn],
   );
 
   return (
@@ -180,8 +197,11 @@ export function decoratePermitTable(element: React.ReactElement, table: TableBlo
   return (
     <>
       {content.slice(0, tableIndex)}
-      {table.collection.name === 'permit_documents' && <CategoryTabs table={table} />}
-      <PermitTableSelection table={nativeTable} />
+      {table.collection.name === 'permit_documents' ? (
+        <PermitWorkspaceSections table={table} nativeTable={nativeTable} />
+      ) : (
+        <PermitTableSelection table={nativeTable} />
+      )}
       {content.slice(tableIndex + 1)}
     </>
   );
