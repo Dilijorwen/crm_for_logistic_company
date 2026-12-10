@@ -18,6 +18,7 @@ plugins=(
   '@log-company/plugin-process-discussion'
   '@log-company/plugin-process-documents'
   '@log-company/plugin-table-personalization'
+  '@log-company/plugin-cargo'
 )
 
 fail() {
@@ -64,8 +65,6 @@ validate_environment() {
     INIT_ROOT_EMAIL
     INIT_ROOT_USERNAME
     INIT_ROOT_PASSWORD
-    FSA_USERNAME
-    FSA_PASSWORD
   )
   local key
   local value
@@ -79,6 +78,16 @@ validate_environment() {
       fail "${key} still contains an example value in ${env_file}"
     fi
   done
+
+  local fsa_user fsa_password
+  fsa_user="$(read_env_value FSA_USERNAME)"
+  fsa_password="$(read_env_value FSA_PASSWORD)"
+  if [[ ( -n ${fsa_user} && -z ${fsa_password} ) || ( -z ${fsa_user} && -n ${fsa_password} ) ]]; then
+    fail 'Укажите одновременно FSA_USERNAME и FSA_PASSWORD.'
+  fi
+  if [[ "${fsa_user} ${fsa_password}" == *replace-with* ]]; then
+    fail 'Заполните данные ФСА или оставьте обе переменные пустыми.'
+  fi
 
   value="$(read_env_value APP_PUBLIC_URL)"
   [[ "${value}" =~ ^https?://[^/]+/?$ ]] || fail 'APP_PUBLIC_URL must be a full origin such as https://app.company.ru'
@@ -108,7 +117,7 @@ wait_for_app() {
   local health
   local attempt=1
 
-  while [[ ${attempt} -le 90 ]]; do
+  while [[ ${attempt} -le 180 ]]; do
     container_id="$("${compose[@]}" ps -q app)"
     if [[ -n "${container_id}" ]]; then
       health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "${container_id}")"
@@ -125,7 +134,57 @@ wait_for_app() {
   done
 
   "${compose[@]}" logs --tail=120 app >&2
-  fail 'NocoBase did not become healthy within 180 seconds'
+  fail 'NocoBase did not become healthy within 360 seconds'
+}
+
+build_runtime_image() {
+  local package name output
+  for package in packages/core/* packages/presets/* packages/plugins/@nocobase/*; do
+    [[ -f ${package}/package.json ]] || continue
+    name="$(node -p 'require(process.argv[1]).name' "./${package}/package.json")"
+    [[ ${name} =~ ^@nocobase/[a-z0-9-]+$ ]] || continue
+    for output in lib es esm dist; do
+      [[ -d ${package}/${output} ]] || continue
+      mkdir -p "${build_context}/packages/${name#@nocobase/}"
+      cp -R "${package}/${output}" "${build_context}/packages/${name#@nocobase/}/"
+    done
+  done
+  mkdir -p "${build_context}/packages/cli"
+  cp -R packages/core/cli/src "${build_context}/packages/cli/"
+  # В базовом образе FlowEngine входит в клиентский бандл и может отсутствовать отдельным пакетом.
+  cp packages/core/flow-engine/package.json "${build_context}/packages/flow-engine/"
+  [[ -s ${build_context}/packages/app/dist/client/index.html ]] || fail 'Клиент NocoBase не собран.'
+  [[ -s ${build_context}/packages/flow-engine/lib/index.js ]] || fail 'FlowEngine не собран.'
+  docker image inspect nocobase/nocobase:2.0.60-full >/dev/null 2>&1 || docker pull nocobase/nocobase:2.0.60-full
+  docker build -f deploy/Dockerfile.vm -t log-company/nocobase:2.0.60 "${build_context}"
+}
+
+deploy_plugins() {
+  local plugin version archive_on_host archive_in_app
+  local new_plugins=() new_archives=() updated_archives=()
+
+  for plugin in "$@"; do
+    version="$(node -p "require('./packages/plugins/${plugin}/package.json').version")"
+    archive_on_host="${project_root}/storage/tar/${plugin}-${version}.tgz"
+    archive_in_app="/app/nocobase/storage/tar/${plugin}-${version}.tgz"
+    [[ -f ${archive_on_host} ]] || fail "архив плагина не создан: ${archive_on_host}"
+    if [[ -f ${project_root}/storage/plugins/${plugin}/package.json ]]; then
+      updated_archives+=("${archive_in_app}")
+    else
+      new_plugins+=("${plugin}")
+      new_archives+=("${archive_in_app}")
+    fi
+  done
+
+  if [[ ${#new_archives[@]} -gt 0 ]]; then
+    "${compose[@]}" exec -T app yarn nocobase pm add "${new_archives[@]}"
+    "${compose[@]}" exec -T app yarn nocobase pm enable "${new_plugins[@]}"
+    wait_for_app
+  fi
+  if [[ ${#updated_archives[@]} -gt 0 ]]; then
+    "${compose[@]}" exec -T app yarn nocobase pm update "${updated_archives[@]}"
+    wait_for_app
+  fi
 }
 
 require_command docker
@@ -147,25 +206,42 @@ if [[ "${check_only}" == true ]]; then
 fi
 
 cd "${project_root}"
+mkdir -p backups
+mkdir backups/.deployment.lock 2>/dev/null || fail "операция развёртывания уже запущена"
+build_context=''
+cleanup() {
+  if [[ -n ${build_context} ]]; then
+    rm -rf -- "${build_context}"
+  fi
+  rmdir backups/.deployment.lock
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+build_context="$(mktemp -d "${project_root}/backups/.build.XXXXXXXX")"
 
 plugin_prefixes="${PLUGIN_PACKAGE_PREFIX:-@nocobase/plugin-,@nocobase/preset-,@nocobase/plugin-pro-}"
 case ",${plugin_prefixes}," in
   *',@log-company/plugin-,'*) ;;
   *) plugin_prefixes="${plugin_prefixes},@log-company/plugin-" ;;
 esac
-export PLUGIN_PACKAGE_PREFIX="${plugin_prefixes}"
+export PLUGIN_PACKAGE_PREFIX="${plugin_prefixes}" APP_ENV=production COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
 echo 'Installing locked workspace dependencies...'
 corepack yarn install --frozen-lockfile --non-interactive
 
+echo 'Сборка образа NocoBase из исходного кода...'
+corepack yarn build --no-dts packages/core packages/presets packages/plugins/@nocobase
+build_runtime_image
+
 echo 'Building Log Company plugins...'
 for plugin in "${plugins[@]}"; do
-  corepack yarn build "${plugin}"
+  corepack yarn build --no-dts "${plugin}"
 done
 corepack yarn tar "${plugins[@]}"
 
 echo 'Refreshing service images when available...'
-if ! "${compose[@]}" pull; then
+if ! "${compose[@]}" pull postgres minio caddy; then
   echo 'Warning: some service images could not be pulled; continuing with locally cached images.' >&2
 fi
 
@@ -173,46 +249,15 @@ echo 'Starting database, object storage, and NocoBase...'
 "${compose[@]}" up -d --pull never postgres minio app
 wait_for_app
 
-new_plugins=()
-new_archives=()
-updated_archives=()
-plugins_changed=false
-
-for plugin in "${plugins[@]}"; do
-  version="$(node -p "require('./packages/plugins/${plugin}/package.json').version")"
-  archive_on_host="${project_root}/storage/tar/${plugin}-${version}.tgz"
-  archive_in_app="/app/nocobase/storage/tar/${plugin}-${version}.tgz"
-
-  [[ -f "${archive_on_host}" ]] || fail "plugin archive was not created: ${archive_on_host}"
-
-  if [[ -f "${project_root}/storage/plugins/${plugin}/package.json" ]]; then
-    updated_archives+=("${archive_in_app}")
-  else
-    new_plugins+=("${plugin}")
-    new_archives+=("${archive_in_app}")
-  fi
-done
-
-if [[ ${#new_archives[@]} -gt 0 ]]; then
-  echo 'Installing and enabling new Log Company plugins before dependent updates...'
-  "${compose[@]}" exec -T app yarn nocobase pm add "${new_archives[@]}"
-  "${compose[@]}" exec -T app yarn nocobase pm enable "${new_plugins[@]}"
-  wait_for_app
-  plugins_changed=true
-fi
-
-if [[ ${#updated_archives[@]} -gt 0 ]]; then
-  echo 'Updating installed Log Company plugins...'
-  "${compose[@]}" exec -T app yarn nocobase pm update "${updated_archives[@]}"
-  wait_for_app
-  plugins_changed=true
-fi
-
-if [[ "${plugins_changed}" == true ]]; then
-  echo 'Restarting NocoBase to refresh plugin asset hashes...'
-  "${compose[@]}" restart app
-  wait_for_app
-fi
+"${compose[@]}" exec -T app yarn nocobase pm enable @nocobase/plugin-departments
+deploy_plugins "${plugins[@]:0:${#plugins[@]}-1}"
+# Карго требует уже обновлённые документы и их миграции.
+"${compose[@]}" restart app
+wait_for_app
+deploy_plugins "${plugins[${#plugins[@]}-1]}"
+echo 'Restarting NocoBase to refresh plugin asset hashes...'
+"${compose[@]}" restart app
+wait_for_app
 
 echo 'Starting the public HTTPS reverse proxy...'
 "${compose[@]}" up -d --pull never caddy

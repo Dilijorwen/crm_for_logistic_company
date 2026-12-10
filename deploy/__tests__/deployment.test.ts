@@ -1,0 +1,59 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+
+const deploy = fileURLToPath(new URL('../', import.meta.url));
+const directories: string[] = [];
+
+function tempDirectory() {
+  const directory = mkdtempSync(join(tmpdir(), 'log-company-deploy-test-'));
+  directories.push(directory);
+  return directory;
+}
+
+afterEach(() => {
+  for (const directory of directories.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+describe('VM deployment', () => {
+  it('builds every Log Company plugin and deploys Cargo last', () => {
+    const script = readFileSync(join(deploy, 'deploy.sh'), 'utf8');
+    const plugins = script.match(/^plugins=\(\n([\s\S]*?)^\)/m)?.[1];
+    const listed = plugins?.match(/@log-company\/plugin-[\w-]+/g) ?? [];
+    const workspace = join(deploy, '../packages/plugins/@log-company');
+    const available = readdirSync(workspace).filter((entry) => entry.startsWith('plugin-'));
+    expect(listed.at(-1)).toBe('@log-company/plugin-cargo');
+    expect(listed.toSorted()).toEqual(available.map((entry) => `@log-company/${entry}`).sort());
+  });
+
+  it('rejects a runtime archive that tries to write outside storage', () => {
+    const directory = tempDirectory();
+    execFileSync('python3', [
+      '-c',
+      `import io, sys, tarfile
+with tarfile.open(sys.argv[1], 'w:gz') as archive:
+    member = tarfile.TarInfo('storage/../../escaped')
+    member.size = 1
+    archive.addfile(member, io.BytesIO(b'x'))`,
+      join(directory, 'storage.tar.gz'),
+    ]);
+    writeFileSync(join(directory, 'database.dump'), 'PGDMP');
+    writeFileSync(join(directory, 'runtime.json'), '{}');
+    execFileSync('tar', ['-cf', 'backup.tar', 'storage.tar.gz', 'database.dump', 'runtime.json'], {
+      cwd: directory,
+      env: { ...process.env, COPYFILE_DISABLE: '1' },
+    });
+    const restored = tempDirectory();
+    const result = spawnSync('python3', [join(deploy, 'transfer_archive.py'), 'unpack', 'backup.tar', restored], {
+      cwd: directory,
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Недопустимый путь');
+  });
+});

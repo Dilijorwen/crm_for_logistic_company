@@ -1,0 +1,20 @@
+FROM nocobase/nocobase:2.0.60-full
+
+WORKDIR /app/nocobase
+RUN --mount=type=bind,source=packages,target=/release,readonly \
+    set -eu; \
+    if [ ! -f package.json ]; then tar -zxf /app/nocobase.tar.gz -C .; fi; \
+    for package in /release/*; do \
+      target="node_modules/@nocobase/${package##*/}"; \
+      if [ ! -f "$target/package.json" ]; then \
+        if [ ! -f "$package/package.json" ]; then continue; fi; \
+        mkdir -p "$target"; \
+      fi; \
+      for output in "$package"/*; do \
+        rm -rf "$target/${output##*/}"; \
+        cp -a "$output" "$target/"; \
+      done; \
+    done; \
+    test -s node_modules/@nocobase/app/dist/client/index.html; \
+    test -s node_modules/@nocobase/flow-engine/lib/index.js; \
+    test -s node_modules/@nocobase/preset-nocobase/lib/server/index.js
