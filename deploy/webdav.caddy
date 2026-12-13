@@ -1,0 +1,20 @@
+https://localhost:8443 {
+	tls /etc/caddy/webdav/localhost.crt /etc/caddy/webdav/localhost.key
+	@notHead not method HEAD
+	route {
+		request_header X-CRM-DAV-Method {method}
+		request_header X-CRM-DAV-Path {uri}
+		request_header X-CRM-DAV-Host {hostport}
+		request_header Content-Type application/octet-stream
+		method @notHead POST
+		rewrite * /api/processDocuments:webdav
+		reverse_proxy app:80 {
+			header_up -Cookie
+			header_up -X-Role
+			header_up -X-Authenticator
+			header_up -X-Data-Source
+			header_up -X-App
+			header_up -Accept-Encoding
+		}
+	}
+}

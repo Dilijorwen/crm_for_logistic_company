@@ -18,7 +18,8 @@ import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { DocumentFolderService } from './DocumentFolderService';
 import { DocumentScopeService } from './DocumentScopeService';
 import type { SharedProcessDocuments } from './SharedProcessDocuments';
-import { sharedDocumentKey } from './ports/DocumentShare';
+import { isSharedDocumentKey, sharedDocumentKey } from './ports/DocumentShare';
+import { assertRecordMatchesScope } from '../domain/documents/DocumentScope';
 import type {
   ApplicationLogger,
   DocumentStorage,
@@ -48,6 +49,7 @@ export interface UploadProcessDocumentsInput extends CompanyDocumentTarget {
   folderId: string | null;
   files: UploadedDocumentFile[];
   emptyFolders?: string[];
+  exactNames?: boolean;
   actor: DocumentActor;
 }
 
@@ -73,6 +75,51 @@ export class UploadProcessDocuments {
     await this.scopeService.requireFolder(input.folderId, scope, transaction);
     await this.scopeService.assertFolderAccess(input.folderId, scope, 'write', input.actor, transaction);
     return scope;
+  }
+
+  async replaceShared(expected: ProcessDocumentRecord, file: UploadedDocumentFile, actor: DocumentActor) {
+    const shared = this.shared;
+    if (!shared || !isSharedDocumentKey(expected.storageKey) || file.originalName !== expected.title) {
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Файл недоступен для замены.');
+    }
+    await shared.edit(async (tx, record) => {
+      const scope = await this.scopeService.resolveForDocument(expected, null, 'write', actor, tx);
+      await this.repository.lockDocumentScope(scope, tx);
+      const current = await this.scopeService.requireDocument(expected.id, tx);
+      assertRecordMatchesScope(current, scope);
+      await this.scopeService.resolveForDocument(current, null, 'write', actor, tx);
+      await this.scopeService.resolveForDocument(current, null, 'delete', actor, tx);
+      if (
+        current.title !== expected.title ||
+        current.folderId !== expected.folderId ||
+        current.storageKey !== expected.storageKey ||
+        current.fileSize !== expected.fileSize ||
+        new Date(current.updatedAt ?? 0).getTime() !== new Date(expected.updatedAt ?? 0).getTime()
+      ) {
+        throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Документ изменился. Обновите папку.');
+      }
+      const previous = await shared.removeFile(scope, current, tx, true);
+      if (!previous) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ больше не существует.');
+      record(previous);
+      const undo = await shared.store(scope, current.folderId, current.title, file.path, tx);
+      record({
+        commit: previous.commit,
+        rollback: async () => {
+          await undo();
+          await previous.rollback();
+        },
+      });
+      await this.repository.updateDocumentMetadata(
+        current.id,
+        {
+          title: current.title,
+          mimeType: file.mimeType,
+          fileSize: file.size,
+          updatedAt: new Date(),
+        },
+        tx,
+      );
+    });
   }
 
   async execute(
@@ -104,8 +151,35 @@ export class UploadProcessDocuments {
       const createdFolders: DocumentFolderRecord[] = [];
       const createdFiles: ProcessDocumentRecord[] = [];
       const folderCache = new Map<string, string>();
+      const checkExactName = async (parent: string | null, name: string, files: string[]) => {
+        const names = [...(await this.repository.listFolderTitles(scope, parent, transaction)), ...files];
+        if (names.some((existing) => existing.toLowerCase() === name.toLowerCase())) {
+          throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'Имя уже используется.');
+        }
+      };
       for (const name of emptyFolders) {
         const path = name.split(/[\\/]/).map((part) => part.trim());
+        if (input.exactNames) {
+          const title = path[path.length - 1];
+          const parent = await this.folderService.createPath(
+            scope,
+            input.folderId,
+            path.slice(0, -1),
+            input.actor,
+            folderCache,
+            transaction,
+          );
+          await checkExactName(
+            parent.folderId,
+            title,
+            await this.repository.listDocumentTitles(scope, parent.folderId, transaction),
+          );
+          createdFolders.push(
+            ...parent.created,
+            await this.folderService.create(scope, title, parent.folderId, input.actor, transaction),
+          );
+          continue;
+        }
         const uploadedFolder = await this.folderService.createPath(
           scope,
           input.folderId,
@@ -130,6 +204,7 @@ export class UploadProcessDocuments {
         createdFolders.push(...uploadFolder.created);
 
         const existingTitles = await this.repository.listDocumentTitles(scope, uploadFolder.folderId, transaction);
+        if (input.exactNames) await checkExactName(uploadFolder.folderId, filename, existingTitles);
         const title = createUniqueDocumentName(filename, existingTitles, true);
         const id = this.identifierGenerator.generate();
         const storageKey = shared

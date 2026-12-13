@@ -212,9 +212,10 @@ export class MountedDocumentShare implements DocumentShare {
     segments: readonly string[],
     kind: 'file' | 'folder',
     knownPaths?: ReadonlySet<string>,
+    expected?: { size: number; modified: number },
   ): Promise<SharedEntryChange | null> {
     return this.run(async () => {
-      const staged = await this.stageEntry(segments, kind);
+      const staged = await this.stageEntry(segments, kind, expected);
       if (!staged || !knownPaths) return staged;
       try {
         await this.assertKnownEntries(staged.stagedPath, knownPaths);
@@ -226,7 +227,7 @@ export class MountedDocumentShare implements DocumentShare {
     });
   }
 
-  private async stageEntry(segments: readonly string[], kind: 'file' | 'folder') {
+  private async stageEntry(segments: readonly string[], kind: 'file' | 'folder', expected?: { size: number; modified: number }) {
     this.validate(segments);
     const parent = await this.directory(segments.slice(0, -1), 'optional');
     const title = segments[segments.length - 1];
@@ -234,6 +235,9 @@ export class MountedDocumentShare implements DocumentShare {
     const original = join(parent, title);
     const entry = await lstat(original);
     if (kind === 'file' ? !entry.isFile() : !entry.isDirectory()) throw unavailable();
+    if (expected && (entry.size !== expected.size || entry.mtime.getTime() !== expected.modified)) {
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Документ изменён в сетевой папке.');
+    }
     const temporary = await mkdtemp(join(parent, '.crm-change-'));
     const temporaryEntry = await lstat(temporary);
     const stagedPath = join(temporary, 'entry');

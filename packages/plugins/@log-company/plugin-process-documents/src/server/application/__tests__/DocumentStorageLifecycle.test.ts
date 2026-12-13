@@ -207,6 +207,46 @@ function dependencies(
 }
 
 describe('document storage lifecycle', () => {
+  it('заменяет содержимое для сетевого диска с сохранением ID, проверкой версии и откатом при ошибке БД', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-drive-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), 'test');
+      const deps = dependencies(new MountedDocumentShare(root));
+      const request = {
+        companyId: '10',
+        companyArea: 'company' as const,
+        shipmentId: null,
+        folderId: null,
+        draftToken: null,
+        actor,
+      };
+      const file = { path: join(root, 'source'), originalName: 'Акт.txt', size: 3, mimeType: 'text/plain' };
+      await writeFile(file.path, 'old');
+      const result = await deps.upload.execute({ ...request, files: [file], exactNames: true });
+      await expect(deps.upload.execute({ ...request, files: [file], exactNames: true })).rejects.toMatchObject({
+        code: 'DOCUMENT_NAME_CONFLICT',
+      });
+      const path = join(root, 'Компании', '10', 'Файлы', file.originalName);
+      const read = async () => (await deps.list.execute(request)).files[0];
+      const original = await read();
+      await writeFile(file.path, 'new');
+      vi.mocked(deps.repository.updateDocumentMetadata).mockRejectedValueOnce(new Error('Ошибка БД'));
+      await expect(deps.upload.replaceShared(original, file, actor)).rejects.toThrow('Ошибка БД');
+      expect(await readFile(path, 'utf8')).toBe('old');
+      await deps.upload.replaceShared(await read(), file, actor);
+      expect(await readFile(path, 'utf8')).toBe('new');
+      const updated = await read();
+      expect(updated.id).toBe(result.files[0].id);
+      await writeFile(path, 'изменён из Проводника');
+      await expect(deps.upload.replaceShared(updated, file, actor)).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_CONFLICT',
+      });
+      expect(await readFile(path, 'utf8')).toBe('изменён из Проводника');
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it('не удаляет документ, который успели привязать к поставке перед блокировкой черновика', async () => {
     const deps = dependencies();
     const draftToken = 'draft-1';

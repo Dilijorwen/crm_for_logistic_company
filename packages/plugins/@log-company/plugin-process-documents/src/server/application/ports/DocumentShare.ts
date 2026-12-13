@@ -31,6 +31,7 @@ export interface DocumentShare {
     path: readonly string[],
     kind: 'file' | 'folder',
     knownPaths?: ReadonlySet<string>,
+    expected?: { size: number; modified: number },
   ): Promise<SharedEntryChange | null>;
 }
 

@@ -162,7 +162,7 @@ export class ProcessDocumentsModule {
       attachDraftDocuments: new AttachDraftDocumentsToProcess(repository, sectionAccess, scopeService.folderPatterns),
     };
 
-    new ProcessDocumentsController(this.plugin, actions, logger, access, sectionAccess).register();
+    new ProcessDocumentsController(this.plugin, actions, logger, access, sectionAccess).register(smbEnabled);
     const applicationKey = createHash('sha256').update(this.plugin.app.name).digest('hex').slice(0, 16);
     const temporaryDrafts = new TemporaryDocumentDrafts(
       path.resolve('storage', 'form-document-drafts', applicationKey),

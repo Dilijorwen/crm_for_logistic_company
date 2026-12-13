@@ -180,6 +180,79 @@ sudo bash deploy/deploy.sh
 в «Файлах», предпросмотр и скачивание из каталога и из карточки. Проверьте отсутствие доступа у роли без прав.
 Эти файлы обслуживает штатное хранилище вложений NocoBase. Права на запись и действия с вложением проверяются в карточке.
 
+### Диск Z в Проводнике через WebDAV
+
+При `PROCESS_DOCUMENTS_SMB_ENABLED=true` обычный деплой включает «Ключи API» и публикует WebDAV на
+`127.0.0.1:8443` внутри Ubuntu. Caddy принимает HTTPS для имени `localhost`. Деплой проверяет конфигурацию
+Caddy, ответ OPTIONS и требование авторизации для PROPFIND. После обновления исходников на VM выполните
+из `/opt/log-company`:
+
+```bash
+sudo bash deploy/deploy.sh --check
+sudo bash deploy/deploy.sh
+curl --cacert /etc/log-company/webdav/localhost.crt --user crm -X PROPFIND -H 'Depth: 1' -i https://localhost:8443/
+```
+
+Для запроса curl создайте в CRM в настройках «Ключи API» персональный ключ с нужной ролью и сроком действия.
+Введите его в приглашении пароля. Успешный ответ содержит HTTP 207 и папку «Компании». У каждого сотрудника
+свой ключ. Ключ даёт доступ к API в пределах назначенной роли, для отзыва удалите его в CRM.
+
+Далее приведены команды для Windows-хоста VirtualBox с пробросом SSH на порт 2222. На Windows Server в
+PowerShell администратора проверьте наличие службы WebClient. Если она отсутствует, установите компонент
+`Install-WindowsFeature WebDAV-Redirector` и проверьте поле RestartNeeded.
+
+```powershell
+Get-Service -Name WebClient
+Start-Service -Name WebClient
+$cert = Join-Path $env:TEMP 'crm-webdav.crt'
+scp -P 2222 user@127.0.0.1:/etc/log-company/webdav/localhost.crt $cert
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось получить сертификат' }
+$public = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cert)
+[BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($public.RawData))
+```
+
+Сверьте отпечаток SHA-256 с выводом `openssl x509 -in /etc/log-company/webdav/localhost.crt -noout -fingerprint -sha256`
+в Ubuntu. Разделители байтов могут различаться. При совпадении доверьте Windows сертификат сервера localhost
+и запишите Thumbprint для его последующего удаления.
+
+```powershell
+Import-Certificate -FilePath $cert -CertStoreLocation Cert:\LocalMachine\Root
+```
+
+В обычном окне PowerShell запустите туннель. Окно должно оставаться открытым во время работы с диском.
+Для CRM на порту 8080 можно одновременно использовать уже открытый туннель.
+
+```powershell
+ssh -p 2222 -o ExitOnForwardFailure=yes -N -L 127.0.0.1:8443:127.0.0.1:8443 user@127.0.0.1
+```
+
+Во втором обычном окне PowerShell в той же сессии, где запущен Проводник, подключите свободную букву диска.
+В окне ввода укажите имя `crm` и персональный ключ API в поле пароля.
+
+```powershell
+$credential = Get-Credential -UserName 'crm' -Message 'Ключ API пользователя CRM'
+New-PSDrive -Name Z -PSProvider FileSystem -Root '\\localhost@SSL@8443\DavWWWRoot' -Persist -Scope Global -Credential $credential
+Get-ChildItem -LiteralPath 'Z:\Компании'
+```
+
+Откройте в «По запросу» уже существующий тестовый файл, например `5R3.txt`, и сравните его содержимое с CRM.
+Скопируйте туда новый тестовый TXT, обновите список в CRM и проверьте, что файл появился в этой же папке.
+Проверьте открытие договора, разрешения и поставки под рабочей ролью. Возможности записи описаны
+в [описании файлового менеджера](../docs/log-company/PROCESS_DOCUMENTS_PLUGIN.md#диск-webdav).
+Для отключения выполните `Remove-PSDrive -Name Z` и закройте туннель сочетанием Ctrl+C.
+
+Сертификат действует 365 дней. Повторный деплой использует прежнюю пару файлов. Для плановой замены
+сохраните каталог `/etc/log-company/webdav` под другим именем на VM, затем выполните команды ниже.
+
+```bash
+sudo bash deploy/prepare-webdav.sh
+sudo docker compose --env-file .env.production -f deploy/docker-compose.vm.yml -f deploy/docker-compose.smb.yml \
+  up -d --no-deps --force-recreate --pull never caddy
+```
+
+Повторите сверку отпечатка и импорт нового сертификата. Удалите старый сертификат из доверенных по записанному Thumbprint.
+Закрытый ключ `localhost.key` хранится только на VM.
+
 ### Смена ресурса
 
 Для замены ресурса остановите контейнер `app`, перенесите все сетевые файлы и служебный файл `.crm-smb-share`

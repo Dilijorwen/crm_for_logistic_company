@@ -14,3 +14,14 @@ services:
         read_only: true
         bind:
           create_host_path: false
+  caddy:
+    ports:
+      - '127.0.0.1:8443:8443'
+    volumes:
+      - ./webdav.caddy:/etc/caddy/extra/webdav.caddy:ro
+      - type: bind
+        source: /etc/log-company/webdav
+        target: /etc/caddy/webdav
+        read_only: true
+        bind:
+          create_host_path: false

@@ -75,6 +75,8 @@ import {
   resolveUploadedFilePaths,
 } from './UploadedDocumentName';
 import { filterNativeAttachments, nativeAttachmentSection } from './filterNativeAttachments';
+import { DocumentDrive } from '../../application/DocumentDrive';
+import { WebDavController } from './webdav/WebDavController';
 
 const RESOURCE = 'processDocuments';
 
@@ -127,10 +129,23 @@ export class ProcessDocumentsController {
     private readonly sectionAccess: DocumentSectionAccess,
   ) {}
 
-  register(): void {
+  register(enableWebDav = false): void {
+    const drive =
+      enableWebDav &&
+      new WebDavController(
+        this.actions,
+        (actor) => new DocumentDrive(this.actions, (id, user) => this.access.sectionPermissions(id, user), actor),
+      );
+    if (drive) {
+      drive.register(this.plugin);
+      this.plugin.app.acl.allow(RESOURCE, 'webdav', 'loggedIn');
+    }
     this.plugin.app.resourceManager.define({
       name: RESOURCE,
       actions: {
+        ...(drive && {
+          webdav: (ctx: Context, next: Next) => this.handle(ctx, () => drive.serve(ctx, this.actor(ctx), next)),
+        }),
         list: this.list,
         catalogList: this.catalogList,
         catalogRunFolders: this.catalogRunFolders,

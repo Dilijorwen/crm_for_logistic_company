@@ -225,7 +225,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if [[ ${smb_enabled} == true ]]; then
+  require_command curl
   bash "${project_root}/deploy/prepare-smb.sh"
+  bash "${project_root}/deploy/prepare-webdav.sh"
 fi
 build_context="$(mktemp -d "${project_root}/backups/.build.XXXXXXXX")"
 
@@ -254,11 +256,17 @@ if ! "${compose[@]}" pull postgres minio caddy; then
   echo 'Warning: some service images could not be pulled; continuing with locally cached images.' >&2
 fi
 
+if [[ ${smb_enabled} == true ]]; then
+  "${compose[@]}" run --rm --no-deps --pull never --entrypoint caddy caddy validate --config /etc/caddy/Caddyfile
+fi
 echo 'Starting database, object storage, and NocoBase...'
 "${compose[@]}" up -d --pull never postgres minio app
 wait_for_app
 
 "${compose[@]}" exec -T app yarn nocobase pm enable @nocobase/plugin-departments
+if [[ ${smb_enabled} == true ]]; then
+  "${compose[@]}" exec -T app yarn nocobase pm enable @nocobase/plugin-api-keys
+fi
 deploy_plugins "${plugins[@]:0:${#plugins[@]}-1}"
 # Карго требует уже обновлённые документы и их миграции.
 "${compose[@]}" restart app
@@ -270,6 +278,16 @@ wait_for_app
 
 echo 'Starting the public HTTPS reverse proxy...'
 "${compose[@]}" up -d --pull never caddy
+if [[ ${smb_enabled} == true ]]; then
+  dav_probe=(curl --silent --show-error --noproxy '*' --max-time 10 --retry 5 --retry-connrefused
+    --cacert /etc/log-company/webdav/localhost.crt --resolve localhost:8443:127.0.0.1
+    -o /dev/null https://localhost:8443/)
+  "${dav_probe[@]}" --fail -X OPTIONS -D - | grep -iq '^dav: 1' ||
+    fail 'WebDAV не ответил на OPTIONS. Проверьте конфигурацию Caddy и плагин документов.'
+  [[ "$("${dav_probe[@]}" -X PROPFIND -H 'Depth: 0' -w '%{http_code}')" == 401 ]] ||
+    fail 'Проверьте авторизацию WebDAV. Для запроса без ключа ожидается HTTP 401.'
+  echo 'WebDAV готов на https://localhost:8443/. Для доступа нужен ключ API пользователя CRM.'
+fi
 "${compose[@]}" ps
 
 echo "Deployment completed: $(read_env_value APP_PUBLIC_URL)"

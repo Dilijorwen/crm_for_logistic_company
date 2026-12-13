@@ -93,9 +93,19 @@ export class SharedProcessDocuments {
     return this.share.rename([...parent, title], nextTitle, kind);
   }
 
-  async removeFile(scope: DocumentScope, document: ProcessDocumentRecord, transaction: TransactionContext) {
+  async removeFile(
+    scope: DocumentScope,
+    document: ProcessDocumentRecord,
+    transaction: TransactionContext,
+    checkVersion = false,
+  ) {
     const parent = await this.path(scope, document.folderId, transaction);
-    return this.share.remove([...parent, document.title], 'file');
+    const path = [...parent, document.title];
+    if (!checkVersion) return this.share.remove(path, 'file');
+    return this.share.remove(path, 'file', undefined, {
+      size: document.fileSize,
+      modified: new Date(document.updatedAt ?? 0).getTime(),
+    });
   }
 
   async removeFolder(
