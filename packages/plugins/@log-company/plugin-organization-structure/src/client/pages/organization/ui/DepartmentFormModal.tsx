@@ -7,10 +7,13 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { Form, Input, Modal, TreeSelect } from 'antd';
-import React, { useEffect, useMemo } from 'react';
+import { Alert, Form, Input, Modal, TreeSelect } from 'antd';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useOrganizationTranslation } from '../../../shared/lib';
-import type { OrganizationStructureService } from '../api/organizationStructureService';
+import {
+  DepartmentManagerAssignmentError,
+  type OrganizationStructureService,
+} from '../api/organizationStructureService';
 import { buildDepartmentTree } from '../lib/departmentTree';
 import type { DepartmentMutationInput, DepartmentTreeNode, Identifier, OrganizationDepartment } from '../model/types';
 import { RemoteEmployeeSelect } from './RemoteEmployeeSelect';
@@ -44,6 +47,8 @@ export function DepartmentFormModal(props: DepartmentFormModalProps) {
   const [form] = Form.useForm<DepartmentFormValues>();
   const treeData = useMemo(() => toTreeSelectData(buildDepartmentTree(props.departments)), [props.departments]);
   const currentManager = props.department?.owners[0];
+  const [assignmentError, setAssignmentError] = useState<DepartmentManagerAssignmentError>();
+  const submitting = useRef(false);
 
   useEffect(() => {
     if (props.open) {
@@ -53,17 +58,28 @@ export function DepartmentFormModal(props: DepartmentFormModalProps) {
         managerId: currentManager?.id,
       });
     } else {
+      setAssignmentError(undefined);
       form.resetFields();
     }
   }, [currentManager?.id, form, props.department, props.initialParentId, props.open]);
 
-  const submit = async (): Promise<void> => {
-    const values = await form.validateFields();
-    await props.onSubmit({
-      title: values.title,
-      parentId: values.parentId || null,
-      managerId: values.managerId || null,
-    });
+  const submit = async (values: DepartmentFormValues): Promise<void> => {
+    if (submitting.current || props.loading) return;
+    submitting.current = true;
+    try {
+      const managerId = values.managerId ?? null;
+      await props.onSubmit({
+        title: values.title,
+        parentId: values.parentId || null,
+        ...(props.canAssignManager && managerId !== (currentManager?.id ?? null) ? { managerId } : {}),
+        ...(assignmentError ? { createdDepartmentId: assignmentError.departmentId } : {}),
+      });
+    } catch (error) {
+      if (!(error instanceof DepartmentManagerAssignmentError)) throw error;
+      setAssignmentError(error);
+    } finally {
+      submitting.current = false;
+    }
   };
 
   return (
@@ -76,20 +92,28 @@ export function DepartmentFormModal(props: DepartmentFormModalProps) {
             ? t('departments.createChild')
             : t('departments.createRoot')
       }
-      okText={props.department ? t('common.save') : t('common.create')}
+      okText={props.department || assignmentError ? t('common.save') : t('common.create')}
       cancelText={t('common.cancel')}
       confirmLoading={props.loading}
-      onCancel={props.onClose}
-      onOk={submit}
+      onCancel={() => {
+        if (!submitting.current && !props.loading) props.onClose();
+      }}
+      onOk={() => form.submit()}
       destroyOnClose
     >
-      <Form form={form} layout="vertical" disabled={props.loading}>
+      <Form form={form} layout="vertical" disabled={props.loading} onFinish={submit}>
+        {assignmentError && <Alert type="warning" message={assignmentError.message} />}
         <Form.Item
           name="title"
           label={t('departments.name')}
           rules={[{ required: true, whitespace: true, message: t('validation.nameRequired') }]}
         >
-          <Input maxLength={255} autoFocus aria-label={t('departments.name')} />
+          <Input
+            maxLength={255}
+            disabled={props.loading || Boolean(assignmentError)}
+            autoFocus
+            aria-label={t('departments.name')}
+          />
         </Form.Item>
         {!props.department ? (
           <Form.Item name="parentId" label={t('departments.parent')}>

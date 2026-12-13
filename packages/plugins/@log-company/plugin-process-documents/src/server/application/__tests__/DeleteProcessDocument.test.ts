@@ -36,7 +36,11 @@ function dependencies() {
   const withTransaction = vi.fn(async <T>(work: (currentTransaction: TransactionContext) => Promise<T>) =>
     work(transaction),
   );
-  const repository = { withTransaction, deleteDocument } as unknown as ProcessDocumentsRepository;
+  const repository = {
+    withTransaction,
+    deleteDocument,
+    lockDocumentScope: vi.fn(),
+  } as unknown as ProcessDocumentsRepository;
   const requireDocument = vi.fn().mockResolvedValue(document);
   const resolveForDocument = vi.fn().mockResolvedValue({ mode: 'shipment', shipmentId: '202' });
   const scopeService = { requireDocument, resolveForDocument } as unknown as DocumentScopeService;

@@ -31,6 +31,6 @@ export async function deleteChatMessage(api: APIClient, messageId: string): Prom
   await api.request({ url: 'chatMessages:delete', method: 'post', data: { messageId } });
 }
 
-export async function markChatAsRead(api: APIClient, chatId: string): Promise<void> {
-  await api.request({ url: 'chatMessages:markRead', method: 'post', data: { chatId } });
+export async function markChatAsRead(api: APIClient, chatId: string, messageId: string): Promise<void> {
+  await api.request({ url: 'chatMessages:markRead', method: 'post', data: { chatId, messageId } });
 }

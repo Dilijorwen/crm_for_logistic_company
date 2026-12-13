@@ -89,11 +89,12 @@ export function ChatsPage() {
           {!isNarrow || selectedChatId ? (
             <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex' }}>
               <ChatView
+                key={selectedChatId}
                 chatId={selectedChatId}
                 showBack={isNarrow}
                 onBack={() => setSelectedChatId(null)}
                 onLeft={() => {
-                  setSelectedChatId(null);
+                  setSelectedChatId((current) => (current === selectedChatId ? null : current));
                   dispatchChatRefresh();
                 }}
               />

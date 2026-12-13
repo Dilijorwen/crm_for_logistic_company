@@ -36,63 +36,48 @@ export function useChatMessages(chatId: string | null) {
   const activeChatId = useRef(chatId);
   activeChatId.current = chatId;
 
-  const markRead = useCallback(async () => {
-    if (!chatId) return true;
-    try {
-      await markChatAsRead(api, chatId);
-      dispatchChatRefresh();
-      return true;
-    } catch (requestError) {
-      setError(requestError);
-      return false;
-    }
-  }, [api, chatId]);
+  const latestId = useRef<string | null | undefined>(undefined);
+  const refreshing = useRef(false);
 
-  const loadInitial = useCallback(async () => {
-    if (!chatId) {
-      setMessages([]);
-      setNextCursor(null);
-      return true;
-    }
-    const currentRequest = requestId.current + 1;
-    requestId.current = currentRequest;
-    setLoading(true);
+  const refreshLatest = useCallback(async () => {
+    if (!chatId || activeChatId.current !== chatId || refreshing.current) return false;
+    const currentRequest = requestId.current;
+    const previousId = latestId.current;
+    const initial = previousId === undefined;
+    refreshing.current = true;
+    if (initial) setLoading(true);
     try {
-      const page = await listChatMessages(api, chatId, null);
-      if (requestId.current === currentRequest) {
-        setMessages([...page.items].reverse());
-        setNextCursor(page.nextCursor);
-        setError(null);
-        await markRead();
+      const first = await listChatMessages(api, chatId, null);
+      const incoming = [...first.items];
+      let page = first;
+      const cursors = new Set<string>();
+      while (!initial && page.nextCursor && !page.items.some(({ id }) => id === previousId)) {
+        if (requestId.current !== currentRequest) return false;
+        if (cursors.has(page.nextCursor)) throw new Error('Повтор курсора сообщений');
+        cursors.add(page.nextCursor);
+        page = await listChatMessages(api, chatId, page.nextCursor);
+        incoming.push(...page.items);
       }
+      if (requestId.current !== currentRequest) return false;
+      latestId.current = first.items[0]?.id ?? null;
+      setMessages((current) => mergeMessages(current, incoming));
+      if (initial) setNextCursor(first.nextCursor);
+      setError(null);
+      if (latestId.current && document.visibilityState === 'visible') {
+        await markChatAsRead(api, chatId, latestId.current);
+        dispatchChatRefresh();
+      }
+      return true;
     } catch (requestError) {
       if (requestId.current === currentRequest) setError(requestError);
       return false;
     } finally {
-      if (requestId.current === currentRequest) setLoading(false);
-    }
-    return true;
-  }, [api, chatId, markRead]);
-
-  const refreshLatest = useCallback(async () => {
-    if (!chatId) return true;
-    const currentRequest = requestId.current + 1;
-    requestId.current = currentRequest;
-    try {
-      const page = await listChatMessages(api, chatId, null);
       if (requestId.current === currentRequest) {
-        setMessages((current) => mergeMessages(current, page.items));
-        setError(null);
-        await markRead();
+        refreshing.current = false;
+        if (initial) setLoading(false);
       }
-    } catch (requestError) {
-      if (requestId.current === currentRequest) {
-        setError(requestError);
-      }
-      return false;
     }
-    return true;
-  }, [api, chatId, markRead]);
+  }, [api, chatId]);
 
   const loadOlder = useCallback(async () => {
     if (!chatId || !nextCursor || loadingOlder) return false;
@@ -151,16 +136,19 @@ export function useChatMessages(chatId: string | null) {
   );
 
   useEffect(() => {
+    latestId.current = undefined;
+    refreshing.current = false;
     setMessages([]);
     setNextCursor(null);
+    setLoading(false);
     setLoadingOlder(false);
     setError(null);
-    loadInitial();
+    refreshLatest();
     return () => {
       requestId.current += 1;
       olderRequestId.current += 1;
     };
-  }, [loadInitial]);
+  }, [refreshLatest]);
 
   useEffect(() => {
     const runRefresh = () => {
@@ -180,7 +168,7 @@ export function useChatMessages(chatId: string | null) {
     loadingOlder,
     hasOlder: Boolean(nextCursor),
     error,
-    loadInitial,
+    loadInitial: refreshLatest,
     refreshLatest,
     loadOlder,
     send,

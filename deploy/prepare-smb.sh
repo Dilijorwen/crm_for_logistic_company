@@ -3,12 +3,18 @@
 set -Eeuo pipefail
 
 mount_path=/mnt/crm-files
+verify_only=false
 
 fail() {
   echo "Ошибка SMB: $*" >&2
   exit 1
 }
 
+case "${1:-}" in
+  --verify) verify_only=true ;;
+  '') ;;
+  *) fail 'Поддерживается только параметр --verify.' ;;
+esac
 [[ ${EUID} -eq 0 ]] || fail 'Запустите скрипт через sudo.'
 command -v mount.cifs >/dev/null || fail 'Установите cifs-utils через deploy/bootstrap-ubuntu.sh.'
 [[ ! -L ${mount_path} ]] || fail "${mount_path} должен быть обычным каталогом."
@@ -34,11 +40,12 @@ cd -- "${mount_path}"
 marker=.crm-smb-share
 identity_file=/etc/log-company/smb.id
 [[ ! -L ${marker} && ( ! -e ${marker} || -f ${marker} ) ]] || fail 'Некорректный служебный файл на SMB.'
-
-if [[ -f ${identity_file} ]]; then
+if [[ -f ${identity_file} && ! -L ${identity_file} ]]; then
   identity="$(cat -- "${identity_file}")"
   [[ ${identity} =~ ^[0-9a-f]{32}$ && -f ${marker} && "$(cat -- "${marker}")" == "${identity}" ]] ||
     fail 'Сетевой ресурс отличается от настроенного. Перенесите все данные и служебный файл со старой шары.'
+elif [[ ${verify_only} == true ]]; then
+  fail 'Перед импортом восстановите сетевую папку, её служебный файл и /etc/log-company/smb.id из исходной копии.'
 else
   if [[ ! -s ${marker} ]]; then
     identity="$(openssl rand -hex 16)"
@@ -51,6 +58,10 @@ else
   (umask 022; set -o noclobber; printf '%s\n' "${identity}" >"${identity_file}")
 fi
 
+if [[ ${verify_only} == true ]]; then
+  echo 'Сетевой ресурс для импорта проверен.'
+  exit 0
+fi
 for directory in 'Компании' 'Рейсы' 'Поставки' 'Карго'; do
   [[ ! -L ${directory} ]] || fail "${directory} должен быть обычным каталогом."
   mkdir -p -- "${directory}"

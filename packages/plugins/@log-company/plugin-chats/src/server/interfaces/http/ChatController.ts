@@ -15,8 +15,10 @@ import { ChatAttachmentsController } from './ChatAttachmentsController';
 import { ChatHttpSupport } from './ChatHttpSupport';
 import { ChatMessagesController } from './ChatMessagesController';
 import { ChatsController } from './ChatsController';
+import { ChatOwnershipController } from './ChatOwnershipController';
 
 const CHAT_ACTION_NAMES = [
+  'ownershipTransfers',
   'list',
   'get',
   'createDirect',
@@ -44,7 +46,11 @@ export class ChatController {
     const messages = new ChatMessagesController(this.chatActions, http);
     const attachments = new ChatAttachmentsController(this.chatActions, http, this.fileTypes, this.logger);
 
-    this.plugin.app.resourceManager.define({ name: 'chats', actions: chats.actions });
+    const ownership = new ChatOwnershipController(this.plugin, this.chatActions.handleDeletedUser);
+    this.plugin.app.resourceManager.define({
+      name: 'chats',
+      actions: { ...chats.actions, ownershipTransfers: ownership.options },
+    });
     this.plugin.app.resourceManager.define({ name: 'chatMessages', actions: messages.actions });
     this.plugin.app.resourceManager.define({ name: 'chatAttachments', actions: attachments.actions });
 

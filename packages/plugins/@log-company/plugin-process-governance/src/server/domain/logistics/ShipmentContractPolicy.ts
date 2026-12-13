@@ -9,6 +9,15 @@
 
 import { LogisticsError } from './LogisticsError';
 
+export function assertContractLinkRemovable(inUse: boolean): void {
+  if (inUse) {
+    throw new LogisticsError(
+      'SHIPMENT_USES_CONTRACT',
+      'Контракт этой компании используется в поставках. Сначала измените контракт в связанных поставках.',
+    );
+  }
+}
+
 export function assertShipmentContractBelongsToCompany(isLinked: boolean): void {
   if (!isLinked) {
     throw new LogisticsError(

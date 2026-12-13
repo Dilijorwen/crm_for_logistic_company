@@ -24,6 +24,7 @@ export function MessageComposer({ disabled, onSend }: MessageComposerProps) {
   const { message } = App.useApp();
   const { token } = theme.useToken();
   const inputRef = useRef<HTMLInputElement>(null);
+  const editVersion = useRef(0);
   const [text, setText] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
@@ -45,10 +46,11 @@ export function MessageComposer({ disabled, onSend }: MessageComposerProps) {
   const submit = async () => {
     if (sending || disabled || (!text.trim() && !files.length)) return;
     setSending(true);
+    const sentVersion = editVersion.current;
     try {
       await onSend(text, files);
-      setText('');
-      setFiles([]);
+      if (editVersion.current === sentVersion) setText('');
+      setFiles((current) => current.filter((file) => !files.includes(file)));
     } catch (requestError) {
       message.error(errorMessage(requestError, t('errors.sendFailed')));
     } finally {
@@ -69,7 +71,7 @@ export function MessageComposer({ disabled, onSend }: MessageComposerProps) {
           {files.map((file, index) => (
             <Tag
               key={`${file.name}-${file.lastModified}-${index}`}
-              closable
+              closable={!sending}
               onClose={() => setFiles((all) => all.filter((_, itemIndex) => itemIndex !== index))}
             >
               {file.name}
@@ -96,7 +98,10 @@ export function MessageComposer({ disabled, onSend }: MessageComposerProps) {
         </Tooltip>
         <Input.TextArea
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            editVersion.current += 1;
+            setText(event.target.value);
+          }}
           placeholder={disabled ? t('chat.unavailable') : t('messages.placeholder')}
           aria-label={t('messages.placeholder')}
           disabled={disabled}

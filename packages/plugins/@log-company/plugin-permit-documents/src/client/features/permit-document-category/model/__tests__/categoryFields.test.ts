@@ -8,9 +8,23 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { categoryFieldState } from '../categoryFields';
+import { categoryFieldState, requiredCategoryFieldRule } from '../categoryFields';
 
 describe('permit document category form fields', () => {
+  it('проверяет обязательные вложения по состоянию блока именно на момент отправки формы', async () => {
+    let token: string | undefined;
+    const rule = requiredCategoryFieldRule('documents', () => token);
+    if (!('validator' in rule)) throw new Error('Для документов нужна проверка отложенной загрузки');
+    await expect(rule.validator({}, [])).rejects.toThrow('Прикрепите');
+    token = 'pending';
+    await expect(rule.validator({}, [])).rejects.toThrow('Дождитесь');
+    token = 'локальный-токен';
+    await expect(rule.validator({}, [])).resolves.toBeUndefined();
+    expect(requiredCategoryFieldRule('technical_regulations', () => token)).toMatchObject({ required: true });
+    token = undefined;
+    await expect(rule.validator({}, undefined)).rejects.toThrow('Прикрепите');
+    await expect(rule.validator({}, [{ id: '1' }])).resolves.toBeUndefined();
+  });
   it('hides company for rentals and requires two rental dates', () => {
     expect(categoryFieldState('rented', 'company', true)?.visible).toBe(false);
     for (const name of ['rental_from', 'rental_until'])

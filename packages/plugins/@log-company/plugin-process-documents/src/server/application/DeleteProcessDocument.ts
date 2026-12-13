@@ -9,10 +9,10 @@
 
 import { DocumentScopeService } from './DocumentScopeService';
 import type { DocumentStorage } from './ports/DocumentStorage';
-import { isSharedDocumentKey } from './ports/DocumentShare';
+import { isSharedDocumentKey, type SharedEntryChange } from './ports/DocumentShare';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { assertRecordMatchesScope } from '../domain/documents/DocumentScope';
-import type { DocumentActor, ProcessDocumentsRepository } from './ports/ProcessDocumentsRepository';
+import type { DocumentActor, ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
 import type { SharedProcessDocuments } from './SharedProcessDocuments';
 
 export interface DeleteProcessDocumentInput {
@@ -32,28 +32,25 @@ export class DeleteProcessDocument {
   async execute(input: DeleteProcessDocumentInput): Promise<void> {
     const document = await this.scopeService.requireDocument(input.documentId);
     const scope = await this.scopeService.resolveForDocument(document, input.draftToken, 'delete', input.actor);
-    const shared = this.shared;
-    if (shared?.supports(scope)) {
-      await shared.edit(async (transaction, record) => {
-        await this.repository.lockDocumentScope(scope, transaction);
-        const current = await this.scopeService.requireDocument(input.documentId, transaction);
-        assertRecordMatchesScope(current, scope);
-        await this.scopeService.resolveForDocument(current, input.draftToken, 'delete', input.actor);
-        if (isSharedDocumentKey(current.storageKey)) {
-          record(await shared.removeFile(scope, current, transaction));
-        } else {
-          await this.storage.enqueueDeletion([current.storageKey], transaction);
+    if (input.draftToken && scope.mode !== 'draft') {
+      throw new ProcessDocumentsError('DRAFT_ACCESS_DENIED', 'Документ больше не относится к черновику.');
+    }
+    const execute = async (transaction: TransactionContext, record?: (change: SharedEntryChange | null) => void) => {
+      await this.repository.lockDocumentScope(scope, transaction);
+      const current = await this.scopeService.requireDocument(input.documentId, transaction);
+      assertRecordMatchesScope(current, scope);
+      await this.scopeService.resolveForDocument(current, input.draftToken, 'delete', input.actor, transaction);
+      const sharedFile = isSharedDocumentKey(current.storageKey);
+      if (sharedFile) {
+        if (!this.shared || !record) {
+          throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Удалите этот файл в сетевой папке.');
         }
-        await this.repository.deleteDocument(current.id, transaction);
-      });
-      return;
-    }
-    if (isSharedDocumentKey(document.storageKey)) {
-      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Удалите этот файл в сетевой папке.');
-    }
-    await this.repository.withTransaction(async (transaction) => {
-      await this.repository.deleteDocument(document.id, transaction);
-      await this.storage.enqueueDeletion([document.storageKey], transaction);
-    });
+        record(await this.shared.removeFile(scope, current, transaction));
+      }
+      await this.repository.deleteDocument(current.id, transaction);
+      if (!sharedFile) await this.storage.enqueueDeletion([current.storageKey], transaction);
+    };
+    if (this.shared?.supports(scope)) await this.shared.edit(execute);
+    else await this.repository.withTransaction(execute);
   }
 }

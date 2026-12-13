@@ -7,11 +7,13 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { MigrationContext } from '@nocobase/database';
+import type { MigrationContext, Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { createMockServer, type MockServer } from '@nocobase/test';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatAccessService } from '../application/ChatAccessService';
+import { HandleDeletedUser, OwnershipTransferConflict } from '../application/HandleDeletedUser';
 import chatMembersCollection from '../collections/chatMembers';
 import chatMessageAttachmentsCollection from '../collections/chatMessageAttachments';
 import chatMessagesCollection from '../collections/chatMessages';
@@ -21,6 +23,7 @@ import { NocoBaseTransactionManager } from '../infrastructure/nocobase/NocoBaseT
 import { NocoBaseChatMemberRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatMemberRepository';
 import { NocoBaseChatMessageRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatMessageRepository';
 import { NocoBaseChatRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatRepository';
+import { ChatUserHooks } from '../interfaces/hooks/ChatUserHooks';
 import CreateChatSchemaMigration from '../migrations/20260717130000-create-chat-schema';
 import EnforceChatSchemaMigration from '../migrations/20260717132000-enforce-chat-schema';
 
@@ -169,6 +172,72 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
     await expect(chats.findById('920001')).resolves.toBeNull();
   });
 
+  it('hands a group to a selected active member on dismissal and keeps its history', async () => {
+    const users = app.db.getRepository('users');
+    const owner = await users.create({ values: { username: 'chat-departing-owner', nickname: 'Owner' } });
+    const ownerId = String(owner.get('id'));
+    const chats = new NocoBaseChatRepository(plugin);
+    const members = new NocoBaseChatMemberRepository(plugin);
+    const messages = new NocoBaseChatMessageRepository(plugin);
+    const transactions = new NocoBaseTransactionManager(plugin);
+    const access = new ChatAccessService(chats, members);
+    const joinedAt = new Date('2026-07-17T03:00:00.000Z');
+    const handler = new HandleDeletedUser(chats, members, messages, transactions, {
+      now: () => new Date('2026-07-17T04:00:00.000Z'),
+    });
+    const chatId = '940001';
+    await transactions.execute(async (transaction) => {
+      await chats.create(
+        {
+          id: chatId,
+          type: 'group',
+          title: 'Группа',
+          directKey: null,
+          createdById: ownerId,
+          now: joinedAt,
+        },
+        transaction,
+      );
+      for (const member of [
+        { id: '940011', userId: ownerId, memberName: 'Owner', role: 'owner' },
+        { id: '940012', userId: firstUserId, memberName: 'First integration user', role: 'member' },
+      ] as const) {
+        await members.create({ ...member, chatId, joinedAt, lastReadAt: joinedAt }, transaction);
+      }
+      await messages.create(
+        {
+          id: '940021',
+          chatId,
+          authorId: ownerId,
+          authorName: 'Owner',
+          text: 'Текст до увольнения',
+          messageType: 'text',
+          replyToMessageId: null,
+          createdAt: joinedAt,
+        },
+        transaction,
+      );
+    });
+    await expect(handler.transferOptions(ownerId)).resolves.toEqual([
+      { chatId, title: 'Группа', candidates: [{ memberId: '940012', name: 'First integration user' }] },
+    ]);
+    await expect(transactions.execute((transaction) => handler.execute(ownerId, transaction))).rejects.toBeInstanceOf(
+      OwnershipTransferConflict,
+    );
+    await expect(access.requireManager(chatId, ownerId)).resolves.toMatchObject({ member: { role: 'owner' } });
+    await transactions.execute(async (transaction) => {
+      await handler.execute(ownerId, transaction, [{ chatId, memberId: '940012' }]);
+      await users.destroy({ filterByTk: ownerId, transaction: NocoBaseTransactionManager.asTransaction(transaction) });
+    });
+    await expect(access.requireManager(chatId, firstUserId)).resolves.toMatchObject({ member: { role: 'owner' } });
+    await expect(members.findActive(chatId, ownerId)).resolves.toBeNull();
+    await expect(messages.findById('940021')).resolves.toMatchObject({
+      authorId: null,
+      authorName: 'Owner',
+      text: 'Текст до увольнения',
+    });
+  });
+
   it('enforces chat access, nullable user references, unread counts, and cursor pagination', async () => {
     const chats = new NocoBaseChatRepository(plugin);
     const members = new NocoBaseChatMemberRepository(plugin);
@@ -269,6 +338,104 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
       authorId: null,
       authorName: 'Second integration user',
       text: 'Second message',
+    });
+  });
+
+  describe('group ownership during employee dismissal', () => {
+    const chatId = '950001';
+    let ownerId: string;
+    let chats: NocoBaseChatRepository;
+    let members: NocoBaseChatMemberRepository;
+
+    beforeEach(async () => {
+      const owner = await app.db
+        .getRepository('users')
+        .create({ values: { username: 'chat-owner-' + randomUUID().slice(0, 8), nickname: 'Owner' } });
+      ownerId = String(owner.get('id'));
+    });
+
+    beforeAll(() => {
+      chats = new NocoBaseChatRepository(plugin);
+      members = new NocoBaseChatMemberRepository(plugin);
+      const handler = new HandleDeletedUser(
+        chats,
+        members,
+        new NocoBaseChatMessageRepository(plugin),
+        new NocoBaseTransactionManager(plugin),
+        { now: () => new Date() },
+      );
+      new ChatUserHooks(plugin, handler).register();
+    });
+
+    async function createGroup(transaction: Transaction) {
+      const joinedAt = new Date();
+      await chats.create(
+        { id: chatId, type: 'group', title: 'Новая группа', directKey: null, createdById: ownerId, now: joinedAt },
+        transaction,
+      );
+      await members.create(
+        { id: '950011', chatId, userId: ownerId, memberName: 'Owner', role: 'owner', joinedAt, lastReadAt: joinedAt },
+        transaction,
+      );
+      await members.create(
+        {
+          id: '950012',
+          chatId,
+          userId: firstUserId,
+          memberName: 'Member',
+          role: 'member',
+          joinedAt,
+          lastReadAt: joinedAt,
+        },
+        transaction,
+      );
+    }
+
+    it('refuses dismissal when the concurrent group creation commits with this employee as sole owner', async () => {
+      let dismissal: Promise<unknown> | undefined;
+      await app.db.sequelize.transaction(async (transaction) => {
+        await createGroup(transaction);
+        dismissal = app.db
+          .getRepository('users')
+          .destroy({ filterByTk: ownerId })
+          .catch((error: unknown) => error);
+        // Release the FK lock only after PostgreSQL confirms that the dismissal is waiting for this transaction.
+        await vi.waitFor(
+          async () => {
+            const [rows] = await app.db.sequelize.query(
+              'SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting',
+              { transaction },
+            );
+            expect(rows).toEqual([{ waiting: true }]);
+          },
+          { timeout: 5000 },
+        );
+      });
+      expect(await dismissal).toMatchObject({ status: 409 });
+      await expect(new ChatAccessService(chats, members).requireManager(chatId, ownerId)).resolves.toMatchObject({
+        member: { role: 'owner' },
+      });
+    });
+
+    it('refuses dismissal without leaking SQL when another transaction holds the group lock', async () => {
+      await app.db.sequelize.transaction(createGroup);
+      const users = app.db.getRepository('users');
+      await app.db.sequelize.transaction(async (transaction) => {
+        await app.db.sequelize.query('SELECT id FROM chats WHERE id = :chatId FOR UPDATE', {
+          replacements: { chatId },
+          transaction,
+        });
+        await expect(
+          app.db.sequelize.transaction(async (other) => {
+            await app.db.sequelize.query("SET LOCAL statement_timeout = '2s'", { transaction: other });
+            await users.destroy({ filterByTk: ownerId, transaction: other });
+          }),
+        ).rejects.toMatchObject({ status: 409, statusCode: 409, message: 'Чат обновляется. Повторите увольнение.' });
+      });
+      expect(await users.findOne({ filterByTk: ownerId })).toBeTruthy();
+      await expect(new ChatAccessService(chats, members).requireManager(chatId, ownerId)).resolves.toMatchObject({
+        member: { role: 'owner' },
+      });
     });
   });
 });

@@ -139,6 +139,8 @@ export function memberRepository(overrides: Partial<ChatMemberRepository> = {}):
     markRead: async () => unexpected(),
     countUnreadChats: async () => 0,
     isDirectChatAvailable: async () => true,
+    listOwnershipTransfers: async () => [],
+    promoteOwner: async () => unexpected(),
     deactivateUser: async () => unexpected(),
     ...overrides,
   };

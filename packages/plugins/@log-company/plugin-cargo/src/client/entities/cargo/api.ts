@@ -77,8 +77,29 @@ export async function createOrder(api: APIClient, values: Pick<OrderValues, 'cli
   return result.data.data;
 }
 
-export async function updateOrder(api: APIClient, id: Identifier, values: Partial<OrderValues>) {
-  await api.resource('cargo_orders').update({ filterByTk: id, values });
+export class CargoSaveError extends Error {}
+
+export async function updateOrder(api: APIClient, order: Order, values: Partial<OrderValues>) {
+  const cargoOriginalRows = {
+    ...(values.goods && { goods: order.goods }),
+    ...(values.payments && { payments: order.payments ?? [] }),
+  };
+  try {
+    const { data } = await api.resource('cargo_orders').update({
+      filterByTk: order.id,
+      values: Object.keys(cargoOriginalRows).length ? { ...values, cargoOriginalRows } : values,
+    });
+    if (!Array.isArray(data?.data) || data.data.length !== 1 || String(data.data[0]?.id) !== String(order.id)) {
+      throw new CargoSaveError('Заказ удалён или недоступен. Скопируйте введённые данные и обновите список заказов.');
+    }
+  } catch (error) {
+    if ((error as { response?: { status?: number } })?.response?.status === 409) {
+      throw new CargoSaveError(
+        'Товары или поступления изменены другим пользователем. Скопируйте свои изменения и откройте заказ заново.',
+      );
+    }
+    throw error;
+  }
 }
 
 export function listReferences(api: APIClient, resource: Directory, query: string, page: number) {

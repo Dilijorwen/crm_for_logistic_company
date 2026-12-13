@@ -153,9 +153,10 @@ export class DocumentScopeService {
     draftToken: string | null,
     operation: ProcessDocumentOperation,
     actor: DocumentActor,
+    transaction?: TransactionContext,
   ): Promise<DocumentScope> {
-    const scope = await this.resolveForExistingRecord(document, draftToken, operation, actor);
-    await this.assertFolderAccess(document.folderId, scope, operation, actor);
+    const scope = await this.resolveForExistingRecord(document, draftToken, operation, actor, transaction);
+    await this.assertFolderAccess(document.folderId, scope, operation, actor, transaction);
     return scope;
   }
 
@@ -366,21 +367,25 @@ export class DocumentScopeService {
     draftToken: string | null,
     operation: ProcessDocumentOperation,
     actor: DocumentActor,
+    transaction?: TransactionContext,
   ): Promise<DocumentScope> {
     if (record.cargoOrderId || record.companyId || record.runId) {
-      return this.resolve({
-        shipmentId: null,
-        draftToken: null,
-        ...(record.cargoOrderId && { cargoOrderId: record.cargoOrderId }),
-        companyId: record.companyId,
-        companyArea: record.companyArea,
-        runId: record.runId,
-        operation,
-        actor,
-      });
+      return this.resolve(
+        {
+          shipmentId: null,
+          draftToken: null,
+          ...(record.cargoOrderId && { cargoOrderId: record.cargoOrderId }),
+          companyId: record.companyId,
+          companyArea: record.companyArea,
+          runId: record.runId,
+          operation,
+          actor,
+        },
+        transaction,
+      );
     }
     if (record.shipmentId) {
-      return this.resolve({ shipmentId: record.shipmentId, draftToken: null, operation, actor });
+      return this.resolve({ shipmentId: record.shipmentId, draftToken: null, operation, actor }, transaction);
     }
 
     if (!draftToken) {

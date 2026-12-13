@@ -45,6 +45,7 @@ const tokenPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 type UploadContext = Context & { files?: { path: string; originalname: string; size: number }[] };
 type HookTransaction = Transaction & { id: string };
 const captureWorkspaceShipment = Symbol('captureWorkspaceShipment');
+const permitDraft = Symbol.for('log-company.permit-documents.verified-draft');
 type WorkspaceDraftContext = Context & { [captureWorkspaceShipment]?: (tokens: unknown[], id: string) => void };
 
 const workspaceShipmentDraftField = '_workspaceShipmentDocuments';
@@ -340,6 +341,7 @@ export class FormDocumentDraftsController {
         context.throw(400, 'Загрузка поддерживается только при сохранении одной записи.');
       }
       const batch = this.drafts.acquire(this.tokens(header.split(',')), actor.userId, form);
+      const state = context.state as { [permitDraft]?: string | null };
       this.ensureHook(form.resource);
       let saved = false;
       let published = false;
@@ -368,11 +370,15 @@ export class FormDocumentDraftsController {
         });
       });
       try {
+        if (form.resource === 'permit_documents' && batch.destinations.some(({ files }) => files.length > 0)) {
+          state[permitDraft] = form.recordId;
+        }
         await next();
         if (!saved && context.status < 400) {
           context.throw(409, 'Файлы не сохранены. Проверьте, что блок подключён к штатной форме одной записи.');
         }
       } finally {
+        delete state[permitDraft];
         this.commits.delete(context);
         await batch.release(saved);
       }
@@ -382,27 +388,31 @@ export class FormDocumentDraftsController {
   private ensureHook(resource: string): void {
     if (this.hooked.has(resource)) return;
     this.hooked.add(resource);
-    this.plugin.db.on(
-      `${resource}.afterSaveWithAssociations`,
-      async (
-        record: { get(key: string): unknown },
-        options: {
-          context?: Context;
-          transaction?: HookTransaction;
-        },
-      ) => {
-        if (!options.context) return;
-        const commit = this.commits.get(options.context);
-        const workspaceCommit = resource === 'transport_runs' ? this.workspaceCommits.get(options.context) : undefined;
-        if (!commit && !workspaceCommit) return;
-        const id = documentRecordId(record.get('id'));
-        if (!options.transaction || !id) {
-          throw new ProcessDocumentsError('FORM_DRAFT_BUSY', 'Не удалось сохранить файлы вместе с записью.');
-        }
-        await workspaceCommit?.(id, options.transaction);
-        await commit?.(id, options.transaction);
+    const publish = async (
+      record: { get(key: string): unknown },
+      options: {
+        context?: Context;
+        transaction?: HookTransaction;
       },
-    );
+    ) => {
+      if (!options.context) return;
+      const commit = this.commits.get(options.context);
+      const workspaceCommit = resource === 'transport_runs' ? this.workspaceCommits.get(options.context) : undefined;
+      if (!commit && !workspaceCommit) return;
+      const id = documentRecordId(record.get('id'));
+      if (!options.transaction || !id) {
+        throw new ProcessDocumentsError('FORM_DRAFT_BUSY', 'Не удалось сохранить файлы вместе с записью.');
+      }
+      await workspaceCommit?.(id, options.transaction);
+      await commit?.(id, options.transaction);
+    };
+    if (resource === 'permit_documents') {
+      // The permit plugin checks the actual links in afterSaveWithAssociations.
+      this.plugin.db.on(`${resource}.afterCreateWithAssociations`, publish);
+      this.plugin.db.on(`${resource}.afterUpdateWithAssociations`, publish);
+    } else {
+      this.plugin.db.on(`${resource}.afterSaveWithAssociations`, publish);
+    }
   }
 
   private form(context: Context, resource: unknown, recordId: unknown): FormDocumentSaveTarget {

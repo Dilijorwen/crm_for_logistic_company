@@ -10,7 +10,7 @@
 import { LogisticsError } from '../../domain/logistics/LogisticsError';
 
 export function logisticsErrorStatus(error: LogisticsError): number {
-  if (error.code === 'SHIPMENT_LINKED_TO_RUNS') {
+  if (error.code === 'SHIPMENT_LINKED_TO_RUNS' || error.code === 'SHIPMENT_USES_CONTRACT') {
     return 409;
   }
   if (

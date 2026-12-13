@@ -46,6 +46,17 @@ function chat(id: string): ChatDetails {
 beforeEach(() => vi.clearAllMocks());
 
 describe('useChatDetails', () => {
+  it('ignores a member change callback invoked after switching chats', async () => {
+    vi.mocked(getChat).mockImplementation(async (_, id) => chat(id));
+    const { result, rerender } = renderHook(({ id }) => useChatDetails(id), { initialProps: { id: 'first' } });
+    const refreshPrevious = result.current.refresh;
+    await act(async () => rerender({ id: 'second' }));
+    await act(async () => refreshPrevious());
+    expect(result.current.details?.id).toBe('second');
+    expect(result.current.loading).toBe(false);
+    expect(getChat).toHaveBeenCalledTimes(2);
+  });
+
   it('reports loading on every render of the first selection, including before effects run', async () => {
     const request = deferredChat();
     vi.mocked(getChat).mockReturnValue(request.promise);

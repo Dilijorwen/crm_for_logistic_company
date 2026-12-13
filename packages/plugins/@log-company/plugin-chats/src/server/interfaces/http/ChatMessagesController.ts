@@ -60,7 +60,11 @@ export class ChatMessagesController {
   private readonly markRead = async (context: Context, next: Next): Promise<void> => {
     await this.http.handle(context, async () => {
       const values = this.http.values(context);
-      await this.chatActions.markRead.execute(this.http.requiredId(values.chatId), this.http.actorId(context));
+      await this.chatActions.markRead.execute(
+        this.http.requiredId(values.chatId),
+        this.http.actorId(context),
+        this.http.optionalId(values.messageId),
+      );
       context.body = true;
       await next();
     });

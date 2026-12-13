@@ -69,3 +69,15 @@ export function categoryFieldState(category: PermitDocumentCategory, name: strin
 export function categoryValue(value: unknown): PermitDocumentCategory {
   return value === 'rented' || value === 'voluntary' ? value : 'ordinary';
 }
+
+export function requiredCategoryFieldRule(name: string, readDraft: () => unknown) {
+  if (name !== 'documents') return { required: true, message: 'Заполните поле.' };
+  return {
+    async validator(_rule: unknown, value: unknown) {
+      const draft = readDraft();
+      if (draft === 'pending') throw new Error('Дождитесь загрузки файлов.');
+      if (typeof draft === 'string' && draft.trim()) return;
+      if (!Array.isArray(value) || !value.length) throw new Error('Прикрепите хотя бы один документ.');
+    },
+  };
+}

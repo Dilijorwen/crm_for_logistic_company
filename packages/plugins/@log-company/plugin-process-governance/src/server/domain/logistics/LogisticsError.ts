@@ -15,6 +15,7 @@ export type LogisticsErrorCode =
   | 'RUN_PARENT_SELF'
   | 'RUN_PARENT_CYCLE'
   | 'SHIPMENT_LINKED_TO_RUNS'
+  | 'SHIPMENT_USES_CONTRACT'
   | 'SHIPMENT_CONTRACT_COMPANY_MISMATCH';
 
 export class LogisticsError extends Error {

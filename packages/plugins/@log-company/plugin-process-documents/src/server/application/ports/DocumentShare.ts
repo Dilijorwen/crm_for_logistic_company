@@ -19,10 +19,12 @@ export interface SharedEntryChange {
   commit(): Promise<void>;
 }
 
+export type CanCreateFolder = (firstMissingSegment: number) => Promise<boolean>;
+
 export interface DocumentShare {
   list(folder: readonly string[]): Promise<{ exists: boolean; files: SharedDocumentFile[]; present: string[] }>;
-  ensureFolder(folder: readonly string[]): Promise<void>;
-  store(path: readonly string[], source: string): Promise<() => Promise<void>>;
+  ensureFolder(folder: readonly string[], canCreate: CanCreateFolder): Promise<boolean>;
+  store(path: readonly string[], source: string, canCreate: CanCreateFolder): Promise<() => Promise<void>>;
   open(path: readonly string[]): Promise<{ content: unknown; size: number }>;
   rename(path: readonly string[], title: string, kind: 'file' | 'folder'): Promise<SharedEntryChange | null>;
   remove(

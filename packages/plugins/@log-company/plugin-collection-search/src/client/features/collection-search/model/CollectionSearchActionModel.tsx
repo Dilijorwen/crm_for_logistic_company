@@ -227,6 +227,7 @@ export class CollectionSearchActionModel extends ActionModel {
 
   bindSearchController(controller: TableIndexedSearchController): () => void {
     this.searchController = controller;
+    controller.observeFilters();
     return () => {
       controller.dispose();
       if (this.searchController === controller) this.searchController = undefined;

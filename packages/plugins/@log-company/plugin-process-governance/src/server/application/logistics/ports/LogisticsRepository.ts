@@ -34,6 +34,7 @@ export interface LogisticsRepository {
     transaction?: LogisticsTransaction,
   ): Promise<boolean>;
   countShipmentRunLinks(shipmentId: EntityId, transaction?: LogisticsTransaction): Promise<number>;
+  shipmentUsesContract(contractId: EntityId, companyId: EntityId, transaction?: LogisticsTransaction): Promise<boolean>;
   isContractLinkedToCompany(
     contractId: EntityId,
     companyId: EntityId,

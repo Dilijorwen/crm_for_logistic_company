@@ -43,12 +43,24 @@ export class SharedProcessDocuments {
 
   async ensureFolder(scope: DocumentScope, folderId: string, transaction?: TransactionContext) {
     if (!this.supports(scope)) return;
-    await this.share.ensureFolder(await this.path(scope, folderId, transaction));
+    const path = await this.path(scope, folderId, transaction);
+    if (!(await this.share.ensureFolder(path, this.canCreate(scope, folderId, transaction)))) {
+      throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
+    }
+  }
+
+  private canCreate(scope: DocumentScope, folderId: string | null, tx?: TransactionContext) {
+    return async (firstMissingSegment: number) => {
+      // Creating even an empty parent can hide an entire tree moved in Explorer.
+      const index = firstMissingSegment - this.ownerPath(scope).length;
+      const missing = index < 0 ? null : (await this.scopes.getBreadcrumbs(folderId, scope, tx))[index].id;
+      return !(await this.repository.hasSharedDocuments(scope, missing, tx));
+    };
   }
 
   async store(scope: DocumentScope, folderId: string | null, title: string, source: string, tx: TransactionContext) {
     const folders = await this.path(scope, folderId, tx);
-    return this.share.store([...folders, title], source);
+    return this.share.store([...folders, title], source, this.canCreate(scope, folderId, tx));
   }
 
   async open(scope: DocumentScope, document: ProcessDocumentRecord) {
@@ -108,7 +120,11 @@ export class SharedProcessDocuments {
       const parent = paths.get(document.folderId);
       if (parent !== undefined) known.add(parent + document.title);
     }
-    return this.share.remove(root, 'folder', known);
+    const change = await this.share.remove(root, 'folder', known);
+    if (!change && documents.some((document) => isSharedDocumentKey(document.storageKey))) {
+      throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
+    }
+    return change;
   }
 
   private async finishChange(change: SharedEntryChange | null, operation: 'rollback' | 'commit'): Promise<void> {
@@ -143,13 +159,17 @@ export class SharedProcessDocuments {
         const path = await this.path(scope, folderId, transaction);
         let snapshot = await this.share.list(path);
         if (!snapshot.exists) {
-          if (documents.some((document) => isSharedDocumentKey(document.storageKey))) {
+          if (
+            documents.some((document) => isSharedDocumentKey(document.storageKey)) ||
+            !(await this.share.ensureFolder(path, this.canCreate(scope, folderId, transaction)))
+          ) {
             throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
           }
-          await this.share.ensureFolder(path);
         }
         const children = await this.repository.listFolders(scope, folderId, transaction);
-        for (const child of children) await this.share.ensureFolder([...path, child.title]);
+        for (const child of children) {
+          await this.share.ensureFolder([...path, child.title], this.canCreate(scope, child.id, transaction));
+        }
 
         const titles = new Map<string, ProcessDocumentRecord>();
         for (const document of documents) {
@@ -207,16 +227,23 @@ export class SharedProcessDocuments {
               },
               transaction,
             );
-          } else if (document.title !== entry.title) {
-            await this.repository.renameEntry('file', document.id, entry.title, transaction);
           }
-          result.push({
-            ...document,
+          const metadata = {
             title: entry.title,
             mimeType: entry.mimeType,
             fileSize: entry.size,
             updatedAt: entry.updatedAt,
-          });
+          };
+          if (
+            document.title !== entry.title ||
+            document.mimeType !== entry.mimeType ||
+            document.fileSize !== entry.size ||
+            !document.updatedAt ||
+            new Date(document.updatedAt).getTime() !== entry.updatedAt.getTime()
+          ) {
+            await this.repository.updateDocumentMetadata(document.id, metadata, transaction);
+          }
+          result.push({ ...document, ...metadata });
         }
         return result;
       });

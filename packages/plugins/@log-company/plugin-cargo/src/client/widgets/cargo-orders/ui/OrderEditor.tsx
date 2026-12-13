@@ -12,7 +12,7 @@ import { CloseOutlined } from '@ant-design/icons';
 import { DatePicker, useAPIClient, useApp } from '@nocobase/client';
 import { Alert, Button, Card, Collapse, Flex, Form, Input, InputNumber, Select, Spin, Typography, theme } from 'antd';
 import { CARGO_STATUS_LABELS } from '../../../../contracts/cargo';
-import { createOrder, Identifier, Order, OrderValues, updateOrder } from '../../../entities/cargo';
+import { CargoSaveError, createOrder, Identifier, Order, OrderValues, updateOrder } from '../../../entities/cargo';
 import { useCargoAccess, changedOrderValues } from '../model';
 import { CargoAccessError, ChinaCost, GoodsFields, PaymentFields, required } from './OrderElements';
 import { ReferenceSelect } from './ReferenceSelect';
@@ -48,7 +48,7 @@ export function OrderEditor({
   } = useCargoAccess(order?.id, order?.canUpdate);
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string>();
   const Docs = app.getComponent<{ orderId: string }>('CargoOrderDocuments', false);
   const show = (name: string) => (order ? canRead(name) : canWrite(name));
   const dirtyFields = useRef(new Set<string>());
@@ -58,18 +58,22 @@ export function OrderEditor({
     if (pending.current) return;
     pending.current = true;
     setSaving(true);
-    setError(false);
+    setError(undefined);
     try {
       if (!order) {
         const created = await createOrder(api, { client_id: values.client_id, goods: values.goods });
         onSaved(created.id);
       } else {
         const patch = changedOrderValues(values, (field) => dirtyFields.current.has(field), canWrite);
-        if (Object.keys(patch).length) await updateOrder(api, order.id, patch);
+        if (Object.keys(patch).length) await updateOrder(api, order, patch);
         onSaved(order.id);
       }
-    } catch {
-      setError(true);
+    } catch (error) {
+      setError(
+        error instanceof CargoSaveError
+          ? error.message
+          : 'Не удалось сохранить заказ. Проверьте значения и права доступа, затем повторите.',
+      );
     } finally {
       pending.current = false;
       setSaving(false);
@@ -148,12 +152,7 @@ export function OrderEditor({
             </Flex>
           </Flex>
         )}
-        {error && (
-          <Alert
-            type="error"
-            message="Не удалось сохранить заказ. Проверьте значения и права доступа, затем повторите."
-          />
-        )}
+        {error && <Alert type="error" message={error} />}
         {(hasIdentity || hasShipment) && (
           <Card>
             {hasIdentity && (

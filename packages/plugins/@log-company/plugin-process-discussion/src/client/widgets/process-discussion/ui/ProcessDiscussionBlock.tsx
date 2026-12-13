@@ -349,10 +349,24 @@ function useElementVisibility(ref: React.RefObject<HTMLElement>) {
 }
 
 function ProcessDiscussionBlockComponent({ processId, modelContext, workspace }: ProcessDiscussionBlockProps) {
+  const processTarget = useProcessTarget(modelContext, processId);
+  const key = workspace?.id ?? (processTarget.status === 'ready' ? processTarget.key : undefined);
+  return (
+    <DiscussionThread
+      key={JSON.stringify([workspace?.entity, key])}
+      workspace={workspace}
+      processTarget={processTarget}
+    />
+  );
+}
+
+function DiscussionThread({
+  workspace,
+  processTarget,
+}: Pick<ProcessDiscussionBlockProps, 'workspace'> & { processTarget: ReturnType<typeof useProcessTarget> }) {
   const api = useAPIClient();
   const { token } = antdTheme.useToken();
   const currentUser = useCurrentUserContext()?.data?.data;
-  const processTarget = useProcessTarget(modelContext, processId);
   const workspaceId = workspace?.id;
   const workspaceEntity = workspace?.entity;
   const workspaceApi = useMemo(() => new WorkspaceDiscussionApi(api), [api]);
@@ -371,6 +385,7 @@ function ProcessDiscussionBlockComponent({ processId, modelContext, workspace }:
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
+  const editVersion = useRef(0);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [removingFileUid, setRemovingFileUid] = useState<string | null>(null);
   const themeStyle = useMemo(
@@ -593,6 +608,8 @@ function ProcessDiscussionBlockComponent({ processId, modelContext, workspace }:
     }
 
     setSubmitting(true);
+    const sentVersion = editVersion.current;
+    const sentFiles = new Set(fileList.map((file) => file.uid));
     try {
       const normalizedText = text.trim();
       const attachmentIds = uploadedAttachments.map((file) => file.id);
@@ -611,10 +628,9 @@ function ProcessDiscussionBlockComponent({ processId, modelContext, workspace }:
       if (processKeyRef.current !== processKey) {
         return;
       }
-      setText('');
-      setFileList([]);
+      if (editVersion.current === sentVersion) setText('');
+      setFileList((current) => current.filter((file) => !sentFiles.has(file.uid)));
       await loadLatest({ replace: false, silent: true, scroll: true });
-      setError(null);
     } catch (err) {
       if (processKeyRef.current !== processKey) {
         return;
@@ -625,7 +641,7 @@ function ProcessDiscussionBlockComponent({ processId, modelContext, workspace }:
         setSubmitting(false);
       }
     }
-  }, [api, canSubmit, loadLatest, processKey, text, uploadedAttachments, workspaceApi, workspaceEntity]);
+  }, [api, canSubmit, fileList, loadLatest, processKey, text, uploadedAttachments, workspaceApi, workspaceEntity]);
 
   const groupedItems = useMemo(() => {
     const groups: { label: string; items: DiscussionMessage[] }[] = [];
@@ -742,7 +758,10 @@ function ProcessDiscussionBlockComponent({ processId, modelContext, workspace }:
             autoSize={{ minRows: 1, maxRows: 5 }}
             value={text}
             placeholder="Написать сообщение..."
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              editVersion.current += 1;
+              setText(event.target.value);
+            }}
             onPressEnter={(event) => {
               if (!event.shiftKey) {
                 event.preventDefault();
@@ -771,7 +790,7 @@ function ProcessDiscussionBlockComponent({ processId, modelContext, workspace }:
                       size="small"
                       icon={removingFileUid === file.uid ? <LoadingOutlined /> : <CloseOutlined />}
                       aria-label={`Убрать файл ${file.name}`}
-                      disabled={file.status === 'uploading' || removingFileUid !== null}
+                      disabled={submitting || file.status === 'uploading' || removingFileUid !== null}
                       onClick={() => removeFile(file)}
                     />
                   </Space.Compact>

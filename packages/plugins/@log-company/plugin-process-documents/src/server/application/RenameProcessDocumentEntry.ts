@@ -63,6 +63,12 @@ export class RenameProcessDocumentEntry {
         existingTitle = folder.title;
         siblingTitles = await this.repository.listFolderTitles(scope, folder.parentFolderId, transaction);
         if (this.shared?.supports(scope)) shareTarget = { scope, parentId: folder.parentFolderId };
+        else if (
+          existingTitle !== nextTitle &&
+          (await this.repository.hasSharedDocuments(scope, folder.id, transaction))
+        ) {
+          throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
+        }
       } else {
         const target = await this.scopes.requireDocument(input.id, transaction);
         const scope = await this.scopes.resolveForDocument(target, input.draftToken, 'rename', input.actor);
@@ -90,16 +96,22 @@ export class RenameProcessDocumentEntry {
         throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'Такое имя уже используется в этой папке.');
       }
       if (shareTarget && this.shared && record) {
-        record(
-          await this.shared.rename(
-            shareTarget.scope,
-            shareTarget.parentId,
-            existingTitle,
-            nextTitle,
-            input.kind,
-            transaction,
-          ),
+        const change = await this.shared.rename(
+          shareTarget.scope,
+          shareTarget.parentId,
+          existingTitle,
+          nextTitle,
+          input.kind,
+          transaction,
         );
+        if (
+          !change &&
+          input.kind === 'folder' &&
+          (await this.repository.hasSharedDocuments(shareTarget.scope, input.id, transaction))
+        ) {
+          throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
+        }
+        record(change);
       }
       await this.repository.renameEntry(input.kind, input.id, nextTitle, transaction);
     };

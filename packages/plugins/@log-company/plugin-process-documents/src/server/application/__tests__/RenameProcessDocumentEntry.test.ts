@@ -20,6 +20,7 @@ function setup() {
   const repository = {
     withTransaction: (work: (transaction: object) => Promise<void>) => work(transaction),
     lockDocumentScope: vi.fn(),
+    hasSharedDocuments: vi.fn(async () => false),
     listDocumentTitles: vi.fn(async () => ['Акт.pdf', 'Занято.pdf']),
     listFolderTitles: vi.fn(async () => ['Копии']),
     renameEntry: vi.fn(),

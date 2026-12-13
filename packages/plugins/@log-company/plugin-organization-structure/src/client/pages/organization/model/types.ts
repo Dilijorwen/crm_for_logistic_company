@@ -57,6 +57,17 @@ export interface PaginatedResult<T> {
 
 export type EmployeeFilter = 'all' | 'unassigned';
 
+export interface ChatOwnershipOptions {
+  chatId: Identifier;
+  title: string;
+  candidates: Array<{ memberId: Identifier; name: string }>;
+}
+
+export interface ChatOwnershipTransfer {
+  chatId: Identifier;
+  memberId: Identifier;
+}
+
 export interface EmployeeQuery {
   search: string;
   filter: EmployeeFilter;
@@ -67,7 +78,8 @@ export interface EmployeeQuery {
 export interface DepartmentMutationInput {
   title: string;
   parentId: Identifier | null;
-  managerId: Identifier | null;
+  managerId?: Identifier | null;
+  createdDepartmentId?: Identifier;
 }
 
 export interface CreateEmployeeInput {

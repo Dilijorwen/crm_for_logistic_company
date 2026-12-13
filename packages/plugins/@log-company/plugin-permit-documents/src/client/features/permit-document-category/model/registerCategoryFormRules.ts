@@ -9,7 +9,13 @@
 
 import { FormBlockModel, FieldModel } from '@nocobase/client';
 import type { FormInstance } from 'antd';
-import { categoryFieldState, categoryValue, documentTypeForCategory, documentTypeOptions } from './categoryFields';
+import {
+  categoryFieldState,
+  categoryValue,
+  documentTypeForCategory,
+  documentTypeOptions,
+  requiredCategoryFieldRule,
+} from './categoryFields';
 
 interface FormNode {
   collectionField?: { name: string; collectionName: string };
@@ -18,7 +24,7 @@ interface FormNode {
   updateAssociation?: boolean;
 }
 
-function applyFields(node: FormNode, form: FormInstance, isNew: boolean): void {
+function applyFields(node: FormNode, form: FormInstance, isNew: boolean, readDraft: () => unknown): void {
   const category = categoryValue(form.getFieldValue('category'));
   const field = node.collectionField;
   if (field?.collectionName === 'permit_documents') {
@@ -27,7 +33,7 @@ function applyFields(node: FormNode, form: FormInstance, isNew: boolean): void {
       node.setProps({
         hidden: !state.visible,
         required: state.required,
-        rules: state.required ? [{ required: true, message: 'Заполните поле.' }] : [],
+        rules: state.required ? [requiredCategoryFieldRule(field.name, readDraft)] : [],
       });
       const child = node.subModels?.field as FormNode | undefined;
       child?.setProps({
@@ -39,7 +45,7 @@ function applyFields(node: FormNode, form: FormInstance, isNew: boolean): void {
     }
   }
   for (const value of Object.values(node.subModels ?? {})) {
-    for (const child of Array.isArray(value) ? value : [value]) applyFields(child, form, isNew);
+    for (const child of Array.isArray(value) ? value : [value]) applyFields(child, form, isNew, readDraft);
   }
 }
 
@@ -62,6 +68,7 @@ export function registerCategoryFormRules(): void {
             context.model.parent as unknown as FormNode,
             context.form as FormInstance,
             context.actionName === 'create',
+            () => context.blockModel.context.resource?.getRequestOptions?.().headers?.['X-Log-Company-Form-Documents'],
           );
         },
       },
@@ -91,7 +98,12 @@ export function registerCategoryFormRules(): void {
             }
             if (category === 'voluntary' && context.actionName === 'create')
               form.setFieldValue('related_document', null);
-            applyFields(context.model as unknown as FormNode, form, context.actionName === 'create');
+            applyFields(
+              context.model as unknown as FormNode,
+              form,
+              context.actionName === 'create',
+              () => context.model.context.resource?.getRequestOptions?.().headers?.['X-Log-Company-Form-Documents'],
+            );
           },
         },
       },

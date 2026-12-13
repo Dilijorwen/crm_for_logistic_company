@@ -1,16 +1,21 @@
 """Подготовка архива и конфигурации для transfer.sh."""
 
+import gzip
+import hashlib
 import json
 import re
 import secrets
 import shutil
 import sys
 import tarfile
+import zlib
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 
 BACKUP_FILES = {"database.dump", "runtime.json", "storage.tar.gz"}
+MANIFEST = "manifest.json"
+SMB = "PROCESS_DOCUMENTS_SMB_ENABLED"
 BUCKETS = {
     "FILE_STORAGE_BUCKET": "log-company-files",
     "PROCESS_DOCUMENTS_MINIO_BUCKET": "log-company-process-documents",
@@ -23,6 +28,12 @@ STORAGE_SETTINGS = tuple(
     for suffix in ("REGION", "ACCESS_KEY", "SECRET_KEY")
 )
 REQUIRED_SETTINGS = {"APP_KEY", "DB_DATABASE", "DB_USER", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD", "TZ", *BUCKETS}
+
+
+def parse_smb(value):
+    if value not in ("true", "false"):
+        raise ValueError(f"Для {SMB} укажите true или false.")
+    return value
 
 
 def capture(output):
@@ -51,6 +62,7 @@ def capture(output):
         "MINIO_ROOT_USER": minio["MINIO_ROOT_USER"],
         "MINIO_ROOT_PASSWORD": minio["MINIO_ROOT_PASSWORD"],
         "TZ": app.get("TZ", "Etc/UTC"),
+        SMB: parse_smb(app.get(SMB, "false")),
         **{key: app.get(key) or default for key, default in BUCKETS.items()},
         **{key: app.get(key, "") for key in INTEGRATIONS},
     }
@@ -73,21 +85,73 @@ def storage_member(member, destination):
     return safe_member
 
 
+def unique_keys(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError("Повтор ключа в JSON архива.")
+        result[key] = value
+    return result
+
+
+def describe_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return {"size": path.stat().st_size, "sha256": digest.hexdigest()}
+
+
+def write_manifest(stage):
+    files = {name: describe_file(stage / name) for name in sorted(BACKUP_FILES)}
+    with (stage / MANIFEST).open("x", encoding="utf-8") as file:
+        json.dump({"version": 1, "files": files}, file)
+
+
+def verify_manifest(stage):
+    manifest = json.loads((stage / MANIFEST).read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    if (not isinstance(manifest, dict) or set(manifest) != {"version", "files"} or
+            type(manifest["version"]) is not int or manifest["version"] != 1 or
+            not isinstance(manifest["files"], dict) or manifest["files"].keys() != BACKUP_FILES):
+        raise ValueError("Некорректный формат файла контрольных сумм.")
+    for name in sorted(BACKUP_FILES):
+        expected = manifest["files"][name]
+        if (not isinstance(expected, dict) or type(expected.get("size")) is not int or
+                expected != describe_file(stage / name)):
+            raise ValueError(f"Размер или контрольная сумма {name} не совпадает с архивом.")
+
+
 def unpack(backup, stage):
     with tarfile.open(backup, "r:") as archive:
         members = archive.getmembers()
-        if sorted(member.name for member in members) != sorted(BACKUP_FILES):
+        names = sorted(member.name for member in members)
+        if names not in (sorted(BACKUP_FILES), sorted(BACKUP_FILES | {MANIFEST})):
             raise ValueError("Архив не соответствует формату transfer.sh.")
         for member in members:
-            if not member.isfile() or (member.name == "runtime.json" and member.size > 64 * 1024):
+            if not member.isfile() or (member.name in ("runtime.json", MANIFEST) and member.size > 64 * 1024):
                 raise ValueError(f"Недопустимый файл в архиве: {member.name!r}")
             with archive.extractfile(member) as source, (stage / member.name).open("xb") as target:
                 shutil.copyfileobj(source, target)
+    if MANIFEST in names:
+        verify_manifest(stage)
+    else:
+        runtime = json.loads((stage / "runtime.json").read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+        if SMB in runtime:
+            raise ValueError("В архиве отсутствует файл контрольных сумм.")
+        print("Старый архив без контрольных сумм. Проверьте происхождение копии. "
+              "Если использовался SMB, задайте PROCESS_DOCUMENTS_SMB_ENABLED=true при импорте.", file=sys.stderr)
     with (stage / "database.dump").open("rb") as file:
         if file.read(5) != b"PGDMP":
             raise ValueError("Дамп должен быть создан pg_dump в формате custom.")
-    with tarfile.open(stage / "storage.tar.gz", "r|gz") as archive:
-        archive.extractall(stage, filter=storage_member)
+    try:
+        with gzip.open(stage / "storage.tar.gz", "rb") as stream:
+            with tarfile.open(fileobj=stream, mode="r|") as archive:
+                archive.extractall(stage, filter=storage_member)
+            # The tar end marker can precede the gzip trailer containing CRC and size.
+            while stream.read(1024 * 1024):
+                pass
+    except (gzip.BadGzipFile, EOFError, zlib.error) as error:
+        raise ValueError("Архив storage.tar.gz повреждён или обрезан. Проверка gzip не пройдена.") from error
     if not (stage / "storage" / "minio" / ".minio.sys").is_dir():
         raise ValueError("В архиве отсутствуют данные MinIO.")
     (stage / "storage.tar.gz").unlink()
@@ -98,16 +162,18 @@ def strong_key(value):
 
 
 def read_runtime(runtime_file):
-    runtime = json.loads(runtime_file.read_text(encoding="utf-8"))
-    allowed = REQUIRED_SETTINGS.union(INTEGRATIONS, STORAGE_SETTINGS)
+    runtime = json.loads(runtime_file.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    allowed = REQUIRED_SETTINGS.union(INTEGRATIONS, STORAGE_SETTINGS, {SMB})
     if not isinstance(runtime, dict) or not REQUIRED_SETTINGS <= runtime.keys() <= allowed:
         raise ValueError("Архив содержит недопустимый набор настроек.")
     if any(not isinstance(value, str) or re.search(r"[\x00\r\n]", value) for value in runtime.values()):
         raise ValueError("Архив содержит недопустимое значение настройки.")
+    if SMB in runtime:
+        parse_smb(runtime[SMB])
     return runtime
 
 
-def prepare_config(runtime_file, output, url):
+def prepare_config(runtime_file, output, url, legacy_smb=""):
     origin = urlsplit(url)
     if (
         origin.scheme not in ("http", "https")
@@ -120,6 +186,10 @@ def prepare_config(runtime_file, output, url):
     ):
         raise ValueError("APP_PUBLIC_URL должен быть полным адресом, например https://crm.ваш-домен.ru.")
     runtime = read_runtime(runtime_file)
+    if SMB not in runtime:
+        runtime[SMB] = parse_smb(legacy_smb or "false")
+    elif legacy_smb and parse_smb(legacy_smb) != runtime[SMB]:
+        raise ValueError("Указанный режим SMB не совпадает с исходным.")
     if not strong_key(runtime["APP_KEY"]):
         runtime["APP_KEY"] = secrets.token_hex(32)
         print("Для исходного тестового APP_KEY создан рабочий ключ. Пользователям потребуется войти заново.")
@@ -138,10 +208,26 @@ def prepare_config(runtime_file, output, url):
             file.write(f"{key}='{quoted}'\n")
 
 
+def smb_mode(runtime_file, env_file):
+    runtime = read_runtime(runtime_file)
+    values = re.findall(rf"^[ \t]*{SMB}=(.*)$", env_file.read_text(encoding="utf-8"), re.MULTILINE)
+    if len(values) > 1:
+        raise ValueError(f"Укажите {SMB} только один раз.")
+    value = values[0] if values else ""
+    if len(value) >= 2 and value[0] in ("'", '"') and value[-1] == value[0]:
+        value = value[1:-1]
+    enabled = parse_smb(value or "false")
+    if SMB in runtime and enabled != runtime[SMB]:
+        raise ValueError("Режим SMB на VM должен совпадать с исходным. Проверьте настройки и подключение папки.")
+    return enabled
+
+
 def verify_config(runtime_file):
     runtime = read_runtime(runtime_file)
     services = json.load(sys.stdin)["services"]
     app = services["app"]["environment"]
+    if SMB in runtime and parse_smb(app.get(SMB, "false")) != runtime[SMB]:
+        raise ValueError("Режим SMB в Compose отличается от исходного.")
     keys = [*BUCKETS, *(key for key in STORAGE_SETTINGS if key in runtime)]
     if strong_key(runtime["APP_KEY"]):
         keys.append("APP_KEY")
@@ -155,10 +241,14 @@ if __name__ == "__main__":
         command, *args = sys.argv[1:]
         if command == "capture":
             capture(Path(args[0]))
+        elif command == "manifest":
+            write_manifest(Path(args[0]))
         elif command == "unpack":
             unpack(Path(args[0]), Path(args[1]))
         elif command == "prepare":
-            prepare_config(Path(args[0]), Path(args[1]), args[2])
+            prepare_config(Path(args[0]), Path(args[1]), args[2], *args[3:])
+        elif command == "smb-mode":
+            print(smb_mode(Path(args[0]), Path(args[1])))
         elif command == "verify":
             verify_config(Path(args[0]))
         else:

@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { inspectUpload, InvalidUploadError, processDocumentUpload } from '@log-company/plugin-file-storage';
-import type { DocumentShare, SharedDocumentFile, SharedEntryChange } from '../../application/ports/DocumentShare';
+import type { CanCreateFolder, DocumentShare, SharedDocumentFile, SharedEntryChange } from '../../application/ports/DocumentShare';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import { isDocumentNameSegment } from '../../domain/documents/DocumentName';
 
@@ -69,16 +69,17 @@ export class MountedDocumentShare implements DocumentShare {
     });
   }
 
-  async ensureFolder(segments: readonly string[]): Promise<void> {
-    await this.run(() => this.directory(segments, 'create'));
+  async ensureFolder(segments: readonly string[], canCreate: CanCreateFolder): Promise<boolean> {
+    return !!(await this.run(() => this.directory(segments, canCreate)));
   }
 
-  async store(segments: readonly string[], source: string): Promise<() => Promise<void>> {
+  async store(segments: readonly string[], source: string, canCreate: CanCreateFolder = async () => true): Promise<() => Promise<void>> {
     this.validate(segments);
     const title = segments[segments.length - 1];
     const parents = segments.slice(0, -1);
     return this.run(async () => {
-      const directory = await this.directory(parents, 'create');
+      const directory = await this.directory(parents, canCreate);
+      if (!directory) throw unavailable();
       const path = join(directory, title);
       await copyFile(source, path, constants.COPYFILE_EXCL);
       const original = await lstat(path);
@@ -105,7 +106,7 @@ export class MountedDocumentShare implements DocumentShare {
     });
   }
 
-  async importFile(segments: readonly string[], source: () => Promise<AsyncIterable<Uint8Array>>, size: number) {
+  async importFile(segments: readonly string[], source: () => Promise<AsyncIterable<Uint8Array>>, size: number, canCreate?: CanCreateFolder) {
     this.validate(segments);
     if (size < 0 || size > processDocumentUpload.maxFileBytes) throw unavailable();
     return this.run(async () => {
@@ -128,7 +129,7 @@ export class MountedDocumentShare implements DocumentShare {
         );
         if (length !== size) throw unavailable();
         try {
-          return await this.store(segments, staged);
+          return await this.store(segments, staged, canCreate);
         } catch (error) {
           if (!(error instanceof ProcessDocumentsError) || error.code !== 'DOCUMENT_NAME_CONFLICT') throw error;
           const existing = await this.open(segments);
@@ -286,9 +287,7 @@ export class MountedDocumentShare implements DocumentShare {
     }
   }
 
-  private async directory(segments: readonly string[], mode: 'create'): Promise<string>;
-  private async directory(segments: readonly string[], mode: 'optional'): Promise<string | null>;
-  private async directory(segments: readonly string[], mode: 'create' | 'optional'): Promise<string | null> {
+  private async directory(segments: readonly string[], mode: CanCreateFolder | 'optional'): Promise<string | null> {
     this.validate(segments);
     let path = await realpath(this.mount);
     const markerPath = join(path, marker);
@@ -304,22 +303,25 @@ export class MountedDocumentShare implements DocumentShare {
         await markerFile.close();
       }
     }
-    for (const segment of segments) {
+    let creating = false;
+    for (const [index, segment] of segments.entries()) {
       const parent = path;
       path = join(parent, segment);
-      if (mode === 'create') {
+      let stat = await lstat(path).catch((error: unknown) => {
+        if (errorCode(error) === 'ENOENT') return null;
+        throw error;
+      });
+      if (!stat) {
+        if (mode === 'optional' || (!creating && !(await mode(index)))) return null;
+        creating = true;
         await mkdir(path).catch((error: unknown) => {
           if (errorCode(error) !== 'EEXIST') throw error;
         });
+        stat = await lstat(path);
       }
-      try {
-        if (!(await lstat(path)).isDirectory() || (await realpath(path)) !== path) throw unavailable();
-        if (!(await readdir(parent)).includes(segment)) {
-          throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке уже есть каталог с таким именем.');
-        }
-      } catch (error) {
-        if (mode === 'optional' && errorCode(error) === 'ENOENT') return null;
-        throw error;
+      if (!stat.isDirectory() || (await realpath(path)) !== path) throw unavailable();
+      if (!(await readdir(parent)).includes(segment)) {
+        throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке уже есть каталог с таким именем.');
       }
     }
     return path;

@@ -30,6 +30,20 @@ The client uses only NocoBase resources and association actions:
 - `departments.members:add` for batch member addition;
 - `departments:update` with `owners` for manager assignment.
 
+Renaming a department omits hidden and unchanged manager selections. Clearing the manager explicitly sends an empty
+`owners` array. If the department was created but adding or appointing its manager failed, the dialog keeps the
+created ID and retries the assignment against that department. Closing the dialog leaves the department in place.
+
+## Employee termination
+
+With both plugins installed, update `@log-company/plugin-chats` first and then `@log-company/plugin-organization-structure`.
+The chat server enforces the transfer on deletion. The organization dialog obtains eligible group members through
+`chats:ownershipTransfers`, scoped by the native permission to destroy the selected user. The operator must select
+a successor separately for every active group where the employee is the last owner. If a group has no other member,
+add one before retrying. The dialog submits the choices to the standard `users:destroy` action. A stale selection or
+a failure rolls back the transfer and deletion together. Without the chat plugin, termination uses the standard
+confirmation and `users:destroy`.
+
 These requests pass through the standard ACL middleware, collection hooks, `isLeaf` maintenance, main-department
 synchronization, deletion checks, and the same tables used by the built-in Departments interface. There is no data copy
 or synchronization job.

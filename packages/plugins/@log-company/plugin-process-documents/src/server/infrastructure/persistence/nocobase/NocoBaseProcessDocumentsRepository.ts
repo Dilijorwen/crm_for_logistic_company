@@ -17,6 +17,7 @@ import type {
   DocumentFolderRecord,
   ProcessDocumentRecord,
   ProcessDocumentsRepository,
+  SharedDocumentMetadata,
   TransactionContext,
 } from '../../../application/ports/ProcessDocumentsRepository';
 
@@ -418,6 +419,41 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
       { replacements: { id, key }, transaction: this.asTransaction(transaction) },
     );
     if (!rows.length) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ больше не существует.');
+  }
+
+  async updateDocumentMetadata(
+    id: string,
+    metadata: SharedDocumentMetadata,
+    transaction: TransactionContext,
+  ): Promise<void> {
+    const [rows] = await this.plugin.db.sequelize.query(
+      `update ${DOCUMENTS_COLLECTION}
+       set title = :title, file_size = :fileSize, mime_type = :mimeType, "updatedAt" = :updatedAt
+       where id = :id returning id`,
+      { replacements: { id, ...metadata }, transaction: this.asTransaction(transaction) },
+    );
+    if (!rows.length) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ больше не существует.');
+  }
+
+  async hasSharedDocuments(
+    scope: DocumentScope,
+    folderId: string | null,
+    transaction?: TransactionContext,
+  ): Promise<boolean> {
+    const [rows] = await this.plugin.db.sequelize.query(
+      `with recursive folders as (
+         select id from ${FOLDERS_COLLECTION} where id = :folderId and ${this.scopePredicate(scope)}
+         union
+         select f.id from ${FOLDERS_COLLECTION} f join folders p on p.id = f.parent_folder_id
+         where ${this.scopePredicate(scope, 'f')}
+       )
+       select 1 from ${DOCUMENTS_COLLECTION} d
+       where ${this.scopePredicate(scope, 'd')} and d.storage_key like 'smb:%'
+         and (:folderId is null or d.folder_id in (select id from folders))
+       limit 1`,
+      { replacements: { ...this.scopeReplacements(scope), folderId }, transaction: this.asTransaction(transaction) },
+    );
+    return rows.length > 0;
   }
 
   async deleteDocument(id: string, transaction?: TransactionContext): Promise<void> {

@@ -24,6 +24,9 @@ export interface IndexedSearchTableResource {
   removeRequestParameter(key: string): IndexedSearchTableResource;
   setRefreshAction(actionName: string): void;
   setPage(page: number): unknown;
+  setSelectedRows?(rows: unknown[]): unknown;
+  on?(event: string, handler: () => void): void;
+  off?(event: string, handler: () => void): void;
   setData(data: unknown[]): IndexedSearchTableResource;
   setMeta(meta?: Record<string, unknown>): IndexedSearchTableResource;
   runAction(actionName: string, options: Record<string, unknown>): Promise<SearchResourceResult>;
@@ -78,13 +81,16 @@ export class TableIndexedSearchController {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private requestSequence = 0;
   private listRestoration?: 'loading' | 'failed';
+  private displayedQuery: string;
 
   constructor(
     private readonly resource: IndexedSearchTableResource,
     private readonly onStateChange: SearchStateListener,
     private readonly debounceMs = SEARCH_DEBOUNCE_MS,
     private readonly options: TableIndexedSearchOptions = {},
-  ) {}
+  ) {
+    this.displayedQuery = this.rowQuery();
+  }
 
   schedule(value: string): void {
     this.clearTimer();
@@ -120,7 +126,24 @@ export class TableIndexedSearchController {
     await this.refresh('');
   }
 
+  observeFilters(): void {
+    this.resource.on?.('refresh', this.checkQuery);
+  }
+
+  private rowQuery(): string {
+    return JSON.stringify(
+      ['filter', 'filterByTk', 'searchTerm', 'searchFields'].map((key) => this.resource.getRequestParameter(key)),
+    );
+  }
+
+  private readonly checkQuery = () => {
+    const query = this.rowQuery();
+    if (query !== this.displayedQuery) this.resource.setSelectedRows?.([]);
+    this.displayedQuery = query;
+  };
+
   dispose(): void {
+    this.resource.off?.('refresh', this.checkQuery);
     this.clearTimer();
     this.invalidateActiveRequest();
   }
@@ -151,6 +174,7 @@ export class TableIndexedSearchController {
         this.resource.setData(result.data).setMeta(result.meta);
       }
       if (sequence !== this.requestSequence) return;
+      this.checkQuery();
       this.listRestoration = undefined;
       this.onStateChange({ loading: false });
     } catch (error) {

@@ -9,6 +9,8 @@
 
 import type { APIClient } from '@nocobase/client';
 import type {
+  ChatOwnershipOptions,
+  ChatOwnershipTransfer,
   CreateEmployeeInput,
   CreateEmployeeResult,
   DepartmentMutationInput,
@@ -117,6 +119,12 @@ function employeeFilter(input: EmployeeQuery): Record<string, unknown> {
   return filters.length === 0 ? {} : filters.length === 1 ? filters[0] : { $and: filters };
 }
 
+export class DepartmentManagerAssignmentError extends Error {
+  constructor(readonly departmentId: Identifier) {
+    super('Отдел создан. Не удалось назначить руководителя. Повторите назначение или закройте окно.');
+  }
+}
+
 export class OrganizationStructureService {
   constructor(private readonly api: APIClient) {}
 
@@ -223,6 +231,10 @@ export class OrganizationStructureService {
   }
 
   async createDepartment(input: DepartmentMutationInput): Promise<Identifier> {
+    if (input.createdDepartmentId) {
+      if (input.managerId) await this.assignManager(input.createdDepartmentId, input.managerId);
+      return input.createdDepartmentId;
+    }
     const response: unknown = await this.api.resource('departments').create({
       values: {
         title: input.title.trim(),
@@ -231,7 +243,11 @@ export class OrganizationStructureService {
     });
     const created = normalizeDepartment(asRecordArray([responseData(response)])[0] || {});
     if (input.managerId && created.id) {
-      await this.assignManager(created.id, input.managerId);
+      try {
+        await this.assignManager(created.id, input.managerId);
+      } catch {
+        throw new DepartmentManagerAssignmentError(created.id);
+      }
     }
     return created.id;
   }
@@ -274,8 +290,33 @@ export class OrganizationStructureService {
     await this.api.resource('users.departments', employeeId).remove({ values: [departmentId] });
   }
 
-  async terminateEmployee(employeeId: Identifier): Promise<void> {
-    await this.api.resource('users').destroy({ filterByTk: employeeId });
+  async getChatOwnershipTransfers(employeeId: Identifier): Promise<ChatOwnershipOptions[]> {
+    try {
+      const response = await this.api.request({
+        url: 'chats:ownershipTransfers',
+        method: 'get',
+        params: { userId: employeeId },
+        skipNotify: true,
+      });
+      const groups = responseData(response);
+      if (!Array.isArray(groups)) throw new Error('Не удалось получить группы сотрудника.');
+      return groups;
+    } catch (error) {
+      if (asRecord(asRecord(error).response).status === 404) return [];
+      throw error;
+    }
+  }
+
+  async terminateEmployee(employeeId: Identifier, transfers: ChatOwnershipTransfer[] = []): Promise<void> {
+    const response = transfers.length
+      ? await this.api.request({
+          url: 'users:destroy',
+          method: 'post',
+          params: { filterByTk: employeeId },
+          data: { chatOwnershipTransfers: transfers },
+        })
+      : await this.api.resource('users').destroy({ filterByTk: employeeId });
+    if (responseData(response) === 0) throw new Error('Сотрудник не найден или недоступен для увольнения.');
   }
 
   async addEmployees(departmentId: Identifier, employeeIds: Identifier[]): Promise<void> {

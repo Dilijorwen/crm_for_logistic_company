@@ -72,6 +72,13 @@ export interface CreateDocumentRecordInput {
   actorId: string | null;
 }
 
+export interface SharedDocumentMetadata {
+  title: string;
+  mimeType: string;
+  fileSize: number;
+  updatedAt: Date;
+}
+
 export interface ProcessDocumentsRepository {
   withTransaction<T>(work: (transaction: TransactionContext) => Promise<T>): Promise<T>;
   shipmentExists(shipmentId: string, transaction?: TransactionContext): Promise<boolean>;
@@ -124,6 +131,8 @@ export interface ProcessDocumentsRepository {
   ): Promise<void>;
   renameEntry(kind: 'folder' | 'file', id: string, title: string, transaction: TransactionContext): Promise<void>;
   replaceDocumentStorageKey(id: string, key: string, transaction: TransactionContext): Promise<void>;
+  updateDocumentMetadata(id: string, metadata: SharedDocumentMetadata, transaction: TransactionContext): Promise<void>;
+  hasSharedDocuments(scope: DocumentScope, folderId: string | null, transaction?: TransactionContext): Promise<boolean>;
   deleteFolder(id: string, transaction?: TransactionContext): Promise<void>;
   deleteDocument(id: string, transaction?: TransactionContext): Promise<void>;
   deleteDocumentsByOwner(

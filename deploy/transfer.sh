@@ -88,7 +88,8 @@ export_data() {
     --exclude=storage/e2e --exclude=storage/build-tools --exclude=storage/.app-dev \
     --exclude=storage/.upgrading --exclude=storage/app-upgrading -cf - storage \
     | gzip -1 >"${stage}/storage.tar.gz"
-  COPYFILE_DISABLE=1 tar -cf "${stage}/backup.tar" -C "${stage}" database.dump storage.tar.gz runtime.json
+  python3 "${archive_tool}" manifest "${stage}"
+  COPYFILE_DISABLE=1 tar -cf "${stage}/backup.tar" -C "${stage}" database.dump storage.tar.gz runtime.json manifest.json
   ln "${stage}/backup.tar" "${archive}"
   echo "Архив сохранён: ${archive}"
   finish_export 0
@@ -112,7 +113,7 @@ import_data() {
   local url="${2:-}"
   local generated_env=''
   local restore_compose=("${production[@]}")
-  local postgres_image
+  local postgres_image smb_enabled
   local installed_env=false
 
   [[ -f ${archive} ]] || fail "архив не найден"
@@ -125,10 +126,15 @@ import_data() {
   if [[ ! -f ${env_file} ]]; then
     [[ -n ${url} ]] || fail "укажите адрес CRM третьим аргументом"
     generated_env="${stage}/production.env"
-    python3 "${archive_tool}" prepare "${stage}/runtime.json" "${generated_env}" "${url}"
+    python3 "${archive_tool}" prepare "${stage}/runtime.json" "${generated_env}" "${url}" "${PROCESS_DOCUMENTS_SMB_ENABLED:-}"
     restore_compose=(docker compose --env-file "${generated_env}" -f "${project_root}/deploy/docker-compose.vm.yml")
   elif [[ -n ${url} ]]; then
     fail "файл окружения уже существует. Проверьте APP_PUBLIC_URL в нём и запустите импорт без URL"
+  fi
+  smb_enabled="$(python3 "${archive_tool}" smb-mode "${stage}/runtime.json" "${generated_env:-${env_file}}")"
+  if [[ ${smb_enabled} == true ]]; then
+    bash "${project_root}/deploy/prepare-smb.sh" --verify
+    restore_compose+=(-f "${project_root}/deploy/docker-compose.smb.yml")
   fi
   "${restore_compose[@]}" config --format json | python3 "${archive_tool}" verify "${stage}/runtime.json"
   [[ -z "$("${restore_compose[@]}" ps -aq)" ]] || fail "у целевого Compose уже есть контейнеры"
@@ -144,6 +150,22 @@ import_data() {
     exec pg_restore -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
       --no-owner --no-acl --single-transaction --exit-on-error
   ' <"${stage}/database.dump"
+  if [[ ${smb_enabled} == false ]]; then
+    "${restore_compose[@]}" exec -T postgres sh -ec '
+      exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+    ' <<'SQL'
+DO $check$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+             AND table_name = 'process_documents' AND column_name = 'storage_key') THEN
+    IF EXISTS (SELECT 1 FROM public.process_documents WHERE storage_key LIKE 'smb:%') THEN
+      RAISE EXCEPTION 'База содержит сетевые документы. Проверьте копию и повторите импорт с включённым SMB.';
+    END IF;
+  END IF;
+END
+$check$;
+SQL
+  fi
   if [[ -n ${generated_env} ]]; then
     ln "${generated_env}" "${env_file}"
     installed_env=true

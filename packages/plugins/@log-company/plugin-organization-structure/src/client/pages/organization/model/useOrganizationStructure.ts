@@ -13,6 +13,7 @@ import { useOrganizationTranslation } from '../../../shared/lib';
 import { apiErrorMessage } from '../api/apiResponse';
 import { OrganizationStructureService } from '../api/organizationStructureService';
 import type {
+  ChatOwnershipTransfer,
   CreateEmployeeInput,
   DepartmentMutationInput,
   EmployeeFilter,
@@ -43,12 +44,12 @@ export interface OrganizationStructureState {
   refreshAll: () => Promise<void>;
   createEmployee: (input: CreateEmployeeInput) => Promise<boolean>;
   createDepartment: (input: DepartmentMutationInput) => Promise<Identifier>;
-  updateDepartment: (departmentId: Identifier, title: string, managerId: Identifier | null) => Promise<void>;
+  updateDepartment: (departmentId: Identifier, title: string, managerId?: Identifier | null) => Promise<void>;
   moveDepartment: (departmentId: Identifier, parentId: Identifier | null) => Promise<void>;
   deleteDepartment: (departmentId: Identifier) => Promise<void>;
   assignEmployee: (employeeId: Identifier, departmentId: Identifier, move: boolean) => Promise<void>;
   removeEmployee: (employeeId: Identifier, departmentId: Identifier) => Promise<void>;
-  terminateEmployee: (employeeId: Identifier) => Promise<void>;
+  terminateEmployee: (employeeId: Identifier, transfers?: ChatOwnershipTransfer[]) => Promise<void>;
   addEmployees: (departmentId: Identifier, employeeIds: Identifier[]) => Promise<void>;
   assignManager: (departmentId: Identifier, employeeId: Identifier | null) => Promise<void>;
 }
@@ -181,7 +182,7 @@ export function useOrganizationStructure(): OrganizationStructureState {
   );
 
   const updateDepartment = useCallback(
-    async (departmentId: Identifier, title: string, managerId: Identifier | null): Promise<void> => {
+    async (departmentId: Identifier, title: string, managerId?: Identifier | null): Promise<void> => {
       await refreshAfterMutation(async () => {
         const department = departments.find((item) => item.id === departmentId);
         const currentManagerId = department?.owners[0]?.id || null;
@@ -218,7 +219,8 @@ export function useOrganizationStructure(): OrganizationStructureState {
   );
 
   const terminateEmployee = useCallback(
-    async (employeeId: Identifier): Promise<void> => refreshAfterMutation(() => service.terminateEmployee(employeeId)),
+    async (employeeId: Identifier, transfers?: ChatOwnershipTransfer[]): Promise<void> =>
+      refreshAfterMutation(() => service.terminateEmployee(employeeId, transfers)),
     [refreshAfterMutation, service],
   );
 

@@ -11,6 +11,7 @@ import { App, Flex, Result, Skeleton, Typography, theme } from 'antd';
 import React, { useState } from 'react';
 import { useOrganizationTranslation } from '../../../shared/lib';
 import { apiErrorMessage } from '../api/apiResponse';
+import { DepartmentManagerAssignmentError } from '../api/organizationStructureService';
 import { useOrganizationPermissions } from '../model/useOrganizationPermissions';
 import { useOrganizationStructure } from '../model/useOrganizationStructure';
 import type { FocusTarget, Identifier, OrganizationDepartment, OrganizationEmployee } from '../model/types';
@@ -24,6 +25,7 @@ import { EmployeeSidebar } from './EmployeeSidebar';
 import { AddEmployeesModal, ManagerModal } from './ManageEmployeesModal';
 import { MoveDepartmentModal } from './MoveDepartmentModal';
 import { OrganizationCanvas } from './OrganizationCanvas';
+import { TerminateEmployeeModal } from './TerminateEmployeeModal';
 import './styles.less';
 
 interface DepartmentFormState {
@@ -50,6 +52,7 @@ export function OrganizationStructurePage() {
   const [membersDepartmentId, setMembersDepartmentId] = useState<Identifier | null>(null);
   const [userDetails, setUserDetails] = useState<OrganizationEmployee | null>(null);
   const [employeeToEditRoles, setEmployeeToEditRoles] = useState<OrganizationEmployee | null>(null);
+  const [employeeToTerminate, setEmployeeToTerminate] = useState<OrganizationEmployee | null>(null);
   const membersDepartment = state.departments.find(({ id }) => id === membersDepartmentId) ?? null;
 
   const showMutationError = (error: unknown): void => {
@@ -102,34 +105,7 @@ export function OrganizationStructurePage() {
     });
   };
 
-  const confirmTerminateEmployee = (employee: OrganizationEmployee): void => {
-    modal.confirm({
-      title: t('employees.terminate'),
-      content: t('employees.terminateConfirm', { name: employee.nickname }),
-      okText: t('employees.terminate'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          await state.terminateEmployee(employee.id);
-          message.success(t('notifications.employeeTerminated'));
-          if (assignEmployee?.id === employee.id) {
-            setAssignEmployee(null);
-          }
-          if (userDetails?.id === employee.id) {
-            setUserDetails(null);
-          }
-          if (focusTarget?.employeeId === employee.id) {
-            setFocusTarget(null);
-          }
-          setMembersDepartmentId(null);
-        } catch (error) {
-          showMutationError(error);
-          throw error;
-        }
-      },
-    });
-  };
+  const confirmTerminateEmployee = (employee: OrganizationEmployee) => setEmployeeToTerminate(employee);
 
   const assignManagerDirectly = async (
     employee: OrganizationEmployee,
@@ -217,6 +193,23 @@ export function OrganizationStructurePage() {
         </Flex>
       )}
 
+      {employeeToTerminate && (
+        <TerminateEmployeeModal
+          key={employeeToTerminate.id}
+          employee={employeeToTerminate}
+          service={state.service}
+          onClose={() => setEmployeeToTerminate(null)}
+          onSubmit={async (transfers) => {
+            await state.terminateEmployee(employeeToTerminate.id, transfers);
+            message.success(t('notifications.employeeTerminated'));
+            if (assignEmployee?.id === employeeToTerminate.id) setAssignEmployee(null);
+            if (userDetails?.id === employeeToTerminate.id) setUserDetails(null);
+            if (focusTarget?.employeeId === employeeToTerminate.id) setFocusTarget(null);
+            setMembersDepartmentId(null);
+            setEmployeeToTerminate(null);
+          }}
+        />
+      )}
       <DepartmentFormModal
         open={Boolean(departmentForm)}
         loading={state.mutationLoading}
@@ -239,6 +232,10 @@ export function OrganizationStructurePage() {
             }
             setDepartmentForm(null);
           } catch (error) {
+            if (error instanceof DepartmentManagerAssignmentError) {
+              locate(error.departmentId);
+              throw error;
+            }
             showMutationError(error);
           }
         }}

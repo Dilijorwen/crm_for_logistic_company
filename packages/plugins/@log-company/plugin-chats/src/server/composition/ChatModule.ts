@@ -62,6 +62,7 @@ export class ChatModule {
     const access = new ChatAccessService(chats, members);
 
     const actions = {
+      handleDeletedUser: new HandleDeletedUser(chats, members, messages, transactions, clock),
       createDirect: new CreateDirectChat(chats, members, users, transactions, clock, ids),
       createGroup: new CreateGroupChat(chats, members, users, transactions, clock, ids),
       getUserChats: new GetUserChats(chats),
@@ -75,7 +76,7 @@ export class ChatModule {
       deleteMessage: new DeleteChatMessage(access, messages, transactions, clock),
       deleteChat: new DeleteChat(access, chats, transactions, clock),
       getMessages: new GetChatMessages(access, messages, attachments),
-      markRead: new MarkChatAsRead(access, members, transactions, clock),
+      markRead: new MarkChatAsRead(access, members, transactions, clock, messages),
       unreadCount: new GetUnreadChatsCount(members),
       uploadAttachments: new UploadChatAttachments(
         access,
@@ -93,6 +94,6 @@ export class ChatModule {
     };
 
     new ChatController(this.plugin, actions, new NodeFileTypeDetector(), logger).register();
-    new ChatUserHooks(this.plugin, new HandleDeletedUser(chats, members, messages, transactions, clock)).register();
+    new ChatUserHooks(this.plugin, actions.handleDeletedUser).register();
   }
 }

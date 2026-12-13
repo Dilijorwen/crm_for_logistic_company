@@ -97,7 +97,7 @@ describe('карточка карго', () => {
   });
   it('only writes edited allowed fields, leaves payments intact and keeps the edit on a failed save', async () => {
     access.allowAll = false;
-    update.mockRejectedValueOnce(new Error('Ошибка')).mockResolvedValueOnce({});
+    update.mockRejectedValueOnce(new Error('Ошибка')).mockResolvedValueOnce({ data: { data: [order] } });
     const saved = vi.fn();
     render(<OrderEditor onSaved={saved} order={order} />);
     expect(((await screen.findByLabelText('Товар')) as HTMLInputElement).disabled).toBe(true);
@@ -112,6 +112,38 @@ describe('карточка карго', () => {
       [{ filterByTk: 8, values: { upd_number: null } }],
     ]);
   });
+  it('передаёт только исходные строки изменённого списка и сохраняет ввод при конфликте', async () => {
+    update.mockRejectedValueOnce({ response: { status: 409 } });
+    const saved = vi.fn();
+    render(<OrderEditor order={order} onSaved={saved} />);
+    const payment = (await screen.findByLabelText('№ ПП')) as HTMLInputElement;
+    fireEvent.change(payment, { target: { value: '0055' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+    await waitFor(() => expect(update).toHaveBeenCalledOnce());
+    expect(update.mock.calls[0][0]).toEqual({
+      filterByTk: 8,
+      values: {
+        payments: [expect.objectContaining({ number: '0055' })],
+        cargoOriginalRows: { payments: [expect.objectContaining({ number: '0042' })] },
+      },
+    });
+    expect(await screen.findByText(/изменены другим пользователем/)).toBeTruthy();
+    expect(saved).not.toHaveBeenCalled();
+    expect(payment.value).toBe('0055');
+  });
+  it('не подтверждает сохранение, если заказ удалён до отправки формы', async () => {
+    update.mockResolvedValueOnce({ data: { data: [] } });
+    const saved = vi.fn();
+    render(<OrderEditor order={order} onSaved={saved} />);
+    const product = (await screen.findByLabelText('Товар')) as HTMLInputElement;
+    fireEvent.change(product, { target: { value: 'Стол' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+    await waitFor(() => expect(update).toHaveBeenCalledOnce());
+    expect(saved).not.toHaveBeenCalled();
+    expect(update.mock.calls[0][0].values.cargoOriginalRows).toEqual({ goods: [{ name: 'Лампа', quantity: 1 }] });
+    expect(await screen.findByText(/Заказ удалён или недоступен/)).toBeTruthy();
+    expect(product.value).toBe('Стол');
+  });
   it('opens an order outside the current write scope in read-only mode', async () => {
     const close = vi.fn();
     render(<OrderEditor order={{ ...order, canUpdate: false }} onSaved={vi.fn()} onClose={close} />);
@@ -122,7 +154,7 @@ describe('карточка карго', () => {
   });
 
   it('открывает документы по запросу и сохраняет введённые данные формы', async () => {
-    update.mockResolvedValue({});
+    update.mockResolvedValue({ data: { data: [order] } });
     render(<OrderEditor order={order} onSaved={vi.fn()} />);
     fireEvent.change(await screen.findByLabelText('Номер УПД'), { target: { value: '00014' } });
     expect(screen.queryByText('Папка Карго / КГ-8')).toBeNull();
@@ -137,7 +169,7 @@ describe('карточка карго', () => {
   });
 
   it('отображает даты УПД и платежа в формате ДД.ММ.ГГГГ и сохраняет календарную дату', async () => {
-    update.mockResolvedValue({});
+    update.mockResolvedValue({ data: { data: [order] } });
     render(<OrderEditor order={order} onSaved={vi.fn()} />);
     const updDate = (await screen.findByLabelText('Дата УПД')) as HTMLInputElement;
     expect(updDate.value).toBe('03.12.2026');

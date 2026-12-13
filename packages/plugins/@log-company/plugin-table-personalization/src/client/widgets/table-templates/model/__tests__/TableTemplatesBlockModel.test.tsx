@@ -95,6 +95,35 @@ describe('table templates and column personalization integration', () => {
     ).toBeUndefined();
   });
 
+  it('retains selection across pages but clears it on a search, a filter, a template and empty results', async () => {
+    const { table, resource, refresh } = fixture();
+    refresh.mockRestore();
+    vi.spyOn(resource, 'runAction').mockResolvedValue({ data: [{ id: 'visible' }] });
+    await resource.refresh();
+    const selection = [{ id: 'selected' }];
+    resource.setSelectedRows(selection);
+    resource.setPage(2);
+    await resource.refresh();
+    expect(resource.getSelectedRows()).toEqual(selection);
+
+    resource.addRequestParameter('searchTerm', 'Инвойс');
+    await resource.refreshSearch();
+    expect(resource.getSelectedRows()).toEqual([]);
+    resource.setSelectedRows(selection);
+    resource.addFilterGroup('user', { first: { $eq: 'filtered' } });
+    await resource.refresh();
+    expect(resource.getSelectedRows()).toEqual([]);
+    resource.setSelectedRows(selection);
+    await table.applyTableTemplate(template);
+    expect(resource.getSelectedRows()).toEqual([]);
+    resource.setSelectedRows(selection);
+    await table.applyTableTemplate({ ...template, id: 'other', name: 'Другой шаблон' });
+    expect(resource.getSelectedRows()).toEqual([]);
+    resource.setSelectedRows(selection);
+    resource.clearRows();
+    expect(resource.getSelectedRows()).toEqual([]);
+  });
+
   it('ignores a stale list response after a newer search has populated the same table', async () => {
     const { resource, refresh } = fixture();
     refresh.mockRestore();

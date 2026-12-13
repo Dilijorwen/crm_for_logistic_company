@@ -1,0 +1,163 @@
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import transfer_archive as transfer
+
+
+class TransferTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.source = self.root / "source"
+        self.stage = self.root / "restore"
+        self.source.mkdir()
+        self.stage.mkdir()
+        self.runtime = self.source / "runtime.json"
+        self.env = self.root / "production.env"
+        self.storage = self.source / "storage.tar.gz"
+        with tarfile.open(self.storage, "w:gz") as archive:
+            marker = tarfile.TarInfo("storage/minio/.minio.sys")
+            marker.type = tarfile.DIRTYPE
+            archive.addfile(marker)
+        (self.source / "database.dump").write_bytes(b"PGDMP-example")
+
+    def capture(self, mode):
+        def container(env, target, source):
+            return {"Config": {"Env": env}, "Mounts": [
+                {"Destination": target, "Type": "bind", "Source": str(self.source / source)},
+            ]}
+
+        data = [
+            container(["DB_HOST=postgres", "DB_DATABASE=test", "APP_KEY=" + "a" * 32,
+                       f"PROCESS_DOCUMENTS_SMB_ENABLED={mode}"], "/app/nocobase/storage", "storage"),
+            container(["POSTGRES_DB=test", "POSTGRES_USER=test"], "", ""),
+            container(["MINIO_ROOT_USER=test", "MINIO_ROOT_PASSWORD=test"], "/data", "storage/minio"),
+        ]
+        with patch("sys.stdin", io.StringIO(json.dumps(data))), contextlib.chdir(self.source):
+            transfer.capture(self.runtime)
+
+    def unpack(self, legacy=False):
+        backup = self.root / "backup.tar"
+        with tarfile.open(backup, "w") as archive:
+            for name in sorted(transfer.BACKUP_FILES):
+                archive.add(self.source / name, name)
+            if not legacy:
+                archive.add(self.source / "manifest.json", "manifest.json")
+        transfer.unpack(backup, self.stage)
+
+    def test_smb_mode_is_preserved_and_checked(self):
+        self.capture("true")
+        transfer.write_manifest(self.source)
+        self.unpack()
+        runtime = self.stage / "runtime.json"
+        transfer.prepare_config(runtime, self.env, "https://test.invalid")
+        self.assertIn("PROCESS_DOCUMENTS_SMB_ENABLED='true'", self.env.read_text())
+        self.assertEqual(transfer.smb_mode(runtime, self.env), "true")
+        self.env.write_text("PROCESS_DOCUMENTS_SMB_ENABLED=false\n")
+        with self.assertRaisesRegex(ValueError, "SMB"):
+            transfer.smb_mode(runtime, self.env)
+        app = json.loads(runtime.read_text())
+        del app["PROCESS_DOCUMENTS_SMB_ENABLED"]
+        with patch("sys.stdin", io.StringIO(json.dumps({"services": {"app": {"environment": app}}}))):
+            with self.assertRaisesRegex(ValueError, "SMB"):
+                transfer.verify_config(runtime)
+
+    def test_legacy_import_keeps_original_default_and_allows_explicit_smb(self):
+        self.capture("false")
+        runtime = json.loads(self.runtime.read_text())
+        runtime.pop("PROCESS_DOCUMENTS_SMB_ENABLED", None)
+        self.runtime.write_text(json.dumps(runtime))
+        with contextlib.redirect_stderr(io.StringIO()) as warnings:
+            self.unpack(legacy=True)
+        self.assertIn("контрольных сумм", warnings.getvalue())
+        subprocess.run([
+            sys.executable, "-B", transfer.__file__, "prepare", self.runtime, self.env, "https://test.invalid", ""
+        ], check=True)
+        self.assertEqual(transfer.smb_mode(self.runtime, self.env), "false")
+        other = self.root / "other.env"
+        transfer.prepare_config(self.runtime, other, "https://test.invalid", "true")
+        self.assertEqual(transfer.smb_mode(self.runtime, other), "true")
+
+    def test_smb_preflight_never_creates_an_identity(self):
+        deploy = Path(transfer.__file__).parent
+        script = (deploy / "transfer.sh").read_text()
+        self.assertLess(script.index('prepare-smb.sh" --verify'), script.index('mv "${stage}/storage" storage'))
+        setup = (deploy / "prepare-smb.sh").read_text()
+        # Exercise only the marker comparison with files in a temporary directory, without mounting anything.
+        check = setup.split("identity_file=/etc/log-company/smb.id\n", 1)[1].split("\nelse\n", 1)[0] + "\nelse exit 2; fi"
+        command = "set -eu\nverify_only=true\nmarker=share\nidentity_file=id\nfail() { exit 1; }\n" + check
+
+        def verify():
+            return subprocess.run(["bash", "-c", command], cwd=self.stage, capture_output=True).returncode
+
+        self.assertNotEqual(verify(), 0)
+        self.assertEqual(list(self.stage.iterdir()), [])
+        (self.stage / "share").write_text("a" * 32)
+        self.assertNotEqual(verify(), 0)
+        (self.stage / "id").write_text("b" * 32)
+        self.assertNotEqual(verify(), 0)
+        (self.stage / "id").write_text("a" * 32)
+        self.assertEqual(verify(), 0)
+
+    def test_duplicate_manifest_key_rejected(self):
+        self.capture("false")
+        transfer.write_manifest(self.source)
+        path = self.source / "manifest.json"
+        path.write_text('{"version":1,' + path.read_text()[1:])
+        with self.assertRaisesRegex(ValueError, "Повтор"):
+            self.unpack()
+
+    def test_incomplete_manifest_rejected(self):
+        self.capture("false")
+        transfer.write_manifest(self.source)
+        path = self.source / "manifest.json"
+        manifest = json.loads(path.read_text())
+        del manifest["files"]["storage.tar.gz"]
+        path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "формат"):
+            self.unpack()
+
+    def test_changed_dump_with_valid_header_rejected_before_extraction(self):
+        self.capture("false")
+        transfer.write_manifest(self.source)
+        (self.source / "database.dump").write_bytes(b"PGDMP-changed")
+        with self.assertRaisesRegex(ValueError, "database.dump"):
+            self.unpack()
+        self.assertFalse((self.stage / "storage").exists())
+
+    def test_stripped_manifest_is_not_legacy(self):
+        self.capture("false")
+        with self.assertRaisesRegex(ValueError, "контрольных сумм"):
+            self.unpack(legacy=True)
+
+    def test_checks_gzip_trailer_even_with_matching_hash(self):
+        self.capture("false")
+        data = bytearray(self.storage.read_bytes())
+        data[-8] ^= 1
+        self.storage.write_bytes(data)
+        transfer.write_manifest(self.source)
+        with self.assertRaisesRegex(ValueError, "gzip"):
+            self.unpack()
+
+    def test_legacy_truncated_gzip_rejected(self):
+        self.capture("false")
+        runtime = json.loads(self.runtime.read_text())
+        del runtime["PROCESS_DOCUMENTS_SMB_ENABLED"]
+        self.runtime.write_text(json.dumps(runtime))
+        self.storage.write_bytes(self.storage.read_bytes()[:-3])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(ValueError, "gzip"):
+            self.unpack(legacy=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

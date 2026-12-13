@@ -16,6 +16,7 @@ import { RecordLogisticsCreated } from '../../application/logistics/RecordLogist
 import { RecordLogisticsFieldChanges } from '../../application/logistics/RecordLogisticsFieldChanges';
 import { RecordLogisticsRelationChange } from '../../application/logistics/RecordLogisticsRelationChange';
 import { requireTransportType } from '../../domain/logistics/TransportType';
+import { assertContractLinkRemovable } from '../../domain/logistics/ShipmentContractPolicy';
 import { ResolveRunVehicle } from '../../application/logistics/ResolveRunVehicle';
 import { ValidateRunParents } from '../../application/logistics/ValidateRunParents';
 import { ValidateShipmentContract } from '../../application/logistics/ValidateShipmentContract';
@@ -144,7 +145,33 @@ export class LogisticsHooks {
     this.registerEntityHooks('shipment', LOGISTICS_COLLECTIONS.shipments, 'shipment_number');
     this.registerNestedShipmentCompletion();
     this.registerRelationHooks();
+    this.registerContractLinks();
     this.registerHistoryGuards();
+  }
+
+  private registerContractLinks(): void {
+    for (const event of ['beforeBulkDestroy', 'beforeBulkUpdate']) {
+      this.plugin.db.on(`importer_contracts.${event}`, (options: { individualHooks?: boolean }) => {
+        options.individualHooks = true;
+      });
+    }
+    for (const event of ['beforeDestroy', 'beforeUpdate']) {
+      this.plugin.db.on(`importer_contracts.${event}`, async (model: NocoBaseModel, options: HookOptions) => {
+        const updating = event === 'beforeUpdate';
+        const previous = (field: string) => extractIdentifier(updating ? model.previous?.(field) : model.get(field));
+        const contractId = previous('contract_id');
+        const companyId = previous('importer_id');
+        if (contractId === null || companyId === null) return;
+        if (
+          updating &&
+          sameIdentifier(contractId, model.get('contract_id')) &&
+          sameIdentifier(companyId, model.get('importer_id'))
+        )
+          return;
+        const inUse = await this.repository.shipmentUsesContract(contractId, companyId, options.transaction);
+        await this.mapDomainErrors(() => assertContractLinkRemovable(inUse));
+      });
+    }
   }
 
   private registerVehicleHooks(): void {

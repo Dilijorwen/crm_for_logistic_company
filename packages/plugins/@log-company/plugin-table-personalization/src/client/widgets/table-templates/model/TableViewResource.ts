@@ -11,6 +11,18 @@ import { MultiRecordResource, ResourceError } from '@nocobase/flow-engine';
 
 export class TableViewResource extends MultiRecordResource {
   private refreshVersion = 0;
+  private displayedQuery?: string;
+
+  private rowQuery(): string {
+    return JSON.stringify(
+      ['filter', 'filterByTk', 'searchTerm', 'searchFields'].map((key) => this.getRequestParameter(key)),
+    );
+  }
+
+  setSelectedRows(rows: unknown[]) {
+    if (rows.length && this.displayedQuery === undefined) this.displayedQuery = this.rowQuery();
+    return super.setSelectedRows(rows);
+  }
 
   refresh(): Promise<void> {
     return this.refreshRows(true);
@@ -22,6 +34,7 @@ export class TableViewResource extends MultiRecordResource {
 
   clearRows(): void {
     this.refreshVersion++;
+    this.setSelectedRows([]);
     this.clearError();
     this.setData([]).setMeta({ count: 0, hasNext: false });
     this.loading = false;
@@ -35,11 +48,14 @@ export class TableViewResource extends MultiRecordResource {
     this.clearError();
     this.loading = showTableLoading;
     try {
+      const query = this.rowQuery();
       const { data, meta } = await this.runAction<unknown[], { page?: number; pageSize?: number }>(
         this._refreshActionName,
         { method: 'get', ...this.getRefreshRequestOptions() },
       );
       if (request !== this.refreshVersion) return;
+      if (this.displayedQuery !== query) this.setSelectedRows([]);
+      this.displayedQuery = query;
       this.setData(data).setMeta(meta ?? {});
       if (meta?.page) this.setPage(meta.page);
       if (meta?.pageSize) this.setPageSize(meta.pageSize);

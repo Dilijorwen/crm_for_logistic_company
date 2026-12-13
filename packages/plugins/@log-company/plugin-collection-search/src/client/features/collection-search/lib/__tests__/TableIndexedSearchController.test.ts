@@ -8,6 +8,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
+import { FlowEngine, MultiRecordResource } from '@nocobase/flow-engine';
 import {
   type IndexedSearchTableResource,
   SEARCH_DEBOUNCE_MS,
@@ -67,6 +68,29 @@ function deferred<T>() {
 }
 
 describe('TableIndexedSearchController', () => {
+  it('clears stale selection on native tables without the personalization plugin', async () => {
+    const resource = new MultiRecordResource(new FlowEngine().context);
+    const rows = [{ id: 'A' }];
+    resource.setData(rows).setSelectedRows(rows);
+    vi.spyOn(resource, 'runAction').mockResolvedValue({ data: [{ id: 'B' }] });
+    const controller = new TableIndexedSearchController(resource, () => undefined);
+    controller.observeFilters();
+    resource.setPage(2);
+    await resource.refresh();
+    expect(resource.getSelectedRows()).toEqual(rows);
+    resource.addFilterGroup('user', { first: { $eq: 'filtered' } });
+    await resource.refresh();
+    expect(resource.getSelectedRows()).toEqual([]);
+    resource.setSelectedRows(rows);
+    await controller.submit('Инвойс');
+    expect(resource.getData()).toEqual([{ id: 'B' }]);
+    expect(resource.getSelectedRows()).toEqual([]);
+    resource.setSelectedRows([{ id: 'B' }]);
+    await controller.clearSearch();
+    expect(resource.getSelectedRows()).toEqual([]);
+    controller.dispose();
+  });
+
   it('prepares template search for the table refresh and discards older results', async () => {
     const resource = new ResourceStub();
     const pending = deferred<{ data: unknown[] }>();

@@ -81,7 +81,13 @@ export class ProcessDocumentsModule {
           repository,
           scopeService,
           identifierGenerator,
-          (path, document) => share.importFile(path, () => storage.open(document.storageKey), document.fileSize),
+          (path, document) =>
+            share.importFile(
+              path,
+              () => storage.open(document.storageKey),
+              document.fileSize,
+              async () => false,
+            ),
           logger,
         )
       : undefined;

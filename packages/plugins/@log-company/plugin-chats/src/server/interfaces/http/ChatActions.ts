@@ -18,6 +18,7 @@ import type { GetChatMessages } from '../../application/GetChatMessages';
 import type { GetUnreadChatsCount } from '../../application/GetUnreadChatsCount';
 import type { GetUserChats } from '../../application/GetUserChats';
 import type { LeaveChat } from '../../application/LeaveChat';
+import type { HandleDeletedUser } from '../../application/HandleDeletedUser';
 import type { MarkChatAsRead } from '../../application/MarkChatAsRead';
 import type { RemoveChatMember } from '../../application/RemoveChatMember';
 import type { SearchChatUsers } from '../../application/SearchChatUsers';
@@ -26,6 +27,7 @@ import type { UpdateGroupChat } from '../../application/UpdateGroupChat';
 import type { UploadChatAttachments } from '../../application/UploadChatAttachments';
 
 export interface ChatActions {
+  handleDeletedUser: HandleDeletedUser;
   createDirect: CreateDirectChat;
   createGroup: CreateGroupChat;
   getUserChats: GetUserChats;

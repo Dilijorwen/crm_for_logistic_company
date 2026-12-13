@@ -21,6 +21,12 @@ export interface CreateChatMemberInput {
   lastReadAt: Date;
 }
 
+export interface ChatOwnershipOptions {
+  chatId: string;
+  title: string;
+  candidates: Array<{ memberId: string; name: string }>;
+}
+
 export interface ChatMemberRepository {
   create(input: CreateChatMemberInput, transaction: TransactionContext): Promise<ChatMemberDto>;
   createIfAbsent(input: CreateChatMemberInput, transaction: TransactionContext): Promise<ChatMemberDto | null>;
@@ -31,5 +37,11 @@ export interface ChatMemberRepository {
   markRead(chatId: string, userId: string, readAt: Date, transaction: TransactionContext): Promise<void>;
   countUnreadChats(userId: string): Promise<number>;
   isDirectChatAvailable(chatId: string, transaction?: TransactionContext): Promise<boolean>;
+  listOwnershipTransfers(
+    userId: string,
+    departingIds: string[],
+    transaction?: TransactionContext,
+  ): Promise<ChatOwnershipOptions[]>;
+  promoteOwner(chatId: string, memberId: string, transaction: TransactionContext): Promise<boolean>;
   deactivateUser(userId: string, leftAt: Date, transaction: TransactionContext): Promise<void>;
 }

@@ -38,6 +38,7 @@ import {
 } from '../../domain/permit-document/PermitDocumentWorkspacePolicy';
 
 const COLLECTION_NAME = 'permit_documents';
+const permitDraft = Symbol.for('log-company.permit-documents.verified-draft');
 const MANAGED_FIELDS = [
   'name',
   'valid_from',
@@ -72,7 +73,7 @@ interface NocoBaseModel {
 }
 
 interface HookOptions {
-  context?: unknown;
+  context?: { state?: { [permitDraft]?: string | null } };
   transaction?: Transaction;
   skip?: readonly string[];
   inputValues?: Record<string, unknown>;
@@ -112,7 +113,9 @@ export class PermitDocumentValidationHooks {
         const relatedId = this.identifier(
           'related_document' in values ? values.related_document : model.get('related_document_id'),
         );
-        await this.validateCategory(model, options, values, companyId, relatedId);
+        const draftTarget = options.context?.state?.[permitDraft];
+        const pending = !!options.transaction && draftTarget === (model.isNewRecord ? null : String(model.get('id')));
+        await this.validateCategory(model, options, values, companyId, relatedId, pending);
       } catch (error) {
         if (!(error instanceof PermitDocumentCategoryError)) throw error;
         throw Object.assign(new Error(error.message), { status: 422, statusCode: 422, code: error.code });
@@ -216,6 +219,7 @@ export class PermitDocumentValidationHooks {
     values: Record<string, unknown>,
     companyId: unknown,
     relatedDocumentId: unknown,
+    pendingAttachment = false,
   ): Promise<void> {
     const category = permitDocumentCategory(model.get('category'));
     const count = async (name: string): Promise<number> => {
@@ -241,7 +245,7 @@ export class PermitDocumentValidationHooks {
       manufacturerName: model.get('manufacturer_name'),
       manufacturerAddress: model.get('manufacturer_address'),
       regulationCount: category === 'voluntary' ? await count('technical_regulations') : 0,
-      attachmentCount: category === 'voluntary' ? await count('documents') : 0,
+      attachmentCount: category === 'voluntary' ? (pendingAttachment ? 1 : await count('documents')) : 0,
     });
   }
 

@@ -36,7 +36,7 @@ interface HistoryRow {
 
 function historyFields(entityForeignKey: string) {
   return [
-    { type: 'string', name: entityForeignKey, allowNull: false },
+    { type: 'bigInt', name: entityForeignKey, allowNull: false },
     { type: 'string', name: 'event_type', allowNull: false },
     { type: 'string', name: 'field_name' },
     { type: 'string', name: 'field_label' },

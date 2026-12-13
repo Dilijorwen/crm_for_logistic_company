@@ -143,14 +143,36 @@ export class NocoBaseLogisticsRepository implements LogisticsRepository {
     companyId: EntityId,
     transaction?: LogisticsTransaction,
   ): Promise<boolean> {
-    const [rows] = (await this.plugin.db.sequelize.query(
-      `select 1 from importer_contracts where contract_id = :contractId and importer_id = :companyId limit 1`,
-      {
-        replacements: { contractId, companyId },
-        transaction: this.asTransaction(transaction),
-      },
-    )) as [unknown[], unknown];
-    return rows.length > 0;
+    const tx = this.asTransaction(transaction);
+    const link = await this.plugin.db.getModel('importer_contracts').findOne({
+      attributes: ['contract_id'],
+      where: { contract_id: contractId, importer_id: companyId },
+      transaction: tx,
+      lock: tx?.LOCK.SHARE,
+    });
+    return !!link;
+  }
+
+  async shipmentUsesContract(
+    contractId: EntityId,
+    companyId: EntityId,
+    transaction?: LogisticsTransaction,
+  ): Promise<boolean> {
+    const tx = this.asTransaction(transaction);
+    // Wait for in-flight shipment writes before checking the committed references.
+    if (tx) {
+      await this.plugin.db.getModel('importer_contracts').findAll({
+        attributes: ['contract_id'],
+        where: { contract_id: contractId, importer_id: companyId },
+        transaction: tx,
+        lock: tx.LOCK.UPDATE,
+      });
+    }
+    return !!(await this.plugin.db.getModel('shipments').findOne({
+      attributes: ['id'],
+      where: { contract_id: contractId, company_id: companyId },
+      transaction: tx,
+    }));
   }
 
   async getRunRegistrationNumbers(

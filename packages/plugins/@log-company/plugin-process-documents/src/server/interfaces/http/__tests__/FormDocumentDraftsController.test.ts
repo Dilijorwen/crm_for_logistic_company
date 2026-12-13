@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { Context, Next } from '@nocobase/actions';
-import { Database } from '@nocobase/database';
+import { Database, type MultipleRelationRepository } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DocumentScopeService } from '../../../application/DocumentScopeService';
@@ -20,6 +20,7 @@ import { ProcessDocumentsError } from '../../../domain/documents/DocumentErrors'
 import type { PublishFormDocuments } from '../../../application/PublishFormDocuments';
 import { TemporaryDocumentDrafts } from '../../../infrastructure/storage/TemporaryDocumentDrafts';
 import { FormDocumentDraftsController } from '../FormDocumentDraftsController';
+import { PermitDocumentValidationHooks } from '../../../../../../plugin-permit-documents/src/server/interfaces/hooks/PermitDocumentValidationHooks';
 
 describe('Сохранение записи с временными документами', () => {
   let db: Database;
@@ -108,6 +109,92 @@ describe('Сохранение записи с временными докуме
       },
     } as unknown as Context;
   }
+
+  it('принимает файл добровольного СС только из проверенного черновика с фактической привязкой', async () => {
+    const resource = 'permit_documents';
+    db.collection({ name: 'regulations', fields: [{ name: 'title', type: 'string' }] });
+    db.collection({
+      name: resource,
+      fields: [
+        ...[
+          'title',
+          'category',
+          'document_type',
+          'company_id',
+          'valid_from',
+          'valid_until',
+          'product_information',
+          'manufacturer_name',
+          'manufacturer_address',
+          'status',
+          'sync_status',
+        ].map((name) => ({ name, type: 'string' })),
+        { name: 'technical_regulations', type: 'belongsToMany', target: 'regulations', through: 'permit_regulations' },
+        { name: 'documents', type: 'belongsToMany', target: 'published_documents', through: 'permit_files' },
+      ],
+    });
+    new PermitDocumentValidationHooks({ db } as unknown as Plugin, {
+      clearTechnicalRegulations: vi.fn(),
+      recordVoluntaryStatusChange: vi.fn(),
+    }).register();
+    await db.sync();
+    const regulation = await db.getRepository('regulations').create({ values: { title: 'ТР' } });
+    const values = {
+      title: 'СС',
+      category: 'voluntary',
+      document_type: 'certificate_of_conformity',
+      company_id: '1',
+      valid_from: '2026-01-01',
+      valid_until: '2099-12-31',
+      product_information: 'Продукт',
+      manufacturer_name: 'Завод',
+      manufacturer_address: 'Адрес',
+      technical_regulations: [regulation.get('id')],
+      documents: [],
+    };
+    const permit = db.getRepository(resource);
+    const stagePermit = (recordId: string | null) =>
+      drafts.stage('1', { resource, recordId }, async (directory) => {
+        const file = path.join(directory, 'file');
+        await writeFile(file, 'hello');
+        return { files: [{ path: file, size: 5, originalName: 'СС.txt', mimeType: 'text/plain' }] };
+      });
+    const batch = await stagePermit(null);
+    const submit = (token: string, userId = 1, recordId?: string) => {
+      const request = context(token, recordId);
+      request.state.currentUser.id = userId;
+      request.action.resourceName = resource;
+      request.action.params.values = values;
+      return save(request, async () => {
+        if (recordId) await permit.update({ filterByTk: recordId, values, context: request });
+        else await permit.create({ values, context: request });
+      });
+    };
+    await expect(submit(batch.token, 2)).rejects.toMatchObject({ status: 403 });
+    await expect(submit('')).rejects.toThrow('«Документы»');
+    expect(upload.execute).not.toHaveBeenCalled();
+    upload.execute.mockResolvedValueOnce(undefined);
+    await expect(submit(batch.token)).rejects.toThrow('«Документы»');
+    expect(upload.execute).toHaveBeenCalledOnce();
+    expect(await permit.count()).toBe(0);
+    upload.execute.mockImplementation(async ({ recordId }, { transaction }) => {
+      const stored = await db.getRepository('published_documents').create({ values: { title: 'СС' }, transaction });
+      await db
+        .getRepository<MultipleRelationRepository>('permit_documents.documents', recordId)
+        .add({ tk: [stored.get('id')], transaction });
+    });
+    await submit(batch.token);
+    expect(await permit.count()).toBe(1);
+    const recordId = String((await permit.findOne()).get('id'));
+    const links = db.getRepository<MultipleRelationRepository>('permit_documents.documents', recordId);
+    const old = await links.findOne();
+    const replacement = await stagePermit(recordId);
+    await expect(submit(replacement.token, 1, '999')).rejects.toMatchObject({ status: 403 });
+    await submit(replacement.token, 1, recordId);
+    expect(await links.count()).toBe(1);
+    expect((await links.findOne()).get('id')).not.toBe(old.get('id'));
+    expect(await readdir(root)).toEqual([]);
+  });
 
   it('проверяет владельца и параметры при изменении файла черновика', async () => {
     const batch = await stage();

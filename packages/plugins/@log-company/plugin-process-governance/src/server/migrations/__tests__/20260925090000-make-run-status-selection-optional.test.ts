@@ -63,10 +63,23 @@ describe('MakeRunStatusSelectionOptional migration', () => {
     });
   });
 
-  it('fails safely when the status metadata is missing', async () => {
+  it('leaves a clean schema without legacy run status untouched on repeated upgrades', async () => {
     const setup = migrationContext(false);
 
-    await expect(setup.migration.up()).rejects.toThrow('В коллекции transport_runs отсутствует поле status.');
+    await setup.migration.up();
+    await setup.migration.up();
+    expect(setup.repository.findOne).toHaveBeenCalledTimes(2);
+    expect(setup.repository.findOne).toHaveBeenCalledWith({
+      filter: { collectionName: 'transport_runs', name: 'status' },
+    });
+    expect(setup.update).not.toHaveBeenCalled();
+  });
+
+  it('propagates metadata read errors instead of treating them as a missing legacy field', async () => {
+    const setup = migrationContext();
+    const failure = new Error('Не удалось получить метаданные поля.');
+    setup.repository.findOne.mockRejectedValueOnce(failure);
+    await expect(setup.migration.up()).rejects.toBe(failure);
     expect(setup.update).not.toHaveBeenCalled();
   });
 });

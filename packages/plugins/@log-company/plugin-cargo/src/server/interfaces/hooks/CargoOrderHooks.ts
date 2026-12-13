@@ -11,6 +11,9 @@ import type { Database, Model } from '@nocobase/database';
 import type { Transaction } from 'sequelize';
 import { authorizeCargoLinks, CargoLinkUnavailable } from '../../application/AuthorizeCargoLinks';
 import {
+  assertCargoRowsCurrent,
+  assertPaymentCompanyRemovable,
+  CargoOrderConflict,
   cargoGoods,
   cargoIdentifier,
   cargoPayments,
@@ -26,6 +29,17 @@ interface HookOptions {
 
 export function registerCargoOrderHooks(db: Database): void {
   const access = new CargoLinkAccess(db);
+  db.on('our_companies.beforeBulkDestroy', (options: { individualHooks?: boolean }) => {
+    options.individualHooks = true;
+  });
+  db.on('our_companies.beforeDestroy', async (model: Model, { transaction }: HookOptions) => {
+    try {
+      assertPaymentCompanyRemovable(await access.paymentCompanyInUse(String(model.get('id')), transaction));
+    } catch (error) {
+      if (error instanceof CargoOrderConflict) throw Object.assign(error, { status: 409, statusCode: 409 });
+      throw error;
+    }
+  });
   db.on('cargo_orders.beforeSave', async (model: Model, { context, transaction }: HookOptions) => {
     try {
       const changed = (field: string) => model.isNewRecord || model.changed(field);
@@ -36,6 +50,20 @@ export function registerCargoOrderHooks(db: Database): void {
           : undefined;
       if (model.isNewRecord && model.get('id') != null)
         throw new InvalidCargoOrder('Номер заказа присваивается автоматически.');
+      const fields = (['goods', 'payments'] as const).filter(changed);
+      if (!model.isNewRecord && transaction && fields.length) {
+        const orderId = String(model.get('id'));
+        const body = context?.request?.body as { cargoOriginalRows?: unknown } | undefined;
+        const hasSnapshot = Object.prototype.hasOwnProperty.call(body ?? {}, 'cargoOriginalRows');
+        if (hasSnapshot && !(await access.canLink('cargo_orders', [orderId], context, transaction, fields))) {
+          throw new CargoLinkUnavailable();
+        }
+        // The ACL whitelist applies to persisted fields. The original form snapshot is comparison-only.
+        const original = hasSnapshot
+          ? body?.cargoOriginalRows
+          : Object.fromEntries(fields.map((field) => [field, model.previous(field)]));
+        assertCargoRowsCurrent(fields, original, await access.lockOrderRows(orderId, fields, transaction));
+      }
       validateCargoFinances(model.get());
       if (changed('goods')) model.set('goods', cargoGoods(model.get('goods')));
       const payments = changed('payments') ? cargoPayments(model.get('payments')) : undefined;
@@ -45,6 +73,7 @@ export function registerCargoOrderHooks(db: Database): void {
         (collection, ids) => access.canLink(collection, ids, context, transaction),
       );
     } catch (error) {
+      if (error instanceof CargoOrderConflict) throw Object.assign(error, { status: 409, statusCode: 409 });
       if (!(error instanceof InvalidCargoOrder || error instanceof CargoLinkUnavailable)) throw error;
       const status = error instanceof CargoLinkUnavailable ? 403 : 422;
       throw Object.assign(new Error(error.message), { status, statusCode: status });

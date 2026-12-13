@@ -256,6 +256,36 @@ describe('organization structure DTO normalization', () => {
     ]);
   });
 
+  it('sends explicit ownership transfers to the same users destroy action', async () => {
+    const groups = [{ chatId: '10', title: 'Отдел', candidates: [{ memberId: '21', name: 'Иван' }] }];
+    const choices = [{ chatId: '10', memberId: '21' }];
+    const api = new FakeApiClient([], [{ data: { data: groups } }, { data: { data: 1 } }]);
+    const service = new OrganizationStructureService(api as unknown as APIClient);
+    expect(await service.getChatOwnershipTransfers('2')).toEqual(groups);
+    await service.terminateEmployee('2', choices);
+    expect(api.requests[1]).toMatchObject({
+      url: 'users:destroy',
+      method: 'post',
+      params: { filterByTk: '2' },
+      data: { chatOwnershipTransfers: choices },
+    });
+  });
+
+  it('does not continue on a denied or failed ownership lookup', async () => {
+    const denied = Object.assign(new Error('denied'), { response: { status: 403 } });
+    const api = new FakeApiClient([], [denied]);
+    const service = new OrganizationStructureService(api as unknown as APIClient);
+    await expect(service.getChatOwnershipTransfers('2')).rejects.toBe(denied);
+    expect(api.calls).toEqual([]);
+  });
+
+  it('allows the stock workflow if no chat endpoint is registered', async () => {
+    const absent = Object.assign(new Error('missing'), { response: { status: 404 } });
+    const api = new FakeApiClient([], [absent]);
+    const service = new OrganizationStructureService(api as unknown as APIClient);
+    expect(await service.getChatOwnershipTransfers('2')).toEqual([]);
+  });
+
   it('creates a user through the stock resource with a strong ten-character password and queues setup email', async () => {
     const api = new FakeApiClient([
       {

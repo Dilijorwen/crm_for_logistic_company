@@ -146,6 +146,7 @@ export class TableTemplatesBlockModel extends PersonalizedTableBlockModel implem
     if (hasFilter) resource.addFilterGroup(key, transformed);
     else resource.removeFilterGroup(key);
     this.setFilterActive(key, hasFilter);
+    resource.setSelectedRows([]);
     resource.setPage(1);
     if (this.getDataLoadingMode() === 'manual' && !this.hasActiveFilters()) {
       resource.clearRows();

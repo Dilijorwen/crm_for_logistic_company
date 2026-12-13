@@ -28,9 +28,11 @@ export function useChatDetails(chatId: string | null) {
     error: null,
   });
   const requestId = useRef(0);
+  const activeChatId = useRef(chatId);
 
   const refresh = useCallback(
     async (propagateError = true) => {
+      if (activeChatId.current !== chatId) return;
       if (!chatId) {
         setState({ chatId: null, details: null, loading: false, error: null });
         return;
@@ -59,11 +61,13 @@ export function useChatDetails(chatId: string | null) {
   );
 
   useEffect(() => {
+    activeChatId.current = chatId;
     refresh(false);
     return () => {
+      activeChatId.current = null;
       requestId.current += 1;
     };
-  }, [refresh]);
+  }, [chatId, refresh]);
 
   const isCurrentChat = state.chatId === chatId;
   return {

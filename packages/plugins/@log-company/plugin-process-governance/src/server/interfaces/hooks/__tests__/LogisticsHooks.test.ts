@@ -40,7 +40,13 @@ function setup() {
   const handlers = new Map<string, HookHandler>();
   const plugin = {
     db: {
-      on: (event: string, handler: HookHandler) => handlers.set(event, handler),
+      on: (event: string, handler: HookHandler) => {
+        const previous = handlers.get(event);
+        handlers.set(event, async (model, options) => {
+          await previous?.(model, options);
+          await handler(model, options);
+        });
+      },
       getCollection: (name: string) => (name === 'transport_runs' ? { name } : undefined),
     },
   } as unknown as Plugin;

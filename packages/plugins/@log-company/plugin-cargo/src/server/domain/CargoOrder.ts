@@ -11,6 +11,30 @@ import { CARGO_STATUS_LABELS, type CargoGoodsItem, type CargoPayment } from '../
 
 export class InvalidCargoOrder extends Error {}
 
+export class CargoOrderConflict extends Error {}
+
+export function assertCargoRowsCurrent(
+  fields: ('goods' | 'payments')[],
+  original: unknown,
+  current: Record<string, unknown> | null,
+): void {
+  const expected = attributes(original);
+  for (const field of fields) {
+    const normalize = field === 'goods' ? cargoGoods : cargoPayments;
+    if (!Object.prototype.hasOwnProperty.call(expected, field)) reject('Отсутствуют исходные строки заказа.');
+    if (!current || JSON.stringify(normalize(expected[field])) !== JSON.stringify(normalize(current[field]))) {
+      throw new CargoOrderConflict('Данные заказа изменились. Откройте заказ заново и проверьте товары и поступления.');
+    }
+  }
+}
+
+export function assertPaymentCompanyRemovable(inUse: boolean): void {
+  if (inUse)
+    throw new CargoOrderConflict(
+      'Компания указана в поступлениях по заказам карго. Сначала измените получателя платежей.',
+    );
+}
+
 function reject(message: string): never {
   throw new InvalidCargoOrder(message);
 }
