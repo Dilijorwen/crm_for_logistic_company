@@ -11,6 +11,7 @@ import { observable } from '@formily/reactive';
 import type { TableIdentity } from '../../../../shared/contracts';
 import { record } from '../../../../shared/contracts';
 import type {
+  FilterTemplate,
   FilterTemplateInput,
   FilterTemplateList,
   FilterTemplateOperation,
@@ -18,6 +19,12 @@ import type {
   TableTemplateSnapshot,
 } from '../../../../shared/filterTemplates';
 import type { FilterTemplateApi } from '../api/FilterTemplateApi';
+
+type AppliedTemplate = Pick<FilterTemplate, 'id' | 'name' | 'revision'>;
+
+function templateVersion({ id, name, revision }: FilterTemplate): AppliedTemplate {
+  return { id, name, revision };
+}
 
 function errorMessage(error: unknown): string {
   const response = record(record(error).response);
@@ -28,13 +35,16 @@ function errorMessage(error: unknown): string {
     : 'Не удалось обработать шаблоны таблицы. Повторите попытку';
 }
 
-function isCompleteFilter(filter: SavedFilter | undefined): boolean {
+export function isCompleteFilter(filter: SavedFilter | undefined): boolean {
   return Boolean(
     filter &&
       filter.items.every((item) =>
         'items' in item
           ? isCompleteFilter(item)
-          : item.path && item.operator && (item.noValue || item.value !== undefined),
+          : item.path &&
+            item.operator &&
+            (item.noValue ||
+              (item.value != null && item.value !== '' && (!Array.isArray(item.value) || item.value.length > 0))),
       ),
   );
 }
@@ -42,10 +52,16 @@ function isCompleteFilter(filter: SavedFilter | undefined): boolean {
 export class FilterTemplatesController {
   readonly state = observable({
     data: null as FilterTemplateList | null,
+    isOpen: false,
     isLoading: false,
     isSaving: false,
     isApplying: false,
-    selectedTemplateId: undefined as string | null | undefined,
+    appliedTemplate: undefined as AppliedTemplate | null | undefined,
+    get selectedTemplateId(): string | null | undefined {
+      const applied = this.appliedTemplate;
+      if (!applied) return applied;
+      return this.data?.templates.find((item) => item.id === applied.id && item.revision === applied.revision)?.id;
+    },
     error: '',
   });
   private identity?: TableIdentity;
@@ -65,7 +81,12 @@ export class FilterTemplatesController {
       this.identity = identity;
       this.ownerKey = ownerKey;
     }
+    this.state.isOpen = true;
     await this.reload();
+  }
+
+  close(): void {
+    if (!this.state.isApplying && !this.state.isSaving) this.state.isOpen = false;
   }
 
   stop(): void {
@@ -73,10 +94,11 @@ export class FilterTemplatesController {
     this.identity = undefined;
     this.ownerKey = '';
     this.state.data = null;
+    this.state.isOpen = false;
     this.state.isLoading = false;
     this.state.isSaving = false;
     this.state.isApplying = false;
-    this.state.selectedTemplateId = undefined;
+    this.state.appliedTemplate = undefined;
     this.state.error = '';
   }
 
@@ -129,6 +151,13 @@ export class FilterTemplatesController {
       });
       if (generation !== this.generation) return false;
       this.state.data = data;
+      if (input.id && input.id === this.state.appliedTemplate?.id) {
+        if (operation === 'delete') this.state.appliedTemplate = undefined;
+        if (operation === 'rename') {
+          const renamed = data.templates.find((item) => item.id === input.id);
+          if (renamed) this.state.appliedTemplate = templateVersion(renamed);
+        }
+      }
       return true;
     } catch (error) {
       if (generation !== this.generation) return false;
@@ -138,19 +167,21 @@ export class FilterTemplatesController {
       if (generation === this.generation) this.state.isSaving = false;
     }
   }
+
   async apply(id: string | undefined, operation: () => Promise<boolean>): Promise<boolean> {
-    if (this.state.isSaving || this.state.isLoading || this.state.isApplying || !this.state.data) return false;
+    const template = this.state.data?.templates.find((item) => item.id === id);
+    if (!this.identity || this.state.isSaving || this.state.isApplying || (id && !template)) return false;
     const generation = this.generation;
     this.state.isApplying = true;
     this.state.error = '';
     try {
       const success = await operation();
       if (generation !== this.generation) return false;
-      if (success) this.state.selectedTemplateId = id ?? null;
+      if (success) this.state.appliedTemplate = template ? templateVersion(template) : null;
       return success;
     } catch (error) {
       if (generation === this.generation)
-        this.state.error = 'Не удалось применить шаблон. Обновите список и повторите попытку';
+        this.state.error = 'Не удалось обновить таблицу. Проверьте условия и повторите попытку';
       return false;
     } finally {
       if (generation === this.generation) this.state.isApplying = false;

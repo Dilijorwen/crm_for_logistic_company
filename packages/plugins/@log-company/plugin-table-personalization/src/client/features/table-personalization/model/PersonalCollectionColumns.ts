@@ -24,8 +24,8 @@ export class PersonalCollectionColumns {
     return this.models.get(uid);
   }
 
-  synchronize(data: TablePersonalization, isCurrent: () => boolean): Promise<void> {
-    const prepare = () => this.prepare(data, isCurrent);
+  synchronize(data: TablePersonalization, isCurrent: () => boolean, commit?: () => Promise<void>): Promise<void> {
+    const prepare = () => this.prepare(data, isCurrent, commit);
     // A failed preparation is reported to its caller; the next request must still be able to retry.
     this.pending = this.pending.then(prepare, prepare);
     return this.pending;
@@ -51,7 +51,11 @@ export class PersonalCollectionColumns {
       .some((fieldPath) => typeof fieldPath === 'string' && (fieldPath === path || fieldPath.startsWith(`${path}.`)));
   }
 
-  private async prepare(data: TablePersonalization, isCurrent: () => boolean): Promise<void> {
+  private async prepare(
+    data: TablePersonalization,
+    isCurrent: () => boolean,
+    commit?: () => Promise<void>,
+  ): Promise<void> {
     if (!isCurrent()) return;
     const selected = data.columns.filter(
       (column) =>
@@ -60,7 +64,10 @@ export class PersonalCollectionColumns {
         data.settings?.columnOrder.includes(column.uid) &&
         !data.settings.hiddenColumnUids.includes(column.uid),
     );
-    if ((!selected.length && !this.models.size) || this.table.context.flowSettingsEnabled) return;
+    if ((!selected.length && !this.models.size) || this.table.context.flowSettingsEnabled) {
+      await commit?.();
+      return;
+    }
     const resource = this.table.resource;
     const previousAppends = [...resource.getAppends()];
     const previousFields = [...resource.getFields()];
@@ -132,7 +139,13 @@ export class PersonalCollectionColumns {
           selected.some((column) => column.fieldPath === name),
       );
       if (previousFields.length) resource.setFields([...fields, ...newFields]);
-      if (newAppends.length || obsoleteAppends.length || newFields.length || fields.length !== previousFields.length)
+      if (commit) await commit();
+      else if (
+        newAppends.length ||
+        obsoleteAppends.length ||
+        newFields.length ||
+        fields.length !== previousFields.length
+      )
         await resource.refresh();
       if (!isCurrent()) return;
       for (const model of this.models.values()) this.table.flowEngine.removeModelWithSubModels(model.uid);

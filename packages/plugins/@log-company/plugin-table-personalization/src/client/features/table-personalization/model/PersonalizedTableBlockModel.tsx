@@ -9,8 +9,10 @@
 
 import React from 'react';
 import { Space } from 'antd';
-import { TableBlockModel, TableColumnModel, TableSelectModel, type ResourceSettingsInitParams } from '@nocobase/client';
-import { type FlowModel, type FlowModelContext, type MultiRecordResource } from '@nocobase/flow-engine';
+import type { TableProps } from 'antd';
+import { TableBlockModel, TableColumnModel, TableSelectModel } from '@nocobase/client';
+import type { ResourceSettingsInitParams } from '@nocobase/client';
+import type { FlowModel, FlowModelContext, MultiRecordResource } from '@nocobase/flow-engine';
 import type { ColumnSettings, PersonalizableColumn, TableIdentity } from '../../../../shared/contracts';
 import { fixedGroup, MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH } from '../../../../shared/contracts';
 import { TablePersonalizationApi } from '../api/TablePersonalizationApi';
@@ -19,6 +21,7 @@ import { ColumnSettingsButton } from '../ui/ColumnSettingsButton';
 import { ColumnSettingsDialog } from '../ui/ColumnSettingsDialog';
 import { PersonalizationController } from './PersonalizationController';
 import { PersonalCollectionColumns } from './PersonalCollectionColumns';
+import { createColumnDrag } from './columnDrag';
 import { tableIdentity, tableOwner } from '../../../shared/lib';
 
 declare class PersonalizedTableBase extends TableBlockModel {
@@ -30,6 +33,7 @@ declare class PersonalizedTableBase extends TableBlockModel {
   getPersonalizableColumns(): PersonalizableColumn[];
   captureColumnSettings(): Promise<ColumnSettings>;
   renderPersonalizationActions(): React.ReactNode;
+  renderPersonalizationPanel(): React.ReactNode;
   createPersonalizationResource(context: FlowModelContext, params: ResourceSettingsInitParams): MultiRecordResource;
 }
 
@@ -39,9 +43,44 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
     private personalController?: PersonalizationController;
     private personalizationView?: FlowModel['context']['view'];
     private readonly personalColumns = new PersonalCollectionColumns(this);
+    private readonly withColumnDrag = createColumnDrag(this);
 
     private canPersonalizeColumns(): boolean {
       return !isSelector || this.props.personalizeColumns === true;
+    }
+
+    onInit(options: Parameters<TableBlockModel['onInit']>[0]): void {
+      super.onInit(options);
+      if (!this.canPersonalizeColumns()) return;
+      const selection: NonNullable<TableProps['rowSelection']> = this.rowSelectionProps;
+      const originalTitle = selection.columnTitle;
+      if (selection.columnWidth == null) {
+        // The native table copies rowSelectionProps after its tableSettings flows have run.
+        Object.defineProperty(selection, 'columnWidth', {
+          configurable: true,
+          enumerable: true,
+          get: () => {
+            const {
+              dragSort = this.getStepParams('tableSettings', 'dragSort')?.dragSort,
+              dragSortBy = this.getStepParams('tableSettings', 'dragSortBy')?.dragSortBy,
+            } = this.props;
+            return dragSort && dragSortBy ? 88 : 64;
+          },
+        });
+      }
+      selection.columnTitle = (checkbox) => {
+        const selectionControl =
+          typeof originalTitle === 'function'
+            ? originalTitle(checkbox)
+            : originalTitle ?? (!selection.hideSelectAll && checkbox);
+        if (this.context.flowSettingsEnabled) return selectionControl;
+        return (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <ColumnSettingsButton model={this} />
+            {selectionControl}
+          </span>
+        );
+      };
     }
 
     createResource(context: FlowModelContext, params: ResourceSettingsInitParams): MultiRecordResource {
@@ -61,7 +100,7 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
       if (!this.personalController) {
         this.personalController = new PersonalizationController(
           new TablePersonalizationApi(this.context.api),
-          (data, isCurrent) => this.personalColumns.synchronize(data, isCurrent),
+          (data, isCurrent, commit) => this.personalColumns.synchronize(data, isCurrent, commit),
           () => this.personalColumns.clear(),
         );
       }
@@ -90,7 +129,7 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
 
     async openPersonalizationSettings(): Promise<void> {
       if (!this.canPersonalizeColumns() || this.personalizationView || this.context.flowSettingsEnabled) return;
-      // The engine's view holder survives toolbar remounts caused by asynchronous column updates.
+      // The engine's view holder survives header remounts caused by asynchronous column updates.
       const view: FlowModel['context']['view'] & Promise<unknown> = this.context.viewer.dialog({
         title: 'Колонки',
         closable: true,
@@ -115,11 +154,13 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
       if (!this.canPersonalizeColumns() || this.context.flowSettingsEnabled) return super.getColumns();
       const controller = this.personalization;
       // Subscribe during the first projection, before activation has loaded the current owner's preferences.
-      const data = controller.state.data;
-      const settings = controller.matches(this.getPersonalizationIdentity(), this.getPersonalizationOwner())
-        ? data?.settings || null
-        : null;
-      if (!settings) return super.getColumns();
+      const current = controller.state.data;
+      const data =
+        current && controller.matches(this.getPersonalizationIdentity(), this.getPersonalizationOwner())
+          ? current
+          : null;
+      const settings = data?.settings ?? null;
+      const allowed = new Set(data?.columns.map((column) => column.uid));
       const columns = this.mapSubModels('columns', (column) => {
         const props = column.getColumnProps();
         const isFieldColumn = column instanceof TableColumnModel && column.use === 'TableColumnModel';
@@ -127,18 +168,23 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
           ? {
               uid: column.uid,
               props: isFieldColumn
-                ? { ...props, key: column.uid, hidden: Boolean(props.hidden || column.hidden || column.forbidden) }
+                ? {
+                    ...props,
+                    key: props.key ?? column.uid,
+                    ...(column.hidden || column.forbidden ? { hidden: true } : {}),
+                  }
                 : props,
               canPersonalize: isFieldColumn && !column.hidden && !column.forbidden,
             }
           : null;
       }).filter((column): column is NonNullable<typeof column> => !!column);
-      const additional = (data?.columns || []).flatMap((column) => {
+      const additional = (data?.columns ?? []).flatMap((column) => {
         if (
+          !settings ||
           column.source !== 'collection' ||
-          this.mapSubModels('columns', (shared) => shared.fieldPath).includes(column.fieldPath) ||
-          !settings?.columnOrder.includes(column.uid) ||
-          settings.hiddenColumnUids.includes(column.uid)
+          !settings.columnOrder.includes(column.uid) ||
+          settings.hiddenColumnUids.includes(column.uid) ||
+          this.mapSubModels('columns', (shared) => shared.fieldPath).includes(column.fieldPath)
         )
           return [];
         const model = this.personalColumns.get(column.uid);
@@ -154,7 +200,11 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
             ]
           : [];
       });
-      const rendered = applyColumnLayout([...columns, ...additional], settings).map((column) => column.props);
+      const rendered = applyColumnLayout([...columns, ...additional], settings).map((column, index) =>
+        data && column.canPersonalize && allowed.has(column.uid)
+          ? this.withColumnDrag(data, column.uid, column.props, index)
+          : column.props,
+      );
       return [
         ...rendered.filter((column) => fixedGroup(column.fixed) !== 'right'),
         { key: 'empty' },
@@ -217,7 +267,11 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
     }
 
     renderPersonalizationActions(): React.ReactNode {
-      return <ColumnSettingsButton key="personal-columns" model={this} />;
+      return null;
+    }
+
+    renderPersonalizationPanel(): React.ReactNode {
+      return null;
     }
 
     renderComponent(): ReturnType<TableBlockModel['renderComponent']> {
@@ -249,6 +303,7 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
           undefined,
           React.cloneElement(toolbar, undefined, personalizedActions, ...rightActions),
         ),
+        this.renderPersonalizationPanel(),
         ...content,
       );
       // A surrounding block can project native rows without replacing the table,

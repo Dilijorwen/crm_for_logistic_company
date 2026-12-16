@@ -8,7 +8,9 @@
  */
 
 export { SavedFilterActionModel } from './model/SavedFilterActionModel';
+export { isTemplateFilterAllowed } from './model/templateFields';
 export { FilterTemplatesController } from './model/FilterTemplatesController';
 export { TableFilterTemplateApi } from './api/FilterTemplateApi';
 export { TableTemplatesButton } from './ui/TableTemplatesButton';
+export { FilterTemplatesToolbar } from './ui/FilterTemplatesToolbar';
 export type { TableTemplateHost } from './model/TableTemplateHost';

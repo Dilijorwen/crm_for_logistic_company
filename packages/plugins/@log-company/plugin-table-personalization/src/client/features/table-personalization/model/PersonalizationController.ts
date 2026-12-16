@@ -32,12 +32,21 @@ export class PersonalizationController {
 
   constructor(
     private readonly api: PersonalizationApi,
-    private readonly prepare?: (data: TablePersonalization, isCurrent: () => boolean) => Promise<void>,
+    private readonly prepare?: (
+      data: TablePersonalization,
+      isCurrent: () => boolean,
+      commit?: () => Promise<void>,
+    ) => Promise<void>,
     private readonly onStop?: () => void,
   ) {}
 
   matches(identity: TableIdentity, ownerKey: string): boolean {
     return ownerKey === this.ownerKey && JSON.stringify(identity) === JSON.stringify(this.identity);
+  }
+
+  // Width updates replace the data object without starting a new layout request.
+  get layoutRevision(): string {
+    return `${this.generation}:${this.requestNumber}`;
   }
 
   async activate(identity: TableIdentity, ownerKey: string): Promise<void> {
@@ -94,12 +103,12 @@ export class PersonalizationController {
     return this.mutate(settings);
   }
 
-  async restore(settings: ColumnSettings): Promise<boolean> {
-    return this.mutate(settings, true);
+  async restore(settings: ColumnSettings, loadRows?: () => Promise<void>): Promise<boolean> {
+    return this.mutate(settings, true, loadRows);
   }
 
-  async reset(): Promise<boolean> {
-    return this.mutate(null);
+  async reset(loadRows?: () => Promise<void>): Promise<boolean> {
+    return this.mutate(null, false, loadRows);
   }
 
   canResize(columnUid: string): boolean {
@@ -171,7 +180,11 @@ export class PersonalizationController {
     return this.widthQueue;
   }
 
-  private async mutate(settings: ColumnSettings | null, shouldRestore = false): Promise<boolean> {
+  private async mutate(
+    settings: ColumnSettings | null,
+    shouldRestore = false,
+    loadRows?: () => Promise<void>,
+  ): Promise<boolean> {
     const waitingGeneration = this.generation;
     if (this.state.isSavingWidth) await this.widthQueue;
     if (waitingGeneration !== this.generation) return false;
@@ -180,20 +193,38 @@ export class PersonalizationController {
     const request = ++this.requestNumber;
     this.state.isSaving = true;
     this.state.error = '';
+    const identity = this.identity;
+    const current = this.state.data;
+    const isCurrent = () => generation === this.generation && request === this.requestNumber;
+    const persist = () => {
+      if (!settings) return this.api.reset(identity);
+      return shouldRestore
+        ? this.api.restore(identity, settings, current.schemaSignature)
+        : this.api.save(identity, settings, current.schemaSignature);
+    };
+    let loadingRows = false;
     try {
-      const data = settings
-        ? shouldRestore
-          ? await this.api.restore(this.identity, settings, this.state.data.schemaSignature)
-          : await this.api.save(this.identity, settings, this.state.data.schemaSignature)
-        : await this.api.reset(this.identity);
-      if (generation !== this.generation || request !== this.requestNumber) return false;
-      const isCurrent = () => generation === this.generation && request === this.requestNumber;
-      await this.prepare?.(data, isCurrent);
-      if (!isCurrent()) return false;
+      let data: TablePersonalization | undefined;
+      if (loadRows) {
+        // Stage the template fields before the query, then persist only after it succeeds.
+        const commit = async () => {
+          loadingRows = true;
+          await loadRows();
+          loadingRows = false;
+          if (isCurrent()) data = await persist();
+        };
+        if (this.prepare) await this.prepare({ ...current, settings }, isCurrent, commit);
+        else await commit();
+      } else {
+        data = await persist();
+        if (isCurrent()) await this.prepare?.(data, isCurrent);
+      }
+      if (!isCurrent() || !data) return false;
       this.state.data = data;
       return true;
     } catch (error) {
-      if (generation !== this.generation) return false;
+      if (!isCurrent()) return false;
+      if (loadingRows) throw error;
       if (record(record(error).response).status === 409) {
         await this.reload();
         if (generation !== this.generation) return false;

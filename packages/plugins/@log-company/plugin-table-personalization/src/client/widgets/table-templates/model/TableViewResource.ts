@@ -14,9 +14,14 @@ export class TableViewResource extends MultiRecordResource {
   private displayedQuery?: string;
 
   private rowQuery(): string {
-    return JSON.stringify(
-      ['filter', 'filterByTk', 'searchTerm', 'searchFields'].map((key) => this.getRequestParameter(key)),
-    );
+    // NocoBase initializes filter with {} and sets it to undefined after removing the last group.
+    return JSON.stringify([
+      this.getSourceId(),
+      this.getRequestParameter('filter') ?? {},
+      this.getRequestParameter('filterByTk'),
+      this.getRequestParameter('searchTerm'),
+      this.getRequestParameter('searchFields'),
+    ]);
   }
 
   setSelectedRows(rows: unknown[]) {
@@ -32,11 +37,44 @@ export class TableViewResource extends MultiRecordResource {
     return this.refreshRows(false);
   }
 
+  captureRows(isCurrent: () => boolean) {
+    const data = this.getData();
+    const page = this.getPage() ?? 1;
+    const pageSize = this.getPageSize();
+    const sort = JSON.stringify(this.getSort());
+    const query = this.displayedQuery ?? this.rowQuery();
+    const meta = {
+      count: this.getMeta('count'),
+      totalPage: this.getMeta('totalPage'),
+      hasNext: this.getMeta('hasNext'),
+    };
+    return {
+      page,
+      isCurrent,
+      restore: () => {
+        if (!isCurrent()) return;
+        this.setPage(page);
+        // A search or a sort can change while the preview is open.
+        if (query !== this.rowQuery() || sort !== JSON.stringify(this.getSort()) || pageSize !== this.getPageSize()) {
+          this.clearRows();
+          return;
+        }
+        this.refreshVersion++;
+        this.displayedQuery = query;
+        this.clearError();
+        this.setSelectedRows([]);
+        this.setData(data).setMeta(meta);
+        this.loading = false;
+      },
+    };
+  }
+
   clearRows(): void {
     this.refreshVersion++;
     this.setSelectedRows([]);
+    this.displayedQuery = undefined;
     this.clearError();
-    this.setData([]).setMeta({ count: 0, hasNext: false });
+    this.setData([]).setMeta({ count: 0, totalPage: 0, hasNext: false });
     this.loading = false;
   }
 

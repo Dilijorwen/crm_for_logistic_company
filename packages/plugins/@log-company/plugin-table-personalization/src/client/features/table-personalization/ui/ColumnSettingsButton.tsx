@@ -9,7 +9,7 @@
 
 import React, { useEffect } from 'react';
 import { Button, Tooltip } from 'antd';
-import { TableOutlined } from '@ant-design/icons';
+import { SettingOutlined } from '@ant-design/icons';
 import { observer } from '@nocobase/flow-engine';
 import { useACLContext, useCurrentUserContext } from '@nocobase/client';
 import type { PersonalizedTableBlockModel } from '../model/PersonalizedTableBlockModel';
@@ -37,12 +37,13 @@ export const ColumnSettingsButton = observer(({ model }: { model: PersonalizedTa
     <Tooltip title="Колонки">
       <Button
         aria-label="Колонки"
-        icon={<TableOutlined />}
+        aria-haspopup="dialog"
+        size="small"
+        type="text"
+        icon={<SettingOutlined aria-hidden="true" />}
         onClick={() => model.openPersonalizationSettings()}
         disabled={state.isSaving}
-      >
-        Колонки
-      </Button>
+      />
     </Tooltip>
   );
 });

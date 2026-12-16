@@ -7,12 +7,15 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import React from 'react';
+import type { TableProps } from 'antd';
 import { Application, TableActionsColumnModel, TableBlockModel, TableSelectModel } from '@nocobase/client';
 import type { CreateModelOptions, ModelConstructor } from '@nocobase/flow-engine';
 import { describe, expect, it, vi } from 'vitest';
 import { PluginTablePersonalizationClient } from '../../../../app/plugin';
 import { PersonalizedTableBlockModel, PersonalizedTableSelectModel } from '../PersonalizedTableBlockModel';
 import { TableTemplatesBlockModel } from '../../../../widgets/table-templates';
+import { ColumnSettingsButton } from '../../ui/ColumnSettingsButton';
 
 async function scenario(collectionName?: string, loadPlugin = true) {
   const app = new Application();
@@ -103,6 +106,59 @@ describe('registered TableBlockModel designer creation', () => {
     expect(table.getResourceSettingsInitParams().associationName).toBe('transport_runs.shipments');
   });
 
+  it('places column settings before select-all without changing the designer header', async () => {
+    const { engine } = await scenario();
+    const table = engine.createModel({
+      uid: 'table-with-selection',
+      use: 'TableBlockModel',
+      stepParams: { resourceSettings: { init: { dataSourceKey: 'main', collectionName: 'transport_runs' } } },
+    });
+    if (!(table instanceof PersonalizedTableBlockModel)) throw new Error('Expected a personalized table');
+    let designer = false;
+    table.context.defineProperty('flowSettingsEnabled', { get: () => designer, cache: false });
+    const selection: NonNullable<TableProps['rowSelection']> = table.rowSelectionProps;
+    const checkbox = <input type="checkbox" />;
+    if (typeof selection.columnTitle !== 'function') throw new Error('Expected a selection header');
+    const header = selection.columnTitle(checkbox);
+    if (!React.isValidElement<{ children: React.ReactNode[] }>(header)) throw new Error('Expected header controls');
+    const gear = header.props.children[0];
+    if (!React.isValidElement<{ model: PersonalizedTableBlockModel }>(gear))
+      throw new Error('Expected column settings');
+    expect(gear.type).toBe(ColumnSettingsButton);
+    expect(gear.props.model).toBe(table);
+    expect(header.props.children[1]).toBe(checkbox);
+    selection.hideSelectAll = true;
+    const gearOnly = selection.columnTitle(checkbox);
+    if (!React.isValidElement<{ children: React.ReactNode[] }>(gearOnly)) throw new Error('Expected header control');
+    const withoutCheckbox = gearOnly.props.children[0];
+    expect(React.isValidElement(withoutCheckbox) && withoutCheckbox.type).toBe(ColumnSettingsButton);
+    expect(gearOnly.props.children[1]).toBeFalsy();
+    selection.hideSelectAll = false;
+    designer = true;
+    expect(selection.columnTitle(checkbox)).toBe(checkbox);
+  });
+
+  it('reserves the row drag handle space for saved and late table settings', async () => {
+    const { engine } = await scenario();
+    const table = engine.createModel({
+      uid: 'table-with-drag-sort',
+      use: 'TableBlockModel',
+      stepParams: {
+        resourceSettings: { init: { dataSourceKey: 'main', collectionName: 'transport_runs' } },
+        tableSettings: { dragSort: { dragSort: true }, dragSortBy: { dragSortBy: 'sort' } },
+      },
+    });
+    if (!(table instanceof PersonalizedTableBlockModel)) throw new Error('Expected a personalized table');
+    const selection: NonNullable<TableProps['rowSelection']> = table.rowSelectionProps;
+    expect({ ...selection }.columnWidth).toBe(88);
+    table.setProps('dragSort', false);
+    expect(selection.columnWidth).toBe(64);
+    table.setProps({ dragSort: true, dragSortBy: null });
+    expect(selection.columnWidth).toBe(64);
+    table.setProps('dragSortBy', 'sort');
+    expect(selection.columnWidth).toBe(88);
+  });
+
   it('keeps the other-records menu and independent collection resource binding', async () => {
     const { RegisteredTable, context } = await scenario('transport_runs');
     const items = await RegisteredTable.defineChildren(context);
@@ -152,11 +208,12 @@ describe('registered TableBlockModel designer creation', () => {
   it('personalizes only opted-in selectors and preserves native row selection without templates', async () => {
     const { engine, plugin } = await scenario('shipments');
     const onChange = vi.fn();
+    const columnTitle = vi.fn(() => 'Свой заголовок');
     engine.context.defineProperty('view', {
       value: {
         inputArgs: {
           collectionName: 'shipments',
-          rowSelectionProps: { onChange },
+          rowSelectionProps: { onChange, columnTitle },
           associatedRecords: [{ id: 'existing' }],
         },
       },
@@ -175,10 +232,13 @@ describe('registered TableBlockModel designer creation', () => {
     }
     const picker = selector('shipment-picker', true);
     expect(picker.rowSelectionProps).toMatchObject({ onChange });
+    picker.rowSelectionProps.columnTitle('checkbox');
+    expect(columnTitle).toHaveBeenCalledWith('checkbox');
     expect(JSON.stringify(picker.resource.getFilter())).toContain('"id.$ne":["existing"]');
     expect(picker).not.toBeInstanceOf(TableTemplatesBlockModel);
     expect(picker.getPersonalizationIdentity()).toEqual({ tableUid: 'shipment-picker', referencePath: [] });
     const nativePicker = selector('another-picker', false);
+    expect(nativePicker.rowSelectionProps.columnTitle).toBe(columnTitle);
     const newDialog = vi.fn(() => Promise.resolve());
     picker.context.defineProperty('viewer', { value: { dialog: newDialog } });
     nativePicker.context.defineProperty('viewer', { value: { dialog: newDialog } });

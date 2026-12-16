@@ -8,7 +8,8 @@
  */
 
 import React from 'react';
-import { Space } from 'antd';
+import { fireEvent, render as renderView, waitFor } from '@testing-library/react';
+import { Space, Table } from 'antd';
 import { FlowEngine, FlowModel, FlowModelRenderer, MultiRecordResource } from '@nocobase/flow-engine';
 import { autorun } from '@formily/reactive';
 import { ActionModel, FilterActionModel, TableBlockModel, TableColumnModel } from '@nocobase/client';
@@ -98,36 +99,38 @@ describe('FlowEngine table personalization integration', () => {
     });
   });
 
-  it.each([false, true])('places the icon first in the native left toolbar (filter=%s)', (withFilter) => {
-    const { table } = fixture();
-    table.context.defineProperty('themeToken', { value: { margin: 16, marginXXS: 4, controlHeight: 32 } });
-    table.context.defineProperty('resource', { value: new MultiRecordResource(table.context) });
-    Reflect.set(table, 'columns', { value: table.getColumns() });
-    if (withFilter) {
-      table.subModels.actions.push(
-        new FilterActionModel({
-          uid: 'filter',
-          use: 'FilterActionModel',
-          flowEngine: table.flowEngine,
-          props: { position: 'left' },
-        }),
-      );
-    }
-    const before = table.serialize();
-    const spaces = elements(table.renderComponent()).filter((element) => element.type === Space);
-    expect(spaces).toHaveLength(2);
-    const left = elements(spaces[0].props.children);
-    expect(left[0].type).toBe(ColumnSettingsButton);
-    expect(left.filter((element) => element.type === ColumnSettingsButton)).toHaveLength(1);
-    if (withFilter) {
-      expect(left[1].type).toBe(FlowModelRenderer);
-      expect(left[1].props.model?.uid).toBe('filter');
-    }
-    const right = elements(spaces[1].props.children);
-    expect(right.some((element) => element.type === ColumnSettingsButton)).toBe(false);
-    expect(right.find((element) => element.type === FlowModelRenderer)?.props.model?.uid).toBe('search');
-    expect(table.serialize()).toEqual(before);
-  });
+  it.each([false, true])(
+    'keeps the existing toolbar actions without a separate columns button (filter=%s)',
+    (withFilter) => {
+      const { table } = fixture();
+      table.context.defineProperty('themeToken', { value: { margin: 16, marginXXS: 4, controlHeight: 32 } });
+      table.context.defineProperty('resource', { value: new MultiRecordResource(table.context) });
+      Reflect.set(table, 'columns', { value: table.getColumns() });
+      if (withFilter) {
+        table.subModels.actions.push(
+          new FilterActionModel({
+            uid: 'filter',
+            use: 'FilterActionModel',
+            flowEngine: table.flowEngine,
+            props: { position: 'left' },
+          }),
+        );
+      }
+      const before = table.serialize();
+      const spaces = elements(table.renderComponent()).filter((element) => element.type === Space);
+      expect(spaces).toHaveLength(2);
+      const left = elements(spaces[0].props.children);
+      expect(left.some((element) => element.type === ColumnSettingsButton)).toBe(false);
+      if (withFilter) {
+        expect(left[0].type).toBe(FlowModelRenderer);
+        expect(left[0].props.model?.uid).toBe('filter');
+      }
+      const right = elements(spaces[1].props.children);
+      expect(right.some((element) => element.type === ColumnSettingsButton)).toBe(false);
+      expect(right.find((element) => element.type === FlowModelRenderer)?.props.model?.uid).toBe('search');
+      expect(table.serialize()).toEqual(before);
+    },
+  );
 
   it('retains the native designer toolbar and the loading placeholder', () => {
     const { table, setDesigner } = fixture();
@@ -180,10 +183,171 @@ describe('FlowEngine table personalization integration', () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       request.mockResolvedValueOnce({ data: { data: { ...data, settings: null } } });
       expect(await table.personalization.reset()).toBe(true);
-      expect(table.getColumns()).toEqual(shared);
+      expect(table.getColumns().map(({ onHeaderCell, ...props }) => props)).toEqual(shared);
       expect(table.getColumns().map((column) => column.key)).toEqual(['shared-second', 'shared-first', 'empty']);
       expect(table.serialize()).toEqual(before);
     }
+  });
+
+  it('moves a field by its header on the first visit and preserves native clicks and the saved schema', async () => {
+    const { table, columns, data, request } = fixture();
+    table.context.defineProperty('themeToken', { value: { colorPrimary: '#1677ff' } });
+    const onClick = vi.fn();
+    for (const column of columns) {
+      vi.mocked(column.getColumnProps).mockReturnValue({
+        key: column.uid,
+        title: column.uid,
+        onHeaderCell: () => ({ onClick }),
+      });
+    }
+    data.settings = null;
+    await table.personalization.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());
+    const before = table.serialize();
+    const { container } = renderView(<Table columns={table.getColumns()} pagination={false} />);
+    const [first, second, empty] = container.querySelectorAll('th');
+    expect(first.draggable).toBe(true);
+    expect(second.draggable).toBe(true);
+    expect(empty.draggable).toBe(false);
+    fireEvent.click(first);
+    expect(onClick).toHaveBeenCalledOnce();
+    const settings = { version: 1, columnOrder: ['second', 'first'], hiddenColumnUids: [] };
+    request.mockResolvedValueOnce({ data: { data: { ...data, settings } } });
+    const drag = { dataTransfer: { setData: vi.fn() } };
+    fireEvent.dragStart(first, drag);
+    fireEvent.dragOver(second, drag);
+    expect(second.style.boxShadow).toContain('-3px');
+    fireEvent.drop(second, drag);
+    expect(second.style.boxShadow).toBe('');
+    await waitFor(() => expect(table.getColumns().map((column) => column.key)).toEqual(['second', 'first', 'empty']));
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        url: 'tablePersonalizations:save',
+        data: { identity: table.getPersonalizationIdentity(), settings, schemaSignature: data.schemaSignature },
+      }),
+    );
+    expect(table.serialize()).toEqual(before);
+  });
+
+  it('keeps the active Ant Design sorter when the first drag creates personal settings', async () => {
+    const { table, columns, data, request } = fixture();
+    table.context.defineProperty('themeToken', { value: { colorPrimary: '#1677ff' } });
+    for (const column of columns) {
+      vi.mocked(column.getColumnProps).mockReturnValue({
+        title: column.uid,
+        dataIndex: `field_${column.uid}`,
+        sorter: true,
+      });
+    }
+    data.settings = null;
+    await table.personalization.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());
+    const view = renderView(<Table columns={table.getColumns()} pagination={false} />);
+    const [first, second] = view.container.querySelectorAll('th');
+    fireEvent.click(first);
+    expect(first).toHaveAttribute('aria-sort', 'ascending');
+    const settings = { version: 1, columnOrder: ['second', 'first'], hiddenColumnUids: [] };
+    request.mockResolvedValueOnce({ data: { data: { ...data, settings } } });
+    const drag = { dataTransfer: { setData: vi.fn() } };
+    fireEvent.dragStart(first, drag);
+    fireEvent.dragOver(second, drag);
+    fireEvent.drop(second, drag);
+    await waitFor(() => expect(table.personalization.state.data?.settings).toEqual(settings));
+    view.rerender(<Table columns={table.getColumns()} pagination={false} />);
+    const moved = view.container.querySelectorAll('th')[1];
+    expect(moved).toHaveTextContent('first');
+    expect(moved).toHaveAttribute('aria-sort', 'ascending');
+    fireEvent.click(moved);
+    expect(moved).toHaveAttribute('aria-sort', 'descending');
+  });
+
+  it('finishes a drag across a width response and saves only the new order and visibility', async () => {
+    const { table, data, request } = fixture();
+    table.context.defineProperty('themeToken', { value: { colorPrimary: '#1677ff' } });
+    data.settings = null;
+    await table.personalization.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());
+    let finishWidth!: (response: { data: { data: TablePersonalization } }) => void;
+    const pending = new Promise((resolve) => {
+      finishWidth = resolve;
+    });
+    request.mockReturnValueOnce(pending);
+    const width = table.personalization.changeWidth('first', 255);
+    await Promise.resolve();
+    const view = renderView(<Table columns={table.getColumns()} pagination={false} />);
+    const first = view.container.querySelectorAll('th')[0];
+    const drag = { dataTransfer: { setData: vi.fn() } };
+    fireEvent.dragStart(first, drag);
+    expect(drag.dataTransfer.setData).toHaveBeenCalledOnce();
+    const settings = {
+      version: 1 as const,
+      columnOrder: ['first', 'second'],
+      hiddenColumnUids: [],
+      columnWidths: { first: 255 },
+    };
+    finishWidth({ data: { data: { ...data, settings } } });
+    expect(await width).toBe(true);
+    view.rerender(<Table columns={table.getColumns()} pagination={false} />);
+    const target = view.container.querySelectorAll('th')[1];
+    const saved = { ...settings, columnOrder: ['second', 'first'] };
+    request.mockResolvedValueOnce({ data: { data: { ...data, settings: saved } } });
+    fireEvent.dragOver(target, drag);
+    fireEvent.drop(target, drag);
+    await waitFor(() => expect(table.personalization.state.data?.settings).toEqual(saved));
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        url: 'tablePersonalizations:save',
+        data: {
+          identity: table.getPersonalizationIdentity(),
+          schemaSignature: data.schemaSignature,
+          settings: { version: 1, columnOrder: ['second', 'first'], hiddenColumnUids: [] },
+        },
+      }),
+    );
+    expect(table.personalization.getWidth('first', 120)).toBe(255);
+  });
+
+  it.each(['restore', 'restart'])('rejects a stale header drag after %s with identical columns', async (operation) => {
+    const { table, data, request } = fixture();
+    const settings = { version: 1 as const, columnOrder: ['first', 'second'], hiddenColumnUids: [] };
+    data.settings = settings;
+    const controller = table.personalization;
+    await controller.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());
+    const view = renderView(<Table columns={table.getColumns()} pagination={false} />);
+    const drag = { dataTransfer: { setData: vi.fn() } };
+    fireEvent.dragStart(view.container.querySelectorAll('th')[0], drag);
+    expect(drag.dataTransfer.setData).toHaveBeenCalledOnce();
+    if (operation === 'restore') {
+      expect(await controller.restore(settings)).toBe(true);
+    } else {
+      controller.stop();
+      await controller.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());
+    }
+    view.rerender(<Table columns={table.getColumns()} pagination={false} />);
+    fireEvent.drop(view.container.querySelectorAll('th')[1], drag);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a drop over a fixed group or after switching views', async () => {
+    const { table, columns, data, request } = fixture();
+    data.settings = null;
+    columns[1].setProps('fixed', 'right');
+    vi.mocked(columns[1].getColumnProps).mockReturnValue({ key: 'second', fixed: 'right' });
+    await table.personalization.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());
+    const { container } = renderView(<Table columns={table.getColumns()} pagination={false} />);
+    const [first, empty, second] = container.querySelectorAll('th');
+    expect(empty.draggable).toBe(false);
+    const drag = { dataTransfer: { setData: vi.fn() } };
+    fireEvent.dragStart(first, drag);
+    fireEvent.drop(second, drag);
+    fireEvent.dragEnd(first, drag);
+    expect(request).toHaveBeenCalledOnce();
+    columns[1].setProps('fixed', undefined);
+    vi.mocked(columns[1].getColumnProps).mockReturnValue({ key: 'second' });
+    const current = renderView(<Table columns={table.getColumns()} pagination={false} />);
+    const [from, to] = current.container.querySelectorAll('th');
+    fireEvent.dragStart(from, drag);
+    request.mockResolvedValueOnce({ data: { data: { ...data } } });
+    await table.personalization.reload();
+    fireEvent.drop(to, drag);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it('changes only the rendered projection and preserves click handlers, search action and serialized schema', async () => {

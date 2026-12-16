@@ -94,12 +94,12 @@ async function openDialog(): Promise<HTMLElement> {
 }
 
 describe('column settings dialog', () => {
-  it('shows the labeled columns button with its accessible name and tooltip', async () => {
+  it('opens settings from the compact header control with its accessible name and tooltip', async () => {
     const { model, engine } = fixture();
     render(<Harness model={model} engine={engine} />);
     const button = screen.getByRole('button', { name: 'Колонки' });
-    expect(button).toHaveTextContent('Колонки');
-    expect(button.querySelector('[aria-label="table"]')).not.toBeNull();
+    expect(button).toHaveTextContent(/^$/);
+    expect(button).toHaveAttribute('aria-haspopup', 'dialog');
     fireEvent.mouseEnter(button);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Колонки');
     fireEvent.click(button);
@@ -278,6 +278,7 @@ describe('column settings dialog', () => {
     vi.mocked(api.get).mockResolvedValue({ ...data, settings });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Повторить' }));
     expect(await within(dialog).findByRole('checkbox', { name: 'Первый' })).not.toBeChecked();
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Сохранить' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => expect(api.save).toHaveBeenCalledWith(expect.anything(), settings, data.schemaSignature));
   });
