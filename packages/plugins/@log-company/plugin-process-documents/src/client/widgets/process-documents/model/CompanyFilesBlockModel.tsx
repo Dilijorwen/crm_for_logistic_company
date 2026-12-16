@@ -44,7 +44,7 @@ export class CompanyFilesBlockModel extends BlockModel {
           this.props.source === 'corporate' ? 'corporate' : this.props.source === 'permits' ? 'permits' : 'company';
         root = { type, company };
       } else if (collection === 'transport_runs') {
-        root = { type: 'run', run: { id, title: runCatalogTitle(context.record ?? {}, id) } };
+        root = { type: 'run', run: { id, title: runCatalogTitle(context.record ?? {}) } };
       } else if (collection === 'shipments') {
         root = { type: 'shipment', shipment: { id, title: `Поставка №${context.record?.shipment_number ?? id}` } };
       } else if (collection === 'permit_documents') {

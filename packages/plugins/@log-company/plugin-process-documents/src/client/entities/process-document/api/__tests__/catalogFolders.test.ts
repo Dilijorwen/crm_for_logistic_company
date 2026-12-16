@@ -8,10 +8,17 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { permitCatalogFolders, runCatalogFolders } from '../catalogFolders';
+import { permitCatalogFolders, runCatalogFolders, runCatalogTitle } from '../catalogFolders';
 
 describe('Стандартные папки файлового менеджера', () => {
-  it('помещает рейс в год и месяц самой ранней связанной поставки', () => {
+  it('показывает порядковый номер машины и не подменяет его внутренним ID при ограничении прав', () => {
+    const row = { id: '900600', vehicle: { registration_number: 'А123ВС' } };
+    expect(runCatalogTitle({ ...row, run_number: 46 })).toBe('ТС №46 - А123ВС');
+    expect(runCatalogTitle(row)).toBe('Транспортное средство - А123ВС');
+    expect(runCatalogTitle({ id: 900600, run_number: '  ' })).toBe('Транспортное средство');
+  });
+
+  it('помещает машину в год и месяц самой ранней связанной поставки', () => {
     const years = runCatalogFolders([
       {
         id: '87',
@@ -27,14 +34,14 @@ describe('Стандартные папки файлового менеджер�
         id: '2026',
         title: '2026',
         children: [
-          { id: '2026-11', title: 'Ноябрь', items: [{ id: '88', title: 'Рейс №88' }] },
-          { id: '2026-10', title: 'Октябрь', items: [{ id: '87', title: 'Рейс №87 - А123ВС' }] },
+          { id: '2026-11', title: 'Ноябрь', items: [{ id: '88', title: 'ТС №88' }] },
+          { id: '2026-10', title: 'Октябрь', items: [{ id: '87', title: 'ТС №87 - А123ВС' }] },
         ],
       },
     ]);
   });
 
-  it('определяет месяц рейса по календарю Владивостока', () => {
+  it('определяет месяц машины по календарю Владивостока', () => {
     const [year] = runCatalogFolders([{ id: '87', shipments: [{ createdAt: '2026-10-31T14:05:00.000Z' }] }]);
     expect(year.children?.[0]).toMatchObject({ id: '2026-11', title: 'Ноябрь' });
   });

@@ -76,7 +76,7 @@ export class ReadCompanyFileCatalog {
     }
     if (query.kind === 'companies' || !query.companyId) {
       const sections = query.kind === 'companies' && !query.runId ? catalogCompanySections : (['ved'] as const);
-      const visibility = await this.companyVisibility(sections, actor);
+      const { visibility, visibleSections } = await this.companyVisibility(sections, actor);
       if (query.kind === 'shipments' && query.runId && visibility.defaultVisible && !actor.isRoot) {
         const readableOrphans: string[] = [];
         for (const id of await this.reader.orphanRunShipments(query.runId)) {
@@ -93,7 +93,12 @@ export class ReadCompanyFileCatalog {
         }
         visibility.readableOrphans = readableOrphans;
       }
-      return this.reader.list(query, page, visibility);
+      const result = await this.reader.list(query, page, visibility);
+      if (query.kind !== 'companies' || query.runId) return result;
+      return {
+        ...result,
+        rows: result.rows.map((row) => ({ ...row, visibleSections: visibleSections(String(row.id)) })),
+      };
     }
     const section = query.kind === 'contracts' || query.kind === 'contractAttachments' ? 'contracts' : 'ved';
     await this.assertSection(query.companyId, section, actor);
@@ -116,11 +121,12 @@ export class ReadCompanyFileCatalog {
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к разделу компании.');
   }
 
-  private async companyVisibility(
-    sections: readonly DocumentSection[],
-    actor: DocumentActor,
-  ): Promise<CatalogCompanyVisibility> {
-    if (actor.isRoot) return { defaultVisible: true, exceptions: [] };
+  private async companyVisibility(sections: readonly DocumentSection[], actor: DocumentActor) {
+    if (actor.isRoot)
+      return {
+        visibility: { defaultVisible: true, exceptions: [] } as CatalogCompanyVisibility,
+        visibleSections: () => [...sections],
+      };
     const byCompany = new Map<string | null, Map<DocumentSection, DocumentAccessRule[]>>();
     for (const { companyId, section, rules } of await this.reader.sectionRules(sections)) {
       const entries = byCompany.get(companyId) ?? new Map<DocumentSection, DocumentAccessRule[]>();
@@ -128,8 +134,8 @@ export class ReadCompanyFileCatalog {
       byCompany.set(companyId, entries);
     }
     const common = byCompany.get(null);
-    const visible = (companyId: string | null) =>
-      sections.some((section) =>
+    const visibleSections = (companyId: string | null) =>
+      sections.filter((section) =>
         allowsSectionOperation(
           common?.get(section) ?? [],
           companyId ? byCompany.get(companyId)?.get(section) ?? [] : [],
@@ -138,10 +144,11 @@ export class ReadCompanyFileCatalog {
           defaultDocumentSectionRights(section),
         ),
       );
+    const visible = (companyId: string | null) => visibleSections(companyId).length > 0;
     const defaultVisible = visible(null);
     const exceptions = [...byCompany.keys()].filter(
       (id): id is string => id !== null && visible(id) !== defaultVisible,
     );
-    return { defaultVisible, exceptions };
+    return { visibility: { defaultVisible, exceptions } as CatalogCompanyVisibility, visibleSections };
   }
 }

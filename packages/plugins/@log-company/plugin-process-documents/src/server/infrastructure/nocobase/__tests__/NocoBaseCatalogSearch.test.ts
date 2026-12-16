@@ -18,8 +18,36 @@ import { ProcessDocumentsError } from '../../../domain/documents/DocumentErrors'
 
 const actor = { userId: '10', isRoot: false, authorizationContext: {} };
 
-describe('Поиск файлов рейса', () => {
-  it('ограничивает SQL-кандидатов связями выбранных компании и рейса', async () => {
+describe('Поиск файлов машины', () => {
+  it('ищет сохранённые папки по имени и продолжает со следующего источника без переноса ID', async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce([[{ id: '12', folder_id: '12', name: 'Акты', company_id: '10' }]])
+      .mockResolvedValue([[]]);
+    const database = {
+      getCollection: (name: string) =>
+        name.startsWith('process_') ? { model: { getTableName: () => name } } : undefined,
+      sequelize: { query, getQueryInterface: () => ({ queryGenerator: { quoteTable: (name: string) => name } }) },
+    } as unknown as Database;
+    const search = new NocoBaseCatalogSearch(
+      database,
+      {} as DocumentScopeService,
+      {} as NocoBaseProcessDocumentAccess,
+      actor,
+      { path: [], query: 'Акты', includeFolders: true },
+    );
+    const rows = await search.candidates('Акты', { source: 'folder', id: '17' }, 10);
+    expect(rows).toMatchObject([{ source: 'folder', id: '12', folderId: '12' }]);
+    expect(query.mock.calls[0][0]).toContain('from process_document_folders');
+    expect(query.mock.calls[0][0]).toContain('draft_token is null');
+    expect(query.mock.calls[1][0]).toContain('from process_documents');
+    expect(query.mock.calls[1][1].replacements.after).toBeUndefined();
+    await search.candidates('Акты', { source: 'scoped', id: '9' }, 10);
+    expect(query.mock.calls[2][0]).toContain('from process_documents');
+    expect(query.mock.calls[2][1].replacements.after).toBe('9');
+  });
+
+  it('ограничивает SQL-кандидатов связями выбранных компании и машины', async () => {
     const query = vi.fn().mockResolvedValue([[]]);
     const database = {
       getCollection: (name: string) => ({ model: { getTableName: () => name } }),
@@ -66,7 +94,7 @@ describe('Поиск файлов рейса', () => {
     expect(await reader.locations({ source: 'scoped', id: '1', title: 'Инвойс.pdf', shipmentId: '22' })).toEqual([
       {
         nodes: [
-          { type: 'run', run: { id: '77', title: 'Рейс №17' } },
+          { type: 'run', run: { id: '77', title: 'ТС №17' } },
           { type: 'shipment', shipment: { id: '22', title: 'Поставка №42' } },
         ],
         folders: [],
@@ -273,6 +301,19 @@ describe('Файловые права в общем поиске', () => {
     };
   }
 
+  it('проверяет доступ к самой найденной папке, включая запреты на вложенные пути', async () => {
+    const candidate = {
+      source: 'folder' as const,
+      id: '61',
+      title: 'Акты',
+      folderId: '61',
+      companyId: '10',
+      companyArea: 'company' as const,
+    };
+    expect(await fixture({ folder: false }).reader().locations(candidate)).toEqual([]);
+    expect(await fixture().reader().locations(candidate)).toMatchObject([{ target: { kind: 'folder' } }]);
+  });
+
   it('основное вложение контракта доступно только по связи с компанией и праву на её раздел', async () => {
     const { reader, contracts, permissionFilter } = fixture();
     const places = await reader().locations(contractFile);
@@ -294,7 +335,7 @@ describe('Файловые права в общем поиске', () => {
     expect(await fixture({ section: false }).reader().locations(contractFile)).toEqual([]);
   });
 
-  it('показывает файлы рейса и поставки только в ветке разрешённой компании и скрывает закрытые подпапки', async () => {
+  it('показывает файлы машины и поставки только в ветке разрешённой компании и скрывает закрытые подпапки', async () => {
     for (const owner of [{ runId: '40' }, { shipmentId: '50' }]) {
       const { reader, permissionFilter } = fixture();
       const locations = await reader().locations({ ...file, ...owner, folderId: '61' });

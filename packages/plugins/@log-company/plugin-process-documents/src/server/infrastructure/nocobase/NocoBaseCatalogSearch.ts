@@ -110,8 +110,22 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
       this.request.folderId ||
       scope.some((key) => /^(corporate:|customs:|unassigned:|run:|shipment:|agreements:)/.test(key));
     const nativeOnly = scope.some((key) => /^(permit:|permitGroup:)/.test(key));
-    const scoped =
-      cursor?.source === 'attachment' || nativeOnly ? [] : await this.searchRows('scoped', cursor?.id, pattern, limit);
+    const scoped: Candidate[] = [];
+    if (!nativeOnly && cursor?.source !== 'attachment') {
+      if (this.request.includeFolders && (!cursor || cursor.source === 'folder')) {
+        scoped.push(...(await this.searchRows('folder', cursor?.id, pattern, limit)));
+      }
+      if (scoped.length < limit) {
+        scoped.push(
+          ...(await this.searchRows(
+            'scoped',
+            cursor?.source === 'scoped' ? cursor.id : undefined,
+            pattern,
+            limit - scoped.length,
+          )),
+        );
+      }
+    }
     if (scoped.length === limit || scopedOnly) return scoped;
     if (!(await this.permitOwnerFilter()) && !this.searchesContractAttachments()) return scoped;
     const attachments = await this.searchRows(
@@ -124,8 +138,11 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
   }
 
   private async searchRows(source: Candidate['source'], after: string | undefined, pattern: string, limit: number) {
-    const isScoped = source === 'scoped';
-    const collection = this.database.getCollection(isScoped ? 'process_documents' : 'attachments');
+    const isFolder = source === 'folder';
+    const isScoped = source !== 'attachment';
+    const collection = this.database.getCollection(
+      isFolder ? 'process_document_folders' : isScoped ? 'process_documents' : 'attachments',
+    );
     if (!collection) return [];
     const table = catalogSearchTable(this.database, collection);
     const name = isScoped ? '"title"' : attachmentSearchName;
@@ -134,7 +151,20 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
       ? `, (select coalesce(nickname, username) from ${catalogSearchTable(this.database, users)}
          where id = candidate."createdById") as author`
       : '';
-    const scopeFields = isScoped ? ', folder_id, company_id, company_area, transport_run_id, shipment_id' : '';
+    const scopeFields = isScoped
+      ? ', ' +
+        (isFolder ? 'id as folder_id' : 'folder_id') +
+        ', company_id, company_area, transport_run_id, shipment_id'
+      : '';
+    const size = isFolder ? 'null' : isScoped ? 'file_size' : 'size';
+    const words = this.request.includeFolders
+      ? this.request.query
+          .trim()
+          .split(/[\s/]+/)
+          .filter(Boolean)
+      : [];
+    const patterns = words.length > 1 ? words.map((term) => '%' + term.replace(/[!%_]/g, '!$&') + '%') : [pattern];
+    const searchFilter = patterns.map((_, index) => name + ' ilike :term' + index + " escape '!'").join(' or ');
     const folderId = isScoped ? this.request.folderId : undefined;
     const folders = this.database.getCollection('process_document_folders');
     const folderTree =
@@ -180,16 +210,14 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
       .join(' ');
     const [results] = await this.database.sequelize.query(
       `${folderTree}
-       select id::text as id, ${name} as name, "createdAt", ${
-         isScoped ? 'file_size' : 'size'
-       } as size${scopeFields}${author}
+       select id::text as id, ${name} as name, "createdAt", ${size} as size${scopeFields}${author}
        from ${table} as candidate
-       where ${name} ilike :pattern escape '!' ${candidateFilter} ${ownerFilter} ${after ? 'and id < :after' : ''}
+       where (${searchFilter}) ${candidateFilter} ${ownerFilter} ${after ? 'and id < :after' : ''}
        ${folderTree ? 'and folder_id in (select id from folder_tree)' : ''}
        order by candidate.id desc limit :limit`,
       {
         replacements: {
-          pattern,
+          ...Object.fromEntries(patterns.map((term, index) => ['term' + index, term])),
           after,
           folderId,
           limit,
@@ -224,7 +252,7 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
 
   async locations(candidate: Candidate): Promise<CatalogFileLocation[]> {
     try {
-      return candidate.source === 'scoped'
+      return candidate.source !== 'attachment'
         ? await this.scopedLocations(candidate)
         : await this.attachmentLocations(candidate.id);
     } catch (error) {
@@ -264,7 +292,11 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
       }
       return [];
     }
-    return sections.map((nodes) => ({ nodes, folders, target: { kind: 'scoped' } }));
+    return sections.map((nodes) => ({
+      nodes,
+      folders,
+      target: { kind: file.source === 'folder' ? 'folder' : 'scoped' },
+    }));
   }
 
   private async scopedPaths({ companyId, companyArea, runId, shipmentId }: Candidate): Promise<CatalogNode[][]> {
@@ -331,7 +363,7 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
         appends: ['shipments.id', 'shipments.createdAt', 'shipments.company_id', 'vehicle.registration_number'],
       });
       if (!run) return [];
-      const item = { id: runId, title: runCatalogTitle(run, runId) };
+      const item = { id: runId, title: runCatalogTitle(run) };
       if (this.request.path[0] === `run:${runId}` && !companyId) return [[{ type: 'run', run: item }]];
       const companies = new Set(rows(run.shipments).map((shipment) => documentRecordId(shipment.company_id)));
       const folders = locateFolder(runCatalogFolders([run]), (folder) => !!folder.items);

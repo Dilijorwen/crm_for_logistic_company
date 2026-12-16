@@ -14,10 +14,12 @@ export function catalogIdentifier(value: unknown): CatalogId | undefined {
   if (typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value)) return value;
 }
 
-export function runCatalogTitle(row: Record<string, unknown>, id: CatalogId): string {
+export function runCatalogTitle(row: Record<string, unknown>): string {
   const vehicle = (row.vehicle as { registration_number?: unknown } | null)?.registration_number;
   const suffix = typeof vehicle === 'string' && vehicle.trim() ? ` - ${vehicle.trim()}` : '';
-  return `Рейс №${row.run_number ?? id}${suffix}`;
+  const number = String(row.run_number ?? '').trim();
+  const title = number ? `ТС №${number}` : 'Транспортное средство';
+  return title + suffix;
 }
 
 const catalogTimeZone = 'Asia/Vladivostok';
@@ -60,7 +62,7 @@ export function runCatalogFolders(rows: Record<string, unknown>[]): CatalogFolde
     const month = parts.find(({ type }) => type === 'month')?.value;
     const period = year && month ? `${year}-${month}` : '';
     const items = periods.get(period) || [];
-    items.push({ id, title: runCatalogTitle(row, id) });
+    items.push({ id, title: runCatalogTitle(row) });
     periods.set(period, items);
   }
 

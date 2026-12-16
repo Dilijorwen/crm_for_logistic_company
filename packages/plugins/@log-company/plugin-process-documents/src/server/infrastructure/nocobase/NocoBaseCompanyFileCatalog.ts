@@ -66,8 +66,9 @@ export class NocoBaseCompanyFileCatalog {
       });
     }
     const { collection, label, filter } = this.ownerQuery(query, visibility);
+    const withStatus = query.kind === 'companies' && this.database.getCollection(collection).getField('is_active');
     const [owners, total] = await this.database.getRepository(collection).findAndCount({
-      fields: ['id', label, 'createdAt'],
+      fields: ['id', label, 'createdAt', ...(withStatus ? ['is_active'] : [])],
       appends: [
         ...(this.database.getCollection(collection).getField('createdBy') ? authorFields : []),
         ...(query.kind === 'runs' ? ['vehicle.registration_number'] : []),
@@ -82,11 +83,11 @@ export class NocoBaseCompanyFileCatalog {
       const value = owner.get(label) ?? id;
       const title =
         query.kind === 'runs'
-          ? runCatalogTitle(owner.get({ plain: true }), id)
+          ? runCatalogTitle(owner.get({ plain: true }))
           : query.kind === 'shipments'
             ? `Поставка №${value}`
             : String(value);
-      return { id, title, ...catalogMetadata(owner) };
+      return { id, title, ...catalogMetadata(owner), ...(withStatus && { isActive: owner.get('is_active') === true }) };
     });
     return { rows, total };
   }

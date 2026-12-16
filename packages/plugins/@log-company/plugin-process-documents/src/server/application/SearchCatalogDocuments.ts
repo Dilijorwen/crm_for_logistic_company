@@ -9,6 +9,7 @@
 
 import {
   catalogNodeKey,
+  catalogNodeTitle,
   catalogSearchMaxLength,
   catalogSearchMinLength,
   catalogSearchPageSize,
@@ -21,7 +22,7 @@ import { documentRecordId } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { DocumentActor } from './ports/ProcessDocumentsRepository';
 
-type SearchSource = 'scoped' | 'attachment';
+type SearchSource = 'scoped' | 'folder' | 'attachment';
 export interface CatalogSearchCursor {
   source: SearchSource;
   id: string;
@@ -60,13 +61,26 @@ export function parseCatalogSearch(values: Record<string, unknown>): CatalogSear
   }
   if (folderId !== undefined && !documentRecordId(folderId)) invalidSearch();
   if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > maxCursorLength)) invalidSearch();
-  return { query, path, folderId: documentRecordId(folderId), cursor: typeof cursor === 'string' ? cursor : undefined };
+  if (values.includeFolders !== undefined && typeof values.includeFolders !== 'boolean') invalidSearch();
+  if (values.includeFolders && (path.length || folderId !== undefined)) invalidSearch();
+  return {
+    query,
+    path,
+    ...(values.includeFolders === true && { includeFolders: true }),
+    folderId: documentRecordId(folderId),
+    cursor: typeof cursor === 'string' ? cursor : undefined,
+  };
 }
 
 function parseCursor(cursor: string | undefined): CatalogSearchCursor | undefined {
   if (!cursor) return;
   const [source, id, extra] = cursor.split(':');
-  if (extra !== undefined || (source !== 'scoped' && source !== 'attachment') || !documentRecordId(id)) invalidSearch();
+  if (
+    extra !== undefined ||
+    (source !== 'scoped' && source !== 'attachment' && source !== 'folder') ||
+    !documentRecordId(id)
+  )
+    invalidSearch();
   return { source, id };
 }
 
@@ -95,7 +109,20 @@ export class SearchCatalogDocuments {
     }
     const reader = this.readerFor(actor, request);
     const rows: CatalogSearchHit[] = [];
-    const cursorScope = JSON.stringify([actor.userId, actor.roles, query, request.path, request.folderId]);
+    const cursorScope = JSON.stringify([
+      actor.userId,
+      actor.roles,
+      query,
+      request.path,
+      request.folderId,
+      ...(request.includeFolders ? ['folders'] : []),
+    ]);
+    const terms = request.includeFolders
+      ? query
+          .toLowerCase()
+          .split(/[\s/]+/)
+          .filter(Boolean)
+      : [];
     const inputCursor = request.cursor;
     // Previously issued cursors contained only the ID of a visible result.
     const cursorPosition = inputCursor?.includes(':')
@@ -108,14 +135,44 @@ export class SearchCatalogDocuments {
       const limit = Math.min(batchSize, remaining);
       const candidates = await reader.candidates(query, cursor, limit);
       for (const candidate of candidates) {
-        const location = (await reader.locations(candidate)).find((item) => matchesLocation(item, request));
+        const locations = (await reader.locations(candidate)).filter((item) => {
+          if (!matchesLocation(item, request)) return false;
+          if (!request.includeFolders) return true;
+          const path = [
+            ...item.nodes.map(catalogNodeTitle),
+            ...item.folders.map((entry) => entry.title),
+            candidate.title,
+          ]
+            .join(' ')
+            .toLowerCase();
+          return terms.every((term) => path.includes(term));
+        });
+        const [location] = locations;
         if (location && rows.length === catalogSearchPageSize && cursor) {
           return { rows, next: this.cursorCodec.encode(`${cursor.source}:${cursor.id}`, cursorScope) };
         }
         cursor = candidate;
         if (!location) continue;
         const { id, title, createdAt, file_size, author } = candidate;
-        rows.push({ id, title, createdAt, file_size, author, ...location });
+        const otherCompanies: CatalogFileLocation[] = [];
+        if (request.includeFolders && locations.length > 1) {
+          const seen = new Set<string>();
+          for (const item of locations) {
+            const company = item.nodes[0];
+            if (company?.type !== 'company' || seen.has(String(company.company.id))) continue;
+            seen.add(String(company.company.id));
+            if (item !== location) otherCompanies.push(item);
+          }
+        }
+        rows.push({
+          id,
+          title,
+          createdAt,
+          file_size,
+          author,
+          ...location,
+          ...(otherCompanies.length && { otherCompanies }),
+        });
       }
       if (candidates.length < limit) return { rows };
       remaining -= candidates.length;

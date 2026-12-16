@@ -44,6 +44,7 @@ describe('Каталог компаний по правам файлового �
       name: 'our_companies',
       fields: [
         { name: 'name', type: 'string' },
+        { name: 'is_active', type: 'boolean' },
         { name: 'shipments', type: 'hasMany', target: 'shipments', foreignKey: 'company_id' },
       ],
     });
@@ -98,7 +99,7 @@ describe('Каталог компаний по правам файлового �
     });
     await database.sync();
     for (const id of [10, 11, 12]) {
-      await database.getRepository('our_companies').create({ values: { id, name: String(id) } });
+      await database.getRepository('our_companies').create({ values: { id, name: String(id), is_active: id === 10 } });
     }
     const plugin = { db: database } as Plugin;
     const sections = new DocumentSectionAccess(new NocoBaseDocumentSectionRules(plugin));
@@ -108,6 +109,20 @@ describe('Каталог компаний по правам файлового �
     );
   });
   afterEach(async () => database.close());
+
+  it('для окон возвращает статус и только видимые разделы с учётом исключений', async () => {
+    await setRule('ved', 'all', true);
+    await setRule('ved', '11', false);
+    await setRule('contracts', '11', true);
+    await setRule('ved', '12', false);
+    expect(await catalog.list({ kind: 'companies' }, 1, actor)).toMatchObject({
+      total: 2,
+      rows: [
+        { id: '10', isActive: true, visibleSections: ['ved'] },
+        { id: '11', isActive: false, visibleSections: ['contracts'] },
+      ],
+    });
+  });
 
   it('фильтрует до пагинации, учитывая общие права, переопределение компании и реальный корень раздела', async () => {
     await setRule('requests', '12', true);
@@ -153,7 +168,7 @@ describe('Каталог компаний по правам файлового �
     expect(can).not.toHaveBeenCalled();
   });
 
-  it('сохраняет права карточки у поставки без компании даже в доступном общем рейсе', async () => {
+  it('сохраняет права карточки у поставки без компании даже в доступном общем машине', async () => {
     await setRule('ved', 'all', true);
     await database.getRepository('transport_runs').create({ values: { id: 90, run_number: 1 } });
     const shipments = database.getRepository('shipments');
@@ -166,7 +181,7 @@ describe('Каталог компаний по правам файлового �
     expect(can).toHaveBeenCalledWith({ resource: 'shipments', action: 'get' });
   });
 
-  it('ограничивает рейсы и поставки доступными компаниями, сохраняя общую дату рейса', async () => {
+  it('ограничивает машины и поставки доступными компаниями, сохраняя общую дату машины', async () => {
     await setRule('ved', '10', true);
     await database.getRepository('transport_runs').create({ values: { id: 90, run_number: 1 } });
     const shipments = database.getRepository('shipments');

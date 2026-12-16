@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { SectionPermissions } from './processDocuments';
+import type { SectionPermissions, DocumentSection } from './processDocuments';
 
 export const catalogCompanySections = ['company', 'ved', 'permits', 'contracts'] as const;
 
@@ -19,6 +19,8 @@ export type CatalogId = string | number;
 export interface CatalogItem {
   id: CatalogId;
   title: string;
+  isActive?: boolean;
+  visibleSections?: DocumentSection[];
   attachmentOwnerId?: CatalogId;
   createdAt?: string;
   author?: string;
@@ -54,7 +56,7 @@ export function catalogNodeTitle(node: CatalogNode): string {
     case 'corporate':
       return node.companyArea ? node.company.title : 'Учредительные документы';
     case 'unassigned':
-      return 'Поставки без рейса';
+      return 'Поставки без ТС';
     case 'permits':
       return 'Разрешительные документы';
     case 'contracts':
@@ -97,10 +99,12 @@ export interface CatalogSearchRequest {
   path: string[];
   folderId?: string;
   cursor?: string;
+  includeFolders?: boolean;
 }
 
 export type CatalogFileTarget =
   | { kind: 'scoped' }
+  | { kind: 'folder' }
   | { kind: 'attachment'; collection: 'contracts' | 'permit_documents'; ownerId: string };
 
 export interface CatalogFileLocation {
@@ -110,6 +114,7 @@ export interface CatalogFileLocation {
 }
 
 export interface CatalogSearchHit extends CatalogItem, CatalogFileLocation {
+  otherCompanies?: CatalogFileLocation[];
   id: string;
 }
 

@@ -62,9 +62,7 @@ async function setup() {
               : [];
       return { rows, total: rows.length };
     }),
-    runFolders: async () => [
-      { title: '2026', children: [{ title: 'Ноябрь', items: [{ id: '30', title: 'Рейс №7' }] }] },
-    ],
+    runFolders: async () => [{ title: '2026', children: [{ title: 'Ноябрь', items: [{ id: '30', title: 'ТС №7' }] }] }],
   };
   const permitCatalog = {
     open: vi.fn(open),
@@ -189,11 +187,11 @@ describe('WebDAV раздела «Файлы»', () => {
     );
   });
 
-  it('читает разрешения, рейсы и те же поставки по разрешённым путям', async () => {
+  it('читает разрешения, машины и те же поставки по разрешённым путям', async () => {
     const { dav, actions } = await setup();
     await dav('GET', company + '/Разрешительные документы/Архив/Приостановлен/142/Документ.pdf').expect(200);
     expect(actions.permitCatalog.open).toHaveBeenCalledWith('10', '50', '60', expect.objectContaining({ userId: '8' }));
-    for (const group of ['2026/Ноябрь/Рейс №7', 'Поставки без рейса']) {
+    for (const group of ['2026/Ноябрь/ТС №7', 'Поставки без ТС']) {
       const file = company + '/ВЭД/' + group + '/Поставка №5/Акт.txt';
       await dav('GET', file).expect(200);
       await dav('PUT', file).send('test').expect(403);

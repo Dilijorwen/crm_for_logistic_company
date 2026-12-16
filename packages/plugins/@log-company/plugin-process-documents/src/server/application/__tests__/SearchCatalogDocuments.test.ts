@@ -51,6 +51,18 @@ describe('Поиск файлов', () => {
     expect(response.next).toBeUndefined();
   });
 
+  it('учитывает слова в пути и не теряет вторую компанию у общего файла', async () => {
+    const { reader, search } = setup();
+    const location = { nodes: [...path], folders: [], target: { kind: 'scoped' as const } };
+    const other = { ...location, nodes: [{ type: 'company' as const, company: { id: '20', title: 'Восток' } }] };
+    vi.mocked(reader.locations).mockResolvedValue([location, location, other]);
+    const request = { path: [], includeFolders: true, query: 'инвойс' };
+    expect((await search.execute(request, actor)).rows[0].otherCompanies).toEqual([other]);
+    const result = await search.execute({ ...request, query: 'восток / инвойс' }, actor);
+    expect(result.rows[0].nodes).toEqual(other.nodes);
+    expect(result.rows[0].otherCompanies).toBeUndefined();
+  });
+
   it('отклоняет слишком короткий запрос до обращения к базе', async () => {
     const { reader, search } = setup();
     await expect(search.execute({ query: ' а ', path: [] }, actor)).rejects.toMatchObject({
