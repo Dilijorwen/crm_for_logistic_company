@@ -194,7 +194,7 @@ export class ProcessDocumentsModule {
       storage,
       actions.attachDraftDocuments,
       deleteProcessDocuments,
-      new ValidateDocumentFolderPlacement(repository, scopeService),
+      new ValidateDocumentFolderPlacement(scopeService),
       new ValidateProcessDocumentPlacement(scopeService),
       folderService,
     ).register();

@@ -13,7 +13,6 @@ import {
   documentPatternSections,
   documentSectionPath,
   type DocumentAccessChange,
-  type DocumentAccessRule,
   type DocumentSection,
   type FolderAccessConstraint,
 } from '../../../../contracts/processDocuments';

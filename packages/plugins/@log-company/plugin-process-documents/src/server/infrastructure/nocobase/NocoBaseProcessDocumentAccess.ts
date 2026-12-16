@@ -18,7 +18,7 @@ import {
   documentRecordId,
   documentSections,
 } from '../../../contracts/processDocuments';
-import type { DocumentSection, SectionPermissions } from '../../../contracts/processDocuments';
+import type { SectionPermissions } from '../../../contracts/processDocuments';
 import type { DocumentSectionAccess } from '../../application/DocumentSectionAccess';
 import type { CompanyDocumentScope, DocumentScope } from '../../domain/documents/DocumentScope';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';

@@ -33,12 +33,7 @@ import {
   documentSections,
   maxDocumentAccessChanges,
 } from '../../../contracts/processDocuments';
-import type {
-  DocumentAccessChange,
-  DocumentAccessRule,
-  DocumentSection,
-  FolderAccess,
-} from '../../../contracts/processDocuments';
+import type { DocumentAccessChange, DocumentAccessRule, FolderAccess } from '../../../contracts/processDocuments';
 import type { DocumentSectionAccess } from '../../application/DocumentSectionAccess';
 import type { NocoBaseProcessDocumentAccess } from '../../infrastructure/nocobase/NocoBaseProcessDocumentAccess';
 import { documentSectionRulesCollection } from '../../collections/processDocumentSectionRules';
