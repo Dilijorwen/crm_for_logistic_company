@@ -69,6 +69,24 @@ describe('сохранение и доступ к связанным запис�
     request: { body: { cargoOriginalRows } },
   });
 
+  it('ограничивает точность нового курса и сохраняет старый при изменении других полей', async () => {
+    const orders = db.getRepository('cargo_orders');
+    const base = { client_id: 1, goods, china_currency: 'CNY' };
+    await expect(orders.create({ values: { ...base, china_purchase_rate: '12.1234' } })).rejects.toMatchObject({
+      status: 422,
+    });
+    const order = await orders.create({ values: { ...base, china_purchase_rate: '12.123' } });
+    const filterByTk = order.get('id');
+    await order.update({ china_purchase_rate: '12.34567891' }, { hooks: false });
+    await orders.update({ filterByTk, values: { upd_number: '224' } });
+    expect(Number((await orders.findOne({ filterByTk })).get('china_purchase_rate'))).toBe(12.34567891);
+    await expect(orders.update({ filterByTk, values: { china_purchase_rate: '12.0007' } })).rejects.toMatchObject({
+      status: 422,
+    });
+    await orders.update({ filterByTk, values: { china_purchase_rate: '12.456' } });
+    expect(Number((await orders.findOne({ filterByTk })).get('china_purchase_rate'))).toBe(12.456);
+  });
+
   it('отклоняет устаревшие поступления и товары, но допускает независимую правку другого списка', async () => {
     const orders = db.getRepository('cargo_orders');
     const order = await orders.create({ values: { client_id: 1, goods, payments: [payment] } });

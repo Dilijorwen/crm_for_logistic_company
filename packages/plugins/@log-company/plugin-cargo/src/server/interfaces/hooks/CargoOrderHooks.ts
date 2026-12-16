@@ -64,7 +64,7 @@ export function registerCargoOrderHooks(db: Database): void {
           : Object.fromEntries(fields.map((field) => [field, model.previous(field)]));
         assertCargoRowsCurrent(fields, original, await access.lockOrderRows(orderId, fields, transaction));
       }
-      validateCargoFinances(model.get());
+      validateCargoFinances(model.get(), model.isNewRecord ? undefined : model.previous('china_purchase_rate'));
       if (changed('goods')) model.set('goods', cargoGoods(model.get('goods')));
       const payments = changed('payments') ? cargoPayments(model.get('payments')) : undefined;
       if (payments) model.set('payments', payments);

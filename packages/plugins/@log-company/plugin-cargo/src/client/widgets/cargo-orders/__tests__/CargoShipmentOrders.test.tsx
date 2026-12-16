@@ -20,8 +20,9 @@ const orders = [
 ];
 const list = vi.fn();
 const get = vi.fn();
+const update = vi.fn();
 const resource = vi.fn((name: string) => {
-  if (name === 'cargo_orders') return { list, get };
+  if (name === 'cargo_orders') return { list, get, update };
   if (name === 'shipments') return { get: async () => ({ data: { data: { id: shipmentId, shipment_number: 8 } } }) };
   throw new Error('Неожиданный ресурс: ' + name);
 });
@@ -31,24 +32,36 @@ const engine = new FlowEngine();
 engine.context.defineProperty('api', { value: api });
 const app = { flowEngine: engine, context: engine.context, getComponent: () => undefined };
 let readableShipmentField: string | null;
-function roleResponse() {
+function roleResponse(editable = false) {
   const fields = readableShipmentField ? ['goods', readableShipmentField] : ['goods'];
   return {
     data: {
       data: {
         resources: ['cargo_orders'],
-        actions: { 'cargo_orders:view': { fields } },
+        actions: { 'cargo_orders:view': { fields }, ...(editable && { 'cargo_orders:update': { fields } }) },
         actionAlias: { list: 'view' },
       },
     },
   };
 }
 
+vi.mock(
+  '@log-company/plugin-process-governance/client',
+  () => import('../../../../../../plugin-process-governance/src/client/shared/ui/DecimalInput'),
+);
 vi.mock('@nocobase/client', async () => ({
   useApp: () => app,
   useAPIClient: () => api,
   useRequest: (await import('ahooks')).useRequest,
 }));
+
+async function expandOrders(count = 2) {
+  const section = await screen.findByRole('button', { name: new RegExp('Заказы карго · ' + count + '$') });
+  expect(section.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByRole('table')).toBeNull();
+  fireEvent.click(section);
+  expect(section.getAttribute('aria-expanded')).toBe('true');
+}
 
 describe('заказы карго в карточке поставки', () => {
   beforeEach(() => {
@@ -64,6 +77,7 @@ describe('заказы карго в карточке поставки', () => {
     async (field) => {
       readableShipmentField = field;
       render(<CargoShipmentOrders shipmentId={shipmentId} />);
+      await expandOrders();
       const selected = await screen.findByRole('button', { name: 'КГ-22' });
       expect(screen.getByRole('button', { name: 'КГ-21' })).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Создать заказ' })).toBeNull();
@@ -74,6 +88,67 @@ describe('заказы карго в карточке поставки', () => {
       expect(get).toHaveBeenCalledWith(expect.objectContaining({ filterByTk: 22 }));
     },
   );
+
+  it('обновляет заказы и папки поставки только после успешной отвязки', async () => {
+    readableShipmentField = 'shipment_id';
+    checkRole.mockImplementation(async () => roleResponse(true));
+    get.mockResolvedValue({ data: { data: orders[1], meta: { allowedActions: { update: [22] } } } });
+    update.mockResolvedValueOnce({ data: { data: [] } }).mockResolvedValueOnce({ data: { data: [{ id: 22 }] } });
+    const onOrderSaved = vi.fn();
+    render(<CargoShipmentOrders shipmentId={shipmentId} onOrderSaved={onOrderSaved} />);
+    await expandOrders();
+    fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Отвязать' }));
+    const save = screen.getByRole('button', { name: 'Сохранить заказ' });
+    fireEvent.click(save);
+    expect(await screen.findByText(/Заказ удалён или недоступен/)).toBeTruthy();
+    expect(onOrderSaved).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledOnce();
+    list.mockResolvedValueOnce({ data: { data: [orders[0]], meta: { count: 1 } } });
+    fireEvent.click(save);
+    await waitFor(() => expect(onOrderSaved).toHaveBeenCalledOnce());
+    expect(update).toHaveBeenCalledWith({ filterByTk: 22, values: { shipment_id: null } });
+    expect((await screen.findByRole('button', { name: /Заказы карго · 1$/ })).getAttribute('aria-expanded')).toBe(
+      'true',
+    );
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'КГ-22' })).toBeNull());
+  });
+
+  it('скрывает секцию у пустой поставки и после отвязки последнего заказа', async () => {
+    readableShipmentField = 'shipment_id';
+    checkRole.mockImplementation(async () => roleResponse(true));
+    const empty = { data: { data: [], meta: { count: 0 } } };
+    list
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce({ data: { data: [orders[1]], meta: { count: 1 } } })
+      .mockResolvedValueOnce(empty);
+    get.mockResolvedValueOnce({ data: { data: orders[1], meta: { allowedActions: { update: [22] } } } });
+    update.mockResolvedValueOnce({ data: { data: [{ id: 22 }] } });
+    const { container, rerender } = render(<CargoShipmentOrders shipmentId="509" />);
+    await waitFor(() => expect(list).toHaveBeenCalledOnce());
+    expect(container.firstChild).toBeNull();
+    rerender(<CargoShipmentOrders shipmentId={shipmentId} />);
+    await expandOrders(1);
+    fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Отвязать' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(container.firstChild).toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('позволяет вернуться после удаления заказа другим пользователем', async () => {
+    readableShipmentField = 'shipment_id';
+    get.mockResolvedValueOnce({ data: { data: null } });
+    const onOrderSaved = vi.fn();
+    render(<CargoShipmentOrders shipmentId={shipmentId} onOrderSaved={onOrderSaved} />);
+    await expandOrders();
+    fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
+    expect(await screen.findByText('Не удалось открыть заказ')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onOrderSaved).not.toHaveBeenCalled();
+  });
 
   it('скрывает блок и не запрашивает заказы при закрытой связи с поставкой', async () => {
     readableShipmentField = null;

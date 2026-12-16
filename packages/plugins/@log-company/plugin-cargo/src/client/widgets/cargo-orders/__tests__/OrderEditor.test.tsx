@@ -41,10 +41,14 @@ const nativeApp = {
   context: engine.context,
 };
 
-function OrderDocuments({ orderId }: { orderId: string }) {
-  return <div>Папка Карго / КГ-{orderId}</div>;
+function OrderDocuments({ orderId, clientId }: { orderId: string; clientId?: string }) {
+  return <div data-client-id={clientId}>Папка Карго / КГ-{orderId}</div>;
 }
 
+vi.mock(
+  '@log-company/plugin-process-governance/client',
+  () => import('../../../../../../plugin-process-governance/src/client/shared/ui/DecimalInput'),
+);
 vi.mock('@nocobase/client', async (importOriginal) => ({
   DatePicker: (await importOriginal<typeof import('@nocobase/client')>()).DatePicker,
   useApp: () => nativeApp,
@@ -144,6 +148,50 @@ describe('карточка карго', () => {
     expect(await screen.findByText(/Заказ удалён или недоступен/)).toBeTruthy();
     expect(product.value).toBe('Стол');
   });
+  it('оставляет Enter полю, форматирует сумму и сохраняет десятичную строку только по кнопке', async () => {
+    update.mockResolvedValue({ data: { data: [order] } });
+    const onClose = vi.fn();
+    render(<OrderEditor order={order} onSaved={vi.fn()} onClose={onClose} />);
+    const amount = (await screen.findByLabelText('Выставлено клиенту, ₽')) as HTMLInputElement;
+    fireEvent.focus(amount);
+    fireEvent.change(amount, { target: { value: '₽ 685,263.41#' } });
+    expect(amount.value).toBe('685263,41');
+    fireEvent.change(amount, { target: { value: '685 263,41 руб.' } });
+    expect(amount.value).toBe('685263,41');
+    fireEvent.keyDown(amount, { key: 'Enter', code: 'Enter' });
+    expect(amount.form).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.blur(amount);
+    expect(amount.value).toBe('685\u00a0263,41');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ filterByTk: 8, values: { billed_rub: '685263.41' } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('показывает три знака курса и считает затраты по отправляемому значению', async () => {
+    update.mockResolvedValue({ data: { data: [order] } });
+    const existing: Order = {
+      ...order,
+      china_currency: 'CNY',
+      china_payment: '100',
+      china_purchase_rate: '12.34567891',
+    };
+    render(<OrderEditor order={existing} onSaved={vi.fn()} />);
+    const rate = (await screen.findByLabelText('Курс покупки')) as HTMLInputElement;
+    expect(rate.value).toBe('12,346');
+    fireEvent.focus(rate);
+    expect(rate.value).toBe('12,346');
+    fireEvent.change(rate, { target: { value: '12.1234' } });
+    expect(rate.value).toBe('12,123');
+    fireEvent.blur(rate);
+    expect(await screen.findByText('1 212,30 ₽')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({ filterByTk: 8, values: { china_purchase_rate: '12.123' } }),
+    );
+  });
+
   it('opens an order outside the current write scope in read-only mode', async () => {
     const close = vi.fn();
     render(<OrderEditor order={{ ...order, canUpdate: false }} onSaved={vi.fn()} onClose={close} />);
@@ -161,7 +209,7 @@ describe('карточка карго', () => {
 
     const documents = screen.getByRole('button', { name: /Документы заказа/ });
     fireEvent.click(documents);
-    expect(await screen.findByText('Папка Карго / КГ-8')).toBeTruthy();
+    expect((await screen.findByText('Папка Карго / КГ-8')).getAttribute('data-client-id')).toBe('12');
     fireEvent.click(documents);
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
 
@@ -185,9 +233,12 @@ describe('карточка карго', () => {
 
   it('prevents submission from the native create popup when the role cannot set the required client', async () => {
     access.allowAll = false;
-    render(<OrderEditor onSaved={vi.fn()} />);
+    const onClose = vi.fn();
+    render(<OrderEditor onSaved={vi.fn()} onClose={onClose} />);
     expect(await screen.findByText(/Для создания заказа нужен доступ/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Создать заказ' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+    expect(onClose).toHaveBeenCalledOnce();
     expect(create).not.toHaveBeenCalled();
   });
 

@@ -12,6 +12,22 @@ import { useAPIClient, useRequest } from '@nocobase/client';
 import { Alert, Button, Collapse, Descriptions, Flex, Input, Modal, Space, Spin, Table, Typography, theme } from 'antd';
 import { getShipment, Identifier, listShipments, Page, Shipment } from '../../../entities/cargo';
 
+function shipmentVehicles(shipment: Shipment) {
+  return (
+    shipment.runs
+      ?.map((run) =>
+        [
+          run.run_number != null ? '№' + run.run_number : '',
+          run.registration_number_input || run.vehicle?.registration_number,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      )
+      .filter(Boolean)
+      .join(', ') || '—'
+  );
+}
+
 function ShipmentPicker({
   initial,
   onSelect,
@@ -35,7 +51,7 @@ function ShipmentPicker({
       render: (_: unknown, row: Shipment) => row.chinese_client?.map((item) => item.name).join(', ') || '—',
     },
     { title: 'Инвойс', dataIndex: 'invoice_number' },
-    { title: 'Рейс', render: (_: unknown, row: Shipment) => row.runs?.map((run) => run.run_number).join(', ') || '—' },
+    { title: 'ТС', key: 'vehicles', render: (_: unknown, row: Shipment) => shipmentVehicles(row) },
     { title: 'Номер ДТ', dataIndex: 'declaration_number' },
   ];
   return (
@@ -132,15 +148,7 @@ function ShipmentDetails({ id, actions }: { id?: Identifier | null; actions: Rea
       {id != null && !result.loading && !result.error && record && (
         <>
           <Descriptions size="small" column={{ xs: 1, sm: 2, lg: 3 }}>
-            <Descriptions.Item label="Рейс">
-              {record.runs?.map((run) => run.run_number).join(', ') || '—'}
-            </Descriptions.Item>
-            <Descriptions.Item label="Номер авто">
-              {record.runs
-                ?.map((run) => run.vehicle?.registration_number)
-                .filter(Boolean)
-                .join(', ') || '—'}
-            </Descriptions.Item>
+            <Descriptions.Item label="ТС">{shipmentVehicles(record)}</Descriptions.Item>
             <Descriptions.Item label="Номер ДТ">{record.declaration_number || '—'}</Descriptions.Item>
           </Descriptions>
           <Collapse

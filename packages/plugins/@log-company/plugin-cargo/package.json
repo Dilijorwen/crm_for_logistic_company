@@ -2,7 +2,7 @@
   "name": "@log-company/plugin-cargo",
   "displayName": "Карго",
   "description": "Заказы карго, расчёты и русские клиенты.",
-  "version": "2.0.13",
+  "version": "2.0.18",
   "main": "dist/server/index.js",
   "dependencies": {
     "decimal.js": "^10.4.3"
@@ -10,7 +10,7 @@
   "peerDependencies": {
     "@ant-design/icons": "*",
     "@log-company/plugin-collection-search": "2.x",
-    "@log-company/plugin-process-governance": "2.x",
+    "@log-company/plugin-process-governance": "^2.0.152",
     "@log-company/plugin-process-documents": "^2.0.114",
     "@log-company/plugin-table-personalization": "2.x",
     "@nocobase/acl": "2.x",

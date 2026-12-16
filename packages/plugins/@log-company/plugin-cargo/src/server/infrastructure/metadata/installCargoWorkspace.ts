@@ -18,7 +18,7 @@ const pages = [
   {
     uid: 'lccargoorders',
     title: 'Карго',
-    afterTitle: 'Рейсы и поставки',
+    afterTitle: 'Процессы',
     block: cargoOrdersTable,
   },
   { uid: 'lcrussianclients', title: 'Русские', afterTitle: 'Китайцы', block: russianClientsTable },

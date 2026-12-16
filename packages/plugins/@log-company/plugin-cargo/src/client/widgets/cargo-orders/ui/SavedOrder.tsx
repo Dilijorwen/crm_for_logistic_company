@@ -9,15 +9,18 @@
 
 import React from 'react';
 import { useAPIClient, useRequest } from '@nocobase/client';
-import { Alert, Button, Spin } from 'antd';
+import { Spin } from 'antd';
 import { getOrder, type Identifier, type Order } from '../../../entities/cargo';
 import { OrderEditor } from './OrderEditor';
+import { OrderLoadError } from './OrderElements';
 
 export function SavedOrder({
   id,
   onSaved,
   onClose,
+  inModal,
 }: {
+  inModal?: boolean;
   id: Identifier;
   onSaved: (id: Identifier) => void;
   onClose?: () => void;
@@ -25,13 +28,7 @@ export function SavedOrder({
   const api = useAPIClient();
   const result = useRequest<Order>(() => getOrder(api, id), { refreshDeps: [id] });
   if (result.loading) return <Spin />;
-  if (result.error || !result.data)
-    return (
-      <Alert
-        type="error"
-        message="Не удалось открыть заказ"
-        action={<Button onClick={result.refresh}>Повторить</Button>}
-      />
-    );
-  return <OrderEditor order={result.data} onSaved={onSaved} onClose={onClose} />;
+  if (result.error || result.data?.id == null)
+    return <OrderLoadError message="Не удалось открыть заказ" retry={result.refresh} onClose={onClose} />;
+  return <OrderEditor inModal={inModal} order={result.data} onSaved={onSaved} onClose={onClose} />;
 }

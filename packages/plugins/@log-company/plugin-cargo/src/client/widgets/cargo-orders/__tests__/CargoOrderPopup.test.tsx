@@ -16,6 +16,10 @@ import { CargoOrderEditorBlockModel } from '../ui/CargoOrderEditorBlockModel';
 import { CargoPaymentTotalFieldModel } from '../ui/CargoPaymentTotalFieldModel';
 import type { Identifier } from '../../../entities/cargo';
 
+vi.mock(
+  '@log-company/plugin-process-governance/client',
+  () => import('../../../../../../plugin-process-governance/src/client/shared/ui/DecimalInput'),
+);
 vi.mock('@nocobase/client', async () => {
   const { FlowModel } = await import('@nocobase/flow-engine');
   return { BlockModel: FlowModel, FieldModel: FlowModel };
@@ -57,8 +61,10 @@ describe('Карточка из штатной таблицы карго', () =>
   });
 
   it('открывает выбранный номер и не подменяет редактирование созданием при потере номера', () => {
-    openEditor(false);
+    const { close } = openEditor(false);
     expect(screen.getByText('Не удалось определить номер заказа')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+    expect(close).toHaveBeenCalledOnce();
     openEditor(false, '123');
     expect(screen.getByRole('button', { name: 'Сохранить КГ-123' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Создать заказ' })).toBeNull();

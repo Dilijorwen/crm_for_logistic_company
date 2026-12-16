@@ -9,9 +9,10 @@
 
 import React, { useState } from 'react';
 import { BlockModel } from '@nocobase/client';
-import { Alert, App } from 'antd';
+import { App } from 'antd';
 import type { Identifier } from '../../../entities/cargo';
 import { OrderEditor } from './OrderEditor';
+import { OrderLoadError } from './OrderElements';
 import { SavedOrder } from './SavedOrder';
 
 function PopupOrder({ model, initialId }: { model: CargoOrderEditorBlockModel; initialId?: Identifier }) {
@@ -28,7 +29,7 @@ function PopupOrder({ model, initialId }: { model: CargoOrderEditorBlockModel; i
     }
   }
   return id == null ? (
-    <OrderEditor onSaved={onSaved} />
+    <OrderEditor onSaved={onSaved} onClose={() => model.context.view.close()} />
   ) : (
     <SavedOrder key={id} id={id} onSaved={onSaved} onClose={() => model.context.view.close()} />
   );
@@ -39,7 +40,8 @@ export class CargoOrderEditorBlockModel extends BlockModel {
     if (this.props.create) return <PopupOrder key="new" model={this} />;
     const id: unknown = this.context.view?.inputArgs?.filterByTk;
     if (typeof id !== 'string' && typeof id !== 'number') {
-      return <Alert type="error" message="Не удалось определить номер заказа" />;
+      const onClose = this.context.view?.close ? () => this.context.view.close() : undefined;
+      return <OrderLoadError message="Не удалось определить номер заказа" onClose={onClose} />;
     }
     return <PopupOrder key={id} model={this} initialId={id} />;
   }

@@ -9,19 +9,41 @@
 
 import React from 'react';
 import { DatePicker } from '@nocobase/client';
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { Alert, Button, Card, Flex, Form, Input, InputNumber, Typography, theme } from 'antd';
 import type { CargoPayment } from '../../../../contracts/cargo';
 import { calculateChinaCost, totalPayments } from '../../../entities/cargo';
+import { DecimalInput, formatDecimal } from '@log-company/plugin-process-governance/client';
 import { ReferenceSelect } from './ReferenceSelect';
 
 export const required = { required: true, message: 'Заполните поле' };
-export function CargoAccessError({ retry }: { retry: () => void }) {
+export function OrderBackButton({ onClose, disabled }: { onClose: () => void; disabled?: boolean }) {
+  return (
+    <Button type="text" disabled={disabled} icon={<ArrowLeftOutlined aria-hidden />} onClick={onClose}>
+      Назад
+    </Button>
+  );
+}
+
+export function OrderLoadError({
+  message = 'Не удалось проверить права на заказы карго',
+  onClose,
+  retry,
+}: {
+  message?: string;
+  onClose?: () => void;
+  retry?: () => void;
+}) {
   return (
     <Alert
       type="error"
-      message="Не удалось проверить права на заказы карго"
-      action={<Button onClick={retry}>Повторить</Button>}
+      message={message}
+      action={
+        <Flex gap="small" wrap>
+          {onClose && <OrderBackButton onClose={onClose} />}
+          {retry && <Button onClick={retry}>Повторить</Button>}
+        </Flex>
+      }
     />
   );
 }
@@ -76,12 +98,7 @@ export function GoodsFields({ editable }: { editable: boolean }) {
 
 export function Rubles({ value }: { value?: string | null }) {
   if (value == null) return <>—</>;
-  const [whole, fraction = '00'] = value.split('.');
-  return (
-    <>
-      {BigInt(whole).toLocaleString('ru-RU')},{fraction.padEnd(2, '0')} ₽
-    </>
-  );
+  return <>{formatDecimal(value)} ₽</>;
 }
 
 export function ChinaCost() {
@@ -159,8 +176,12 @@ export function PaymentFields({ editable }: { editable: boolean }) {
                   <Form.Item name={[field.name, 'number']} label="№ ПП" rules={[{ ...required, whitespace: true }]}>
                     <Input disabled={!editable} />
                   </Form.Item>
-                  <Form.Item name={[field.name, 'amount']} label="Сумма, ₽" rules={[required]}>
-                    <InputNumber style={{ width: '100%' }} stringMode min="0.01" precision={2} disabled={!editable} />
+                  <Form.Item
+                    name={[field.name, 'amount']}
+                    label="Сумма, ₽"
+                    rules={[required, { pattern: /[1-9]/, message: 'Сумма должна быть больше нуля' }]}
+                  >
+                    <DecimalInput style={{ width: '100%' }} precision={2} disabled={!editable} />
                   </Form.Item>
                 </div>
                 <div

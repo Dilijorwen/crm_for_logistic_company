@@ -17,7 +17,10 @@ const shipment = {
   shipment_number: 12,
   invoice_number: 'INV-123',
   declaration_number: '10702070/011226/1234567',
-  runs: [],
+  runs: [
+    { run_number: 46, registration_number_input: 'А123ВС' },
+    { run_number: 51, vehicle: { registration_number: 'Е944КС' } },
+  ],
   chinese_client: [],
 };
 vi.mock('@nocobase/client', () => ({
@@ -31,6 +34,7 @@ vi.mock('@nocobase/client', () => ({
 describe('привязка поставки', () => {
   it('показывает номер ДТ из поставки и отделяет его от сведений, ожидающих загрузки из ДТ', () => {
     render(<ShipmentField value={shipment.id} disabled />);
+    expect(screen.getByText('№46 · А123ВС, №51 · Е944КС')).toBeTruthy();
     expect(screen.getByText(shipment.declaration_number)).toBeTruthy();
     expect(screen.queryByText('Курс выпуска ($)')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Данные из ДТ/ }));

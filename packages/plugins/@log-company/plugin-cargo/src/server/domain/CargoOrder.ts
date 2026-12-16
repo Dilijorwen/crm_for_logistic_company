@@ -7,7 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { CARGO_STATUS_LABELS, type CargoGoodsItem, type CargoPayment } from '../../contracts/cargo';
+import {
+  CARGO_PURCHASE_RATE_SCALE,
+  CARGO_STATUS_LABELS,
+  type CargoGoodsItem,
+  type CargoPayment,
+} from '../../contracts/cargo';
 
 export class InvalidCargoOrder extends Error {}
 
@@ -104,7 +109,7 @@ export function cargoPayments(value: unknown): CargoPayment[] {
   });
 }
 
-export function validateCargoFinances(values: Record<string, unknown>): void {
+export function validateCargoFinances(values: Record<string, unknown>, previousRate?: unknown): void {
   if (!Object.prototype.hasOwnProperty.call(CARGO_STATUS_LABELS, String(values.status)))
     reject('Выберите статус заказа.');
   if (values.upd_date != null) dateOnly(values.upd_date, 'Дата УПД');
@@ -125,7 +130,12 @@ export function validateCargoFinances(values: Record<string, unknown>): void {
   if (values.china_currency != null && !['USD', 'CNY'].includes(String(values.china_currency))) {
     reject('Для оплаты в КНР выберите доллары или юани.');
   }
-  if (values.china_purchase_rate != null && Number(amount(values.china_purchase_rate, 'Курс покупки', 8)) <= 0) {
-    reject('Курс покупки валюты должен быть больше нуля.');
+  if (values.china_purchase_rate != null) {
+    const rate = amount(values.china_purchase_rate, 'Курс покупки', 8);
+    if (Number(rate) <= 0) reject('Курс покупки валюты должен быть больше нуля.');
+    const fraction = rate.split('.')[1] ?? '';
+    if (rate !== String(previousRate) && /[1-9]/.test(fraction.slice(CARGO_PURCHASE_RATE_SCALE))) {
+      reject('Укажите курс покупки валюты с точностью до трёх знаков после запятой.');
+    }
   }
 }

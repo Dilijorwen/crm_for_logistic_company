@@ -9,21 +9,36 @@
 
 import React, { useState } from 'react';
 import { useAPIClient, useRequest } from '@nocobase/client';
-import { Alert, App, Button, Empty, Modal, Space, Spin, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Collapse, Empty, Modal, Space, Spin, Table, Tag, Typography, theme } from 'antd';
 import { CARGO_STATUS_LABELS } from '../../../../contracts/cargo';
 import { Identifier, listOrders, Order, Page, totalPayments } from '../../../entities/cargo';
 import { useCargoAccess } from '../model';
 import { OrderEditor } from './OrderEditor';
-import { CargoAccessError, Rubles } from './OrderElements';
+import { OrderLoadError, Rubles } from './OrderElements';
 import { SavedOrder } from './SavedOrder';
 
-function OrderList({ shipmentId, access }: { shipmentId?: Identifier; access: ReturnType<typeof useCargoAccess> }) {
+interface CargoOrdersProps {
+  shipmentId?: Identifier;
+  onOrderSaved?: () => void;
+}
+
+function OrderList({
+  shipmentId,
+  onOrderSaved,
+  access,
+}: CargoOrdersProps & { access: ReturnType<typeof useCargoAccess> }) {
   const api = useAPIClient();
   const { message } = App.useApp();
+  const { token } = theme.useToken();
   const { canSave, canRead, canWrite } = access;
   const [page, setPage] = useState(1);
   const [editor, setEditor] = useState<{ id?: Identifier } | null>(null);
-  const result = useRequest<Page<Order>>(() => listOrders(api, page, shipmentId), { refreshDeps: [page, shipmentId] });
+  const result = useRequest<Page<Order>>(() => listOrders(api, page, shipmentId), {
+    refreshDeps: [page, shipmentId],
+    onSuccess: ({ data, meta }: Page<Order>) => {
+      if (page > 1 && !data.length && meta.count > 0) setPage(1);
+    },
+  });
   const columns = [
     {
       title: 'Заказ',
@@ -78,44 +93,61 @@ function OrderList({ shipmentId, access }: { shipmentId?: Identifier; access: Re
     } else {
       setEditor(null);
       result.refresh();
+      onOrderSaved?.();
       message.success('Заказ сохранён');
     }
   }
 
+  const count = result.data?.meta.count ?? 0;
+  if (shipmentId !== undefined && !result.error && !count) return null;
+
+  const table = result.error ? (
+    <Alert
+      type="error"
+      message="Не удалось загрузить заказы"
+      action={<Button onClick={result.refresh}>Повторить</Button>}
+    />
+  ) : (
+    <Table
+      rowKey="id"
+      size="small"
+      loading={result.loading}
+      dataSource={result.data?.data ?? []}
+      columns={columns}
+      scroll={{ x: 'max-content' }}
+      pagination={{
+        current: page,
+        pageSize: 20,
+        total: count,
+        onChange: setPage,
+        showSizeChanger: false,
+        hideOnSinglePage: true,
+      }}
+    />
+  );
+
   return (
-    <Space direction="vertical" style={{ width: '100%' }} size="middle">
-      <Space align="center" wrap>
-        <Typography.Title level={5} style={{ margin: 0 }}>
-          Заказы карго
-        </Typography.Title>
-        {shipmentId === undefined && canSave && canWrite('goods') && canWrite('client_id') && (
-          <Button type="primary" onClick={() => setEditor({})}>
-            Создать заказ
-          </Button>
-        )}
-      </Space>
-      {result.error ? (
-        <Alert
-          type="error"
-          message="Не удалось загрузить заказы"
-          action={<Button onClick={result.refresh}>Повторить</Button>}
-        />
+    <>
+      {shipmentId === undefined ? (
+        <Space direction="vertical" style={{ width: '100%' }} size="middle">
+          <Space align="center" wrap>
+            <Typography.Title level={5} style={{ margin: 0 }}>
+              Заказы карго
+            </Typography.Title>
+            {canSave && canWrite('goods') && canWrite('client_id') && (
+              <Button type="primary" onClick={() => setEditor({})}>
+                Создать заказ
+              </Button>
+            )}
+          </Space>
+          {table}
+        </Space>
+      ) : result.error ? (
+        table
       ) : (
-        <Table
-          rowKey="id"
-          size="small"
-          loading={result.loading}
-          dataSource={result.data?.data ?? []}
-          columns={columns}
-          scroll={{ x: 'max-content' }}
-          pagination={{
-            current: page,
-            pageSize: 20,
-            total: result.data?.meta.count ?? 0,
-            onChange: setPage,
-            showSizeChanger: false,
-            hideOnSinglePage: true,
-          }}
+        <Collapse
+          style={{ marginBottom: token.marginSM, background: token.colorBgContainer }}
+          items={[{ key: 'orders', label: 'Заказы карго · ' + count, children: table }]}
         />
       )}
       {editor && (
@@ -128,24 +160,30 @@ function OrderList({ shipmentId, access }: { shipmentId?: Identifier; access: Re
           maskClosable={false}
         >
           {editor.id != null ? (
-            <SavedOrder key={String(editor.id)} id={editor.id} onSaved={onSaved} />
+            <SavedOrder
+              key={String(editor.id)}
+              id={editor.id}
+              inModal
+              onSaved={onSaved}
+              onClose={() => setEditor(null)}
+            />
           ) : (
-            <OrderEditor onSaved={onSaved} />
+            <OrderEditor onSaved={onSaved} onClose={() => setEditor(null)} />
           )}
         </Modal>
       )}
-    </Space>
+    </>
   );
 }
 
-export function CargoOrders({ shipmentId }: { shipmentId?: Identifier }) {
+export function CargoOrders({ shipmentId, onOrderSaved }: CargoOrdersProps) {
   const access = useCargoAccess();
-  if (access.loading) return <Spin />;
-  if (access.error) return <CargoAccessError retry={access.retry} />;
+  if (access.loading) return shipmentId === undefined ? <Spin /> : null;
+  if (access.error) return <OrderLoadError retry={access.retry} />;
   if (shipmentId !== undefined && !access.canRead('shipment_id')) return null;
   if (!access.canList) return shipmentId === undefined ? <Empty description="Нет доступа к заказам карго" /> : null;
-  return <OrderList key={shipmentId ?? 'all'} shipmentId={shipmentId} access={access} />;
+  return <OrderList key={shipmentId ?? 'all'} shipmentId={shipmentId} onOrderSaved={onOrderSaved} access={access} />;
 }
-export function CargoShipmentOrders({ shipmentId }: React.PropsWithChildren<{ shipmentId?: Identifier }>) {
-  return shipmentId != null ? <CargoOrders shipmentId={shipmentId} /> : null;
+export function CargoShipmentOrders({ shipmentId, onOrderSaved }: React.PropsWithChildren<CargoOrdersProps>) {
+  return shipmentId != null ? <CargoOrders shipmentId={shipmentId} onOrderSaved={onOrderSaved} /> : null;
 }

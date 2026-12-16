@@ -23,7 +23,7 @@ export interface Shipment {
   invoice_number?: string;
   declaration_number?: string;
   chinese_client?: Reference[];
-  runs?: { run_number?: number; vehicle?: { registration_number?: string } }[];
+  runs?: { run_number?: number; registration_number_input?: string; vehicle?: { registration_number?: string } }[];
 }
 export interface OrderValues {
   client_id: Identifier;
@@ -115,7 +115,7 @@ export async function getReference(api: APIClient, resource: Directory, id: Iden
   return (await api.resource(resource).get({ filterByTk: id, fields: ['id', 'name'] })).data.data;
 }
 
-export const shipmentAppends = ['chinese_client', 'runs.vehicle'];
+export const shipmentAppends = ['chinese_client', 'runs', 'runs.vehicle'];
 export async function getShipment(api: APIClient, id: Identifier): Promise<Shipment> {
   return (await api.resource('shipments').get({ filterByTk: id, appends: shipmentAppends })).data.data;
 }

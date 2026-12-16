@@ -10,13 +10,14 @@
 import React, { useRef, useState } from 'react';
 import { CloseOutlined } from '@ant-design/icons';
 import { DatePicker, useAPIClient, useApp } from '@nocobase/client';
-import { Alert, Button, Card, Collapse, Flex, Form, Input, InputNumber, Select, Spin, Typography, theme } from 'antd';
-import { CARGO_STATUS_LABELS } from '../../../../contracts/cargo';
+import { Alert, Button, Card, Collapse, Flex, Form, Input, Select, Spin, Typography, theme } from 'antd';
+import { CARGO_PURCHASE_RATE_SCALE, CARGO_STATUS_LABELS } from '../../../../contracts/cargo';
 import { CargoSaveError, createOrder, Identifier, Order, OrderValues, updateOrder } from '../../../entities/cargo';
 import { useCargoAccess, changedOrderValues } from '../model';
-import { CargoAccessError, ChinaCost, GoodsFields, PaymentFields, required } from './OrderElements';
+import { ChinaCost, GoodsFields, OrderBackButton, OrderLoadError, PaymentFields, required } from './OrderElements';
 import { ReferenceSelect } from './ReferenceSelect';
 import { ShipmentField } from './ShipmentField';
+import { DecimalInput } from '@log-company/plugin-process-governance/client';
 import './OrderEditor.css';
 
 const fieldGrid = {
@@ -29,7 +30,9 @@ export function OrderEditor({
   order,
   onSaved,
   onClose,
+  inModal,
 }: {
+  inModal?: boolean;
   order?: Order;
   onSaved: (id: Identifier) => void;
   onClose?: () => void;
@@ -49,7 +52,7 @@ export function OrderEditor({
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState<string>();
-  const Docs = app.getComponent<{ orderId: string }>('CargoOrderDocuments', false);
+  const Docs = app.getComponent<{ orderId: string; clientId?: Identifier }>('CargoOrderDocuments', false);
   const show = (name: string) => (order ? canRead(name) : canWrite(name));
   const dirtyFields = useRef(new Set<string>());
   const initialValues = order ?? { goods: [{ name: '', quantity: 1 }] };
@@ -81,26 +84,27 @@ export function OrderEditor({
   }
 
   if (loading) return <Spin />;
-  if (accessError) return <CargoAccessError retry={retry} />;
+  if (accessError) return <OrderLoadError retry={retry} onClose={onClose} />;
   if (!order && (!canSave || !canWrite('client_id') || !canWrite('goods'))) {
     return (
       <Alert
         type="info"
         message="Для создания заказа нужен доступ к заполнению полей «Клиент» и «Товары для расчёта»."
+        action={onClose && <OrderBackButton onClose={onClose} />}
       />
     );
   }
 
   const money = (name: keyof OrderValues, label: string, precision = 2) =>
     show(name) && (
-      <Form.Item name={name} label={label}>
-        <InputNumber
-          stringMode
-          min={name === 'china_purchase_rate' ? '0.00000001' : '0'}
-          precision={precision}
-          disabled={!canWrite(name)}
-          style={{ width: '100%' }}
-        />
+      <Form.Item
+        name={name}
+        label={label}
+        rules={
+          name === 'china_purchase_rate' ? [{ pattern: /[1-9]/, message: 'Курс должен быть больше нуля' }] : undefined
+        }
+      >
+        <DecimalInput precision={precision} disabled={!canWrite(name)} style={{ width: '100%' }} />
       </Form.Item>
     );
   const hasIdentity = show('client_id') || (order && show('status'));
@@ -109,7 +113,7 @@ export function OrderEditor({
   const hasExpenses = ['china_payment', 'china_currency', 'china_purchase_rate', 'russia_costs'].some(show);
   const goods = show('goods') && <GoodsFields editable={canWrite('goods')} />;
   const saveButton = canSave && (
-    <Button type="primary" htmlType="submit" loading={saving}>
+    <Button type="primary" htmlType="button" onClick={() => form.submit()} loading={saving}>
       {order ? 'Сохранить заказ' : 'Создать заказ'}
     </Button>
   );
@@ -117,6 +121,7 @@ export function OrderEditor({
   return (
     <Form
       form={form}
+      component="div"
       layout="vertical"
       className="cargo-order-editor"
       style={{ width: '100%', maxWidth: order ? undefined : 680, marginInline: 'auto' }}
@@ -133,14 +138,19 @@ export function OrderEditor({
       }}
     >
       <Flex vertical gap="middle">
-        {order && (
+        {(order || onClose) && (
           <Flex wrap align="center" justify="space-between" gap="small">
-            <Typography.Title level={3} style={{ margin: 0 }}>
-              Заказ КГ-{order.id}
-            </Typography.Title>
             <Flex align="center" gap="small">
-              {saveButton}
-              {onClose && (
+              {onClose && <OrderBackButton disabled={saving} onClose={onClose} />}
+              {order && !inModal && (
+                <Typography.Title level={3} style={{ margin: 0 }}>
+                  Заказ КГ-{order.id}
+                </Typography.Title>
+              )}
+            </Flex>
+            <Flex align="center" gap="small">
+              {order && saveButton}
+              {order && !inModal && onClose && (
                 <Button
                   type="text"
                   icon={<CloseOutlined />}
@@ -245,7 +255,7 @@ export function OrderEditor({
                       )}
                     </div>
                     <div style={fieldGrid}>
-                      {money('china_purchase_rate', 'Курс покупки', 8)}
+                      {money('china_purchase_rate', 'Курс покупки', CARGO_PURCHASE_RATE_SCALE)}
                       {money('russia_costs', 'Расходы в России, ₽')}
                     </div>
                     {show('china_payment') && show('china_purchase_rate') && show('china_currency') && <ChinaCost />}
@@ -263,7 +273,18 @@ export function OrderEditor({
         )}
         {order && Docs && (
           <Collapse
-            items={[{ key: 'documents', label: 'Документы заказа', children: <Docs orderId={String(order.id)} /> }]}
+            items={[
+              {
+                key: 'documents',
+                label: 'Документы заказа',
+                children: (
+                  <Docs
+                    orderId={String(order.id)}
+                    clientId={canRead('client_id') ? order.client_id ?? order.client?.id : undefined}
+                  />
+                ),
+              },
+            ]}
           />
         )}
       </Flex>

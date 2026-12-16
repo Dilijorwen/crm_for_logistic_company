@@ -7,6 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+export const CARGO_PURCHASE_RATE_SCALE = 3;
+
 export const CARGO_STATUS_LABELS = {
   calculation: 'На расчёте',
   approval: 'На согласовании',
