@@ -54,7 +54,7 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
 
   constructor(
     private readonly plugin: Plugin,
-    private readonly context: Context,
+    context: Context,
   ) {
     this.roles = Array.isArray(context.state.currentRoles)
       ? context.state.currentRoles.filter((role: unknown): role is string => typeof role === 'string')
@@ -268,27 +268,24 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
       const field = dataSource?.collectionManager.getCollection(currentCollection)?.getField(names[index]);
       if (!field || !this.canReadField(dataSourceKey, currentCollection, names[index])) return false;
       const target = field.options.target;
-      let remainingPath = names.slice(index).join('.');
+      const remainingPath = names.slice(index).join('.');
+      const permission = this.readPermission(dataSourceKey, currentCollection);
       if (index === names.length - 1 && typeof target === 'string') {
         const targetCollection = dataSource?.collectionManager.getCollection(target);
         const label =
           (model && step(model, 'tableColumnSettings', 'fieldNames').label) ||
           targetCollection?.options.titleField ||
           'id';
-        if (typeof label !== 'string') return false;
-        remainingPath = `${remainingPath}.${label}`;
+        return (
+          typeof label === 'string' &&
+          pathAllowed(permission, `${remainingPath}.${label}`) &&
+          this.canReadField(dataSourceKey, target, label)
+        );
       }
-      if (!pathAllowed(this.readPermission(dataSourceKey, currentCollection), remainingPath)) return false;
+      if (!pathAllowed(permission, remainingPath)) return false;
       if (index < names.length - 1) {
         if (typeof target !== 'string') return false;
         currentCollection = target;
-      } else if (typeof target === 'string') {
-        const targetCollection = dataSource?.collectionManager.getCollection(target);
-        const label =
-          (model && step(model, 'tableColumnSettings', 'fieldNames').label) ||
-          targetCollection?.options.titleField ||
-          'id';
-        return typeof label === 'string' && this.canReadField(dataSourceKey, target, label);
       }
     }
     return true;
