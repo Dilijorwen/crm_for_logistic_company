@@ -16,7 +16,7 @@ function historyEntry() {
     entityKind: 'run' as const,
     entityId: '10',
     eventType: 'created' as const,
-    fieldLabel: 'Создан рейс',
+    fieldLabel: 'Создано ТС',
   };
 }
 

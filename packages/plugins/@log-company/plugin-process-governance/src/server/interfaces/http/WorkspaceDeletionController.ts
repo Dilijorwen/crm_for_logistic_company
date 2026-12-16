@@ -70,7 +70,7 @@ export class WorkspaceDeletionController {
     return async (context: Context, next: Next) => {
       if (context.method !== 'POST') context.throw(405);
       if (!context.state.currentUser) context.throw(401);
-      if (!this.canManageSelection(context)) context.throw(403, 'У вас нет права удалять рейсы или поставки.');
+      if (!this.canManageSelection(context)) context.throw(403, 'У вас нет права удалять ТС или поставки.');
       try {
         const deletion = new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(this.plugin.db, context));
         context.body = await deletion[action](context.action.params.values);

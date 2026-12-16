@@ -33,7 +33,7 @@ export class RecordLogisticsCreated {
         entityKind: input.entityKind,
         entityId: String(input.entityId),
         eventType: 'created',
-        fieldLabel: input.entityKind === 'run' ? 'Создан рейс' : 'Создана поставка',
+        fieldLabel: input.entityKind === 'run' ? 'Создано ТС' : 'Создана поставка',
         newValue: await this.repository.getEntityLabel(input.entityKind, input.entityId, input.transaction),
       },
       transaction: input.transaction,

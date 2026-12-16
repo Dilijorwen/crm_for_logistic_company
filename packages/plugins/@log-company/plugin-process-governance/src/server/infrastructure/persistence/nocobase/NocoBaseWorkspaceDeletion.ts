@@ -154,8 +154,8 @@ class DeletionSession implements WorkspaceDeletionSession {
       throw new WorkspaceDeletionError(
         'FORBIDDEN',
         action === 'destroy' && resource === 'transport_runs'
-          ? 'Нет прав на удаление выбранного рейса. Удаление отменено.'
-          : 'Нет прав для удаления выбранных поставок или доступа к их рейсам.',
+          ? 'Нет прав на удаление выбранного ТС. Удаление отменено.'
+          : 'Нет прав для удаления выбранных поставок или доступа к их ТС.',
       );
     const filter = await this.permissionFilter(permission);
     const row = await this.db

@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ValidateRunParents } from '../../../application/logistics/ValidateRunParents';
 import { ValidateShipmentDeletion } from '../../../application/logistics/ValidateShipmentDeletion';
 import type { LogisticsRepository } from '../../../application/logistics/ports/LogisticsRepository';
+import { processAnchor } from '../../processAnchor';
 import { LogisticsPreActions } from '../LogisticsPreActions';
 
 type PreActionHandler = (context: Record<string, unknown>, next: () => Promise<unknown>) => Promise<void>;
@@ -34,6 +35,7 @@ function setup(linkedRunCount = 0, genericHandlers: PreActionHandler[] = [], lin
         ],
       }),
       getRepository: (name: string) => ({
+        findOne: async () => ({ id: '100' }),
         find: async ({ filter }: { filter: { id?: { $in: string[] } } }) => {
           const ids = name === 'shipments' ? filter.id?.$in ?? [] : linked;
           return ids.map((id) => ({ get: () => id }));
@@ -289,8 +291,7 @@ describe('LogisticsPreActions', () => {
 
     await expect(handler({ action: { params: { filterByTk: 'shipment-1' } } }, next)).rejects.toMatchObject({
       status: 409,
-      message:
-        'Нельзя удалить поставку, пока она связана с рейсами. Удалите связанные рейсы или уберите поставку из них.',
+      message: 'Нельзя удалить поставку, пока она связана с ТС. Удалите связанные ТС или уберите поставку из них.',
     });
     expect(next).not.toHaveBeenCalled();
   });
@@ -305,7 +306,23 @@ describe('LogisticsPreActions', () => {
 
     await expect(
       handler({ action: { actionName: 'add', sourceId: 'run-1', params: { values: ['run-1'] } } }, next),
-    ).rejects.toMatchObject({ status: 400, message: 'Нельзя выбрать текущий рейс как родительский.' });
+    ).rejects.toMatchObject({ status: 400, message: 'Нельзя выбрать текущее ТС как исходное для реэкспорта.' });
     expect(next).not.toHaveBeenCalled();
   });
+});
+
+it('добавление ТС требует прав на исходное ТС и ограничено текущим созданием', async () => {
+  const { handlers } = setup();
+  const create = handlers.get('transport_runs:create');
+  if (!create) throw new Error('Создание ТС не зарегистрировано');
+  const params = { workspaceUnified: true, workspaceJoinRunId: '100', values: {} };
+  const action = { actionName: 'create', params };
+  const save = vi.fn(async () => processAnchor.getStore());
+  await expect(
+    create({ action, can: ({ action }: { action: string }) => (action === 'list' ? {} : null) }, save),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(save).not.toHaveBeenCalled();
+  await create({ action, can: () => ({}) }, save);
+  expect(await save.mock.results[0].value).toBe('100');
+  expect(processAnchor.getStore()).toBeUndefined();
 });

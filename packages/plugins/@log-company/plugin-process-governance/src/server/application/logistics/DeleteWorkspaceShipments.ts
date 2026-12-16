@@ -164,7 +164,7 @@ export class DeleteWorkspaceShipments {
       throw new WorkspaceDeletionError('FORBIDDEN', 'У вас нет права удалить часть выбранных записей.');
     }
     if (reasons.includes('linkedRunForbidden')) {
-      throw new WorkspaceDeletionError('FORBIDDEN', 'Для удаления выбранной поставки нужен доступ к её рейсам.');
+      throw new WorkspaceDeletionError('FORBIDDEN', 'Для удаления выбранной поставки нужен доступ к её ТС.');
     }
 
     const removedRuns = new Set(selection.runIds);
@@ -223,7 +223,7 @@ export class DeleteWorkspaceShipments {
     ) {
       throw new WorkspaceDeletionError(
         'INVALID_SELECTION',
-        `Выберите не более ${WORKSPACE_DELETION_LIMIT} рейсов и поставок.`,
+        `Выберите не более ${WORKSPACE_DELETION_LIMIT} ТС и поставок.`,
       );
     }
     return { runIds: this.identifiers(input.runIds), shipmentIds: this.identifiers(input.shipmentIds) };
@@ -231,7 +231,7 @@ export class DeleteWorkspaceShipments {
 
   private assertNonEmpty(selection: WorkspaceDeletionSelection): void {
     if (!selection.runIds.length && !selection.shipmentIds.length) {
-      throw new WorkspaceDeletionError('INVALID_SELECTION', 'Отметьте рейсы или поставки для удаления.');
+      throw new WorkspaceDeletionError('INVALID_SELECTION', 'Отметьте ТС или поставки для удаления.');
     }
   }
 

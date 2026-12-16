@@ -13,7 +13,7 @@ export function assertShipmentCanBeDeleted(linkedRunCount: number): void {
   if (linkedRunCount > 0) {
     throw new LogisticsError(
       'SHIPMENT_LINKED_TO_RUNS',
-      'Нельзя удалить поставку, пока она связана с рейсами. Удалите связанные рейсы или уберите поставку из них.',
+      'Нельзя удалить поставку, пока она связана с ТС. Удалите связанные ТС или уберите поставку из них.',
     );
   }
 }

@@ -12,7 +12,7 @@ import { historyBaseFields } from './logisticsHistoryFields';
 
 export default defineCollection({
   name: 'transport_run_history',
-  title: 'История рейсов',
+  title: 'История ТС',
   hidden: false,
   template: 'general',
   view: false,
@@ -39,7 +39,7 @@ export default defineCollection({
       allowNull: false,
       uiSchema: {
         type: 'object',
-        title: 'Рейс',
+        title: 'Транспортное средство',
         'x-component': 'AssociationField',
         'x-component-props': { multiple: false, fieldNames: { value: 'id', label: 'run_number' } },
       },

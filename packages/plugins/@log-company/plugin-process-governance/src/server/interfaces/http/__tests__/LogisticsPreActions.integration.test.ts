@@ -298,7 +298,7 @@ describe('LogisticsPreActions database integration', () => {
     });
     const created = await agent.post(`/api/transport_runs:create?${query}`).send({
       shipments: [
-        { display_name: 'Новая при создании рейса', _workspaceShipmentDocuments: ['draft-first'] },
+        { display_name: 'Новая при создании ТС', _workspaceShipmentDocuments: ['draft-first'] },
         { id: first.get('id') },
       ],
     });
@@ -316,18 +316,36 @@ describe('LogisticsPreActions database integration', () => {
       .send({ shipments: [{ id: more.get('id') }, { display_name: 'Четвёртая поставка' }] });
     expect(updated.status).toBe(200);
     expect((await linked.find()).map((row) => row.get('display_name'))).toEqual(
-      expect.arrayContaining(['Первая поставка', 'Новая при создании рейса', 'Третья поставка', 'Четвёртая поставка']),
+      expect.arrayContaining(['Первая поставка', 'Новая при создании ТС', 'Третья поставка', 'Четвёртая поставка']),
     );
     expect(await linked.count()).toBe(4);
     expect(draftsSeen).toEqual([['draft-first']]);
+    const batch = await agent.post(`/api/transport_runs:create?${query}`).send([
+      { shipments: [{ id: first.get('id') }] },
+      {
+        shipments: [
+          { id: first.get('id') },
+          { display_name: 'Новая для второго ТС', _workspaceShipmentDocuments: ['draft-second'] },
+        ],
+      },
+    ]);
+    expect(batch.status).toBe(200);
+    expect(batch.body).toHaveLength(2);
+    expect(await db.getRepository('transport_runs.shipments', batch.body[0].id).count()).toBe(1);
+    expect(await db.getRepository('transport_runs.shipments', batch.body[1].id).count()).toBe(2);
+    expect(draftsSeen).toContainEqual(['draft-second']);
     role.revokeAction('shipments:create');
+    const invalidBatch = await agent
+      .post(`/api/transport_runs:create?${query}`)
+      .send([{ shipments: [{ id: first.get('id') }] }, { shipments: [{ display_name: 'Нет прав' }] }]);
+    expect(invalidBatch.status).toBe(403);
     const blocked = await agent
       .post(`/api/transport_runs:create?${query}`)
       .send({ shipments: [{ display_name: 'Недоступная новая поставка' }] });
     expect(blocked.status).toBe(403);
-    expect(await db.getRepository('transport_runs').count()).toBe(1);
+    expect(await db.getRepository('transport_runs').count()).toBe(3);
   });
-  it('удаляет отмеченные записи независимо и находит поставки без рейса', async () => {
+  it('удаляет отмеченные записи независимо и находит поставки без машины', async () => {
     const runs = db.getRepository('transport_runs');
     const shipments = db.getRepository('shipments');
     const first = await shipments.create({ values: { display_name: 'Общая' } });

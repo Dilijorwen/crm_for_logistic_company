@@ -43,7 +43,7 @@ export default defineCollection({
       },
       uiSchema: {
         type: 'string',
-        title: 'Номер машины',
+        title: 'Номер ТС',
         'x-component': 'Input',
         required: true,
       },
@@ -59,7 +59,7 @@ export default defineCollection({
       onDelete: 'RESTRICT',
       uiSchema: {
         type: 'array',
-        title: 'Рейсы',
+        title: 'Транспортные средства',
         'x-component': 'AssociationField',
         'x-component-props': { multiple: true },
       },

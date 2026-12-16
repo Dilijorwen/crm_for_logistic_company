@@ -213,9 +213,7 @@ export class NocoBaseLogisticsRepository implements LogisticsRepository {
         return {
           name: options.name,
           label:
-            entityKind === 'run' && options.name === 'vehicle'
-              ? 'Номер машины'
-              : options?.uiSchema?.title || options.name,
+            entityKind === 'run' && options.name === 'vehicle' ? 'Номер ТС' : options?.uiSchema?.title || options.name,
           storageKey: field.type === 'belongsTo' ? options.foreignKey : options.name,
           kind: field.type === 'belongsTo' ? 'belongsTo' : 'scalar',
           targetCollection: options.target,
@@ -281,7 +279,7 @@ export class NocoBaseLogisticsRepository implements LogisticsRepository {
       return String(entityId);
     }
     const number = record.get(entityKind === 'run' ? 'run_number' : 'shipment_number');
-    return entityKind === 'run' ? `Рейс №${number}` : `Поставка №${number}`;
+    return entityKind === 'run' ? `ТС №${number}` : `Поставка №${number}`;
   }
 
   historyCollectionExists(entityKind: LogisticsEntityKind): boolean {

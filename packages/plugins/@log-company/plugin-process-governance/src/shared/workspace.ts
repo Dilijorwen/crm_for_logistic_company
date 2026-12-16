@@ -54,8 +54,28 @@ export interface WorkspaceTableMeta {
   shipmentCount: number;
   runTotals: Record<string, number>;
   shipmentRuns: Record<string, WorkspaceRunLink[]>;
+  trips?: WorkspaceTrip[];
+  tripCount?: number;
+  vehicleCount?: number;
 }
+
+export interface WorkspaceProcessVehicle extends WorkspaceRunLink {
+  sourceIds: string[];
+  shipmentIds: string[];
+}
+
+export interface WorkspaceTrip {
+  vehicles?: WorkspaceProcessVehicle[];
+  number?: number;
+  runIds: string[];
+  shipmentCount: number;
+}
+
+export const WORKSPACE_TRIP_FILTERS = ['all', 'latest', 'latestTrip', 'single', 'multi'] as const;
+export type WorkspaceTripFilter = (typeof WORKSPACE_TRIP_FILTERS)[number];
+export type WorkspaceTripOrder = 'recent' | 'oldest';
 export const WORKSPACE_RUN_VIEW_UID = 'lcwsrecordpopup';
+export const WORKSPACE_CREATE_RUN_VIEW_UID = 'lclogworknewrun';
 export const WORKSPACE_SHIPMENT_VIEW_UID = 'lcwsshippagepopup';
 export const WORKSPACE_CREATE_SHIPMENT_VIEW_UID = 'lcwsnewshipment';
 export const WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD = '_workspaceDetachedShipmentIds';

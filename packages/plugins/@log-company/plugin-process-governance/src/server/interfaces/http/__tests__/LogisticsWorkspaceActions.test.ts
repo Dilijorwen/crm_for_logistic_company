@@ -432,30 +432,55 @@ describe('logistics workspace authorization and live search', () => {
     expect(await db.getRepository('shipments').count()).toBe(2);
   });
 
-  it('paginates by newest creation time even with a different run number sort', async () => {
+  it('paginates by whole trips before fetching fields and orders vehicles by creation time', async () => {
     const queries = vi.spyOn(db.sequelize, 'query');
     const ctx = context({ workspaceGroupByRun: true, pageSize: 1, page: 1, sort: ['-run_number'] });
     await authorize(ctx, () => groupedList(ctx, async () => undefined));
-    expect(ctx.body).toMatchObject({ count: 2, page: 1, pageSize: 1, totalPage: 2 });
+    expect(ctx.body).toMatchObject({
+      count: 1,
+      page: 1,
+      pageSize: 1,
+      totalPage: 1,
+      workspace: {
+        shipmentCount: 2,
+        vehicleCount: 2,
+        tripCount: 1,
+        runTotals: { '10': 2, '11': 1 },
+        trips: [{ runIds: ['10', '11'], shipmentCount: 2 }],
+      },
+    });
     const result = ctx.body as {
       rows: { id: string }[];
-      workspace: {
-        shipmentCount: number;
-        shipmentRuns: Record<string, { id: string }[]>;
-        runTotals: Record<string, number>;
-      };
+      workspace: { shipmentRuns: Record<string, { id: string }[]> };
     };
-    expect(result.rows.map((row) => row.id).sort()).toEqual(['10:0', '10:100', '10:101']);
-    expect(result.workspace.shipmentCount).toBe(2);
-    expect(result.workspace.runTotals['10']).toBe(2);
+    expect(result.rows.map((row) => row.id).sort()).toEqual(['10:0', '10:100', '10:101', '11:100']);
+    expect(result.rows.at(-1)?.id).toBe('11:100');
     expect(result.workspace.shipmentRuns['100'].map((run) => run.id).sort()).toEqual(['10', '11']);
-    const paginationQuery = queries.mock.calls
+    const grouped = queries.mock.calls
       .map(([sql]) => (typeof sql === 'string' ? sql : ''))
-      .find((sql) => /GROUP BY[\s\S]*LIMIT/i.test(sql));
-    expect(paginationQuery).toBeDefined();
-    // SQLite tolerates an ungrouped primary key in ORDER BY; PostgreSQL rejects it.
-    expect(paginationQuery?.match(/ORDER BY([\s\S]*?)LIMIT/i)?.[1]).not.toMatch(/["`]id["`]/);
+      .filter((sql) => /GROUP BY/i.test(sql));
+    expect(grouped.length).toBeGreaterThan(0);
+    for (const sql of grouped) expect(sql).not.toMatch(/ORDER BY[^;]*["`]id["`]/i);
     queries.mockRestore();
+  });
+
+  it('supports both latest filters and rejects invalid workspace options', async () => {
+    for (const [workspaceTripFilter, size] of [
+      ['latest', 3],
+      ['latestTrip', 4],
+      ['multi', 4],
+      ['single', 0],
+    ]) {
+      const ctx = context({ workspaceGroupByRun: true, workspaceTripFilter });
+      await authorize(ctx, () => groupedList(ctx, async () => undefined));
+      expect((ctx.body as { rows: unknown[] }).rows).toHaveLength(size);
+    }
+    for (const extra of [{ workspaceTripFilter: 'bad' }, { workspaceTripOrder: 'bad' }]) {
+      const ctx = context({ workspaceGroupByRun: true, ...extra });
+      await expect(authorize(ctx, () => groupedList(ctx, async () => undefined))).rejects.toMatchObject({
+        status: 400,
+      });
+    }
   });
 
   it('keeps source scopes and field restrictions in grouped rows and link badges', async () => {
@@ -471,6 +496,8 @@ describe('logistics workspace authorization and live search', () => {
     const result = ctx.body as { rows: object[]; workspace: { shipmentRuns: Record<string, object[]> } };
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0]).not.toHaveProperty('registration_number');
+    expect(result.rows[0]).not.toHaveProperty('run_created_at');
+    expect(ctx.body).toMatchObject({ workspace: { tripCount: 1, vehicleCount: 1, trips: [{ runIds: ['10'] }] } });
     expect(result.workspace.shipmentRuns['100']).toEqual([{ id: '10', run_number: 30 }]);
   });
 

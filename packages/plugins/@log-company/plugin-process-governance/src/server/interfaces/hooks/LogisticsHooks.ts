@@ -95,7 +95,7 @@ const RELATIONS: RelationDescriptor[] = [
     addedEvent: 'parent_added',
     removedEvent: 'parent_removed',
     fieldName: 'parent_runs',
-    fieldLabel: 'Родительские рейсы',
+    fieldLabel: 'Исходное ТС для реэкспорта',
   },
   {
     collection: LOGISTICS_COLLECTIONS.runManagers,
@@ -125,7 +125,7 @@ const RELATIONS: RelationDescriptor[] = [
     addedEvent: 'shipment_attached',
     removedEvent: 'shipment_detached',
     fieldName: 'shipments',
-    fieldLabel: 'Поставки',
+    fieldLabel: 'Карточки ДТ',
   },
 ];
 
@@ -521,7 +521,7 @@ export class LogisticsHooks {
     const identifier = extractIdentifier(value);
     if (identifier === null) {
       throw new Error(
-        entityKind === 'run' ? 'Идентификатор рейса отсутствует.' : 'Идентификатор поставки отсутствует.',
+        entityKind === 'run' ? 'Идентификатор ТС отсутствует.' : 'Идентификатор карточки ДТ отсутствует.',
       );
     }
     return identifier;

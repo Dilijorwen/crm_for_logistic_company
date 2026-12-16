@@ -37,11 +37,11 @@ function collectInterfaceText(value: unknown): string[] {
 describe('logistics collection metadata', () => {
   it('keeps operational collections visible in the NocoBase designer', () => {
     expect(primaryCollections.map((collection) => [collection.name, collection.title, collection.hidden])).toEqual([
-      ['transport_runs', 'Рейсы', false],
-      ['shipments', 'Поставки', false],
+      ['transport_runs', 'Транспортные средства', false],
+      ['shipments', 'Карточки ДТ', false],
       ['logistics_work_items', 'Общий рабочий список', false],
-      ['transport_run_history', 'История рейсов', false],
-      ['shipment_history', 'История поставок', false],
+      ['transport_run_history', 'История ТС', false],
+      ['shipment_history', 'История карточек ДТ', false],
     ]);
   });
 
@@ -74,11 +74,11 @@ describe('logistics collection metadata', () => {
   it('uses direct Russian labels without i18n expressions', () => {
     const interfaceText = [...primaryCollections, ...supportCollections].flatMap(collectInterfaceText);
     expect(interfaceText.some((value) => value.includes('{{t('))).toBe(false);
-    expect(interfaceText).toContain('Номер машины');
-    expect(interfaceText).toContain('Номер поставки');
+    expect(interfaceText).toContain('Номер ТС');
+    expect(interfaceText).toContain('Карточка ДТ');
     expect(interfaceText).toContain('Начальное значение');
-    expect(interfaceText).toContain('Добавлен родительский рейс');
-    expect(interfaceText).toContain('Добавлен дочерний рейс');
+    expect(interfaceText).toContain('Добавлено исходное ТС');
+    expect(interfaceText).toContain('Добавлено ТС реэкспорта');
   });
 
   it('uses the shipment number as title and hides the technical vehicle relation', () => {

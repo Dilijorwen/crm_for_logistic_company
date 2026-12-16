@@ -1,0 +1,207 @@
+/**
+ * This file is part of the NocoBase (R) project.
+ * Copyright (c) 2020-2024 NocoBase Co., Ltd.
+ * Authors: NocoBase Team.
+ *
+ * This project is dual-licensed under AGPL-3.0 and NocoBase Commercial License.
+ * For more information, please refer to: https://www.nocobase.com/agreement.
+ */
+
+import { createMockDatabase, type Database, type MigrationContext } from '@nocobase/database';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import ProcessMigration, { processLabels } from '../20261216010000-workspace-processes';
+import { creatingProcess, processAnchor } from '../../interfaces/processAnchor';
+import Migration, { vehicleLabelPatch } from '../20261215020000-transport-trips';
+import { registerTransportTripHooks } from '../../interfaces/hooks/TransportTripHooks';
+import {
+  joinProcess,
+  readTripNumbers,
+  synchronizeTripNumbers,
+} from '../../infrastructure/persistence/nocobase/TransportTripNumbers';
+import { NocoBaseWorkspaceReadModel } from '../../infrastructure/read-model/NocoBaseWorkspaceReadModel';
+import logisticsWorkItems from '../../collections/logisticsWorkItems';
+
+it('updates standard labels without changing custom captions or field data', () => {
+  const node = { uid: 'lcwsruntab', use: 'PageTabModel', props: { title: 'Машина', value: 'Машина' } };
+  expect(vehicleLabelPatch(node)?.props).toEqual({ title: 'Транспортное средство', value: 'Машина' });
+  expect(vehicleLabelPatch({ ...node, props: { title: 'Доставка' } })).toBeUndefined();
+});
+
+const enabled =
+  process.env.LOGISTICS_POSTGRES_INTEGRATION === '1' &&
+  process.env.DB_DIALECT === 'postgres' &&
+  process.env.DB_TEST_PREFIX === 'logistics_test_trips';
+
+describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', () => {
+  let db: Database;
+  beforeAll(async () => {
+    db = await createMockDatabase();
+    db.collection({
+      name: 'transport_runs',
+      fields: [
+        { type: 'integer', name: 'run_number' },
+        {
+          name: 'shipments',
+          type: 'belongsToMany',
+          target: 'shipments',
+          through: 'transport_run_shipments',
+          foreignKey: 'transport_run_id',
+          otherKey: 'shipment_id',
+          onDelete: 'CASCADE',
+        },
+      ],
+    });
+    db.collection({ name: 'shipments', timestamps: false, fields: [{ type: 'integer', name: 'shipment_number' }] });
+    db.collection({
+      name: 'transport_run_shipments',
+      timestamps: true,
+      fields: [
+        { type: 'bigInt', name: 'transport_run_id' },
+        { type: 'bigInt', name: 'shipment_id' },
+      ],
+    });
+    db.collection({
+      name: 'transport_run_parent_links',
+      timestamps: false,
+      fields: [
+        { type: 'bigInt', name: 'child_run_id' },
+        { type: 'bigInt', name: 'parent_run_id' },
+      ],
+    });
+    db.collection(logisticsWorkItems);
+    await db.sync();
+    await db.sequelize.query(`
+     INSERT INTO shipments(id,shipment_number) VALUES(20,2),(30,3),(40,4);
+     INSERT INTO transport_runs(id,run_number,"createdAt","updatedAt") VALUES (101,1,'2026-01-01',NOW()),(102,2,'2026-01-02',NOW()),(103,3,'2026-01-03',NOW()),(104,4,'2026-01-04',NOW());
+     INSERT INTO transport_run_shipments(transport_run_id,shipment_id,"createdAt","updatedAt") VALUES (101,20,NOW(),NOW()),(102,20,NOW(),NOW()),(103,30,NOW(),NOW());
+     CREATE OR REPLACE VIEW logistics_work_items AS
+     SELECT r.id::text || ':' || COALESCE(s.shipment_id::text,'0') AS id,r.id AS run_id,r.run_number,
+       r."createdAt" AS run_created_at, s.shipment_id,s.shipment_id::int AS shipment_number
+     FROM transport_runs r LEFT JOIN transport_run_shipments s ON r.id=s.transport_run_id
+   `);
+    registerTransportTripHooks(
+      db,
+      (tx, changes) => synchronizeTripNumbers(db, tx, changes),
+      (tx, id, anchor) => joinProcess(db, tx, id, anchor),
+    );
+  });
+  afterAll(async () => {
+    if (db) await db.close();
+  });
+  it('backfills, attaches, merges and splits without partial changes on rollback', async () => {
+    const migration = new Migration({ db } as MigrationContext);
+    await migration.up();
+    await migration.up();
+    const numbers = () => db.sequelize.transaction((tx) => readTripNumbers(db, tx));
+    const initial = new Map([
+      ['101', 1],
+      ['102', 1],
+      ['103', 2],
+    ]);
+    expect(await numbers()).toEqual(initial);
+    const links = db.getRepository('transport_run_shipments');
+    const attach = (id: number, shipment: number) =>
+      links.create({ values: { transport_run_id: id, shipment_id: shipment } });
+    const shipments = db.getRepository('transport_runs.shipments', 104);
+    await shipments.add(20);
+    expect((await numbers()).get('104')).toBe(1);
+    await shipments.remove(20);
+    expect((await numbers()).has('104')).toBe(false);
+    await shipments.add(20);
+    expect((await numbers()).get('104')).toBe(1);
+    const page = () =>
+      new NocoBaseWorkspaceReadModel(db).findPage({
+        filter: {},
+        scopeFilter: {},
+        hasUserFilter: false,
+        fields: ['id', 'run_number', 'shipment_number', 'run_created_at'],
+        sort: [],
+        page: 1,
+        pageSize: 1,
+        tripOrder: 'recent',
+        tripFilter: 'all',
+      });
+    const result = await page();
+    expect(result.rows.map((row) => row.id)).toEqual(['104:20', '102:20', '101:20']);
+    expect(result.workspace.trips).toEqual([
+      {
+        number: 1,
+        runIds: ['104', '102', '101'],
+        shipmentCount: 1,
+        vehicles: [4, 2, 1].map((n) => ({ id: String(100 + n), run_number: n, sourceIds: [], shipmentIds: ['20'] })),
+      },
+    ]);
+    const processes = new ProcessMigration({ db } as MigrationContext);
+    await processes.up();
+    await processes.up();
+    await db.sequelize.transaction(async (transaction) => {
+      const created = await processAnchor.run('101', () =>
+        db.getRepository('transport_runs').create({ values: { run_number: 5 }, transaction }),
+      );
+      const newId = String(created.get('id'));
+      expect((await readTripNumbers(db, transaction)).get(newId)).toBe(1);
+      await db.getRepository('transport_runs').destroy({ filterByTk: newId, transaction });
+    });
+    await expect(
+      db.sequelize.transaction(async (transaction) => {
+        const runs = db.getRepository('transport_runs');
+        const created = await creatingProcess.run({}, () =>
+          runs.create({
+            values: [{ run_number: 6 }, { run_number: 7 }, { run_number: 8 }],
+            transaction,
+          }),
+        );
+        const tripNumbers = await readTripNumbers(db, transaction);
+        const ids = created.map((row) => tripNumbers.get(String(row.get('id'))));
+        expect(ids[0]).toBeGreaterThan(1);
+        expect(ids).toEqual([ids[0], ids[0], ids[0]]);
+        throw new Error('rollback batch');
+      }),
+    ).rejects.toThrow('rollback batch');
+    expect(await db.getRepository('transport_runs').count()).toBe(4);
+    const parents = db.getRepository('transport_run_parent_links');
+    await parents.create({ values: { child_run_id: 103, parent_run_id: 101 } });
+    expect((await numbers()).get('103')).toBe(1);
+    await expect(attach(103, 20)).rejects.toThrow('новую карточку ДТ');
+    expect(await links.count({ filter: { transport_run_id: 103, shipment_id: 20 } })).toBe(0);
+    await parents.destroy({ filter: { child_run_id: 103 } });
+    expect((await numbers()).get('103')).not.toBe(1);
+    const afterDetach = (await numbers()).get('103');
+    expect(afterDetach).toBeGreaterThan(2);
+    await db.sequelize.query('UPDATE transport_runs SET "updatedAt"=NOW() WHERE id=103');
+    expect((await page()).rows.map((row) => row.id)).toEqual(['104:20', '102:20', '101:20']);
+    await expect(
+      db.sequelize.transaction(async (transaction) => {
+        await links.create({ values: { transport_run_id: 102, shipment_id: 30 }, transaction });
+        expect((await readTripNumbers(db, transaction)).get('103')).toBe(1);
+        throw new Error('test rollback');
+      }),
+    ).rejects.toThrow('test rollback');
+    expect((await numbers()).get('103')).toBe(afterDetach);
+    await attach(102, 30);
+    expect((await numbers()).get('103')).toBe(1);
+    await links.destroy({ filter: { transport_run_id: 102, shipment_id: 30 } });
+    const split = await numbers();
+    expect(split.get('103')).toBeGreaterThan(2);
+    expect(split.get('101')).toBe(1);
+    await links.destroy({ filter: { transport_run_id: 101 } });
+    expect((await numbers()).get('102')).toBe(1);
+    expect((await numbers()).has('101')).toBe(false);
+    await Promise.all([attach(101, 40), attach(103, 40)]);
+    const joined = await numbers();
+    expect(joined.get('101')).toBe(split.get('103'));
+    expect(joined.get('103')).toBe(split.get('103'));
+    await db.getRepository('shipments').destroy({ filterByTk: 40 });
+    expect((await numbers()).has('101')).toBe(false);
+    expect((await numbers()).get('103')).toBe(split.get('103'));
+    await db.getRepository('transport_runs').destroy({ filterByTk: 102 });
+    expect((await numbers()).has('102')).toBe(false);
+    expect((await numbers()).get('104')).toBe(1);
+  });
+});
+
+it('переименовывает только исходные заголовки, сохраняя значение и настройки пользователя', () => {
+  const node = { uid: 'lclogworkcol6', use: 'TableColumnModel', props: { title: 'Поставка', value: 'Поставка' } };
+  expect(processLabels(node)?.props).toEqual({ title: 'Карточка ДТ', value: 'Поставка' });
+  expect(processLabels({ ...node, props: { title: 'Мой раздел' } })).toBeUndefined();
+});

@@ -60,7 +60,7 @@ describe('RecordLogisticsRelationChange', () => {
       relatedKind: 'run',
       eventType: 'parent_added',
       fieldName: 'parent_runs',
-      fieldLabel: 'Родительские рейсы',
+      fieldLabel: 'Исходное ТС для реэкспорта',
     });
 
     expect(repository.createHistory).toHaveBeenNthCalledWith(

@@ -140,7 +140,7 @@ describe('workspace deletion transaction with real repositories', () => {
     expect(preview.standaloneShipments).toEqual([]);
   });
 
-  it('не разрешает удалить поставку, если недоступен один из её рейсов', async () => {
+  it('не разрешает удалить поставку, если недоступен один из её машин', async () => {
     const context = {
       state: {},
       get: () => '+00:00',

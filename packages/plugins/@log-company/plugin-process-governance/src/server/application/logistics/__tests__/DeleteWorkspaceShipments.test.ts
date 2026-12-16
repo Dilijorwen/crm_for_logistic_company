@@ -103,7 +103,7 @@ describe('Удаление отмеченных записей', () => {
     await expect(useCase.executeSelection(selection)).resolves.toEqual(selection);
   });
 
-  it('удаляет поставку из всех связей и оставляет рейсы, даже если они опустели', async () => {
+  it('удаляет поставку из всех связей и оставляет машины, даже если они опустели', async () => {
     const { useCase, session } = setup(['10', '11']);
     await expect(
       useCase.executeSelection({
@@ -116,7 +116,7 @@ describe('Удаление отмеченных записей', () => {
     expect(session.destroyRuns).not.toHaveBeenCalled();
   });
 
-  it('запрашивает удаление только явно отмеченных рейсов', async () => {
+  it('запрашивает удаление только явно отмеченных машин', async () => {
     const { useCase, session } = setup();
     await useCase.executeSelection({ runIds: ['20'], shipmentIds: [] });
     expect(session.assertRunDeletion).toHaveBeenCalledWith('20');

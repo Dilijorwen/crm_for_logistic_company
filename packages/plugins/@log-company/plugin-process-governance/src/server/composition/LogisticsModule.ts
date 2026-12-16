@@ -31,6 +31,8 @@ import { LogisticsPreActions } from '../interfaces/http/LogisticsPreActions';
 import { LogisticsWorkspaceActions } from '../interfaces/http/LogisticsWorkspaceActions';
 import { NocoBaseWorkspaceReadModel } from '../infrastructure/read-model/NocoBaseWorkspaceReadModel';
 import { WorkspaceDeletionController } from '../interfaces/http/WorkspaceDeletionController';
+import { registerTransportTripHooks } from '../interfaces/hooks/TransportTripHooks';
+import { joinProcess, synchronizeTripNumbers } from '../infrastructure/persistence/nocobase/TransportTripNumbers';
 
 export class LogisticsModule {
   constructor(private readonly plugin: Plugin) {}
@@ -39,6 +41,11 @@ export class LogisticsModule {
     new LogisticsIntegrityGuard(this.plugin).register();
     new LogisticsWorkspaceActions(this.plugin, new NocoBaseWorkspaceReadModel(this.plugin.db)).register();
     new WorkspaceDeletionController(this.plugin).register();
+    registerTransportTripHooks(
+      this.plugin.db,
+      (transaction, changes) => synchronizeTripNumbers(this.plugin.db, transaction, changes),
+      (transaction, id, anchor) => joinProcess(this.plugin.db, transaction, id, anchor),
+    );
     const repository = new NocoBaseLogisticsRepository(this.plugin);
     const logger = new NocoBaseGovernanceLogger(this.plugin);
     const snapshots = new LogisticsSnapshotStore();

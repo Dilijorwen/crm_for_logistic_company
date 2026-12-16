@@ -12,7 +12,7 @@ import { historyBaseFields } from './logisticsHistoryFields';
 
 export default defineCollection({
   name: 'shipment_history',
-  title: 'История поставок',
+  title: 'История карточек ДТ',
   hidden: false,
   template: 'general',
   view: false,
@@ -39,7 +39,7 @@ export default defineCollection({
       allowNull: false,
       uiSchema: {
         type: 'object',
-        title: 'Поставка',
+        title: 'Карточка ДТ',
         'x-component': 'AssociationField',
         'x-component-props': { multiple: false, fieldNames: { value: 'id', label: 'shipment_number' } },
       },

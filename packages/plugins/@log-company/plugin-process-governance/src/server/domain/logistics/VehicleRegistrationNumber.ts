@@ -28,7 +28,7 @@ const CYRILLIC_LOOKALIKE_TO_LATIN: Readonly<Record<string, string>> = {
 
 export function normalizeVehicleRegistrationNumber(value: unknown): string {
   if (typeof value !== 'string') {
-    throw new LogisticsError('INVALID_REGISTRATION_NUMBER', 'Укажите номер машины.');
+    throw new LogisticsError('INVALID_REGISTRATION_NUMBER', 'Укажите номер ТС.');
   }
 
   const normalized = Array.from(value.normalize('NFKC').trim().toUpperCase())
@@ -43,7 +43,7 @@ export function normalizeVehicleRegistrationNumber(value: unknown): string {
   ) {
     throw new LogisticsError(
       'INVALID_REGISTRATION_NUMBER',
-      'Номер машины должен содержать от 2 до 32 латинских букв, цифр или спецсимволов без пробелов.',
+      'Номер ТС должен содержать от 2 до 32 латинских букв, цифр или спецсимволов без пробелов.',
     );
   }
 

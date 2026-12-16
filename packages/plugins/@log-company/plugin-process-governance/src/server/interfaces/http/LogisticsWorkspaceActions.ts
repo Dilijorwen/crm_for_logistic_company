@@ -13,6 +13,7 @@ import type { Context, Next } from '@nocobase/actions';
 import type { Filter } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import type { WorkspaceReadModel } from '../../application/logistics/ports/WorkspaceReadModel';
+import { WORKSPACE_TRIP_FILTERS } from '../../../shared/workspace';
 import { LOGISTICS_COLLECTIONS, LOGISTICS_STATUS_LABELS, LOGISTICS_STATUS_VALUES } from '../../../shared/logistics';
 import { TRANSPORT_TYPES, TRANSPORT_TYPE_LABELS } from '../../../shared/transport';
 import { LOGISTICS_WORKSPACE_FIELD_SOURCES } from '../../infrastructure/read-model/LogisticsWorkspaceFields';
@@ -35,6 +36,8 @@ type WorkspaceContext = Context & {
   can?: (input: { resource: string; action: string }) => WorkspacePermission | null;
   permission?: { can?: WorkspacePermission };
   workspaceReadScope?: Filter;
+  hasWorkspaceFilter?: boolean;
+  canReadReexport?: boolean;
   workspaceReadableFields?: ReadonlySet<string>;
 };
 
@@ -119,10 +122,16 @@ export class LogisticsWorkspaceActions {
       ? context.can?.({ resource: LOGISTICS_COLLECTIONS.workItems, action: 'list' })
       : context.permission?.can;
     if (!runs || !shipments || (isUpdate && !workspaceReadPermission)) {
-      context.throw(403, 'Для рабочего списка требуется право просмотра рейсов и поставок.');
+      context.throw(403, 'Для рабочего списка требуется право просмотра ТС и карточек ДТ.');
       return;
     }
     const runFields = permittedFields(runs);
+    context.canReadReexport = ['parent_runs', 'child_runs'].some(
+      (field) =>
+        (!runFields || runFields.has(field)) &&
+        (!runs.params?.whitelist || runs.params.whitelist.includes(field)) &&
+        !runs.params?.blacklist?.includes(field),
+    );
     const shipmentFields = permittedFields(shipments);
     const workspaceFields = workspaceReadPermission ? permittedFields(workspaceReadPermission) : null;
     const allowed = new Set([
@@ -181,6 +190,7 @@ export class LogisticsWorkspaceActions {
       }
     }
     params.sort = normalizedSort;
+    context.hasWorkspaceFilter = !!filter && Object.keys(filter).length > 0;
     params.filter = { $and: [...(filter ? [clientNameFilters(filter)] : []), ...sourceFilters] };
     await next();
   };
@@ -268,7 +278,7 @@ export class LogisticsWorkspaceActions {
       context,
     );
     if (result === 'row-unavailable') context.throw(404, 'Строка рабочего списка недоступна. Обновите таблицу.');
-    if (result === 'no-shipment') context.throw(422, 'В этой строке нет поставки.');
+    if (result === 'no-shipment') context.throw(422, 'В этой строке нет карточки ДТ.');
     if (result === 'source-forbidden') context.throw(403, 'Нет прав на изменение выбранной записи.');
     context.body = { id: rowId };
     context.status = 200;
@@ -310,16 +320,32 @@ export class LogisticsWorkspaceActions {
     const page = Number(params.page ?? 1);
     const pageSize = Number(params.pageSize ?? 20);
     if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 200) {
-      context.throw(400, 'Неверный номер страницы или количество рейсов на странице.');
+      context.throw(400, 'Неверный номер страницы или количество групп на странице.');
+      return;
+    }
+    const tripFilter = WORKSPACE_TRIP_FILTERS.find((filter) => filter === (params.workspaceTripFilter ?? 'all'));
+    const tripOrder = params.workspaceTripOrder ?? 'recent';
+    if (!tripFilter || (tripOrder !== 'recent' && tripOrder !== 'oldest')) {
+      context.throw(400, 'Неверный фильтр или порядок сортировки процессов.');
+      return;
+    }
+    const anchor: unknown = params.workspaceProcessRunId;
+    if (anchor !== undefined && (typeof anchor !== 'string' || !/^[1-9]\d{0,18}$/.test(anchor))) {
+      context.throw(400, 'Неверный идентификатор ТС процесса.');
       return;
     }
     context.body = await this.readModel.findPage({
+      processRunId: typeof anchor === 'string' ? anchor : undefined,
+      readReexport: context.canReadReexport,
       filter: objectFilter(params.filter) || {},
       scopeFilter: context.workspaceReadScope || {},
+      hasUserFilter: Boolean(context.hasWorkspaceFilter),
       fields: params.fields || ['id'],
       sort: params.sort || [],
       page,
       pageSize,
+      tripOrder,
+      tripFilter,
     });
     context.paginate = true;
     await next();

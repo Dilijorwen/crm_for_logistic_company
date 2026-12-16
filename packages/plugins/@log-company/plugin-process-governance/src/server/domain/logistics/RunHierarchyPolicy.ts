@@ -12,12 +12,12 @@ import { LogisticsError } from './LogisticsError';
 
 export function assertRunParentsDoNotContainRun(runId: EntityId, parentIds: EntityId[]): void {
   if (parentIds.some((parentId) => sameIdentifier(parentId, runId))) {
-    throw new LogisticsError('RUN_PARENT_SELF', 'Нельзя выбрать текущий рейс как родительский.');
+    throw new LogisticsError('RUN_PARENT_SELF', 'Нельзя выбрать текущее ТС как исходное для реэкспорта.');
   }
 }
 
 export function assertRunParentsDoNotCreateCycle(hasCycle: boolean): void {
   if (hasCycle) {
-    throw new LogisticsError('RUN_PARENT_CYCLE', 'Нельзя добавить родительский рейс: связь создаст цикл.');
+    throw new LogisticsError('RUN_PARENT_CYCLE', 'Нельзя добавить исходное ТС: связь создаст цикл.');
   }
 }

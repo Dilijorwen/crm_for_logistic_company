@@ -35,7 +35,7 @@ function numberField(name: string, title: string): FieldOptions {
 /** The SQL view preserves values; its field semantics must match the source too. */
 function shipmentField(name: string, title: string): FieldOptions {
   const source = shipments.fields?.find((item) => item.name === name);
-  if (!source) throw new Error(`Не найдено исходное поле поставки: ${name}`);
+  if (!source) throw new Error(`Не найдено исходное поле карточки ДТ: ${name}`);
   return { name, type: source.type, interface: source.interface, uiSchema: { ...source.uiSchema, title } };
 }
 
@@ -78,19 +78,19 @@ export default defineCollection({
       allowNull: false,
       uiSchema: { type: 'string', title: 'ID', 'x-component': 'Input' },
     },
-    field('integer', 'run_number', 'Номер рейса', 'integer'),
-    field('string', 'registration_number', 'Номер машины'),
+    field('integer', 'run_number', 'Номер ТС в CRM', 'integer'),
+    field('string', 'registration_number', 'Номер ТС'),
     field('string', 'departure_city_name', 'Город отправления'),
     field('text', 'manager_names', 'Менеджеры', 'textarea'),
     field('text', 'declarant_names', 'Декларанты', 'textarea'),
-    field('integer', 'shipment_number', 'Номер поставки', 'integer'),
+    field('integer', 'shipment_number', 'Карточка ДТ', 'integer'),
     {
       type: 'date',
       name: 'shipment_created_at',
       interface: 'date',
       uiSchema: {
         type: 'string',
-        title: 'Дата создания поставки',
+        title: 'Дата создания карточки ДТ',
         'x-component': 'DatePicker',
         'x-component-props': { picker: 'date', showTime: false, dateFormat: 'DD.MM.YYYY' },
       },
@@ -149,7 +149,17 @@ export default defineCollection({
     field('boolean', 'actual_control', 'Фактический контроль', 'checkbox'),
     field('boolean', 'anosov_distributed', 'Распределено Аносовым', 'checkbox'),
     field('text', 'manager_comment', 'Комментарий менеджера', 'textarea'),
-    { type: 'date', name: 'run_created_at', hidden: true },
+    {
+      type: 'date',
+      name: 'run_created_at',
+      interface: 'date',
+      uiSchema: {
+        type: 'string',
+        title: 'Дата добавления ТС',
+        'x-component': 'DatePicker',
+        'x-component-props': { picker: 'date', showTime: true, dateFormat: 'DD.MM.YYYY', timeFormat: 'HH:mm' },
+      },
+    },
     { type: 'bigInt', name: 'run_id', hidden: true, isForeignKey: true },
     { type: 'bigInt', name: 'shipment_id', hidden: true, isForeignKey: true },
     {

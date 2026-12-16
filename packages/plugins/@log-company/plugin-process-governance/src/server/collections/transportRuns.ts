@@ -13,7 +13,7 @@ import { TRANSPORT_TYPES, TRANSPORT_TYPE_LABELS } from '../../shared/transport';
 
 export default defineCollection({
   name: 'transport_runs',
-  title: 'Рейсы',
+  title: 'Транспортные средства',
   hidden: false,
   template: 'general',
   view: false,
@@ -54,7 +54,7 @@ export default defineCollection({
       allowNull: false,
       uiSchema: {
         type: 'number',
-        title: 'Номер рейса',
+        title: 'Номер ТС в CRM',
         'x-component': 'InputNumber',
         'x-read-pretty': true,
       },
@@ -88,7 +88,7 @@ export default defineCollection({
       interface: 'input',
       uiSchema: {
         type: 'string',
-        title: 'Номер машины',
+        title: 'Номер ТС',
         'x-component': 'Input',
         required: true,
       },
@@ -143,7 +143,7 @@ export default defineCollection({
       onDelete: 'CASCADE',
       uiSchema: {
         type: 'array',
-        title: 'Поставки',
+        title: 'Карточки ДТ',
         'x-component': 'AssociationField',
         'x-component-props': { multiple: true, fieldNames: { value: 'id', label: 'shipment_number' } },
       },
@@ -161,7 +161,7 @@ export default defineCollection({
       onDelete: 'CASCADE',
       uiSchema: {
         type: 'array',
-        title: 'Родительские рейсы',
+        title: 'Исходное ТС для реэкспорта',
         'x-component': 'AssociationField',
         'x-component-props': { multiple: true, fieldNames: { value: 'id', label: 'run_number' } },
       },
@@ -179,7 +179,7 @@ export default defineCollection({
       onDelete: 'CASCADE',
       uiSchema: {
         type: 'array',
-        title: 'Дочерние рейсы',
+        title: 'ТС реэкспорта',
         'x-component': 'AssociationField',
         'x-component-props': { multiple: true, fieldNames: { value: 'id', label: 'run_number' } },
       },

@@ -13,6 +13,7 @@ import shipments from '../../collections/shipments';
 import transportRuns from '../../collections/transportRuns';
 
 const RUN_FIELDS: Record<string, string> = {
+  run_created_at: 'createdAt',
   transport_type: 'transport_type',
   run_number: 'run_number',
   registration_number: 'registration_number_input',

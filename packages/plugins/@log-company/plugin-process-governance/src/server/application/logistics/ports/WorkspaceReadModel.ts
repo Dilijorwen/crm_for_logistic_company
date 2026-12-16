@@ -7,15 +7,20 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { WorkspaceTableMeta } from '../../../../shared/workspace';
+import type { WorkspaceTableMeta, WorkspaceTripFilter, WorkspaceTripOrder } from '../../../../shared/workspace';
 
 export interface WorkspacePageQuery {
   filter: Record<string, unknown>;
   scopeFilter: Record<string, unknown>;
+  hasUserFilter: boolean;
   fields: string[];
   sort: string[];
   page: number;
   pageSize: number;
+  processRunId?: string;
+  readReexport?: boolean;
+  tripFilter: WorkspaceTripFilter;
+  tripOrder: WorkspaceTripOrder;
 }
 
 export interface WorkspacePage {

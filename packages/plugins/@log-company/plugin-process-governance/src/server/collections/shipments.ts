@@ -70,7 +70,7 @@ function dateField(name: string, title: string): FieldOptions {
 
 export default defineCollection({
   name: 'shipments',
-  title: 'Поставки',
+  title: 'Карточки ДТ',
   hidden: false,
   template: 'general',
   view: false,
@@ -99,7 +99,7 @@ export default defineCollection({
       allowNull: false,
       uiSchema: {
         type: 'number',
-        title: 'Номер поставки',
+        title: 'Карточка ДТ',
         'x-component': 'InputNumber',
         'x-read-pretty': true,
       },
@@ -163,7 +163,7 @@ export default defineCollection({
       onDelete: 'CASCADE',
       uiSchema: {
         type: 'array',
-        title: 'Рейсы',
+        title: 'Транспортные средства',
         'x-component': 'AssociationField',
         'x-component-props': { multiple: true, fieldNames: { value: 'id', label: 'run_number' } },
       },

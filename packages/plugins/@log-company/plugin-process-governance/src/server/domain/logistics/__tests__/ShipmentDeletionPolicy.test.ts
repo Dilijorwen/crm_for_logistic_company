@@ -16,6 +16,6 @@ describe('assertShipmentCanBeDeleted', () => {
   });
 
   it('rejects deletion while a run link exists', () => {
-    expect(() => assertShipmentCanBeDeleted(1)).toThrow(/ рейсами/);
+    expect(() => assertShipmentCanBeDeleted(1)).toThrow(/ ТС/);
   });
 });

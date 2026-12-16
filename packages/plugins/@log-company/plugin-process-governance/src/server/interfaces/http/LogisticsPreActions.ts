@@ -27,6 +27,8 @@ import { LOGISTICS_COLLECTIONS, SHIPMENT_REFERENCE_FIELDS } from '../../../share
 import { WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD, WORKSPACE_SHIPMENT_DOCUMENTS } from '../../../shared/workspace';
 import { logisticsErrorStatus } from '../logistics/LogisticsHttpError';
 
+import { creatingProcess, processAnchor } from '../processAnchor';
+
 interface ActionContext {
   throw?: (status: number, message: string) => never;
   can?: (input: { resource: string; action: string }) => { params?: { filter?: Record<string, unknown> } } | null;
@@ -84,74 +86,124 @@ export class LogisticsPreActions {
   private readonly runAction = async (context: ActionContext, next: () => Promise<unknown>): Promise<void> => {
     await this.mapErrors(context, async () => {
       const params = context.action?.params;
-      const values = this.asRecord(params?.values);
       const unified = params?.workspaceUnified === true || params?.workspaceUnified === 'true';
-      const detach = values[WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD];
-      delete values[WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD];
-      const detachedIds = new Set<string>();
-      if (unified && context.action?.actionName === 'update' && detach != null) {
-        if (
-          !Array.isArray(detach) ||
-          detach.some((id) => !['number', 'string'].includes(typeof id) || !/^[1-9]\d*$/.test(String(id)))
-        ) {
-          throw this.httpError(400, 'Не удалось определить поставку для отвязки.');
+      let joinId: string | undefined;
+      if (unified && context.action?.actionName === 'create' && params?.workspaceJoinRunId !== undefined) {
+        const anchor = String(params.workspaceJoinRunId);
+        if (typeof params.workspaceJoinRunId !== 'string' || !/^[1-9]\d{0,18}$/.test(anchor))
+          throw this.httpError(400, 'Некорректное ТС процесса.');
+        await this.checkProcessAnchor(context, anchor);
+        joinId = anchor;
+      }
+      const saveRun = () => (joinId ? processAnchor.run(joinId, next) : next());
+      if (params && unified && context.action?.actionName === 'create' && Array.isArray(params.values)) {
+        const rows = params.values;
+        if (!rows.length || rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row) || 'id' in row))
+          throw this.httpError(400, 'Некорректный список новых ТС.');
+        const prepared: unknown[] = [];
+        for (const row of rows) {
+          params.values = row;
+          await this.prepareRun(context, true, async () => {
+            prepared.push(params.values);
+          });
         }
-        for (const id of detach) detachedIds.add(String(id));
-      }
-      if (unified) {
-        this.normalizeUnifiedShipments(params, values);
-      } else {
-        this.normalizeRunShipmentReferences(params, values);
-      }
-      if (Object.prototype.hasOwnProperty.call(values, 'parent_runs')) {
-        const runId =
-          context.action?.actionName === 'create' ? extractIdentifier(values.id) : this.actionIdentifier(context);
-        await this.validateRunParents.execute({
-          runId,
-          parentIds: normalizeIdentifiers(values.parent_runs),
-        });
-      }
-      const associations = params?.updateAssociationValues;
-      if (params && Array.isArray(associations) && associations.includes('shipments')) {
-        // A resource-specific pre-action takes precedence over NocoBase's generic
-        // pre-action. Explicitly run the registered native association ACL before write.
-        const manager = this.plugin.app.resourcer;
-        const handlers = manager.getRegisteredPreActionHandlers('', context.action?.actionName || '');
-        if (!handlers.length) throw this.httpError(403, 'Недоступна проверка прав на изменение поставок.');
-        const shipmentRows =
-          unified && Array.isArray(values.shipments)
-            ? await this.prepareShipmentAclRows(context, values.shipments)
-            : [];
-        if (shipmentRows.length) {
-          // NocoBase may remove the primary key from a permitted patch as a non-editable field.
-          // Keep the result of each association check in its own array slot to retain its identity.
-          params.values = [{ ...values, shipments: [] }, ...shipmentRows.map((row) => ({ shipments: [row] }))];
-        }
-        const preserveLinks = async () => {
-          if (shipmentRows.length) this.restoreShipmentIdentities(params, shipmentRows);
-          await this.preserveRunShipmentLinks(context, detachedIds);
-          await next();
-        };
-        const proceed = handlers.reduceRight<typeof preserveLinks>(
-          (downstream, handler) => () => handler(context as Parameters<typeof handler>[0], downstream),
-          preserveLinks,
-        );
-        await proceed();
+        if (prepared.length !== rows.length) throw this.httpError(403, 'Нет прав на создание ТС.');
+        params.values = prepared;
+        if (joinId) await saveRun();
+        else await creatingProcess.run({}, next);
         return;
       }
-      await next();
+      await this.prepareRun(context, unified, saveRun);
     });
   };
+
+  private async prepareRun(context: ActionContext, unified: boolean, saveRun: () => Promise<unknown>) {
+    const params = context.action?.params;
+    const values = this.asRecord(params?.values);
+    const detach = values[WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD];
+    delete values[WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD];
+    const detachedIds = new Set<string>();
+    if (unified && context.action?.actionName === 'update' && detach != null) {
+      if (
+        !Array.isArray(detach) ||
+        detach.some((id) => !['number', 'string'].includes(typeof id) || !/^[1-9]\d*$/.test(String(id)))
+      ) {
+        throw this.httpError(400, 'Не удалось определить карточку ДТ для отвязки.');
+      }
+      for (const id of detach) detachedIds.add(String(id));
+    }
+    if (unified && params) {
+      this.normalizeUnifiedShipments(params, values);
+    } else {
+      this.normalizeRunShipmentReferences(params, values);
+    }
+    if (Object.prototype.hasOwnProperty.call(values, 'parent_runs')) {
+      const runId =
+        context.action?.actionName === 'create' ? extractIdentifier(values.id) : this.actionIdentifier(context);
+      await this.validateRunParents.execute({
+        runId,
+        parentIds: normalizeIdentifiers(values.parent_runs),
+      });
+    }
+    const associations = params?.updateAssociationValues;
+    if (params && Array.isArray(associations) && associations.includes('shipments')) {
+      // A resource-specific pre-action takes precedence over NocoBase's generic
+      // pre-action. Explicitly run the registered native association ACL before write.
+      const manager = this.plugin.app.resourcer;
+      const handlers = manager.getRegisteredPreActionHandlers('', context.action?.actionName || '');
+      if (!handlers.length) throw this.httpError(403, 'Недоступна проверка прав на изменение карточек ДТ.');
+      const shipmentRows =
+        unified && Array.isArray(values.shipments) ? await this.prepareShipmentAclRows(context, values.shipments) : [];
+      if (shipmentRows.length) {
+        // NocoBase may remove the primary key from a permitted patch as a non-editable field.
+        // Keep the result of each association check in its own array slot to retain its identity.
+        params.values = [{ ...values, shipments: [] }, ...shipmentRows.map((row) => ({ shipments: [row] }))];
+      }
+      const preserveLinks = async () => {
+        if (shipmentRows.length) this.restoreShipmentIdentities(params, shipmentRows);
+        await this.preserveRunShipmentLinks(context, detachedIds);
+        await saveRun();
+      };
+      const proceed = handlers.reduceRight<typeof preserveLinks>(
+        (downstream, handler) => () => handler(context as Parameters<typeof handler>[0], downstream),
+        preserveLinks,
+      );
+      await proceed();
+      return;
+    }
+    await saveRun();
+  }
+
+  private async checkProcessAnchor(context: ActionContext, anchor: string) {
+    const scopes: Record<string, unknown>[] = [{ id: anchor }];
+    for (const action of ['list', 'update']) {
+      const permission = context.can?.({ resource: LOGISTICS_COLLECTIONS.runs, action });
+      if (!permission) throw this.httpError(403, 'Недостаточно прав для добавления ТС в процесс.');
+      const filter = permission.params?.filter;
+      if (filter)
+        scopes.push(
+          (await parseJsonTemplate(filter, {
+            state: context.state,
+            timezone: context.get?.('x-timezone'),
+            userProvider: createUserProvider({ db: this.plugin.db, currentUser: context.state?.currentUser }),
+          })) ?? filter,
+        );
+    }
+    const row = await this.plugin.db
+      .getRepository(LOGISTICS_COLLECTIONS.runs)
+      .findOne({ fields: ['id'], filter: { $and: scopes } });
+    if (!row) throw this.httpError(404, 'ТС процесса недоступно.');
+  }
 
   private async prepareShipmentAclRows(context: ActionContext, rows: unknown[]): Promise<unknown[]> {
     const ids = uniqueIdentifiers(rows);
     if (!ids.length) return rows;
     if (ids.some((id) => !/^[1-9]\d*$/.test(String(id)))) {
-      throw this.httpError(400, 'Не удалось определить выбранную поставку.');
+      throw this.httpError(400, 'Не удалось определить выбранную карточку ДТ.');
     }
     const permission = context.can?.({ resource: LOGISTICS_COLLECTIONS.shipments, action: 'list' });
     if (context.can && !permission) {
-      throw this.httpError(403, 'Нет прав на просмотр выбранных поставок.');
+      throw this.httpError(403, 'Нет прав на просмотр выбранных карточек ДТ.');
     }
     const rawFilter = permission?.params?.filter;
     const scope = rawFilter
@@ -175,24 +227,24 @@ export class LogisticsPreActions {
       const id = extractIdentifier(row);
       if (id === null) return row;
       const stored = storedIds.get(String(id));
-      if (stored == null) throw this.httpError(400, 'Одна из выбранных поставок больше недоступна.');
+      if (stored == null) throw this.httpError(400, 'Одна из выбранных карточек ДТ больше недоступна.');
       return { ...this.asRecord(row), id: stored };
     });
   }
 
   private restoreShipmentIdentities(params: Record<string, unknown>, submittedRows: unknown[]): void {
     if (!Array.isArray(params.values) || params.values.length !== submittedRows.length + 1) {
-      throw this.httpError(400, 'Не удалось проверить сохранение поставок.');
+      throw this.httpError(400, 'Не удалось проверить сохранение карточек ДТ.');
     }
     const [main, ...checkedRows] = params.values;
     const run = this.asRecord(main);
     if (!Array.isArray(run.shipments)) {
-      throw this.httpError(403, 'Нет прав на изменение поставок рейса.');
+      throw this.httpError(403, 'Нет прав на изменение карточек ДТ ТС.');
     }
     run.shipments = checkedRows.map((checked, index) => {
       const { shipments } = this.asRecord(checked);
       if (!Array.isArray(shipments) || shipments[0] == null) {
-        throw this.httpError(403, 'Нет прав на сохранение одной из поставок рейса.');
+        throw this.httpError(403, 'Нет прав на сохранение одной из карточек ДТ ТС.');
       }
       const row: unknown = shipments[0];
       const id = extractIdentifier(submittedRows[index]);
@@ -265,7 +317,7 @@ export class LogisticsPreActions {
             continue;
           }
           const id = extractIdentifier(value);
-          if (id === null) throw this.httpError(400, 'Не удалось определить выбранное значение поставки.');
+          if (id === null) throw this.httpError(400, 'Не удалось определить выбранное значение карточки ДТ.');
           shipment[field] = id;
         }
         return shipment;
@@ -361,7 +413,7 @@ export class LogisticsPreActions {
         const rawRuns = values.runs;
         const runs = rawRuns === null ? [] : Array.isArray(rawRuns) ? rawRuns : [rawRuns];
         if (runs.some((run) => extractIdentifier(run) === null)) {
-          const message = 'Не удалось определить рейс поставки. Выберите рейс и повторите сохранение.';
+          const message = 'Не удалось определить ТС карточки ДТ. Выберите ТС и повторите сохранение.';
           if (context.throw) context.throw(400, message);
           throw this.httpError(400, message);
         }
