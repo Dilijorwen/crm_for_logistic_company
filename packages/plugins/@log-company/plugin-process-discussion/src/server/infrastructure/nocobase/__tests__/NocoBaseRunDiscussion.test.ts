@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import ProcessDiscussionMigration from '../../../migrations/20261216021000-process-discussion';
 import { createMockDatabase } from '@nocobase/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import runComments from '../../../collections/transportRunComments';
@@ -15,9 +16,22 @@ import type { DiscussionAttachmentTransaction } from '../../../application/ports
 
 type TestDatabase = Awaited<ReturnType<typeof createMockDatabase>>;
 let db: TestDatabase;
+const usePostgres =
+  process.env.LOGISTICS_POSTGRES_INTEGRATION === '1' &&
+  process.env.DB_DIALECT === 'postgres' &&
+  process.env.DB_TEST_PREFIX === 'logistics_test_discussion';
 
 beforeEach(async () => {
-  db = await createMockDatabase({ dialect: 'sqlite', storage: ':memory:' });
+  db = usePostgres ? await createMockDatabase() : await createMockDatabase({ dialect: 'sqlite', storage: ':memory:' });
+  db.collection({
+    name: 'logistics_trip_memberships',
+    autoGenId: false,
+    timestamps: false,
+    fields: [
+      { name: 'transport_run_id', type: 'bigInt', primaryKey: true },
+      { name: 'trip_number', type: 'integer' },
+    ],
+  });
   db.collection({ name: 'transport_runs', fields: [{ type: 'string', name: 'status' }] });
   db.collection({ name: 'users', fields: [{ type: 'string', name: 'nickname' }] });
   db.collection({ name: 'attachments', fields: [{ type: 'string', name: 'title' }] });
@@ -43,8 +57,23 @@ function withPermissions(runPermission: object | null, discussionPermission: obj
   } as unknown as RunDiscussionContext;
 }
 
-describe('Хранение обсуждения рейса', () => {
-  it('пишет в один рейс с автором и читает только его сообщения и разрешённые поля', async () => {
+describe('Хранение обсуждения машины', () => {
+  it('удаляет только комментарий указанной машины и сохраняет само вложение', async () => {
+    const discussion = new NocoBaseRunDiscussion(db);
+    const run = await db.getRepository('transport_runs').create({ values: { status: 'open' } });
+    const file = await db.getRepository('attachments').create({ values: { title: 'Акт' } });
+    const item = await db
+      .getRepository('transport_run_comments')
+      .create({ values: { transport_run_id: run.id, text: 'Текст', attachment: [file.id] } });
+    expect(await discussion.remove('999', String(item.id))).toBe(0);
+    expect(await discussion.remove(String(run.id), String(item.id))).toBe(1);
+    expect(await discussion.remove(String(run.id), String(item.id))).toBe(0);
+    expect(await db.getRepository('attachments').count()).toBe(1);
+    expect(await discussion.permissions(withPermissions({}, null), String(run.id), 'destroy')).toBeUndefined();
+    expect(await discussion.permissions(withPermissions(null, {}), String(run.id), 'destroy')).toBeUndefined();
+  });
+
+  it('записывает автора и читает только сообщения одной машины и разрешённые поля', async () => {
     const discussion = new NocoBaseRunDiscussion(db);
     const runs = db.getRepository('transport_runs');
     const first = await runs.create({ values: { status: 'open' } });
@@ -58,7 +87,7 @@ describe('Хранение обсуждения рейса', () => {
         session,
       );
       await discussion.create(
-        { runId: String(second.id), actorId: String(author.id), text: 'В другом рейсе', attachmentIds: [] },
+        { runId: String(second.id), actorId: String(author.id), text: 'В другой ТС', attachmentIds: [] },
         session,
       );
     });
@@ -73,7 +102,7 @@ describe('Хранение обсуждения рейса', () => {
     expect(limited.data[0].createdBy).toBeUndefined();
   });
 
-  it('отказывает без прав на комментарии или доступа к конкретному рейсу', async () => {
+  it('отказывает без прав на комментарии или доступа к конкретному машине', async () => {
     const discussion = new NocoBaseRunDiscussion(db);
     const run = await db.getRepository('transport_runs').create({ values: { status: 'closed' } });
     const id = String(run.id);
@@ -84,3 +113,68 @@ describe('Хранение обсуждения рейса', () => {
     expect(await discussion.permissions(withPermissions({}, {}), id, 'list')).toEqual({});
   });
 });
+
+it('сохраняет сообщение процесса при удалении выбранного ТС и проверяет принадлежность при удалении сообщения', async () => {
+  const discussion = new NocoBaseRunDiscussion(db);
+  const runs = db.getRepository('transport_runs');
+  const first = await runs.create({ values: { status: 'open' } });
+  const second = await runs.create({ values: { status: 'open' } });
+  const foreign = await runs.create({ values: { status: 'other' } });
+  const author = await db.getRepository('users').create({ values: { nickname: 'Автор' } });
+  for (const [run, number] of [
+    [first, 7],
+    [second, 7],
+    [foreign, 8],
+  ] as const) {
+    await db
+      .getRepository('logistics_trip_memberships')
+      .create({ values: { transport_run_id: run.id, trip_number: number } });
+  }
+  await db.sequelize.transaction(async (transaction) => {
+    await discussion.create(
+      { runId: String(first.id), actorId: String(author.id), text: 'Для всех ТС', attachmentIds: [] },
+      transaction as unknown as DiscussionAttachmentTransaction,
+    );
+  });
+  const result = await discussion.list(String(second.id), {}, 50, true);
+  expect(result).toMatchObject({ data: [{ text: 'Для всех ТС', processNumber: 7 }], meta: { count: 1 } });
+  expect(await discussion.list(String(first.id), {}, 50, true)).toEqual(result);
+  expect((await discussion.list(String(first.id), {}, 50)).data).toEqual([]);
+  await runs.destroy({ filterByTk: first.id });
+  expect(await discussion.list(String(second.id), {}, 50, true)).toEqual(result);
+  expect((await discussion.list(String(foreign.id), {}, 50, true)).data).toEqual([]);
+  const id = String(result.data[0].id);
+  expect(await discussion.remove(String(foreign.id), id)).toBeFalsy();
+  await db.sequelize.transaction((transaction) =>
+    discussion.transfer({ transfers: [{ from: 7, to: 8 }], transaction }),
+  );
+  expect((await discussion.list(String(foreign.id), {}, 50, true)).data).toMatchObject([{ processNumber: 8 }]);
+  await db.sequelize.transaction((transaction) =>
+    discussion.transfer({ transfers: [{ from: 8, runId: String(foreign.id) }], transaction }),
+  );
+  expect((await discussion.list(String(foreign.id), {}, 50)).data).toMatchObject([{ text: 'Для всех ТС' }]);
+  expect(await discussion.remove(String(foreign.id), id)).toBeTruthy();
+});
+
+it.runIf(usePostgres)(
+  'обновляет старую таблицу без потери сообщений и запрещает одновременную привязку к ТС и процессу',
+  async () => {
+    const run = await db.getRepository('transport_runs').create({ values: { status: 'open' } });
+    await db.sequelize.query(
+      'ALTER TABLE transport_run_comments DROP COLUMN process_number, ALTER COLUMN transport_run_id SET NOT NULL',
+    );
+    await db.sequelize.query(
+      `INSERT INTO transport_run_comments (id,transport_run_id,"createdAt",text) VALUES(20,:runId,NOW(),'Старое')`,
+      { replacements: { runId: run.id } },
+    );
+    const migration = new ProcessDiscussionMigration({ db } as ConstructorParameters<
+      typeof ProcessDiscussionMigration
+    >[0]);
+    await migration.up();
+    await migration.up();
+    expect((await db.getRepository('transport_run_comments').findOne({ filterByTk: 20 }))?.get('text')).toBe('Старое');
+    await expect(db.sequelize.query('UPDATE transport_run_comments SET process_number=12 WHERE id=20')).rejects.toThrow(
+      /transport_run_comments_one_owner/,
+    );
+  },
+);

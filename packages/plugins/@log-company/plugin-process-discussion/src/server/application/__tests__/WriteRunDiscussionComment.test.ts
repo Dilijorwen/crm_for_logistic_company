@@ -27,7 +27,7 @@ function fixture(owner = '7', referenced = false) {
   return { write, comments, transaction, input };
 }
 
-describe('Запись сообщения рейса', () => {
+describe('Запись сообщения машины', () => {
   it('прикрепляет собственный черновый файл при записи сообщения', async () => {
     const { write, input, comments, transaction } = fixture();
     await write.execute(input);

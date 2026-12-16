@@ -7,8 +7,15 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { CloseOutlined, LoadingOutlined, PaperClipOutlined, SendOutlined, UploadOutlined } from '@ant-design/icons';
-import { css, useAPIClient, useCurrentUserContext } from '@nocobase/client';
+import {
+  DeleteOutlined,
+  CloseOutlined,
+  LoadingOutlined,
+  PaperClipOutlined,
+  SendOutlined,
+  UploadOutlined,
+} from '@ant-design/icons';
+import { css, useACLRoleContext, useAPIClient, useCurrentUserContext } from '@nocobase/client';
 import {
   useShipmentTarget as useProcessTarget,
   isEmptyResourceKey,
@@ -18,6 +25,7 @@ import {
 import { observer } from '@formily/react';
 import {
   Alert,
+  Popconfirm,
   Avatar,
   Button,
   Divider,
@@ -72,7 +80,6 @@ type DiscussionMessage = WorkspaceDiscussionMessage;
 
 type ListResult = {
   data: DiscussionMessage[];
-  scopeKey?: string;
   meta?: {
     count?: number;
     page?: number;
@@ -284,14 +291,6 @@ function sortMessages(data: DiscussionMessage[]) {
   });
 }
 
-function mergeMessages(previous: DiscussionMessage[], incoming: DiscussionMessage[]) {
-  const map = new Map<string, DiscussionMessage>();
-  [...previous, ...incoming].forEach((item) => {
-    map.set(item.messageKey ?? String(item.id), item);
-  });
-  return sortMessages(Array.from(map.values()));
-}
-
 function getUploadedAttachments(fileList: UploadFile[]) {
   return fileList
     .filter((file) => file.status === 'done')
@@ -366,11 +365,13 @@ function DiscussionThread({
 }: Pick<ProcessDiscussionBlockProps, 'workspace'> & { processTarget: ReturnType<typeof useProcessTarget> }) {
   const api = useAPIClient();
   const { token } = antdTheme.useToken();
+  const { allowAll } = useACLRoleContext();
   const currentUser = useCurrentUserContext()?.data?.data;
   const workspaceId = workspace?.id;
   const workspaceEntity = workspace?.entity;
   const workspaceApi = useMemo(() => new WorkspaceDiscussionApi(api), [api]);
-  const scopeKey = useRef<string>();
+  const activeRequest = useRef<symbol>();
+  const loadedLimit = useRef(PAGE_SIZE);
   const processKey = workspaceId ?? (processTarget.status === 'ready' ? processTarget.key : undefined);
   const containerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -379,7 +380,6 @@ function DiscussionThread({
   const visible = useElementVisibility(containerRef);
   const [items, setItems] = useState<DiscussionMessage[]>([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [loadedPages, setLoadedPages] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadingPrevious, setLoadingPrevious] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -402,21 +402,25 @@ function DiscussionThread({
     [token],
   );
 
-  const fetchPage = useCallback(
-    async (page: number): Promise<ListResult> => {
-      if (workspaceEntity && workspaceId != null)
-        return workspaceApi.list(workspaceEntity, workspaceId, page, PAGE_SIZE);
+  const fetchMessages = useCallback(
+    async (pageSize: number): Promise<ListResult> => {
+      if (workspaceEntity && workspaceId != null) return workspaceApi.list(workspaceEntity, workspaceId, 1, pageSize);
       const response = await api.resource(ASSOCIATION_RESOURCE, processKey).list(
         {
-          page,
-          pageSize: PAGE_SIZE,
+          page: 1,
+          pageSize,
           sort: ['-createdAt', '-id'],
           appends: ['createdBy', ATTACHMENT_FIELD],
         },
         { skipNotify: true },
       );
       return {
-        data: response?.data?.data || [],
+        data: (response?.data?.data || []).map((item: DiscussionMessage) => ({
+          ...item,
+          canDestroy: response.data.meta?.allowedActions?.destroy?.some(
+            (key: ProcessResourceKey) => String(key) === String(item.id),
+          ),
+        })),
         meta: response?.data?.meta,
       };
     },
@@ -433,109 +437,82 @@ function DiscussionThread({
   }, []);
 
   const loadLatest = useCallback(
-    async ({ replace = false, silent = false, scroll = false } = {}) => {
-      if (isEmptyResourceKey(processKey)) {
+    async (reason: 'initial' | 'previous' | 'poll' | 'send' | 'delete') => {
+      if (isEmptyResourceKey(processKey) || (reason === 'poll' && activeRequest.current)) {
         return;
       }
-      if (!silent) {
-        setLoading(true);
-      }
+      const request = Symbol();
+      activeRequest.current = request;
+      const limit = loadedLimit.current + (reason === 'previous' ? PAGE_SIZE : 0);
+      setLoading(reason === 'initial');
+      setLoadingPrevious(reason === 'previous');
       try {
-        const result = await fetchPage(1);
-        if (processKeyRef.current !== processKey) {
-          return;
-        }
-        const latestAscending = sortMessages(result.data);
-        const scopeChanged = result.scopeKey !== scopeKey.current;
-        scopeKey.current = result.scopeKey;
-        setItems((previous) => (replace || scopeChanged ? latestAscending : mergeMessages(previous, latestAscending)));
-        setTotalCount(result.meta?.count ?? latestAscending.length);
-        setLoadedPages((previous) => (scopeChanged ? 1 : Math.max(previous, 1)));
+        const result = await fetchMessages(limit);
+        if (activeRequest.current !== request) return;
+        loadedLimit.current = limit;
+        setItems(sortMessages(result.data));
+        setTotalCount(result.meta?.count ?? result.data.length);
         setError(null);
-        if (scroll) {
+        if (reason === 'initial' || reason === 'send') {
           scrollToBottom('auto');
         }
       } catch (err) {
-        if (processKeyRef.current !== processKey) {
-          return;
-        }
-        if (workspaceEntity) {
-          scopeKey.current = undefined;
+        if (activeRequest.current !== request) return;
+        if (workspaceEntity && reason !== 'previous') {
+          loadedLimit.current = PAGE_SIZE;
           setItems([]);
           setTotalCount(0);
-          setLoadedPages(0);
         }
         setError(getErrorText(err, 'Не удалось загрузить обсуждение.'));
       } finally {
-        if (!silent && processKeyRef.current === processKey) {
+        if (activeRequest.current === request) {
+          activeRequest.current = undefined;
           setLoading(false);
+          setLoadingPrevious(false);
         }
       }
     },
-    [fetchPage, processKey, scrollToBottom, workspaceEntity],
+    [fetchMessages, processKey, scrollToBottom, workspaceEntity],
   );
 
   useEffect(() => {
     processKeyRef.current = processKey;
-    scopeKey.current = undefined;
+    loadedLimit.current = PAGE_SIZE;
     setItems([]);
     setTotalCount(0);
-    setLoadedPages(0);
     setLoading(false);
     setLoadingPrevious(false);
     setError(null);
     setText('');
     setFileList([]);
     setRemovingFileUid(null);
-    if (!isEmptyResourceKey(processKey)) {
-      loadLatest({ replace: true, scroll: true }).catch((error) => {
-        setError(getErrorText(error, 'Не удалось загрузить обсуждение.'));
-      });
-    }
+    loadLatest('initial');
+    return () => {
+      activeRequest.current = undefined;
+      processKeyRef.current = undefined;
+    };
   }, [loadLatest, processKey]);
 
   useEffect(() => {
     if (isEmptyResourceKey(processKey) || !visible) {
       return;
     }
-    const timer = window.setInterval(() => {
-      loadLatest({ silent: true }).catch((error) => {
-        setError(getErrorText(error, 'Не удалось обновить обсуждение.'));
-      });
-    }, POLL_INTERVAL);
+    const timer = window.setInterval(() => loadLatest('poll'), POLL_INTERVAL);
     return () => window.clearInterval(timer);
   }, [loadLatest, processKey, visible]);
 
-  const loadPrevious = useCallback(async () => {
-    if (isEmptyResourceKey(processKey) || loadingPrevious) {
-      return;
-    }
-    setLoadingPrevious(true);
+  async function deleteComment(comment: DiscussionMessage) {
     try {
-      const nextPage = loadedPages + 1;
-      const result = await fetchPage(nextPage);
-      if (processKeyRef.current !== processKey) {
-        return;
-      }
-      if (result.scopeKey !== scopeKey.current) {
-        await loadLatest({ replace: true });
-        return;
-      }
-      setItems((previous) => mergeMessages(sortMessages(result.data), previous));
-      setTotalCount(result.meta?.count || totalCount);
-      setLoadedPages(nextPage);
-      setError(null);
-    } catch (err) {
-      if (processKeyRef.current !== processKey) {
-        return;
-      }
-      setError(getErrorText(err, 'Не удалось загрузить предыдущие сообщения.'));
-    } finally {
-      if (processKeyRef.current === processKey) {
-        setLoadingPrevious(false);
-      }
+      await workspaceApi.remove(comment);
+      if (processKeyRef.current !== processKey) return;
+      setItems((previous) =>
+        previous.filter((item) => (item.messageKey ?? String(item.id)) !== (comment.messageKey ?? String(comment.id))),
+      );
+      await loadLatest('delete');
+    } catch {
+      message.error('Не удалось удалить комментарий. Проверьте права доступа и обновите обсуждение.');
     }
-  }, [fetchPage, loadedPages, loadingPrevious, loadLatest, processKey, totalCount]);
+  }
 
   const uploadRequest = useCallback<NonNullable<UploadProps['customRequest']>>(
     async (options) => {
@@ -630,7 +607,7 @@ function DiscussionThread({
       }
       if (editVersion.current === sentVersion) setText('');
       setFileList((current) => current.filter((file) => !sentFiles.has(file.uid)));
-      await loadLatest({ replace: false, silent: true, scroll: true });
+      await loadLatest('send');
     } catch (err) {
       if (processKeyRef.current !== processKey) {
         return;
@@ -675,7 +652,7 @@ function DiscussionThread({
       <div ref={listRef} className="process-discussion-list">
         {hasMore ? (
           <div className="process-discussion-load">
-            <Button size="small" loading={loadingPrevious} onClick={loadPrevious}>
+            <Button size="small" loading={loadingPrevious} onClick={() => loadLatest('previous')}>
               Загрузить предыдущие
             </Button>
           </div>
@@ -713,6 +690,24 @@ function DiscussionThread({
                       <Tooltip title={dayjs(item.createdAt).format('DD.MM.YYYY HH:mm:ss')}>
                         <span className="process-discussion-time">{dayjs(item.createdAt).format('HH:mm')}</span>
                       </Tooltip>
+                      {(item.canDestroy ?? allowAll) && (
+                        <Popconfirm
+                          title="Удалить комментарий?"
+                          description="Он исчезнет из общего обсуждения."
+                          okText="Удалить"
+                          okButtonProps={{ danger: true }}
+                          cancelText="Отмена"
+                          onConfirm={() => deleteComment(item)}
+                        >
+                          <Button
+                            type="text"
+                            danger
+                            size="small"
+                            icon={<DeleteOutlined />}
+                            aria-label="Удалить комментарий"
+                          />
+                        </Popconfirm>
+                      )}
                     </div>
                     {textContent ? <div className="process-discussion-text">{textContent}</div> : null}
                     {attachments.length ? (

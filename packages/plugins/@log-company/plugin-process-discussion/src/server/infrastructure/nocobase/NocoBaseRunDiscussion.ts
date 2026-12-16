@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { QueryTypes } from 'sequelize';
 import { createUserProvider, parseJsonTemplate } from '@nocobase/acl';
 import type { Context } from '@nocobase/actions';
 import type { Database, Model, Transaction } from '@nocobase/database';
@@ -23,7 +24,7 @@ interface CommentFile {
 }
 
 export const RUN_COMMENTS_COLLECTION = 'transport_run_comments';
-type DiscussionOperation = 'list' | 'create';
+type DiscussionOperation = 'list' | 'create' | 'destroy';
 interface Permission {
   params?: { filter?: Record<string, unknown>; fields?: string[] };
 }
@@ -52,14 +53,58 @@ export class NocoBaseRunDiscussion {
     if (run) return discussion;
   }
 
-  async list(runId: string, permission: Permission, limit: number) {
+  // Resolve only through a vehicle already checked against the NocoBase row scope.
+  private async processNumber(runId: string, transaction?: Transaction) {
+    const postgres = this.db.sequelize.getDialect() === 'postgres';
+    if (!postgres && !this.db.getCollection('logistics_trip_memberships')) return;
+    const [membership] = await this.db.sequelize.query<{ trip_number: number }>(
+      'SELECT trip_number FROM logistics_trip_memberships WHERE transport_run_id = :runId' +
+        (postgres && transaction ? ' FOR SHARE' : ''),
+      { type: QueryTypes.SELECT, replacements: { runId }, transaction },
+    );
+    return membership?.trip_number;
+  }
+
+  async transfer({
+    transfers,
+    transaction,
+  }: {
+    transfers: Array<{ from: number; to: number } | { from: number; runId: string }>;
+    transaction: Transaction;
+  }) {
+    for (const entry of transfers) {
+      await this.db.getRepository(RUN_COMMENTS_COLLECTION).update({
+        filter: { process_number: entry.from },
+        values: 'to' in entry ? { process_number: entry.to } : { transport_run_id: entry.runId, process_number: null },
+        transaction,
+      });
+    }
+  }
+
+  private ownerFilter(runId: string, number?: number) {
+    const vehicle = { transport_run_id: runId };
+    return number ? { $or: [vehicle, { process_number: number }] } : vehicle;
+  }
+
+  async remove(runId: string, commentId: string) {
+    return this.db.sequelize.transaction(async (transaction) => {
+      const number = await this.processNumber(runId, transaction);
+      return this.db.getRepository(RUN_COMMENTS_COLLECTION).destroy({
+        filter: { id: commentId, ...this.ownerFilter(runId, number) },
+        transaction,
+      });
+    });
+  }
+
+  async list(runId: string, permission: Permission, limit: number, includeProcess = false) {
+    const number = includeProcess ? await this.processNumber(runId) : undefined;
     const allowed = (field: string) => !permission.params?.fields || permission.params.fields.includes(field);
     const repository = this.db.getRepository(RUN_COMMENTS_COLLECTION);
     const [rows, count]: [Model[], number] = await repository.findAndCount({
-      filter: { transport_run_id: runId },
+      filter: this.ownerFilter(runId, number),
       sort: ['-createdAt', '-id'],
       limit,
-      fields: ['id', 'createdAt', ...(allowed('text') ? ['text'] : [])],
+      fields: ['id', 'createdAt', 'process_number', ...(allowed('text') ? ['text'] : [])],
       appends: [...(allowed('attachment') ? ['attachment'] : []), ...(allowed('createdBy') ? ['createdBy'] : [])],
     });
     return {
@@ -67,6 +112,7 @@ export class NocoBaseRunDiscussion {
         const record = row.toJSON();
         return {
           id: record.id,
+          processNumber: record.process_number ?? undefined,
           text: record.text,
           createdAt: record.createdAt,
           createdBy: record.createdBy && {
@@ -91,9 +137,10 @@ export class NocoBaseRunDiscussion {
   }
 
   async create(input: RunDiscussionCommentInput, transaction: DiscussionAttachmentTransaction): Promise<void> {
+    const number = await this.processNumber(input.runId, transaction as unknown as Transaction);
     await this.db.getRepository(RUN_COMMENTS_COLLECTION).create({
       values: {
-        transport_run_id: input.runId,
+        ...(number ? { process_number: number } : { transport_run_id: input.runId }),
         createdById: input.actorId,
         text: input.text,
         attachment: input.attachmentIds,

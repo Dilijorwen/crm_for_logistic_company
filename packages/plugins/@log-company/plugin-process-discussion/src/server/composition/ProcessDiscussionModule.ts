@@ -26,6 +26,10 @@ export class ProcessDiscussionModule {
     const cascadeGateway = new NocoBaseDiscussionCascadeGateway(this.plugin);
     const attachments = new NocoBaseDiscussionAttachmentRepository(this.plugin);
     const runDiscussion = new NocoBaseRunDiscussion(this.plugin.db);
+    this.plugin.db.on(
+      'logistics.processNumbersTransferred',
+      (event: Parameters<NocoBaseRunDiscussion['transfer']>[0]) => runDiscussion.transfer(event),
+    );
     new RunDiscussionController(
       this.plugin,
       runDiscussion,

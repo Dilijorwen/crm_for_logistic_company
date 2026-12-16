@@ -42,9 +42,9 @@ export class RunDiscussionController {
     );
     this.plugin.app.resourceManager.define({
       name: RESOURCE,
-      actions: { list: this.list, create: this.create },
+      actions: { list: this.list, create: this.create, destroy: this.destroy },
     });
-    this.plugin.app.acl.allow(RESOURCE, ['list', 'create'], 'loggedIn');
+    this.plugin.app.acl.allow(RESOURCE, ['list', 'create', 'destroy'], 'loggedIn');
   }
 
   private readonly list = async (ctx: RunDiscussionContext, next: Next): Promise<void> => {
@@ -56,11 +56,43 @@ export class RunDiscussionController {
     }
     const permission = await this.discussion.permissions(ctx, String(runId), 'list');
     if (!permission) {
-      ctx.throw(403, 'Нет доступа к обсуждению рейса.');
+      ctx.throw(403, 'Нет доступа к обсуждению процесса.');
       return;
     }
-    const result = await this.discussion.list(String(runId), permission, limit);
-    ctx.body = { rows: result.data, ...result.meta };
+    const { includeProcess } = ctx.action.params;
+    const result = await this.discussion.list(
+      String(runId),
+      permission,
+      limit,
+      includeProcess === true || includeProcess === 'true',
+    );
+    const canDestroy = Boolean(await this.discussion.permissions(ctx, String(runId), 'destroy'));
+    ctx.body = { rows: result.data.map((row) => ({ ...row, canDestroy })), ...result.meta };
+    await next();
+  };
+
+  private readonly destroy = async (ctx: RunDiscussionContext, next: Next): Promise<void> => {
+    const { runId, filterByTk } = ctx.action.params;
+    if (!isId(ctx.state?.currentUser?.id)) {
+      ctx.throw(401, 'Требуется авторизация.');
+      return;
+    }
+    if (!isId(runId) || !isId(filterByTk)) {
+      ctx.throw(400, 'Укажите ТС и комментарий.');
+      return;
+    }
+    if (
+      !(await this.discussion.permissions(ctx, String(runId), 'list')) ||
+      !(await this.discussion.permissions(ctx, String(runId), 'destroy'))
+    ) {
+      ctx.throw(403, 'Недостаточно прав для удаления комментария.');
+      return;
+    }
+    if (!(await this.discussion.remove(String(runId), String(filterByTk)))) {
+      ctx.throw(404, 'Комментарий не найден в обсуждении процесса.');
+      return;
+    }
+    ctx.body = { deleted: true };
     await next();
   };
 
@@ -86,7 +118,7 @@ export class RunDiscussionController {
     const permission = await this.discussion.permissions(ctx, String(runId), 'create');
     const allowed = (field: string) => !permission?.params?.fields || permission.params.fields.includes(field);
     if (!permission || (text.trim() && !allowed('text')) || (attachmentIds.length && !allowed('attachment'))) {
-      ctx.throw(403, 'Нет прав отправлять сообщения в обсуждение рейса.');
+      ctx.throw(403, 'Нет прав отправлять сообщения в обсуждение процесса.');
       return;
     }
     try {

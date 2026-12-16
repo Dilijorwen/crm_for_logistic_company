@@ -15,6 +15,9 @@ type Id = string | number;
 export interface WorkspaceDiscussionMessage {
   id: Id;
   messageKey?: string;
+  runId?: Id;
+  processNumber?: number;
+  canDestroy?: boolean;
   source?: string;
   text?: string;
   createdAt?: string;
@@ -29,7 +32,7 @@ interface EntityRef {
 }
 interface MessagePage {
   data: WorkspaceDiscussionMessage[];
-  meta?: { count?: number };
+  meta?: { count?: number; allowedActions?: { destroy?: Id[] } };
 }
 
 export class WorkspaceDiscussionApi {
@@ -39,6 +42,8 @@ export class WorkspaceDiscussionApi {
     const { runs, shipments } = await this.findScope(origin, id);
     const scopeKey = JSON.stringify([[...runs.keys()].sort(), [...shipments.keys()].sort()]);
     const limit = page * pageSize;
+    // Read the shared thread once, alongside the legacy threads of individual vehicles.
+    const anchor = [...runs.keys()].sort(compareMessageIds)[0];
     const pages = await Promise.all([
       ...[...runs.values()].map(({ id, run_number }) =>
         this.activeSource('run', id, run_number, () =>
@@ -46,7 +51,7 @@ export class WorkspaceDiscussionApi {
             .request<MessagePage>({
               url: 'workspaceRunDiscussion:list',
               method: 'get',
-              params: { runId: id, limit },
+              params: { runId: id, limit, ...(String(id) === anchor ? { includeProcess: true } : {}) },
               skipNotify: true,
             })
             .then(({ data }) => data),
@@ -90,6 +95,19 @@ export class WorkspaceDiscussionApi {
     };
   }
 
+  async remove(comment: WorkspaceDiscussionMessage): Promise<void> {
+    if (comment.runId != null) {
+      await this.api.request({
+        url: 'workspaceRunDiscussion:destroy',
+        method: 'post',
+        params: { runId: comment.runId, filterByTk: comment.id },
+        skipNotify: true,
+      });
+      return;
+    }
+    await this.api.resource('shipment_comments').destroy({ filterByTk: comment.id });
+  }
+
   async send(runId: Id, text: string, attachmentIds: Id[]): Promise<void> {
     await this.api.resource('workspaceRunDiscussion').create({ values: { runId, text, attachmentIds } });
   }
@@ -105,8 +123,31 @@ export class WorkspaceDiscussionApi {
     const first: EntityRef = result.data.data;
     const frontier: Array<{ type: Entity; id: Id }> = [];
     add(origin, first);
+    const resolved = new Set<string>();
     for (let index = 0; index < frontier.length; index += 1) {
       const current = frontier[index];
+      if (current.type === 'run' && !resolved.has(String(current.id))) {
+        const anchor = String(current.id);
+        const members = await available(async () => {
+          const response = await this.api.resource('logistics_work_items').list(
+            {
+              workspaceGroupByRun: true,
+              workspaceProcessRunId: anchor,
+              page: 1,
+              pageSize: 1,
+              fields: ['id', 'run_number'],
+            },
+            { skipNotify: true },
+          );
+          const groups: { runIds: string[]; vehicles?: EntityRef[] }[] = response.data.meta?.workspace?.trips ?? [];
+          return groups.find((group) => group.runIds.includes(anchor))?.vehicles;
+        });
+        resolved.add(anchor);
+        for (const member of members ?? []) {
+          resolved.add(String(member.id));
+          add('run', member);
+        }
+      }
       const next = current.type === 'run' ? 'shipment' : 'run';
       const relation = current.type === 'run' ? 'transport_runs.shipments' : 'shipments.runs';
       const number = next === 'run' ? 'run_number' : 'shipment_number';
@@ -137,15 +178,20 @@ export class WorkspaceDiscussionApi {
 
   private async activeSource(type: Entity, id: Id, number: Id | undefined, fetch: () => Promise<MessagePage>) {
     const response = await available(fetch);
-    const name = type === 'run' ? 'Рейс' : 'Поставка';
+    const name = type === 'run' ? 'ТС' : 'Карточка ДТ';
     const source = number == null ? name : `${name} №${number}`;
     return {
       readable: response ? `${type}:${id}` : null,
       meta: response?.meta,
       data: (response?.data || []).map((message) => ({
         ...message,
+        runId: type === 'run' ? id : undefined,
+        canDestroy:
+          type === 'run'
+            ? message.canDestroy === true
+            : response?.meta?.allowedActions?.destroy?.some((key) => String(key) === String(message.id)),
         messageKey: `${type}:${message.id}`,
-        source,
+        source: message.processNumber ? `Процесс №${message.processNumber}` : source,
       })),
     };
   }

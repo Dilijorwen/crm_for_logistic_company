@@ -9,12 +9,13 @@
 
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => {
   const resource = vi.fn();
   return {
     context: {} as Record<string, unknown>,
+    allowAll: true,
     list: vi.fn(),
     resource,
     api: { resource, request: vi.fn() },
@@ -22,6 +23,7 @@ const state = vi.hoisted(() => {
 });
 vi.mock('@nocobase/client', () => ({
   css: () => 'discussion-block',
+  useACLRoleContext: () => ({ allowAll: state.allowAll, parseAction: () => ({ filter: { createdById: 'reader' } }) }),
   useAPIClient: () => state.api,
   useCurrentUserContext: () => ({ data: { data: { id: 'reader' } } }),
   useCollection: () => state.context.collection,
@@ -42,13 +44,99 @@ import { ProcessDiscussionBlock } from '../ProcessDiscussionBlock';
 
 beforeEach(() => {
   state.context = {};
+  state.allowAll = true;
   state.list.mockReset().mockResolvedValue({ data: { data: [], meta: { count: 0 } } });
   state.resource.mockReset().mockReturnValue({ list: state.list });
   window.history.replaceState(null, '', '/admin');
   Element.prototype.scrollTo = vi.fn();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function discussionPage(count: number, { page, pageSize }: { page: number; pageSize: number }) {
+  const newest = count - (page - 1) * pageSize;
+  const data = Array.from({ length: Math.min(newest, pageSize) }, (_, index) => {
+    const id = newest - index;
+    return { id, text: `Сообщение №${id}`, createdAt: '2026-12-14T03:00:00Z' };
+  });
+  return { data: { data, meta: { count, allowedActions: { destroy: [count] } } } };
+}
+
 describe('discussion block shipment context', () => {
+  it('без построчных прав не предлагает удаление для роли с ограничением по автору', async () => {
+    state.allowAll = false;
+    state.list.mockResolvedValue({
+      data: {
+        data: [{ id: '42', text: 'Чужой комментарий', createdBy: { id: 'another' }, createdAt: '2026-12-14' }],
+        meta: { count: 1 },
+      },
+    });
+    render(<ProcessDiscussionBlock processId="one" />);
+    await screen.findByText('Чужой комментарий');
+    expect(screen.queryByRole('button', { name: 'Удалить комментарий' })).toBeNull();
+  });
+
+  it('после удаления в другой вкладке сохраняет доступ к старым сообщениям и обновляет все загруженные страницы', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let count = 52;
+    state.list.mockImplementation(async (params) => discussionPage(count, params));
+    render(<ProcessDiscussionBlock processId="one" />);
+    await screen.findByText('Сообщение №52');
+    count = 51;
+    await act(async () => vi.advanceTimersByTimeAsync(15000));
+    expect(screen.queryByText('Сообщение №52')).toBeNull();
+    fireEvent.click(screen.getByText('Загрузить предыдущие'));
+    await screen.findByText('Сообщение №1');
+    count = 50;
+    await act(async () => vi.advanceTimersByTimeAsync(15000));
+    expect(screen.queryByText('Сообщение №51')).toBeNull();
+    expect(screen.getByText('Сообщение №1')).toBeVisible();
+  });
+
+  it('после удаления сохраняет вторую страницу и игнорирует запоздалый опрос', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let count = 52;
+    state.resource.mockReturnValue({ list: state.list, destroy: async () => count-- });
+    state.list.mockImplementation(async (params) => discussionPage(count, params));
+    render(<ProcessDiscussionBlock processId="one" />);
+    fireEvent.click(await screen.findByText('Загрузить предыдущие'));
+    await screen.findByText('Сообщение №1');
+    let complete!: () => void;
+    state.list.mockImplementationOnce((params) => {
+      const stale = discussionPage(count, params);
+      return new Promise((resolve) => {
+        complete = () => resolve(stale);
+      });
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(15000));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить комментарий' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Удалить' }));
+    await waitFor(() => expect(screen.queryByText('Сообщение №52')).toBeNull());
+    await act(async () => complete());
+    expect(screen.getByText('Сообщение №1')).toBeVisible();
+    expect(screen.queryByText('Сообщение №52')).toBeNull();
+  });
+
+  it('удаляет комментарий из обсуждения только после подтверждения', async () => {
+    const destroy = vi.fn();
+    state.resource.mockReturnValue({ list: state.list, destroy });
+    state.list.mockResolvedValueOnce({
+      data: {
+        data: [{ id: '42', text: 'Исходный комментарий', createdAt: '2026-12-14T03:00:00Z' }],
+        meta: { count: 1 },
+      },
+    });
+    render(<ProcessDiscussionBlock processId="one" />);
+    const remove = await screen.findByRole('button', { name: 'Удалить комментарий' });
+    fireEvent.click(remove);
+    expect(destroy).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Удалить' }));
+    await waitFor(() => expect(destroy).toHaveBeenCalledWith({ filterByTk: '42' }));
+    await waitFor(() => expect(screen.queryByText('Исходный комментарий')).toBeNull());
+  });
+
   it('keeps new text and files while the previous submission completes', async () => {
     let finish!: () => void;
     const create = vi.fn(

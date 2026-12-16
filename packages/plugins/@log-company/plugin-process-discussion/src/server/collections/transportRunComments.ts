@@ -11,7 +11,7 @@ import { defineCollection } from '@nocobase/database';
 
 export default defineCollection({
   name: 'transport_run_comments',
-  title: 'Сообщения к рейсам',
+  title: 'Сообщения к ТС',
   hidden: true,
   autoGenId: true,
   createdAt: true,
@@ -19,9 +19,13 @@ export default defineCollection({
   updatedAt: false,
   filterTargetKey: ['id'],
   migrationRules: ['overwrite', 'schema-only'],
-  indexes: [{ name: 'transport_run_comments_run_created_idx', fields: ['transport_run_id', 'createdAt'] }],
+  indexes: [
+    { name: 'transport_run_comments_process_created_idx', fields: ['process_number', 'createdAt'] },
+    { name: 'transport_run_comments_run_created_idx', fields: ['transport_run_id', 'createdAt'] },
+  ],
   fields: [
-    { type: 'bigInt', name: 'transport_run_id', isForeignKey: true, allowNull: false },
+    { type: 'bigInt', name: 'transport_run_id', isForeignKey: true, allowNull: true },
+    { type: 'integer', name: 'process_number', allowNull: true },
     {
       type: 'belongsTo',
       name: 'run',
