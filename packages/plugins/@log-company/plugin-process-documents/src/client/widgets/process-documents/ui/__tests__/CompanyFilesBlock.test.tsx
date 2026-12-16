@@ -9,7 +9,7 @@
 
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { DocumentRequestScope } from '../../../../entities/process-document';
@@ -28,7 +28,7 @@ vi.mock('../DocumentsCatalogList', async (importOriginal) => ({
     open: (item: { id: string; title: string }) => void;
   }) => {
     const results: Record<string, { id: string; title: string; attachmentOwnerId?: string }> = {
-      runs: { id: '87', title: 'Рейс №87' },
+      runs: { id: '87', title: 'ТС №87' },
       shipments: { id: '42', title: 'Поставка №1042' },
       permitAttachments: { id: '90', title: 'ДС.pdf', attachmentOwnerId: '51' },
       contractAttachments: { id: '92', title: 'Контракт.pdf' },
@@ -67,7 +67,7 @@ vi.mock('../ScopedDocuments', () => ({
 }));
 
 describe('Действия с документами из общего файлового менеджера', () => {
-  it.each([false, true])('открывает рейс и поставку для просмотра (%s)', async (readOnly) => {
+  it.each([false, true])('открывает ТС и поставку для просмотра (%s)', async (readOnly) => {
     client.request.mockResolvedValue({
       data: { data: { sections: { company: true, corporate: true, permits: true, ved: true } } },
     });
@@ -75,7 +75,7 @@ describe('Действия с документами из общего файл�
       {
         id: '2026',
         title: '2026',
-        children: [{ id: '2026-11', title: 'Ноябрь', items: [{ id: '87', title: 'Рейс №87 - А123ВС' }] }],
+        children: [{ id: '2026-11', title: 'Ноябрь', items: [{ id: '87', title: 'ТС №87 - А123ВС' }] }],
       },
     ]);
     render(
@@ -85,13 +85,92 @@ describe('Действия с документами из общего файл�
     fireEvent.click(await screen.findByRole('button', { name: /ВЭД/ }));
     fireEvent.click(await screen.findByRole('button', { name: '2026' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ноябрь' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Рейс №87 - А123ВС' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ТС №87 - А123ВС' }));
     expect(JSON.parse(screen.getByRole('status').textContent || '')).toEqual({ companyId: '10', runId: '87' });
     expect(screen.queryByRole('button', { name: 'Загрузить' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Поставка №1042' }));
     expect(screen.getByRole('status')).toHaveTextContent('{"shipmentId":"42"}');
     expect(screen.queryByRole('button', { name: 'Загрузить' })).toBeNull();
+  });
+
+  it('группирует все страницы компаний, не сбрасывает папки и замечает новую компанию при возврате', async () => {
+    const first = { id: '1', title: 'Восток', isActive: true, visibleSections: ['contracts'] };
+    const second = { id: '2', title: 'Север', isActive: false, visibleSections: ['ved'] };
+    let added = false;
+    client.request.mockImplementation(async ({ url, data }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: {} } };
+      if (url === 'processDocuments:catalogList') {
+        const rows = [
+          first,
+          ...Array.from({ length: 24 }, (_, i) => ({ ...second, id: String(10 + i), title: 'Группа ' + i })),
+          second,
+        ];
+        if (added) rows.push({ ...first, id: '3', title: 'Юг' });
+        return { data: { data: rows.slice((data.page - 1) * 25, data.page * 25), meta: { total: rows.length } } };
+      }
+      throw new Error(url);
+    });
+    render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
+    const group = await screen.findByRole('button', { name: /Неактивные компании/ });
+    expect(group).toHaveTextContent('25');
+    expect(screen.queryByText('Север')).toBeNull();
+    expect(screen.getAllByRole('textbox', { name: 'Поиск по файлам' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Контракты' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Восток' }));
+    expect(screen.getByText('Действующий')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Восток' }));
+    expect(screen.getByText('Действующий')).toBeVisible();
+    fireEvent.click(group);
+    expect(screen.getByText('Север')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Развернуть Восток' }));
+    expect(screen.getByText('Север')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Все компании' }));
+    expect(screen.getByText('Север')).toBeVisible();
+    added = true;
+    fireEvent.focus(window);
+    expect(await screen.findByText('Юг')).toBeVisible();
+    expect(screen.getByText('Действующий')).toBeVisible();
+  });
+
+  it('находит документы свёрнутых компаний, меняет вид и возвращается к отфильтрованной выдаче', async () => {
+    const first = { id: '1', title: 'Восток', isActive: true, visibleSections: ['contracts'] };
+    const second = { id: '2', title: 'Север', isActive: false, visibleSections: ['contracts'] };
+    const location = (company: typeof first) => ({
+      nodes: [
+        { type: 'company', company },
+        { type: 'contracts', company },
+      ],
+      folders: [],
+      target: { kind: 'scoped' },
+    });
+    client.request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: {} } };
+      if (url === 'processDocuments:catalogList') return { data: { data: [first, second], meta: { total: 2 } } };
+      if (url === 'processDocuments:search')
+        return {
+          data: { data: [{ id: '4', title: 'Договор.pdf', ...location(first), otherCompanies: [location(second)] }] },
+        };
+      throw new Error(url);
+    });
+    render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
+    const input = screen.getByRole('textbox', { name: 'Поиск по файлам' });
+    fireEvent.change(input, { target: { value: 'договор' } });
+    const results = within(await screen.findByRole('region', { name: 'Результаты поиска' }));
+    expect(await results.findByText('Неактивная')).toBeVisible();
+    expect(results.getAllByText('Договор.pdf')).toHaveLength(2);
+    fireEvent.click(results.getByRole('button', { name: 'Неактивные' }));
+    fireEvent.click(results.getByRole('button', { name: 'Окна компаний' }));
+    expect(results.queryByText('Восток')).toBeNull();
+    expect(results.getByText('Север')).toBeVisible();
+    fireEvent.click(results.getByRole('button', { name: 'Контракты' }));
+    expect(await screen.findByText('Действующий')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'К результатам поиска' }));
+    expect(results.getByRole('button', { name: 'Неактивные' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(input).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Восток' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Север' })).toBeNull();
   });
 
   it('ищет в текущей компании и открывает папку результата', async () => {
@@ -126,7 +205,7 @@ describe('Действия с документами из общего файл�
       }),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Компания / Учредительные документы' }));
-    expect(search).toHaveValue('');
+    await waitFor(() => expect(search).toHaveValue(''));
     fireEvent.keyDown(search, { key: 'Escape' });
     expect(search).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Устав.pdf' })).toBeNull();

@@ -23,7 +23,6 @@ import {
 import type { DocumentIdentifier, DocumentFormResource } from '../../../../contracts/processDocuments';
 import { FormDocumentDraftsApi, getDocumentErrorText } from '../../../entities/process-document';
 import type { FormDocumentBatch, ProcessDocumentDto, SelectedDocument } from '../../../entities/process-document';
-import { readDroppedDocuments } from '../model/droppedDocuments';
 import { DocumentsList, EmptyFormDocumentList, FormDocumentListContext } from './DocumentsList';
 import {
   DocumentBrowser,
@@ -346,10 +345,15 @@ function FormFolderUploadComponent({
         return [draftFileRow(file, name)];
       });
     });
-    const createFolder = () =>
-      openDocumentFolderDialog(modal, (name) => stage(async () => ({ files: [], emptyFolders: [name] })));
+    const createFolder = (target = folder) =>
+      openDocumentFolderDialog(modal, (name) =>
+        stage(async () => ({ files: [], emptyFolders: [name] }), undefined, target),
+      );
     return (
-      <DocumentBrowser title={shipmentDraft ? 'Документы поставки' : 'Документы рейса'}>
+      <DocumentBrowser
+        back={folder ? () => setFolder(breadcrumbs.at(-2)?.id ?? null) : undefined}
+        title={shipmentDraft ? 'Документы ДТ' : 'Документы ТС'}
+      >
         {modalHolder}
         {error && <Alert type="error" showIcon message={error} />}
         {!canStage && <Alert type="info" showIcon message="У вас нет права загружать документы в разделе ВЭД." />}
@@ -360,7 +364,7 @@ function FormFolderUploadComponent({
               busy={busy}
               destination={breadcrumbs.at(-1)?.title}
               upload={stage}
-              createFolder={createFolder}
+              createFolder={() => createFolder()}
             />
             {clearDraftButton}
           </div>
@@ -394,10 +398,12 @@ function FormFolderUploadComponent({
             setFolderId: (id) => setFolder(id === null ? null : String(id)),
           }}
           allowDropAtCurrentFolder={canShowUpload}
-          onDrop={
+          uploadTo={
             canStage && !busy
-              ? (transfer, destination) =>
-                  stage(() => readDroppedDocuments(transfer), undefined, destination ? String(destination.id) : folder)
+              ? (destination) => {
+                  const path = destination ? String(destination.id) : folder;
+                  return { upload: (select) => stage(select, undefined, path), createFolder: () => createFolder(path) };
+                }
               : undefined
           }
         />
@@ -442,8 +448,18 @@ function FormFolderUploadComponent({
         files: batches.flatMap(({ files }) => files.map((file) => draftFileRow(file))),
         emptyFolders: batches.flatMap(({ emptyFolders }) => emptyFolders ?? []),
         ...draftActions,
-        onDrop:
-          canStage && !busy ? (transfer, folderId) => stage(() => readDroppedDocuments(transfer), folderId) : undefined,
+        uploadTo:
+          canStage && !busy
+            ? (folderId) => ({
+                upload: (selection) => stage(selection, folderId),
+                createFolder: supportsFormFolderUploads(collection)
+                  ? () =>
+                      openDocumentFolderDialog(modal, (name) =>
+                        stage(async () => ({ files: [], emptyFolders: [name] }), folderId),
+                      )
+                  : undefined,
+              })
+            : undefined,
       }}
     >
       <React.Fragment key={revision}>{children ?? <EmptyFormDocumentList />}</React.Fragment>

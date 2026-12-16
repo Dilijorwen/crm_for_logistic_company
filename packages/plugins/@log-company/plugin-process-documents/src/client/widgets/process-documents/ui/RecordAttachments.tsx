@@ -12,7 +12,7 @@ import { Alert, Button, Modal, Select, Space, Spin, message } from 'antd';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RecordAttachmentsApi, getDocumentErrorText, isDocumentAccessDenied } from '../../../entities/process-document';
 import type { CatalogId, RecordAttachment, RecordAttachmentField } from '../../../entities/process-document';
-import { DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
 import { DocumentsList } from './DocumentsList';
 import { blockClass, useDocumentsTheme } from './styles';
 
@@ -185,7 +185,12 @@ function AttachmentFieldDocuments({
           files={files}
           extraFolders={extraFolders}
           folderNavigation={folderNavigation}
-          previewFile={setPreview}
+          previewFile={(file) => {
+            if (
+              !openDocumentTab({ name: file.title, size: file.file_size, load: (signal) => api.open(file.id, signal) })
+            )
+              setPreview(file);
+          }}
           showParentRow
           emptyDescription="Документов пока нет"
           downloadFile={downloadFile}

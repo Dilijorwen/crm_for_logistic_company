@@ -21,19 +21,22 @@ import type {
   DocumentFolderDto as FolderItem,
   ProcessDocumentDto as FileItem,
   DocumentRequestScope,
-  SelectedDocument,
 } from '../../../entities/process-document';
 import {
   DocumentBrowser,
+  CatalogUploadButton,
   DocumentUploadButton,
   openDocumentFolderDialog,
   openDocumentRenameDialog,
 } from './DocumentBrowser';
-import { DocumentsList } from './DocumentsList';
+import { DocumentsList, FormDocumentListContext } from './DocumentsList';
 import { DocumentFolderAccessDialog } from './DocumentFolderAccessDialog';
-import { DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
-import { readDroppedDocuments } from '../model/droppedDocuments';
+import { openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { useFolderWrites } from '../model/useFolderWrites';
+import { useShipmentCargoFolders } from '../model/useShipmentCargoFolders';
+import type { FolderGesture } from '../model/useFolderBack';
 import { DocumentCatalogContext } from './DocumentCatalogContext';
+import { DocumentUploadPicker, type UploadPicker } from './DocumentUploadPicker';
 import {
   companyRequestFolderTitle,
   companyRequestFolderTypes,
@@ -60,6 +63,7 @@ export function ScopedDocuments({
   children,
   hasPendingDraft = false,
   fixedFolderMessage = false,
+  parentFolders,
 }: {
   requestScope: DocumentRequestScope | null;
   title?: string;
@@ -76,16 +80,17 @@ export function ScopedDocuments({
   children?: React.ReactNode;
   hasPendingDraft?: boolean;
   fixedFolderMessage?: boolean;
+  parentFolders?: { root: () => void; back: () => void; orderId: string; orderTitle: string; gesture: FolderGesture };
 }) {
   const apiClient = useAPIClient();
   const catalog = useContext(DocumentCatalogContext);
   const [modal, modalHolder] = Modal.useModal();
   const api = useMemo(() => new ProcessDocumentsApi(apiClient), [apiClient]);
-  const [uploading, setUploading] = useState(false);
   const [accessFolder, setAccessFolder] = useState<FolderItem>();
   const [preview, setPreview] = useState<FileItem>();
   const [emptyTrail, setEmptyTrail] = useState<CompanyRequestFolderName[]>([]);
-  const pendingUpload = useRef(false);
+  const gesture: FolderGesture = useRef();
+  const uploadPicker = useRef<UploadPicker>(null);
 
   const {
     permissions,
@@ -104,7 +109,12 @@ export function ScopedDocuments({
     rootTitle,
     setFolderId,
     load,
-  } = useDocumentsList(api, requestScope, rootFolderId, catalog?.initialFolderId ?? rootFolderId);
+  } = useDocumentsList(
+    api,
+    requestScope,
+    rootFolderId,
+    parentFolders ? null : catalog?.initialFolderId ?? rootFolderId,
+  );
 
   const canManageAccess = (catalog?.manageAccess ?? !readOnly) && !error && permissions.canManageAccess;
   const canRename = !readOnly && !error && !loading && permissions.canRename;
@@ -122,10 +132,18 @@ export function ScopedDocuments({
     (!isVirtual || !virtualFolderWrite || virtualFolderWrite[emptyTrail[emptyTrail.length - 1]] === true);
   const canUpload = canDrop && canWriteAtLocation;
   const destinationKey = JSON.stringify([requestScope, folderId, emptyTrail]);
-  const activeDestination = useRef(destinationKey);
-  activeDestination.current = destinationKey;
 
-  const reportFolder = catalog?.onFolderLocationChange;
+  const cargo = useShipmentCargoFolders(
+    requestScope?.shipmentId != null &&
+      breadcrumbs.length === 1 &&
+      currentFolder?.title === 'Карго' &&
+      !loading &&
+      !error
+      ? String(requestScope.shipmentId)
+      : undefined,
+  );
+  const cargoScope = useMemo(() => (cargo.orderId ? { cargoOrderId: cargo.orderId } : null), [cargo.orderId]);
+  const reportFolder = cargo.orderId ? undefined : catalog?.onFolderLocationChange;
   const reportChange = catalog?.onDocumentsChanged;
   const openFolder = useCallback(
     (id: FolderItem['id'] | null) => {
@@ -136,73 +154,44 @@ export function ScopedDocuments({
   );
   const folderBreadcrumbs = useMemo(
     () => [
+      ...(parentFolders
+        ? [
+            { title: 'Карго', open: parentFolders.back },
+            { title: parentFolders.orderTitle, open: () => openFolder(null) },
+          ]
+        : []),
       ...breadcrumbs.map(({ id, title }) => ({ title, open: () => openFolder(id) })),
       ...emptyTrail.map((title, index) => ({ title, open: () => setEmptyTrail(emptyTrail.slice(0, index + 1)) })),
     ],
-    [breadcrumbs, emptyTrail, openFolder],
+    [breadcrumbs, emptyTrail, openFolder, parentFolders],
   );
   useEffect(
     () =>
       reportFolder?.({
         id: folderId == null ? undefined : String(folderId),
-        isVirtual,
-        breadcrumbs: atRoot || forbidden ? [] : folderBreadcrumbs,
+        isVirtual: isVirtual || !!parentFolders,
+        isCargoOrder: !!parentFolders,
+        breadcrumbs: (atRoot || forbidden) && !parentFolders ? [] : folderBreadcrumbs,
       }),
-    [reportFolder, folderId, isVirtual, atRoot, forbidden, folderBreadcrumbs],
+    [reportFolder, folderId, isVirtual, atRoot, forbidden, folderBreadcrumbs, parentFolders],
   );
   const onFolderLocationChange = showRequestFolders ? catalog?.onCompanyFolderLocationChange : undefined;
   useEffect(() => onFolderLocationChange?.(atRoot), [atRoot, onFolderLocationChange]);
 
-  const uploadSelection = useCallback(
-    async (
-      getSelection: () =>
-        | {
-            files: readonly SelectedDocument[];
-            emptyFolders?: readonly string[];
-          }
-        | Promise<{ files: readonly SelectedDocument[]; emptyFolders?: readonly string[] }>,
-      targetFolderId?: FolderItem['id'],
-    ) => {
-      if (!requestScope || !canDrop || (targetFolderId == null && !canWriteAtLocation) || pendingUpload.current) return;
-      pendingUpload.current = true;
-      setUploading(true);
-      try {
-        const selection = getSelection();
-        const { files, emptyFolders } = selection instanceof Promise ? await selection : selection;
-        if (!files.length && !emptyFolders?.length) {
-          message.info('В выбранных папках нет файлов.');
-          return;
-        }
-        const destination = emptyTrail.length
-          ? await api.ensureRequestFolder(requestScope, folderId, emptyTrail)
-          : targetFolderId ?? folderId;
-        await api.uploadSelected(requestScope, destination, files, emptyFolders);
-        reportChange?.();
-        if (activeDestination.current !== destinationKey) return;
-        if (emptyTrail.length) {
-          setEmptyTrail([]);
-          setFolderId(destination);
-        } else await load();
-      } catch (err) {
-        message.error(getErrorText(err, 'Не удалось загрузить файлы'));
-      } finally {
-        pendingUpload.current = false;
-        setUploading(false);
-      }
+  const writes = useFolderWrites({
+    api,
+    scope: requestScope,
+    folderId,
+    virtualPath: emptyTrail,
+    isCatalog: compact,
+    openDialog: (save) => openDocumentFolderDialog(modal, save),
+    showError: (text) => message.error(text),
+    refreshFolder: async (parent) => {
+      if (isVirtual) openFolder(parent);
+      else await load();
     },
-    [
-      api,
-      canDrop,
-      canWriteAtLocation,
-      destinationKey,
-      emptyTrail,
-      folderId,
-      load,
-      reportChange,
-      requestScope,
-      setFolderId,
-    ],
-  );
+    onDocumentsChanged: reportChange,
+  });
 
   const loadFile = useCallback(
     async (file: FileItem, signal?: AbortSignal): Promise<Blob> => {
@@ -236,19 +225,6 @@ export function ScopedDocuments({
     },
     [loadFile],
   );
-
-  function createFolder() {
-    if (!requestScope || !canUpload) return;
-    openDocumentFolderDialog(modal, async (name) => {
-      const destination = await api.ensureRequestFolder(requestScope, folderId, emptyTrail);
-      await api.createFolder(requestScope, destination, name);
-      reportChange?.();
-      if (emptyTrail.length) {
-        setEmptyTrail([]);
-        setFolderId(destination);
-      } else await load();
-    });
-  }
 
   function renameEntry(kind: 'file' | 'folder', item: FolderItem | FileItem) {
     const original = 'original_filename' in item ? item.original_filename : undefined;
@@ -308,7 +284,36 @@ export function ScopedDocuments({
     [api, load, modal, reportChange, requestScope],
   );
 
-  if (forbidden)
+  const orderParents = useMemo(
+    () =>
+      cargo.orderId && cargo.orderTitle
+        ? {
+            orderId: cargo.orderId,
+            orderTitle: cargo.orderTitle,
+            root: () => openFolder(null),
+            back: cargo.close,
+            gesture,
+          }
+        : undefined,
+    [cargo.orderId, cargo.orderTitle, cargo.close, openFolder],
+  );
+  if (orderParents && cargoScope)
+    return (
+      <FormDocumentListContext.Provider value={null}>
+        <ScopedDocuments
+          key={orderParents.orderId}
+          requestScope={cargoScope}
+          parentFolders={orderParents}
+          title={title}
+          titleAsHeading={titleAsHeading}
+          readOnly={readOnly}
+          allowUpload={allowUpload}
+          folderActionsInMenu
+          showRefresh={false}
+        />
+      </FormDocumentListContext.Provider>
+    );
+  if (forbidden && !parentFolders)
     return fixedFolderMessage ? <Alert type="info" showIcon message="Нет доступа к выбранной папке." /> : null;
   const virtualChildren =
     emptyTrail.at(-1) === companyRequestFolderTitle &&
@@ -332,19 +337,36 @@ export function ScopedDocuments({
     !error &&
     !effectiveCanWrite;
   const rootLabel = title ?? rootTitle ?? 'Документы';
+  const path = [...(catalog?.path ?? [rootLabel]), ...folderBreadcrumbs.map((crumb) => crumb.title)];
+  function target(name?: string, id?: FolderItem['id'], virtualChild?: CompanyRequestFolderName) {
+    const destination = (name ? [...path, name] : path).join(' / ');
+    const reserved = !name
+      ? [...virtualNames, ...(atRoot ? extraFolders.map((item) => item.title) : [])]
+      : virtualChild === companyRequestFolderTitle
+        ? [companyRequestFolderTypes.our_companies]
+        : [];
+    return writes.target(destination, id, virtualChild, reserved);
+  }
+  const currentTarget = target();
   const showFolderToolbar = !compact && !folderActionsInMenu && !isVirtual;
   const isCompanyFolder = requestScope && 'companyArea' in requestScope && requestScope.companyArea === 'company';
-  const isManagedFolder =
-    isCompanyFolder &&
-    ((breadcrumbs.length === 1 && currentFolder && isCompanyRequestFolder(currentFolder.title)) ||
-      (breadcrumbs.length === 2 &&
-        isCompanyRequestFolder(breadcrumbs[0].title) &&
-        Object.values(companyRequestFolderTypes).some((type) => type === currentFolder?.title)));
+  function isManagedFolder(folder: FolderItem, parents: readonly { title: string }[]) {
+    if (rootFolderId !== null) return false;
+    if (!parents.length && requestScope?.shipmentId != null)
+      return shipmentDepartmentFolders.some((name) => name === folder.title);
+    if (!isCompanyFolder) return false;
+    if (!parents.length) return isCompanyRequestFolder(folder.title);
+    return (
+      parents.length === 1 &&
+      isCompanyRequestFolder(parents[0].title) &&
+      Object.values(companyRequestFolderTypes).some((type) => type === folder.title)
+    );
+  }
   const accessPath =
     accessFolder &&
     [
       ...(catalog?.path ?? [rootLabel]),
-      ...breadcrumbs.map(({ title }) => title),
+      ...(parentFolders ? folderBreadcrumbs : breadcrumbs).map(({ title }) => title),
       ...(String(accessFolder.id) === String(folderId) ? [] : [accessFolder.title]),
     ].join(' / ');
   const hasToolbar = compact
@@ -361,19 +383,28 @@ export function ScopedDocuments({
           : undefined
       }
     >
-      {(canUpload || (allowUpload && uploadDenied)) && (
-        <DocumentUploadButton
-          key={destinationKey}
-          busy={uploading}
-          disabled={!canUpload}
-          destination={folderBreadcrumbs.at(-1)?.title}
-          upload={uploadSelection}
-          createFolder={canUpload ? createFolder : undefined}
-        />
+      {canUpload && currentTarget && compact ? (
+        <CatalogUploadButton key={destinationKey} picker={uploadPicker} busy={writes.busy} target={currentTarget} />
+      ) : (
+        currentTarget &&
+        (canUpload || (allowUpload && uploadDenied)) && (
+          <DocumentUploadButton
+            key={destinationKey}
+            busy={writes.busy}
+            disabled={!canUpload}
+            destination={folderBreadcrumbs.at(-1)?.title}
+            upload={currentTarget.upload}
+            createFolder={canUpload ? currentTarget.createFolder : undefined}
+          />
+        )
       )}
-      {showFolderToolbar && canRename && currentFolder && currentFolder.canRename !== false && !isManagedFolder && (
-        <Button onClick={() => renameEntry('folder', currentFolder)}>Переименовать папку</Button>
-      )}
+      {showFolderToolbar &&
+        canRename &&
+        currentFolder &&
+        currentFolder.canRename !== false &&
+        !isManagedFolder(currentFolder, breadcrumbs.slice(0, -1)) && (
+          <Button onClick={() => renameEntry('folder', currentFolder)}>Переименовать папку</Button>
+        )}
       {showFolderToolbar && canManageAccess && currentFolder ? (
         <Button icon={<LockOutlined />} onClick={() => setAccessFolder(currentFolder)}>
           Доступ к папке
@@ -387,18 +418,31 @@ export function ScopedDocuments({
     </div>
   );
   return (
-    <DocumentBrowser title={titleAsHeading ? rootLabel : undefined}>
+    <DocumentBrowser
+      gesture={parentFolders?.gesture ?? gesture}
+      back={
+        compact || !folderBreadcrumbs.length ? undefined : folderBreadcrumbs.at(-2)?.open ?? (() => openFolder(null))
+      }
+      title={titleAsHeading ? rootLabel : undefined}
+    >
+      {cargo.error && (
+        <Alert type="warning" message={cargo.error} action={<Button onClick={cargo.retry}>Повторить</Button>} />
+      )}
       {modalHolder}
       {error ? <Alert type="warning" showIcon message={error} /> : null}
       {uploadDenied && <Alert type="info" showIcon message="У вас нет права загружать документы в разделе ВЭД." />}
       {hasPendingDraft ? (
-        <Alert type="info" showIcon message="Документы будут прикреплены к поставке после сохранения формы." />
+        <Alert type="info" showIcon message="Документы будут прикреплены к карточке ДТ после сохранения формы." />
       ) : null}
       {catalog?.toolbarTarget ? createPortal(toolbar, catalog.toolbarTarget) : toolbar}
 
-      {!catalog && !atRoot && (
+      {!catalog && (!atRoot || !!parentFolders) && (
         <div className="process-documents-breadcrumbs">
-          <Button type="link" className="process-documents-crumb" onClick={() => openFolder(null)}>
+          <Button
+            type="link"
+            className="process-documents-crumb"
+            onClick={parentFolders?.root ?? (() => openFolder(null))}
+          >
             {titleAsHeading ? 'К списку файлов' : rootLabel}
           </Button>
           {folderBreadcrumbs.map((crumb, index) => (
@@ -417,24 +461,29 @@ export function ScopedDocuments({
       )}
 
       {!isVirtual && folderId === rootFolderId ? children : null}
+      {(canDrop || writes.busy) && <DocumentUploadPicker ref={uploadPicker} key={destinationKey} />}
       <DocumentsList
+        uploadPicker={canDrop || writes.busy ? uploadPicker : undefined}
         allowDropAtCurrentFolder={canWriteAtLocation}
-        onDrop={
-          canDrop && !uploading
-            ? (transfer, folder) => uploadSelection(() => readDroppedDocuments(transfer), folder?.id)
-            : undefined
+        uploadTo={
+          canDrop && !writes.busy ? (folder) => (folder ? target(folder.title, folder.id) : currentTarget) : undefined
         }
         {...(supportsDraftDestination && {
           draftFolderId: folderId,
           allowDraftDrop: !readOnly && !loading && effectiveCanWrite,
         })}
-        loading={loading}
+        loading={loading || cargo.loading}
         files={isVirtual ? [] : files}
         extraFolders={[
+          ...cargo.folders,
           ...(!isVirtual && folderId === rootFolderId ? extraFolders : []),
           ...virtualNames.map((name) => ({
             id: `virtual-folder:${name}`,
             title: name,
+            uploadTarget:
+              canDrop && !writes.busy && (!virtualFolderWrite || virtualFolderWrite[name] === true)
+                ? target(name, undefined, name)
+                : undefined,
             open: () => setEmptyTrail((previous) => [...previous, name]),
             ...(name === companyRequestFolderTitle && { editAccess: editRequestAccess }),
             ...(compact &&
@@ -449,10 +498,7 @@ export function ScopedDocuments({
           folders: isVirtual ? [] : folders,
           folderId: isVirtual || folderId === rootFolderId ? null : folderId,
           breadcrumbs,
-          hideActions:
-            folderActionsInMenu && atRoot && requestScope?.shipmentId != null
-              ? (folder) => shipmentDepartmentFolders.some((name) => name === folder.title)
-              : undefined,
+          hideActions: (folder) => isManagedFolder(folder, breadcrumbs),
           editAccess: canManageAccess
             ? (folder) => {
                 if (atRoot && isCompanyFolder && editRequestAccess && isCompanyRequestFolder(folder.title))
@@ -466,7 +512,10 @@ export function ScopedDocuments({
         }}
         deleteFile={canDeleteEntries ? deleteFile : undefined}
         downloadFile={downloadFile}
-        previewFile={setPreview}
+        previewFile={(file) => {
+          if (!openDocumentTab({ name: file.title, size: file.file_size, load: (signal) => loadFile(file, signal) }))
+            setPreview(file);
+        }}
         renameFile={canRename ? (file) => renameEntry('file', file) : undefined}
       />
       {previewTarget && (
@@ -481,6 +530,7 @@ export function ScopedDocuments({
           key={String(accessFolder.id)}
           scope={requestScope ?? undefined}
           onPatternSaved={async () => {
+            catalog?.onAccessChanged?.();
             reportChange?.();
             await load();
           }}
@@ -505,6 +555,7 @@ export function ScopedDocuments({
               reportChange?.();
               await load();
             }
+            catalog?.onAccessChanged?.();
             setAccessFolder(undefined);
           }}
         />

@@ -7,16 +7,18 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { BlockModel, CreateFormModel, EditFormModel, useApp } from '@nocobase/client';
+import { BlockModel, CreateFormModel, EditFormModel } from '@nocobase/client';
 import { SingleRecordResource, type FlowModel } from '@nocobase/flow-engine';
 import React from 'react';
 import {
   getCollectionName,
   getFlowModelPopupCollectionMode,
   getProcessBlockModelContext,
+  VehicleDocuments,
 } from '@log-company/plugin-process-governance/client';
 import { documentRecordId, isDocumentFormResource } from '../../../../contracts/processDocuments';
 import { ProcessDocumentsBlock } from '../ui/ProcessDocumentsBlock';
+import { ShipmentWithOrders } from '../ui/ShipmentWithOrders';
 import {
   WorkspaceShipmentDraftUpload,
   type DocumentFormBinding,
@@ -30,36 +32,55 @@ function tabUid(model: FlowModel): unknown {
   return model.context.view?.inputArgs?.tabUid;
 }
 
-function ShipmentCargoOrders({ shipmentId }: { shipmentId: string }) {
-  const Orders = useApp().getComponent?.<{ shipmentId: string }>('CargoShipmentOrders', false);
-  return Orders ? <Orders shipmentId={shipmentId} /> : null;
-}
-
 export class ProcessDocumentsBlockModel extends BlockModel {
-  renderComponent() {
+  private get workspaceArgs() {
     const view: { type?: string; inputArgs?: Record<string, unknown> } | undefined = this.context.view;
-    const inputArgs = view?.inputArgs;
-    const dataSourceKey =
-      typeof inputArgs?.dataSourceKey === 'string'
-        ? inputArgs.dataSourceKey
-        : this.context.collection?.dataSourceKey ?? 'main';
+    return view?.type === 'block' ? view.inputArgs : undefined;
+  }
+
+  private get documentSourceKey() {
+    const source = this.context.view?.inputArgs?.dataSourceKey;
+    return typeof source === 'string' ? source : this.context.collection?.dataSourceKey ?? 'main';
+  }
+
+  private get orderShipmentId() {
+    if (this.documentSourceKey !== 'main') return;
+    const workspace = this.workspaceArgs;
+    if (workspace)
+      return workspace.workspaceShipmentDraft ? undefined : documentRecordId(workspace.workspaceShipmentId);
+    if (this.uid !== 'lcwspagedocs') return;
+    const context = getProcessBlockModelContext(this, this.context);
+    if (
+      getCollectionName(context.collection) !== 'shipments' ||
+      getFlowModelPopupCollectionMode(this, 'shipments') === 'create'
+    )
+      return;
+    return documentRecordId(context.filterByTk ?? context.record?.id);
+  }
+
+  render() {
+    const documents = super.render();
+    if (this.workspaceArgs?.collectionName === 'transport_runs')
+      return <VehicleDocuments>{documents}</VehicleDocuments>;
+    const shipmentId = this.orderShipmentId;
+    return shipmentId ? <ShipmentWithOrders shipmentId={shipmentId}>{documents}</ShipmentWithOrders> : documents;
+  }
+
+  renderComponent() {
+    const inputArgs = this.context.view?.inputArgs;
+    const workspace = this.workspaceArgs;
+    const dataSourceKey = this.documentSourceKey;
     const configuredMode = this.props?.folderMode;
-    const draft =
-      view?.type === 'block'
-        ? (inputArgs?.workspaceShipmentDraft as ShipmentDocumentDraftBinding | undefined)
-        : undefined;
+    const draft = workspace?.workspaceShipmentDraft as ShipmentDocumentDraftBinding | undefined;
     if (draft) return <WorkspaceShipmentDraftUpload binding={draft} />;
-    const scopedShipmentId = view?.type === 'block' ? documentRecordId(inputArgs?.workspaceShipmentId) : undefined;
+    const scopedShipmentId = documentRecordId(workspace?.workspaceShipmentId);
     if (scopedShipmentId) {
       return (
-        <>
-          <ProcessDocumentsBlock
-            shipmentId={scopedShipmentId}
-            dataSourceKey={dataSourceKey}
-            folderMode={configuredMode === 'view' ? 'view' : undefined}
-          />
-          {dataSourceKey === 'main' && <ShipmentCargoOrders shipmentId={scopedShipmentId} />}
-        </>
+        <ProcessDocumentsBlock
+          shipmentId={scopedShipmentId}
+          dataSourceKey={dataSourceKey}
+          folderMode={configuredMode === 'view' ? 'view' : undefined}
+        />
       );
     }
 
@@ -83,7 +104,7 @@ export class ProcessDocumentsBlockModel extends BlockModel {
     const isNew =
       binding?.resource.isNewRecord ??
       ((collectionName !== 'shipments' || mode !== undefined) && popupMode === 'create');
-    const documents = (
+    return (
       <ProcessDocumentsBlock
         modelContext={isNew ? { ...recordContext, record: null, filterByTk: undefined } : recordContext}
         dataSourceKey={dataSourceKey}
@@ -92,14 +113,6 @@ export class ProcessDocumentsBlockModel extends BlockModel {
         folderMode={mode}
         findForm={findForm}
       />
-    );
-    if (this.uid !== 'lcwspagedocs' || collectionName !== 'shipments' || !recordId || isNew || dataSourceKey !== 'main')
-      return documents;
-    return (
-      <>
-        {documents}
-        <ShipmentCargoOrders shipmentId={recordId} />
-      </>
     );
   }
 

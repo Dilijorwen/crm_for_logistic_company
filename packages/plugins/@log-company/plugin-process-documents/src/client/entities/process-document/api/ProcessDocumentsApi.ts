@@ -23,6 +23,7 @@ import type {
   LocalFolderAccessChange,
   DocumentAccessRule,
   DocumentAccessChange,
+  DocumentAccessJournal,
   DocumentSection,
   SectionAccessResponse,
   SectionPermissions,
@@ -199,6 +200,31 @@ export class ProcessDocumentsApi {
 
   async saveAccessChanges(changes: DocumentAccessChange[]) {
     await this.request('saveAccessChanges', { changes });
+  }
+
+  async accessJournal(): Promise<DocumentAccessJournal> {
+    const { companies, sections, patterns, folders } = responseData(await this.request('accessJournal', {}));
+    if (
+      !Array.isArray(companies) ||
+      !companies.every(isDocument) ||
+      !Array.isArray(sections) ||
+      !sections.every((entry) => Array.isArray(record(entry).rules)) ||
+      !Array.isArray(patterns) ||
+      !patterns.every(
+        (pattern) =>
+          typeof record(pattern).key === 'string' &&
+          Array.isArray(pattern.rules) &&
+          Array.isArray(pattern.path) &&
+          pattern.path.every((part: unknown) => typeof part === 'string'),
+      ) ||
+      !Array.isArray(folders) ||
+      !folders.every(
+        (folder) =>
+          isDocument(folder) && typeof record(folder).key === 'string' && Array.isArray(record(folder).companyIds),
+      )
+    )
+      throw new Error('Сервер вернул некорректный журнал правил.');
+    return { companies: companies.map(({ id, title }) => ({ id: String(id), title })), sections, patterns, folders };
   }
 
   async setFolderPatternAccess(

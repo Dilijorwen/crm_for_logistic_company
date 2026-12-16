@@ -11,10 +11,10 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Button, Pagination, Space } from 'antd';
 import { catalogPageSize, getDocumentErrorText } from '../../../entities/process-document';
 import type { CatalogItem, CatalogQuery, DocumentsCatalogApi } from '../../../entities/process-document';
-import { DocumentsList } from './DocumentsList';
+import { DocumentsList, type ExtraDocumentFolder } from './DocumentsList';
 import { blockClass, useDocumentsTheme } from './styles';
 
-type ExtraCatalogFolder = { id: string; title: string; open(): void };
+type ExtraCatalogFolder = ExtraDocumentFolder;
 
 export function CatalogRows({
   rows,
@@ -125,7 +125,7 @@ export function DocumentsCatalogList({
   const rows = result?.rows ?? [];
   const pageRows = isPermitGroup ? rows.slice((page - 1) * catalogPageSize, page * catalogPageSize) : rows;
   return (
-    <Space direction="vertical" style={{ width: '100%' }}>
+    <Space className="company-catalog-list" direction="vertical" style={{ width: '100%' }}>
       {result?.incomplete && (
         <Alert
           type="warning"

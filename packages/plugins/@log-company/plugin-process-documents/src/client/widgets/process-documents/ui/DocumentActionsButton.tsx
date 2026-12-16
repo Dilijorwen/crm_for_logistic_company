@@ -8,9 +8,40 @@
  */
 
 import React from 'react';
-import { EllipsisOutlined } from '@ant-design/icons';
+import { EllipsisOutlined, FolderAddOutlined, FolderOpenOutlined, UploadOutlined } from '@ant-design/icons';
 import { Button, Dropdown } from 'antd';
 import type { MenuProps } from 'antd';
+import type { DocumentUploadTarget } from '../model/uploadSelection';
+import type { UploadPicker } from './DocumentUploadPicker';
+
+export function uploadMenu(
+  picker: React.RefObject<UploadPicker>,
+  target: DocumentUploadTarget,
+  toolbar = false,
+): NonNullable<MenuProps['items']> {
+  const items: NonNullable<MenuProps['items']> = [
+    {
+      key: 'files',
+      icon: <UploadOutlined aria-hidden="true" />,
+      label: toolbar ? 'Файлы' : 'Загрузить файлы',
+      onClick: () => picker.current?.choose(target, 'files'),
+    },
+    {
+      key: 'folder',
+      icon: <FolderOpenOutlined aria-hidden="true" />,
+      label: toolbar ? 'Папку целиком' : 'Загрузить папку',
+      onClick: () => picker.current?.choose(target, 'folder'),
+    },
+  ];
+  if (!toolbar && target.createFolder)
+    items.push({
+      key: 'create',
+      icon: <FolderAddOutlined aria-hidden="true" />,
+      label: 'Создать папку',
+      onClick: target.createFolder,
+    });
+  return items;
+}
 
 export function DocumentActionsButton({ menu, label }: { menu: MenuProps; label: string }) {
   return (

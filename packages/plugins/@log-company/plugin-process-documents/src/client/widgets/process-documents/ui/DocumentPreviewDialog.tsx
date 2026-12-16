@@ -9,6 +9,7 @@
 
 import { Alert, Button, Empty, Modal, Select, Space, Spin } from 'antd';
 import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
 import {
   canPreviewDocument,
   previewSizeLimit,
@@ -31,14 +32,32 @@ export function downloadDocument(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
+export function openDocumentTab(file: DocumentPreviewTarget) {
+  const tab = window.open('about:blank', '_blank');
+  if (!tab) return false;
+  tab.opener = null;
+  tab.document.title = file.name;
+  tab.document.documentElement.lang = 'ru';
+  const style = tab.document.createElement('style');
+  style.textContent =
+    ':root{color-scheme:light dark;font:15px system-ui}body{margin:16px}header{display:flex;align-items:center;gap:12px;margin-bottom:16px}strong{flex:1;overflow-wrap:anywhere}button,select{font:inherit;padding:5px 12px}table{border-collapse:collapse}td{border:1px solid GrayText;padding:4px 8px;white-space:pre-wrap}object{height:calc(100vh - 100px)!important}';
+  tab.document.head.append(style);
+  const root = createRoot(tab.document.body.appendChild(tab.document.createElement('main')));
+  tab.addEventListener('pagehide', () => root.unmount(), { once: true });
+  root.render(<DocumentPreviewDialog file={file} onClose={() => tab.close()} inTab />);
+  return true;
+}
+
 export function DocumentPreviewDialog({
   file,
   onClose,
   onRename,
+  inTab = false,
 }: {
   file: DocumentPreviewTarget;
   onClose(): void;
   onRename?(): void;
+  inTab?: boolean;
 }) {
   const [content, setContent] = useState<PreviewContent>();
   const [blob, setBlob] = useState<Blob>();
@@ -81,6 +100,35 @@ export function DocumentPreviewDialog({
     }
   }
 
+  const body = (
+    <Space direction="vertical" style={{ width: '100%' }}>
+      {downloadFailed && <Alert type="error" showIcon message="Не удалось скачать файл." />}
+      {previewTooLarge ? (
+        <Alert type="info" showIcon message="Файл слишком большой для предпросмотра. Его можно скачать." />
+      ) : error ? (
+        <Alert type="warning" showIcon message="Не удалось показать содержимое. Попробуйте скачать файл." />
+      ) : content ? (
+        <PreviewBody name={file.name} inTab={inTab} content={content} />
+      ) : inTab ? (
+        'Загрузка предпросмотра…'
+      ) : (
+        <Spin aria-label="Загрузка предпросмотра" />
+      )}
+    </Space>
+  );
+  if (inTab)
+    return (
+      <>
+        <header>
+          <strong>{file.name}</strong>
+          <button disabled={downloading} onClick={download}>
+            Скачать
+          </button>
+          <button onClick={onClose}>Закрыть</button>
+        </header>
+        {body}
+      </>
+    );
   return (
     <Modal
       open
@@ -97,25 +145,14 @@ export function DocumentPreviewDialog({
         </Space>
       }
     >
-      <Space direction="vertical" style={{ width: '100%' }}>
-        {downloadFailed && <Alert type="error" showIcon message="Не удалось скачать файл." />}
-        {previewTooLarge ? (
-          <Alert type="info" showIcon message="Файл слишком большой для предпросмотра. Его можно скачать." />
-        ) : error ? (
-          <Alert type="warning" showIcon message="Не удалось показать содержимое. Попробуйте скачать файл." />
-        ) : content ? (
-          <PreviewBody name={file.name} content={content} />
-        ) : (
-          <Spin aria-label="Загрузка предпросмотра" />
-        )}
-      </Space>
+      {body}
     </Modal>
   );
 }
 
-function PreviewBody({ name, content }: { name: string; content: PreviewContent }) {
+function PreviewBody({ name, content, inTab }: { name: string; content: PreviewContent; inTab: boolean }) {
   if (content.kind === 'media') return <MediaPreview name={name} content={content} />;
-  if (content.kind === 'table') return <SpreadsheetPreview sheets={content.sheets} />;
+  if (content.kind === 'table') return <SpreadsheetPreview sheets={content.sheets} inTab={inTab} />;
   if (content.kind === 'unsupported') {
     return <Alert type="info" showIcon message="Для этого формата нет предпросмотра. Файл можно скачать." />;
   }
@@ -162,12 +199,27 @@ function MediaPreview({ name, content }: { name: string; content: Extract<Previe
   );
 }
 
-function SpreadsheetPreview({ sheets }: { sheets: Extract<PreviewContent, { kind: 'table' }>['sheets'] }) {
+function SpreadsheetPreview({
+  sheets,
+  inTab,
+}: {
+  inTab: boolean;
+  sheets: Extract<PreviewContent, { kind: 'table' }>['sheets'];
+}) {
   const [index, setIndex] = useState(0);
   const sheet = sheets[index];
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
-      {sheets.length > 1 && (
+      {sheets.length > 1 && inTab && (
+        <select aria-label="Лист Excel" value={index} onChange={(event) => setIndex(Number(event.target.value))}>
+          {sheets.map((entry, i) => (
+            <option key={i} value={i}>
+              {entry.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {sheets.length > 1 && !inTab && (
         <Select
           aria-label="Лист Excel"
           value={index}

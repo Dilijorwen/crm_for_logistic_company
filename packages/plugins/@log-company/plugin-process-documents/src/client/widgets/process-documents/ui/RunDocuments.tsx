@@ -29,7 +29,7 @@ export function RunDocuments({
   const scope = useMemo(() => ({ runId, companyId }), [runId, companyId]);
   return (
     <ScopedDocuments
-      title="Документы рейса"
+      title="Документы ТС"
       titleAsHeading
       requestScope={scope}
       readOnly={readOnly}

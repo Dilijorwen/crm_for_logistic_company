@@ -7,16 +7,31 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { FolderOutlined, UploadOutlined } from '@ant-design/icons';
-import { Button, Input, Modal, Typography, message } from 'antd';
+import { DownOutlined, FolderOutlined, UploadOutlined } from '@ant-design/icons';
+import { Button, Dropdown, Input, Modal, Typography, message } from 'antd';
 import React, { useRef, useState } from 'react';
+import { useFolderBack, type FolderGesture } from '../model/useFolderBack';
 import { readDroppedDocuments } from '../model/droppedDocuments';
 import { blockClass, useDocumentsTheme } from './styles';
+import type { UploadPicker } from './DocumentUploadPicker';
+import { uploadMenu } from './DocumentActionsButton';
+import type { DocumentUploadTarget } from '../model/uploadSelection';
 
-export function DocumentBrowser({ title, children }: { title?: string; children: React.ReactNode }) {
+export function DocumentBrowser({
+  title,
+  children,
+  back,
+  gesture,
+}: {
+  title?: string;
+  children: React.ReactNode;
+  back?: () => void;
+  gesture?: FolderGesture;
+}) {
+  const ref = useFolderBack(back, gesture);
   const themeStyle = useDocumentsTheme();
   return (
-    <div className={`${blockClass} process-documents-scroll`} style={themeStyle}>
+    <div ref={ref} className={`${blockClass} process-documents-scroll`} style={themeStyle}>
       <div className="process-documents-shell">
         {title && (
           <Typography.Title level={5} style={{ margin: 0 }}>
@@ -31,6 +46,31 @@ export function DocumentBrowser({ title, children }: { title?: string; children:
 
 const directoryInput = { webkitdirectory: '' };
 
+export function CatalogUploadButton({
+  busy,
+  target,
+  picker,
+}: {
+  busy: boolean;
+  target: DocumentUploadTarget;
+  picker: React.RefObject<UploadPicker>;
+}) {
+  return (
+    <>
+      <Dropdown disabled={busy} menu={{ items: uploadMenu(picker, target, true) }} trigger={['click']}>
+        <Button icon={<UploadOutlined aria-hidden="true" />} loading={busy} aria-haspopup="menu">
+          Загрузить <DownOutlined aria-hidden="true" />
+        </Button>
+      </Dropdown>
+      {target.createFolder && (
+        <Button disabled={busy} onClick={target.createFolder}>
+          Новая папка
+        </Button>
+      )}
+    </>
+  );
+}
+
 export function DocumentUploadButton({
   busy,
   disabled,
@@ -41,7 +81,7 @@ export function DocumentUploadButton({
   busy: boolean;
   disabled?: boolean;
   destination?: string;
-  upload: (selection: () => ReturnType<typeof readDroppedDocuments>) => Promise<void>;
+  upload: DocumentUploadTarget['upload'];
   createFolder?: () => void;
 }) {
   const [open, setOpen] = useState(false);

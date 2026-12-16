@@ -8,19 +8,36 @@
  */
 
 import React, { useMemo } from 'react';
+import { Alert, Button } from 'antd';
+import { documentRecordId, type DocumentIdentifier } from '../../../../contracts/processDocuments';
+import { useCargoFolderTitles } from '../model/useCargoFolderTitles';
 import { ScopedDocuments } from './ScopedDocuments';
 
-export function CargoOrderDocuments({ orderId }: React.PropsWithChildren<{ orderId?: string }>) {
+export function CargoOrderDocuments({
+  orderId,
+  clientId,
+}: React.PropsWithChildren<{ orderId?: string; clientId?: DocumentIdentifier }>) {
+  const id = orderId ? documentRecordId(clientId) : undefined;
+  const clients = useMemo(() => (id ? [id] : []), [id]);
+  const titles = useCargoFolderTitles(clients);
   const requestScope = useMemo(() => (orderId ? { cargoOrderId: orderId } : null), [orderId]);
   if (!requestScope) return null;
   return (
     <ScopedDocuments
       key={orderId}
       requestScope={requestScope}
-      title={`Карго / КГ-${orderId}`}
+      title={'Карго / ' + titles.title(requestScope.cargoOrderId, id)}
       titleAsHeading
       folderActionsInMenu
       showRefresh={false}
-    />
+    >
+      {titles.error && (
+        <Alert
+          type="warning"
+          message="Не удалось загрузить имя клиента"
+          action={<Button onClick={titles.retry}>Повторить</Button>}
+        />
+      )}
+    </ScopedDocuments>
   );
 }

@@ -251,7 +251,7 @@ it('показывает прежний запрет записи и снима�
   );
 });
 
-it('раскрывает папки рейса и учитывает изменение родителя до сохранения', async () => {
+it('раскрывает папки машины и учитывает изменение родителя до сохранения', async () => {
   const request = vi.fn(async ({ url, data }) =>
     url === 'processDocuments:list'
       ? {
@@ -268,7 +268,7 @@ it('раскрывает папки рейса и учитывает измен�
     <DocumentOwnerFoldersAccessDialog
       api={new ProcessDocumentsApi({ request })}
       scope={{ runId: '12' }}
-      title="Рейс №12"
+      title="ТС №12"
       onSaved={vi.fn()}
       onClose={vi.fn()}
     />,
@@ -286,37 +286,32 @@ it('раскрывает папки рейса и учитывает измен�
 });
 
 it('из ПКМ «По запросу» показывает права учредительных и прежние локальные ограничения хранимой папки', async () => {
-  const request = vi.fn(async ({ url, data }) => {
-    if (url === 'processDocuments:list')
-      return {
-        data: {
-          breadcrumbs: [],
-          files: [],
-          folders: [
-            {
-              id: '1',
-              title: 'По запросу',
-              grants: { rules: [{ kind: 'role', subject: 'manager', rights: { rename: false } }] },
-            },
-          ],
-          permissions: { canWrite: true, canDelete: true },
+  const key = '["company","по запросу"]';
+  const request = vi.fn(async () => ({
+    data: {
+      companies: [{ id: '1', title: 'Нептун' }],
+      sections: ['company', 'requests', 'corporate'].map((section) => ({
+        companyId: null,
+        section,
+        rules: [
+          { kind: 'role', subject: 'manager', rights: { read: true, rename: true, delete: section !== 'requests' } },
+        ],
+      })),
+      patterns: [{ key, owner: 'company', path: ['По запросу'], matchCount: 1, rules: [] }],
+      folders: [
+        {
+          id: '1',
+          parentId: null,
+          title: 'По запросу',
+          key,
+          companyIds: ['1'],
+          ownerId: '1',
+          ownerTitle: '',
+          grants: { rules: [{ kind: 'role', subject: 'manager', rights: { rename: false } }] },
         },
-      };
-    if (url === 'processDocuments:getSectionAccess')
-      return {
-        data: {
-          rules: [],
-          inherited: [
-            {
-              kind: 'role',
-              subject: 'manager',
-              rights: { read: true, rename: true, delete: data.section !== 'requests' },
-            },
-          ],
-        },
-      };
-    return { data: { constraints: [] } };
-  });
+      ],
+    },
+  }));
   render(
     <DocumentSectionAccessDialog
       api={new ProcessDocumentsApi({ request })}
@@ -326,30 +321,28 @@ it('из ПКМ «По запросу» показывает права учре
       onClose={vi.fn()}
     />,
   );
-  const parent = await screen.findByRole('checkbox', { name: 'По запросу · Удаление' });
-  await waitFor(() => expect(screen.getByRole('checkbox', { name: 'По запросу · Просмотр' })).toBeEnabled());
+  await screen.findByRole('combobox', { name: 'Кому' });
+  await select('Кому', 'Менеджеры');
+  const parent = screen.getByRole('checkbox', { name: 'По запросу · Удаление' });
+  expect(screen.getByRole('checkbox', { name: 'По запросу · Просмотр' })).toBeEnabled();
   expect(parent).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Раскрыть По запросу' }));
-  const child = await screen.findByRole('checkbox', { name: 'Учредительные документы · Удаление' });
-  expect(child).toBeDisabled();
+  const child = screen.getByRole('button', { name: 'Учредительные документы' });
+  fireEvent.click(child);
+  expect(screen.getByRole('checkbox', { name: 'Учредительные документы · Удаление' })).toBeDisabled();
   expect(screen.getByRole('checkbox', { name: 'Учредительные документы · Переименование' })).toBeDisabled();
-  const old = await screen.findByRole('checkbox', {
-    name: 'По запросу · ограничения сохранённой папки · Переименование',
-  });
-  fireEvent.click(old);
+  fireEvent.click(screen.getByRole('button', { name: 'Ограничения сохранённой папки' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Ограничения сохранённой папки · Переименование' }));
+  fireEvent.click(child);
   expect(screen.getByRole('checkbox', { name: 'Учредительные документы · Переименование' })).toBeEnabled();
 });
 
 it.each(['общие', 'локальные'])(
   'выдаёт первые права на корень компании и показывает наследование до сохранения (%s)',
   async (mode) => {
-    const request = vi.fn(async ({ url }) => {
-      if (url === 'processDocuments:getSectionAccess') return { data: { inherited: [], rules: [] } };
-      if (url === 'processDocuments:list')
-        return { data: { folders: [], files: [], breadcrumbs: [], permissions: {} } };
-      if (url === 'processDocuments:listCompanyFolderPatterns') return { data: { folders: [] } };
-      return { data: {} };
-    });
+    const request = vi.fn(async () => ({
+      data: { companies: [{ id: '1', title: 'Нептун' }], patterns: [], sections: [], folders: [] },
+    }));
     const company = mode === 'локальные' ? { id: '1', title: 'Нептун' } : undefined;
     render(
       <DocumentSectionAccessDialog
@@ -359,30 +352,101 @@ it.each(['общие', 'локальные'])(
         onClose={vi.fn()}
       />,
     );
-    const parent = await screen.findByRole('checkbox', { name: 'Файлы в корне компании · Просмотр' });
-    const child = await screen.findByRole('checkbox', { name: 'По запросу · Просмотр' });
-    expect(child).toBeDisabled();
+    fireEvent.click(await screen.findByRole('button', { name: /Добавить правило/ }));
+    await select('Кому', 'Менеджеры');
+    fireEvent.click(screen.getByRole('button', { name: 'По запросу' }));
+    expect(screen.getByRole('checkbox', { name: 'По запросу · Просмотр' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Файлы в корне компании' }));
+    const parent = screen.getByRole('checkbox', { name: 'Файлы в корне компании · Просмотр' });
     expect(parent).not.toBeChecked();
-    await waitFor(() => expect(parent).toBeEnabled());
+    expect(parent).toBeEnabled();
     fireEvent.click(parent);
-    await waitFor(() => expect(child).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'По запросу' }));
+    const child = screen.getByRole('checkbox', { name: 'По запросу · Просмотр' });
+    expect(child).toBeEnabled();
     expect(child).not.toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить права' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить правило' }));
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
         expect.objectContaining({
-          url: 'processDocuments:setSectionAccess',
+          url: 'processDocuments:saveAccessChanges',
           data: {
-            section: 'company',
-            companyId: company?.id,
-            expectedRules: [],
-            rules: [{ kind: 'role', subject: 'manager', rights: { read: true, write: true } }],
+            changes: [
+              {
+                kind: 'section',
+                section: 'company',
+                companyId: company?.id,
+                expectedRules: [],
+                rules: [{ kind: 'role', subject: 'manager', rights: { read: true, write: true } }],
+              },
+            ],
           },
         }),
       ),
     );
   },
 );
+
+it('редактирует общее правило и ограничивает вложенные папки поставок одним сохранением, учитывая черновики и повтор после сбоя', async () => {
+  const key = '["shipment","бухгалтерия"]';
+  const initial = [{ kind: 'role', subject: 'manager', rights: { read: true } }];
+  const snapshot = {
+    companies: [{ id: '1', title: 'Нептун' }],
+    sections: [{ section: 'ved', companyId: null, rules: initial }],
+    patterns: [{ key, owner: 'shipment', path: ['Бухгалтерия'], matchCount: 0, rules: [] }],
+    folders: [],
+  };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ data: { data: snapshot } })
+    .mockRejectedValueOnce(new Error('Конфликт сохранения'))
+    .mockResolvedValue({ data: true });
+  const onSaved = vi.fn();
+  render(
+    <DocumentSectionAccessDialog api={new ProcessDocumentsApi({ request })} onSaved={onSaved} onClose={vi.fn()} />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Изменить правило для ВЭД · Менеджеры' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'ВЭД · Удаление' }));
+  fireEvent.click(screen.getByRole('button', { name: /Ещё правило/ }));
+  await select('Кому', 'Менеджеры');
+  fireEvent.click(screen.getByRole('button', { name: 'Раскрыть ВЭД' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Раскрыть Поставки' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Бухгалтерия' }));
+  const remove = screen.getByRole('checkbox', { name: 'Бухгалтерия · Удаление' });
+  expect(remove).toBeChecked();
+  expect(screen.getAllByText('Унаследовано от «Поставки»').length).toBeGreaterThan(0);
+  expect(screen.getByRole('checkbox', { name: 'Бухгалтерия · Переименование' })).toBeDisabled();
+  fireEvent.click(remove);
+  await select('Кому', 'Анна');
+  expect(screen.getByRole('checkbox', { name: 'Бухгалтерия · Удаление' })).not.toBeChecked();
+  await select('Кому', 'Менеджеры');
+  expect(request).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить правила' }));
+  expect(await screen.findByText('Конфликт сохранения')).toBeVisible();
+  expect(screen.getByRole('checkbox', { name: 'Бухгалтерия · Удаление' })).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить правила' }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(request).toHaveBeenLastCalledWith({
+    method: 'post',
+    url: 'processDocuments:saveAccessChanges',
+    data: {
+      changes: [
+        {
+          kind: 'section',
+          section: 'ved',
+          rules: [{ kind: 'role', subject: 'manager', rights: { read: true, write: true, delete: true } }],
+          expectedRules: initial,
+        },
+        {
+          kind: 'pattern',
+          key,
+          rules: [{ kind: 'role', subject: 'manager', rights: { delete: false } }],
+          expectedRules: [],
+        },
+      ],
+    },
+  });
+});
 
 it('при чтении старых grant-списков сохраняет права, полученные сотрудником одновременно через роль и лично', () => {
   const rules = folderAccessRules([

@@ -12,6 +12,10 @@ import { useAPIClient } from '@nocobase/client';
 import { Alert, Button, Space, message } from 'antd';
 import {
   catalogNodeTitle,
+  catalogNodeKey,
+  type CatalogNode,
+  type CatalogFolder,
+  type CatalogItem,
   type CatalogSearchHit,
   type CatalogSearchRequest,
 } from '../../../../contracts/documentCatalog';
@@ -21,17 +25,41 @@ import {
   ProcessDocumentsApi,
   RecordAttachmentsApi,
 } from '../../../entities/process-document';
+import { CompanySearchResults } from './CompanySearchResults';
 import { DocumentsList } from './DocumentsList';
-import { DocumentPreviewDialog, downloadDocument, type DocumentPreviewTarget } from './DocumentPreviewDialog';
+import {
+  openDocumentTab,
+  DocumentPreviewDialog,
+  downloadDocument,
+  type DocumentPreviewTarget,
+} from './DocumentPreviewDialog';
 import { blockClass, useDocumentsTheme } from './styles';
 
+export async function searchLocation(api: DocumentsCatalogApi, root: CatalogNode, file: CatalogSearchHit) {
+  const index = file.nodes.findIndex((entry) => catalogNodeKey(entry) === catalogNodeKey(root));
+  if (index < 0) throw new Error('Папка не относится к текущему разделу.');
+  const trail = file.nodes.slice(index + 1);
+  let groups: CatalogFolder[] | undefined;
+  for (const [position, entry] of trail.entries()) {
+    if (entry.type !== 'runGroup' && entry.type !== 'permitGroup') continue;
+    groups ??= await api.folders(entry.type === 'runGroup' ? 'runs' : 'permits', entry.company.id);
+    const folder = groups.find(({ id }) => id === entry.folder.id);
+    if (!folder) throw new Error('Папка была перемещена или недоступна.');
+    trail[position] = { ...entry, folder };
+    groups = folder.children ?? [];
+  }
+  return { path: [root, ...trail], folderId: file.folders.at(-1)?.id };
+}
+
 export function CatalogFileSearchResults({
+  companies,
   api,
   catalog,
   request,
   isVirtual,
   openFolder,
 }: {
+  companies?: CatalogItem[];
   api: ProcessDocumentsApi;
   catalog: DocumentsCatalogApi;
   request: CatalogSearchRequest;
@@ -110,6 +138,20 @@ export function CatalogFileSearchResults({
     };
   }
 
+  function previewFile(file: CatalogSearchHit) {
+    if (file.target.kind === 'folder') return openFolder(file);
+    const source = target(file);
+    if (source && !openDocumentTab(source)) setPreview(source);
+  }
+  async function downloadFile(file: CatalogSearchHit) {
+    if (file.target.kind === 'folder') return;
+    try {
+      downloadDocument(await target(file).load(), file.title);
+    } catch (reason) {
+      message.error(getDocumentErrorText(reason, 'Не удалось скачать документ.'));
+    }
+  }
+
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
       {error && (
@@ -130,29 +172,36 @@ export function CatalogFileSearchResults({
           }
         />
       )}
-      {(!error || results.length > 0) && (
-        <div className={blockClass} style={style} aria-busy={loading}>
-          <DocumentsList
-            allowDraftDrop={false}
-            files={results}
-            fileKey={(file) => `${file.target.kind}:${file.id}`}
-            loading={loading}
-            emptyDescription={next ? 'В этой части выдачи нет доступных файлов' : 'Файлы не найдены'}
-            previewFile={(file) => setPreview(target(file))}
-            downloadFile={async (file) => {
-              try {
-                downloadDocument(await target(file).load(), file.title);
-              } catch (reason) {
-                message.error(getDocumentErrorText(reason, 'Не удалось скачать документ.'));
-              }
-            }}
-            fileLocations={{
-              label: (file) =>
-                [...file.nodes.map(catalogNodeTitle), ...file.folders.map(({ title }) => title)].join(' / '),
-              open: openFolder,
-            }}
-          />
-        </div>
+      {companies ? (
+        <CompanySearchResults
+          companies={companies}
+          query={request.query}
+          results={results}
+          loading={loading}
+          incomplete={!!next || !!error}
+          openFolder={openFolder}
+          previewFile={previewFile}
+          downloadFile={downloadFile}
+        />
+      ) : (
+        (!error || results.length > 0) && (
+          <div className={blockClass} style={style} aria-busy={loading}>
+            <DocumentsList
+              allowDraftDrop={false}
+              files={results}
+              fileKey={(file) => `${file.target.kind}:${file.id}`}
+              loading={loading}
+              emptyDescription={next ? 'В этой части выдачи нет доступных файлов' : 'Файлы не найдены'}
+              previewFile={previewFile}
+              downloadFile={downloadFile}
+              fileLocations={{
+                label: (file) =>
+                  [...file.nodes.map(catalogNodeTitle), ...file.folders.map(({ title }) => title)].join(' / '),
+                open: openFolder,
+              }}
+            />
+          </div>
+        )
       )}
       {next && !error && (
         <Button

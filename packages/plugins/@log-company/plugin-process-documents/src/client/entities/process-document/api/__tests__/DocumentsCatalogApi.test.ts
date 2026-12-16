@@ -13,7 +13,7 @@ import { DocumentsCatalogApi } from '../DocumentsCatalogApi';
 import { ProcessDocumentsApi } from '../ProcessDocumentsApi';
 
 describe('Documents catalog', () => {
-  it('запрашивает только объекты файлового менеджера и сохраняет контекст компании и рейса', async () => {
+  it('запрашивает только объекты файлового менеджера и сохраняет контекст компании и машины', async () => {
     const row = { id: '42', title: 'Поставка №1042' };
     const request = vi.fn().mockResolvedValue({ data: { data: [row], meta: { total: 26 } } });
     const api = new DocumentsCatalogApi({ request } as unknown as APIClient);
@@ -37,12 +37,12 @@ describe('Documents catalog', () => {
     }
   });
 
-  it('сохраняет номер машины в дереве рейсов и передаёт принадлежность при открытии вложения', async () => {
+  it('сохраняет номер машины в дереве машин и передаёт принадлежность при открытии вложения', async () => {
     const folders = [
       {
         id: '2026',
         title: '2026',
-        children: [{ id: '2026-11', title: 'Ноябрь', items: [{ id: '87', title: 'Рейс №87 - А123ВС' }] }],
+        children: [{ id: '2026-11', title: 'Ноябрь', items: [{ id: '87', title: 'ТС №87 - А123ВС' }] }],
       },
     ];
     const blob = new Blob(['файл']);

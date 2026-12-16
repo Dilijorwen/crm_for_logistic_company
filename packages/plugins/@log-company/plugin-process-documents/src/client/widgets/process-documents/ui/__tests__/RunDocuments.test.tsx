@@ -22,7 +22,7 @@ vi.mock('../ScopedDocuments', () => ({
   ),
 }));
 
-describe('Документы рейса', () => {
+describe('Документы машины', () => {
   it('opens one block scoped to the saved run directly from its card', () => {
     render(<RunDocuments runId="87" />);
     expect(screen.getByRole('status')).toHaveTextContent('{"runId":"87"}');

@@ -17,9 +17,19 @@ export const allRecipients = 'group:all';
 const pageSize = 100;
 
 export function usePermissionRecipients() {
-  const api = useAPIClient();
   const [kind, setKind] = useState<DocumentAccessRule['kind']>('role');
   const [selection, setSelection] = useState({ role: allRecipients, user: allRecipients });
+  return {
+    ...usePermissionRecipientList(kind),
+    kind,
+    setKind,
+    selection: selection[kind],
+    setSelection: (id: string) => setSelection((old) => ({ ...old, [kind]: id })),
+  };
+}
+
+export function usePermissionRecipientList(kind: DocumentAccessRule['kind']) {
+  const api = useAPIClient();
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ kind: typeof kind; recipients?: Recipient[]; error?: string }>();
   useEffect(() => {
@@ -73,10 +83,6 @@ export function usePermissionRecipients() {
   }, [api, kind, retry]);
 
   return {
-    kind,
-    setKind,
-    selection: selection[kind],
-    setSelection: (id: string) => setSelection((old) => ({ ...old, [kind]: id })),
     recipients: result?.kind === kind ? result.recipients : undefined,
     error: result?.kind === kind ? result.error : undefined,
     retry: () => {

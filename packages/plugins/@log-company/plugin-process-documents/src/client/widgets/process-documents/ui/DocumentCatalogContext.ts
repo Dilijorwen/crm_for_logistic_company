@@ -12,6 +12,7 @@ import { createContext } from 'react';
 export interface CatalogFolderLocation {
   id?: string;
   isVirtual: boolean;
+  isCargoOrder?: boolean;
   breadcrumbs: readonly { title: string; open(): void }[];
 }
 
@@ -19,6 +20,7 @@ export const DocumentCatalogContext = createContext<{
   path: readonly string[];
   manageAccess: boolean;
   onDocumentsChanged?: () => void;
+  onAccessChanged?: () => void;
   initialFolderId?: string;
   onFolderLocationChange?: (location: CatalogFolderLocation) => void;
   toolbarTarget?: HTMLElement | null;

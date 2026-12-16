@@ -17,6 +17,9 @@ const { define } = vi.hoisted(() => ({ define: vi.fn() }));
 vi.mock('@nocobase/client', () => {
   class BlockModel {
     context: unknown;
+    render() {
+      return { type: 'document-card', props: {} };
+    }
   }
   Object.assign(BlockModel, { define, registerFlow: vi.fn() });
   return { BlockModel, CreateFormModel: class {}, EditFormModel: class {} };
@@ -24,6 +27,7 @@ vi.mock('@nocobase/client', () => {
 
 vi.mock('@log-company/plugin-process-governance/client', async () => {
   return {
+    VehicleDocuments: () => null,
     ...(await import(
       '../../../../../../../plugin-process-governance/src/client/shared/lib/process-context/blockModelContext'
     )),
@@ -45,7 +49,7 @@ vi.mock('../../ui/FormFolderUpload', () => ({ WorkspaceShipmentDraftUpload: () =
 import { ProcessDocumentsBlockModel } from '../ProcessDocumentsBlockModel';
 
 interface DocumentsElementProps {
-  children?: React.ReactElement<DocumentsElementProps>[];
+  children?: React.ReactElement<DocumentsElementProps>;
   folderMode?: 'view' | 'upload';
   shipmentId?: string | number;
   findForm: () => { model: unknown; resource: SingleRecordResource } | undefined;
@@ -122,10 +126,31 @@ describe('ProcessDocumentsBlockModel', () => {
       { props: { folderMode: 'upload' } },
     );
 
-    const [documents, cargo] = props.children ?? [];
-    expect(documents.props.shipmentId).toBe('42');
-    expect(documents.props.findForm).toBeUndefined();
-    expect(cargo.props.shipmentId).toBe('42');
+    expect(props.shipmentId).toBe('42');
+    expect(props.findForm).toBeUndefined();
+  });
+
+  it('размещает заказы рядом с карточкой документов только у сохранённой поставки основного источника', () => {
+    const inputArgs = { workspaceShipmentId: '42', dataSourceKey: 'main' };
+    const documents = Object.assign(new ProcessDocumentsBlockModel(), {
+      context: { view: { type: 'block', inputArgs } },
+    });
+    const block = documents.render() as React.ReactElement<DocumentsElementProps>;
+    expect(block.props.shipmentId).toBe('42');
+    expect(block.props.children?.type).toBe('document-card');
+    inputArgs.dataSourceKey = 'other';
+    expect(documents.render().type).toBe('document-card');
+    inputArgs.dataSourceKey = 'main';
+    inputArgs.workspaceShipmentId = '';
+    expect(documents.render().type).toBe('document-card');
+  });
+
+  it('откладывает документы ТС в фоновой вкладке редактора', () => {
+    const documents = Object.assign(new ProcessDocumentsBlockModel(), {
+      context: { view: { type: 'block', inputArgs: { collectionName: 'transport_runs', workspaceRunId: '24' } } },
+    });
+    const panel = documents.render() as React.ReactElement<DocumentsElementProps>;
+    expect(panel.props.children?.type).toBe('document-card');
   });
 
   it('uses the run form and run ID rather than the composite key of the workspace row', () => {

@@ -77,11 +77,11 @@ describe('Режимы документов в компании', () => {
     });
   });
 
-  it('работает с отдельной папкой выбранной поставки и загружает папку без сохранения рейса', async () => {
+  it('работает с отдельной папкой выбранной карточки ДТ и загружает папку без сохранения машины', async () => {
     const { rerender } = render(<ProcessDocumentsBlock shipmentId="42" />);
     await screen.findByRole('button', { name: 'Устав.pdf' });
-    expect(screen.getByRole('heading', { name: 'Документы поставки' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Документы поставки' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Документы ДТ' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Документы ДТ' })).toBeNull();
 
     const row = await screen.findByRole('button', { name: folder.title });
     expect(screen.queryByRole('button', { name: 'Настроить доступ' })).not.toBeInTheDocument();
@@ -117,7 +117,7 @@ describe('Режимы документов в компании', () => {
     );
   });
 
-  it.each(['ПКМ', 'троеточие'])('показывает действия только в меню подпапки поставки через %s', async (trigger) => {
+  it.each(['ПКМ', 'троеточие'])('показывает действия только в меню подпапки карточки ДТ через %s', async (trigger) => {
     const department = { id: '60', title: 'Менеджеры' };
     const nested = { id: '61', title: 'Инвойсы' };
     request.mockImplementation(async ({ data }) => ({
@@ -152,22 +152,25 @@ describe('Режимы документов в компании', () => {
     });
   });
 
-  it.each(['upload', 'view'] as const)('показывает заголовок сохранённой поставки в режиме %s', async (folderMode) => {
-    render(
-      <ProcessDocumentsBlock folderMode={folderMode} modelContext={{ collection: 'shipments', filterByTk: '42' }} />,
-    );
-    await screen.findByRole('button', { name: 'Устав.pdf' });
-    expect(screen.getByRole('heading', { name: 'Документы поставки' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Документы' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Документы поставки' })).toBeNull();
-  });
+  it.each(['upload', 'view'] as const)(
+    'показывает заголовок сохранённой карточки ДТ в режиме %s',
+    async (folderMode) => {
+      render(
+        <ProcessDocumentsBlock folderMode={folderMode} modelContext={{ collection: 'shipments', filterByTk: '42' }} />,
+      );
+      await screen.findByRole('button', { name: 'Устав.pdf' });
+      expect(screen.getByRole('heading', { name: 'Документы ДТ' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Документы' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Документы ДТ' })).toBeNull();
+    },
+  );
 
-  it('показывает заголовок документов рейса отдельно от навигации по папкам', async () => {
+  it('показывает заголовок документов машины отдельно от навигации по папкам', async () => {
     render(
       <ProcessDocumentsBlock folderMode="view" modelContext={{ collection: 'transport_runs', filterByTk: '87' }} />,
     );
-    expect(await screen.findByRole('heading', { name: 'Документы рейса' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Документы рейса' })).toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Документы ТС' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Документы ТС' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: folder.title }));
     fireEvent.click(await screen.findByRole('button', { name: 'К списку файлов' }));
     expect(request).toHaveBeenLastCalledWith(
@@ -261,16 +264,21 @@ describe('Режимы документов в компании', () => {
     );
   });
 
-  it('отправляет черновик только со штатным сохранением нового рейса и оставляет его после ошибки', async () => {
+  it('отправляет черновик только со штатным сохранением нового машины и оставляет его после ошибки', async () => {
     request.mockResolvedValueOnce({ data: { data: { canRead: true, canWrite: true } } }).mockResolvedValueOnce({
-      data: { data: { token: 'batch', files: [{ id: 'draft-file', name: 'Машина/Документы/Договор.txt', size: 4 }] } },
+      data: {
+        data: {
+          token: 'batch',
+          files: [{ id: 'draft-file', name: 'Транспортное средство/Документы/Договор.txt', size: 4 }],
+        },
+      },
     });
 
     const resource = new SingleRecordResource(new FlowContext()).setResourceName('transport_runs');
     resource.isNewRecord = true;
     const saveRequest = vi
       .fn()
-      .mockRejectedValueOnce(new Error('Исправьте данные рейса.'))
+      .mockRejectedValueOnce(new Error('Исправьте данные ТС.'))
       .mockResolvedValueOnce({ data: { data: { id: '99' } } });
     resource.setAPIClient({ request: saveRequest } as unknown as Parameters<typeof resource.setAPIClient>[0]);
     const form = { resource, model: { emitter: { on: vi.fn(), off: vi.fn() } } };
@@ -283,23 +291,23 @@ describe('Режимы документов в компании', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Загрузить' }));
     expect(screen.getByRole('button', { name: 'Новая папка' })).toBeVisible();
-    expect(screen.getByText('Документы рейса')).toBeVisible();
+    expect(screen.getByText('Документы ТС')).toBeVisible();
     const file = new File(['test'], 'Договор.txt');
-    Object.defineProperty(file, 'webkitRelativePath', { value: 'Машина/Документы/Договор.txt' });
+    Object.defineProperty(file, 'webkitRelativePath', { value: 'Транспортное средство/Документы/Договор.txt' });
     const input = (await screen.findByRole('dialog', { name: 'Загрузка документов' })).querySelector(
       'input[webkitdirectory]',
     );
     if (!input) throw new Error('Не найден выбор папки.');
     fireEvent.change(input, { target: { files: [file] } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Машина' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Транспортное средство' }));
     fireEvent.click(screen.getByRole('button', { name: 'Документы' }));
     expect(screen.queryByRole('button', { name: '..', exact: true })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Машина' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Транспортное средство' }));
     fireEvent.click(screen.getByRole('button', { name: 'Документы' }));
     expect(screen.getByText('Договор.txt')).toBeVisible();
     const staged = request.mock.calls.find(([config]) => config.url === 'processDocumentDrafts:stage')?.[0];
     expect(staged.params).toEqual({ resource: 'transport_runs', recordId: null });
-    expect(JSON.parse(staged.data.get('filePaths'))).toEqual(['Машина/Документы/Договор.txt']);
+    expect(JSON.parse(staged.data.get('filePaths'))).toEqual(['Транспортное средство/Документы/Договор.txt']);
     expect(saveRequest).not.toHaveBeenCalled();
     await act(async () => {
       await expect(resource.save({ test: 'рейс' })).rejects.toBeDefined();
@@ -316,11 +324,11 @@ describe('Режимы документов в компании', () => {
     expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocumentDrafts:discard' }));
   });
 
-  it('показывает действия в корне документов сохранённого рейса и внутри папок', async () => {
+  it('показывает действия в корне документов сохранённого машины и внутри папок', async () => {
     render(
       <ProcessDocumentsBlock folderMode="upload" modelContext={{ collection: 'transport_runs', filterByTk: '99' }} />,
     );
-    expect(await screen.findByRole('heading', { name: 'Документы рейса' })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Документы ТС' })).toBeVisible();
     const folderButton = await screen.findByRole('button', { name: folder.title });
     fireEvent.click(await screen.findByRole('button', { name: /Загрузить/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Загрузка документов' });
@@ -428,7 +436,7 @@ describe('Режимы документов в компании', () => {
     );
   });
 
-  it('проверяет ВЭД выбранной компании до показа блока в новой поставке', async () => {
+  it('проверяет ВЭД выбранной компании до показа блока в новой карточке ДТ', async () => {
     request.mockResolvedValueOnce({ data: { data: { canRead: false, canWrite: false } } });
     const resource = new SingleRecordResource(new FlowContext()).setResourceName('shipments');
     resource.isNewRecord = true;
@@ -455,7 +463,7 @@ describe('Режимы документов в компании', () => {
   });
 
   it.each(['строку папки', 'окно загрузки'])(
-    'ставит файл и папку в черновик поставки при сбросе на %s',
+    'ставит файл и папку в черновик карточки ДТ при сбросе на %s',
     async (mode) => {
       const resource = new SingleRecordResource(new FlowContext()).setResourceName('shipments');
       resource.setFilterByTk('42');
@@ -550,7 +558,7 @@ describe('Режимы документов в компании', () => {
     },
   );
 
-  it('принимает сброс прямо на папку новой поставки, но не в её корень', async () => {
+  it('принимает сброс прямо на папку новой карточки ДТ, но не в её корень', async () => {
     const binding: ShipmentDocumentDraftBinding = {
       form: {} as ShipmentDocumentDraftBinding['form'],
       companyPath: () => ['company'],

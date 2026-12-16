@@ -26,7 +26,7 @@ import { CompanyRequestDocuments } from './CompanyRequestDocuments';
 
 type ProcessResourceKey = string | number;
 
-const shipmentHeading = { title: 'Документы поставки', titleAsHeading: true, folderActionsInMenu: true };
+const shipmentHeading = { title: 'Документы ДТ', titleAsHeading: true, folderActionsInMenu: true };
 
 interface DocumentsBlockProps {
   folderMode?: 'view' | 'upload';
@@ -69,7 +69,7 @@ function ShipmentDocuments({ shipmentId, modelContext }: Pick<DocumentsBlockProp
   }
 
   if (processTarget.status !== 'ready' && processTarget.status !== 'new') {
-    return <Alert type="info" showIcon message="Сначала сохраните поставку, чтобы открыть документы." />;
+    return <Alert type="info" showIcon message="Сначала сохраните карточку ДТ, чтобы открыть документы." />;
   }
 
   return (

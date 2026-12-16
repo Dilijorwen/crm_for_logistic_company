@@ -167,6 +167,7 @@ export function usePermissionEditor(api: ProcessDocumentsApi, targets: Permissio
       } else if (first.kind === 'section') {
         await api.setSectionAccess(first.section, first.companyId, first.rules, first.expectedRules);
       } else if (first.kind === 'pattern') {
+        if (first.folderId == null) throw new Error('Папка не найдена.');
         await api.setFolderPatternAccess(first.folderId, first.key, first.rules, first.expectedRules);
       } else if (String(first.folderId).startsWith('virtual-folder:')) {
         if (!saveVirtual) throw new Error('Папка не найдена.');

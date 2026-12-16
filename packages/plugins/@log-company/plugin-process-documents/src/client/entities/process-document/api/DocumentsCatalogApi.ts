@@ -49,10 +49,13 @@ function isCatalogFolder(value: unknown): value is CatalogFolder {
 }
 
 function isCatalogFile(value: unknown): value is CatalogItem {
-  const { id, title, createdAt, file_size, author } = record(value);
+  const { id, title, createdAt, file_size, author, isActive, visibleSections } = record(value);
   return (
     catalogIdentifier(id) !== undefined &&
     typeof title === 'string' &&
+    (isActive === undefined || typeof isActive === 'boolean') &&
+    (visibleSections === undefined ||
+      (Array.isArray(visibleSections) && visibleSections.every((key) => typeof key === 'string'))) &&
     (createdAt === undefined || typeof createdAt === 'string') &&
     (file_size === undefined || typeof file_size === 'number') &&
     (author === undefined || typeof author === 'string')

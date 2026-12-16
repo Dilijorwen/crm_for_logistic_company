@@ -108,7 +108,7 @@ export function DocumentFolderAccessDialog({
   });
   const knownOwner =
     scope && 'runId' in scope && scope.runId != null
-      ? 'во всех рейсах'
+      ? 'во всех ТС'
       : scope?.shipmentId != null
         ? 'во всех поставках'
         : scope && 'companyArea' in scope && scope.companyArea === 'company'
@@ -167,7 +167,7 @@ export function DocumentFolderAccessDialog({
                     label: ownerRoot
                       ? scope?.shipmentId != null
                         ? 'Только эта поставка'
-                        : 'Только этот рейс'
+                        : 'Только это ТС'
                       : 'Только эта папка',
                   },
                   {
@@ -175,7 +175,7 @@ export function DocumentFolderAccessDialog({
                     label: ownerRoot
                       ? scope?.shipmentId != null
                         ? 'Все поставки'
-                        : 'Все рейсы'
+                        : 'Все ТС'
                       : ownerLabel
                         ? 'Такие папки ' + ownerLabel
                         : 'Все однотипные папки',

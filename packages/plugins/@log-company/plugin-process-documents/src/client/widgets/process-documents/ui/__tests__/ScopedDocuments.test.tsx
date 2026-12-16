@@ -9,21 +9,39 @@
 
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { ConfigProvider, theme } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { openDocumentTab } from '../DocumentPreviewDialog';
 import { ScopedDocuments } from '../ScopedDocuments';
+import { ShipmentWithOrders } from '../ShipmentWithOrders';
+import { FormDocumentListContext } from '../DocumentsList';
 import { CompanyFilesBlock } from '../CompanyFilesBlock';
+import { CargoOrderDocuments } from '../CargoOrderDocuments';
 import { DocumentCatalogContext } from '../DocumentCatalogContext';
 import { DocumentSectionAccessDialog } from '../DocumentSectionAccessDialog';
 import { ProcessDocumentsApi } from '../../../../entities/process-document';
 import type { DocumentAccessRule } from '../../../../../contracts/processDocuments';
 
 const { request, list } = vi.hoisted(() => ({ request: vi.fn(), list: vi.fn() }));
-const client = { request, resource: () => ({ list }) };
+const listClients = vi.fn();
+const client = {
+  auth: { role: 'operator' },
+  request,
+  resource: (name: string) => ({ list: name === 'russian_clients' ? listClients : list }),
+};
 
-vi.mock('@nocobase/client', () => ({ useAPIClient: () => client, css: () => '' }));
+vi.mock('@nocobase/client', () => ({
+  useAPIClient: () => client,
+  useApp: () => ({
+    getComponent: (name: string) =>
+      name === 'CargoShipmentOrders'
+        ? ({ onOrderSaved }: { onOrderSaved(): void }) => <button onClick={onOrderSaved}>Сохранить заказ</button>
+        : undefined,
+  }),
+  css: () => '',
+}));
 
 const scope = { companyId: '10', runId: '87' };
 const folder = { id: '55', title: 'Декларантам', grants: null };
@@ -31,6 +49,8 @@ const folder = { id: '55', title: 'Декларантам', grants: null };
 describe('Доступ к открытой папке', () => {
   beforeEach(() => {
     request.mockReset();
+    client.auth.role = 'operator';
+    listClients.mockReset();
     list.mockResolvedValue({ data: { data: [{ name: 'declarant', title: 'Декларанты' }] } });
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
@@ -55,11 +75,206 @@ describe('Доступ к открытой папке', () => {
     });
   }
 
+  function loadShipmentWithOrder() {
+    list.mockResolvedValue({
+      data: {
+        data: [
+          { id: '25', shipment_id: '10', client_id: 7 },
+          { id: '4', shipment_id: '999', client_id: 22 },
+          { id: '5', shipment_id: null, client_id: 23 },
+          { id: '6', client_id: 24 },
+        ],
+      },
+    });
+    listClients.mockResolvedValue({ data: { data: [{ id: '7', name: ' Иванов ' }] } });
+    const cargo = { id: '8', title: 'Карго' };
+    request.mockImplementation(async ({ url, data }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: { shipments: true } } };
+      const order = data.cargoOrderId === '25';
+      const inside = data.folderId === '8';
+      return {
+        data: {
+          currentFolder: inside ? cargo : null,
+          breadcrumbs: inside ? [cargo] : [],
+          folders: inside || order ? [] : [cargo],
+          files: order ? [{ id: '36', title: 'Счёт.pdf' }] : [],
+          permissions: { canWrite: false, canDelete: false },
+        },
+      };
+    });
+  }
+
+  it('показывает в Карго только папки связанной поставки и возвращается на один уровень свайпом', async () => {
+    loadShipmentWithOrder();
+    render(<ScopedDocuments requestScope={{ shipmentId: '10' }} title="Документы поставки" titleAsHeading />);
+    fireEvent.click(await screen.findByText('Карго'));
+    const link = await screen.findByText('КГ-25 — Иванов');
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ filter: { shipment_id: '10' } }), expect.anything());
+    expect(screen.queryByText(/^КГ-[456]\b/)).toBeNull();
+    expect(listClients).toHaveBeenCalledWith(
+      expect.objectContaining({ filter: { id: { $in: ['7'] } }, fields: ['id', 'name'] }),
+      expect.anything(),
+    );
+    fireEvent.click(link);
+    const file = await screen.findByText('Счёт.pdf');
+    fireEvent.wheel(file, { deltaX: -15, deltaY: 110 });
+    expect(file).toBeInTheDocument();
+    fireEvent.wheel(file, { deltaX: -90, deltaY: 3 });
+    fireEvent.wheel(screen.getByText('КГ-25 — Иванов'), { deltaX: -85, deltaY: 2 });
+    await waitFor(() => expect(screen.queryByText('Счёт.pdf')).toBeNull());
+    expect(screen.getByText('КГ-25 — Иванов')).toBeInTheDocument();
+  });
+
+  it('запрашивает имена пакетом и не подставляет имя из закрытого справочника', async () => {
+    loadShipmentWithOrder();
+    list.mockResolvedValue({
+      data: {
+        data: [
+          { id: 25, shipment_id: 10, client: { id: 7 } },
+          { id: 26, shipment_id: 10, client_id: '7' },
+          { id: 27, shipment_id: 10, client_id: 8, client: { id: 8, name: 'Скрытый клиент' } },
+          { id: 28, shipment_id: 10, client_id: 9 },
+        ],
+      },
+    });
+    listClients.mockResolvedValue({
+      data: {
+        data: [
+          { id: 7, name: 'Иванов' },
+          { id: 9, name: '   ' },
+        ],
+      },
+    });
+    render(<ScopedDocuments requestScope={{ shipmentId: '10' }} />);
+    fireEvent.click(await screen.findByText('Карго'));
+    await screen.findByText('КГ-25 — Иванов');
+    expect(screen.getByText('КГ-26 — Иванов')).toBeVisible();
+    expect(screen.getByText('КГ-27')).toBeVisible();
+    expect(screen.getByText('КГ-28')).toBeVisible();
+    expect(listClients).toHaveBeenCalledTimes(1);
+    expect(listClients.mock.calls[0][0].filter).toEqual({ id: { $in: ['7', '8', '9'] } });
+  });
+
+  it('не показывает непривязанные заказы и не запрашивает их клиентов', async () => {
+    loadShipmentWithOrder();
+    list.mockResolvedValue({ data: { data: [{ id: '25', shipment_id: null, client_id: 7 }] } });
+    render(<CompanyFilesBlock root={{ type: 'shipment', shipment: { id: '10', title: 'Поставка №10' } }} />);
+    fireEvent.click(await screen.findByText('Карго'));
+    await screen.findByText('Папка пуста');
+    expect(screen.queryByText(/^КГ-/)).toBeNull();
+    expect(listClients).not.toHaveBeenCalled();
+  });
+
+  it('обновляет подпись открытой папки при поздней загрузке имени клиента', async () => {
+    loadShipmentWithOrder();
+    let finish!: () => void;
+    listClients.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ data: { data: [{ id: '7', name: 'Иванов' }] } });
+        }),
+    );
+    render(<CompanyFilesBlock root={{ type: 'shipment', shipment: { id: '10', title: 'Поставка №10' } }} />);
+    fireEvent.click(await screen.findByText('Карго'));
+    fireEvent.click(await screen.findByText('КГ-25'));
+    const file = await screen.findByText('Счёт.pdf');
+    await act(async () => finish());
+    expect(screen.getByRole('navigation', { name: 'Путь к документам' })).toHaveTextContent('КГ-25 — Иванов');
+    expect(file).toBeVisible();
+  });
+
+  it('при запрете справочника открывает документы по номеру заказа', async () => {
+    loadShipmentWithOrder();
+    listClients.mockRejectedValue({ response: { status: 403 } });
+    render(<ScopedDocuments requestScope={{ shipmentId: '10' }} />);
+    fireEvent.click(await screen.findByText('Карго'));
+    fireEvent.click(await screen.findByText('КГ-25'));
+    expect(await screen.findByText('Счёт.pdf')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('показывает имя в документах самого заказа и убирает его при смене роли', async () => {
+    loadShipmentWithOrder();
+    const view = render(<CargoOrderDocuments orderId="25" clientId="7" />);
+    expect(await screen.findByText('Карго / КГ-25 — Иванов')).toBeVisible();
+    expect(await screen.findByText('Счёт.pdf')).toBeVisible();
+    client.auth.role = 'reader';
+    listClients.mockResolvedValue({ data: { data: [] } });
+    await act(async () => view.rerender(<CargoOrderDocuments orderId="25" clientId="7" />));
+    expect(screen.getByText('Карго / КГ-25')).toBeVisible();
+    expect(screen.queryByText(/Иванов/)).toBeNull();
+  });
+
+  it('после отвязки в блоке заказов убирает папку заказа и возвращает черновики поставки', async () => {
+    loadShipmentWithOrder();
+    render(
+      <ShipmentWithOrders shipmentId="10">
+        <FormDocumentListContext.Provider
+          value={{
+            files: [{ id: 'draft', title: 'Документ поставки.pdf' }],
+            controls: () => <button>Очистить черновик</button>,
+          }}
+        >
+          <ScopedDocuments requestScope={{ shipmentId: '10' }} title="Документы поставки" titleAsHeading />
+        </FormDocumentListContext.Provider>
+      </ShipmentWithOrders>,
+    );
+    fireEvent.click(await screen.findByText('Карго'));
+    fireEvent.click(await screen.findByText('КГ-25 — Иванов'));
+    await screen.findByText('Счёт.pdf');
+    expect(screen.queryByText('Документ поставки.pdf')).toBeNull();
+    expect(screen.queryByText('Очистить черновик')).toBeNull();
+    list.mockResolvedValue({ data: { data: [{ id: '26', shipment_id: '10' }] } });
+    fireEvent.click(screen.getByText('Сохранить заказ'));
+    await screen.findByText('КГ-26');
+    expect(screen.queryByText(/^КГ-25\b/)).toBeNull();
+    expect(screen.queryByText('Счёт.pdf')).toBeNull();
+    expect(screen.getByText('Документ поставки.pdf')).toBeVisible();
+    expect(screen.getByText('Очистить черновик')).toBeVisible();
+  });
+
+  it('отключает поиск по поставке внутри заказа и возвращает его при выходе в Карго', async () => {
+    loadShipmentWithOrder();
+    render(<CompanyFilesBlock root={{ type: 'shipment', shipment: { id: '10', title: 'Поставка №10' } }} />);
+    fireEvent.click(await screen.findByText('Карго'));
+    fireEvent.click(await screen.findByText('КГ-25 — Иванов'));
+    await screen.findByText('Счёт.pdf');
+    expect(screen.getByRole('navigation', { name: 'Путь к документам' })).toHaveTextContent('КГ-25 — Иванов');
+    const search = screen.getByRole('textbox', { name: 'Поиск по файлам' });
+    expect(search).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Карго' }));
+    await waitFor(() => expect(search).toBeEnabled());
+  });
+
+  it('открывает безопасный предпросмотр в отдельной вкладке и освобождает его при закрытии', async () => {
+    const page = document.implementation.createHTMLDocument();
+    const tab = Object.assign(new EventTarget(), { opener: window as Window | null, document: page, close: vi.fn() });
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+    try {
+      const file = { name: '<img src=x>.exe', load: vi.fn() };
+      await act(async () => {
+        expect(openDocumentTab(file)).toBe(true);
+      });
+      expect(open).toHaveBeenCalledWith('about:blank', '_blank');
+      expect(tab.opener).toBeNull();
+      expect(page.title).toBe(file.name);
+      expect(page.querySelector('img')).toBeNull();
+      expect(page.body.textContent).toContain('Скачать');
+      expect(file.load).not.toHaveBeenCalled();
+      act(() => {
+        tab.dispatchEvent(new Event('pagehide'));
+      });
+      expect(page.body.textContent).toBe('');
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   function renderCatalog(readOnly = false) {
     return render(
       <DocumentCatalogContext.Provider
         value={{
-          path: ['Компании', 'Агробизнес', 'ВЭД', 'Рейс №87'],
+          path: ['Компании', 'Агробизнес', 'ВЭД', 'ТС №87'],
           manageAccess: true,
           onCompanyFolderLocationChange: vi.fn(),
         }}
@@ -152,7 +367,7 @@ describe('Доступ к открытой папке', () => {
       };
     });
     render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Агробизнес' }));
+    expect(await screen.findByRole('button', { name: 'Агробизнес' })).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(await screen.findByRole('button', { name: requestFolder.title }));
     fireEvent.click(await screen.findByRole('button', { name: companyDocuments.title }));
 
@@ -160,40 +375,47 @@ describe('Доступ к открытой папке', () => {
     const path = within(navigation);
     const currentFolder = () => navigation.querySelector('[aria-current="page"]');
     await waitFor(() => expect(currentFolder()).toHaveTextContent(companyDocuments.title));
-    expect(path.getAllByRole('button').map((crumb) => crumb.textContent)).toEqual([
-      'Компании',
-      'Агробизнес',
-      requestFolder.title,
-    ]);
+    expect(path.getByRole('button', { name: 'Назад' })).toBeVisible();
+    expect(
+      path
+        .getAllByRole('button')
+        .map((crumb) => crumb.textContent)
+        .filter(Boolean),
+    ).toEqual(['Главная', requestFolder.title]);
     expect(screen.getAllByText('Агробизнес')).toHaveLength(1);
     fireEvent.click(path.getByRole('button', { name: requestFolder.title }));
     await waitFor(() => expect(currentFolder()).toHaveTextContent(requestFolder.title));
     expect(await screen.findByRole('button', { name: companyDocuments.title })).toBeVisible();
-    fireEvent.click(path.getByRole('button', { name: 'Агробизнес' }));
-    await waitFor(() => expect(currentFolder()).toHaveTextContent('Агробизнес'));
+    fireEvent.click(path.getByRole('button', { name: 'Главная' }));
+    await waitFor(() => expect(currentFolder()).toHaveTextContent('Главная'));
     expect(await screen.findByRole('button', { name: requestFolder.title })).toBeVisible();
   });
 
-  it.each(['ПКМ', '⋯'])('открывает настройки конкретной компании с нулевого уровня через %s', async (trigger) => {
+  it.each(['ПКМ', 'замок'])('открывает настройки конкретной компании с нулевого уровня через %s', async (trigger) => {
     request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:accessJournal')
+        return { data: { companies: [{ id: '10', title: 'Нептун' }], sections: [], patterns: [], folders: [] } };
       if (url === 'processDocuments:catalogList')
         return { data: { data: [{ id: '10', title: 'Нептун' }], meta: { total: 1 } } };
       if (url === 'processDocuments:sectionPermissions')
         return { data: { sections: { company: true }, canManageAccess: true } };
       if (url === 'processDocuments:list')
-        return { data: { folders: [], files: [], breadcrumbs: [], permissions: {} } };
+        return {
+          data: { folders: [], files: [], breadcrumbs: [], permissions: { canWrite: false, canDelete: false } },
+        };
       return { data: { rules: [], inherited: [] } };
     });
     render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
     const row = await screen.findByRole('button', { name: 'Нептун' });
-    await screen.findByRole('button', { name: /Права на документы/ });
-    if (trigger === 'ПКМ') fireEvent.contextMenu(row);
-    else fireEvent.click(screen.getByRole('button', { name: 'Действия: Нептун' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Права папки' }));
+    expect(screen.getByRole('button', { name: 'Права на документы' })).toBeVisible();
+    if (trigger === 'ПКМ') {
+      fireEvent.contextMenu(row);
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Права папки' }));
+    } else fireEvent.click(screen.getByRole('button', { name: 'Права на документы Нептун' }));
     await screen.findByRole('dialog', { name: 'Права на документы · Нептун' });
-    expect(request).toHaveBeenCalledWith(
-      expect.objectContaining({ url: 'processDocuments:getSectionAccess', data: { companyId: '10', section: 'ved' } }),
-    );
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Показать правила' })).toBeVisible());
+    expect(screen.getByText('Нептун', { selector: '.ant-select-selection-item' })).toBeVisible();
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:accessJournal', data: {} }));
   });
 
   it('открывает права конкретной папки через меню строки', async () => {
@@ -203,62 +425,46 @@ describe('Доступ к открытой папке', () => {
     expect(screen.queryByRole('button', { name: 'Настроить доступ' })).toBeNull();
     fireEvent.contextMenu(row, { clientX: 20, clientY: 40 });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Права папки' }));
-    await waitFor(() => expect(screen.getByText('Компании / Агробизнес / ВЭД / Рейс №87 / Декларантам')).toBeVisible());
+    await waitFor(() => expect(screen.getByText('Компании / Агробизнес / ВЭД / ТС №87 / Декларантам')).toBeVisible());
     expect(screen.queryByRole('button', { name: 'Доступ к папке' })).toBeNull();
   });
 
   it('показывает пользовательские папки первого уровня в общих и локальных правах', async () => {
-    list.mockResolvedValue({ data: { data: [{ name: 'clerk', title: 'Сотрудники' }] } });
-    request.mockImplementation(async ({ url }) => ({
-      data:
-        url === 'processDocuments:listCompanyFolderPatterns'
-          ? { folders: [{ id: '60', title: 'Внутренний архив' }] }
-          : url === 'processDocuments:getFolderPatternAccess'
-            ? {
-                key: 'archive',
-                ownerLabel: 'во всех компаниях',
-                path: ['Внутренний архив'],
-                matchCount: 1,
-                matches: ['Агробизнес / Внутренний архив'],
-                rules: [],
-                constraints: [],
-              }
-            : url === 'processDocuments:list'
-              ? {
-                  breadcrumbs: [],
-                  files: [],
-                  folders: [
-                    { id: '60', title: 'Внутренний архив' },
-                    { id: '61', title: 'По запросу' },
-                  ],
-                  permissions: { canWrite: true, canDelete: true },
-                }
-              : url === 'processDocuments:getFolderConstraints'
-                ? {
-                    constraints: [
-                      {
-                        type: 'section',
-                        section: 'company',
-                        title: 'Компания',
-                        policies: [
-                          { rules: [{ kind: 'role', subject: 'clerk', rights: { read: false } }], inherited: [] },
-                        ],
-                      },
-                    ],
-                  }
-                : { rules: [], inherited: [] },
-    }));
+    list.mockResolvedValue({
+      data: { data: [{ name: 'clerk', title: 'Делопроизводители', id: '42', nickname: 'Сотрудник' }] },
+    });
+    const key = '["company","внутренний архив"]';
+    const company = { id: '10', title: 'Агробизнес' };
+    const title = 'Внутренний архив';
+    request.mockResolvedValue({
+      data: {
+        companies: [company],
+        sections: [],
+        patterns: [{ key, owner: 'company', folderId: '60', path: [title], matchCount: 1, rules: [] }],
+        folders: [
+          { id: '60', parentId: null, title, key, companyIds: ['10'], ownerId: '10', ownerTitle: '', grants: null },
+        ],
+      },
+    });
     const api = new ProcessDocumentsApi(client);
     const handlers = { onClose: vi.fn(), onSaved: vi.fn() };
+    async function chooseArchive() {
+      fireEvent.click(await screen.findByRole('button', { name: /Добавить правило/ }));
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Кому' }));
+      fireEvent.click(await screen.findByText('Делопроизводители', { selector: '.ant-select-item-option-content' }));
+      fireEvent.click(screen.getByRole('button', { name: title }));
+    }
     const { unmount } = render(<DocumentSectionAccessDialog api={api} {...handlers} />);
-    await waitFor(() => expect(screen.getByText('По запросу')).toBeVisible());
-    expect(await screen.findByText('Совпадений 1 · во всех компаниях')).toBeVisible();
+    await chooseArchive();
+    await waitFor(() => expect(screen.getByText(/1 папка сейчас/)).toBeVisible());
     for (const right of ['Просмотр', 'Переименование', 'Удаление']) {
       const field = screen.getByRole('checkbox', { name: 'Внутренний архив · ' + right });
       expect(field).not.toBeChecked();
       expect(field).toBeDisabled();
     }
+    fireEvent.click(screen.getByRole('button', { name: 'Файлы в корне компании' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Файлы в корне компании · Просмотр' }));
+    fireEvent.click(screen.getByRole('button', { name: title }));
     expect(screen.getByRole('checkbox', { name: 'Внутренний архив · Просмотр' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Внутренний архив · Просмотр' })).toBeEnabled();
     expect(screen.getByRole('checkbox', { name: 'Внутренний архив · Удаление' })).toBeDisabled();
@@ -266,15 +472,10 @@ describe('Доступ к открытой папке', () => {
     expect(screen.queryByText('По запросу / Учредительные документы')).toBeNull();
     expect(request.mock.calls.some(([config]) => config.url === 'processDocuments:list')).toBe(false);
     unmount();
-    render(<DocumentSectionAccessDialog api={api} company={{ id: '10', title: 'Агробизнес' }} {...handlers} />);
-    await waitFor(() => expect(screen.getByText('Внутренний архив')).toBeVisible());
-    expect(screen.getAllByText('По запросу')).toHaveLength(1);
-    expect(request).toHaveBeenCalledWith(
-      expect.objectContaining({
-        url: 'processDocuments:list',
-        data: { companyId: '10', companyArea: 'company', folderId: null },
-      }),
-    );
+    render(<DocumentSectionAccessDialog api={api} company={company} {...handlers} />);
+    await chooseArchive();
+    expect(screen.getAllByRole('button', { name: 'По запросу' })).toHaveLength(1);
+    await waitFor(() => expect(screen.getByText(/ID папки 60/)).toBeVisible());
     const read = await screen.findByRole('checkbox', { name: 'Внутренний архив · Просмотр' });
     expect(read).not.toBeChecked();
     expect(read).toBeDisabled();
@@ -284,29 +485,32 @@ describe('Доступ к открытой папке', () => {
     let rules: DocumentAccessRule[] = [
       { kind: 'role', subject: 'manager', rights: { read: true, write: true, rename: false } },
     ];
-    list.mockResolvedValue({ data: { data: [{ name: 'manager', title: 'Менеджер' }] } });
+    list.mockResolvedValue({ data: { data: [{ name: 'manager', title: 'Менеджер', id: '18', nickname: 'Анна' }] } });
     request.mockImplementation(async ({ url, data }) => {
-      if (url === 'processDocuments:listCompanyFolderPatterns') return { data: { folders: [] } };
-      if (url === 'processDocuments:setSectionAccess') {
-        rules = data.rules;
+      if (url === 'processDocuments:saveAccessChanges') {
+        rules = data.changes[0].rules;
         return { data: true };
       }
-      return { data: { rules, inherited: [] } };
+      return {
+        data: { companies: [], sections: [{ section: 'ved', companyId: null, rules }], patterns: [], folders: [] },
+      };
     });
 
     const api = new ProcessDocumentsApi(client);
     const handlers = { onClose: vi.fn(), onSaved: vi.fn() };
     const { unmount } = render(<DocumentSectionAccessDialog api={api} {...handlers} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Изменить правило для ВЭД · Менеджер' }));
     const checkbox = await screen.findByRole('checkbox', { name: 'ВЭД · Удаление' });
     expect(checkbox).not.toBeChecked();
     fireEvent.click(checkbox);
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить права' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить правило' }));
     await waitFor(() => expect(handlers.onSaved).toHaveBeenCalledOnce());
     expect(rules).toEqual([
       { kind: 'role', subject: 'manager', rights: { read: true, write: true, rename: false, delete: true } },
     ]);
     unmount();
     render(<DocumentSectionAccessDialog api={api} {...handlers} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Изменить правило для ВЭД · Менеджер' }));
     expect(await screen.findByRole('checkbox', { name: 'ВЭД · Удаление' })).toBeChecked();
   });
 
@@ -327,6 +531,12 @@ describe('Доступ к открытой папке', () => {
     fireEvent.drop(list, {
       dataTransfer: { types: ['Files'], files: [], items: [{ webkitGetAsEntry: () => directory }] },
     });
+    const dialog = within(await screen.findByRole('dialog', { name: 'Загрузка папки' }));
+    expect(dialog.getByText('Сканы')).toBeInTheDocument();
+    expect(dialog.getByText('Акт.txt')).toBeInTheDocument();
+    expect(dialog.getByText('Архив')).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:uploadFiles' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Загрузить папку' }));
     await waitFor(() => {
       const upload = request.mock.calls.find(([config]) => config.url === 'processDocuments:uploadFiles')?.[0];
       expect(JSON.parse(upload?.data.get('filePaths'))).toEqual(['Сканы/Акт.txt']);
@@ -409,7 +619,7 @@ describe('Доступ к открытой папке', () => {
       });
       const root =
         type === 'run'
-          ? ({ type: 'run', run: { id: '87', title: 'Рейс №87' } } as const)
+          ? ({ type: 'run', run: { id: '87', title: 'ТС №87' } } as const)
           : ({ type: 'shipment', shipment: { id: '42', title: 'Поставка №42' } } as const);
       render(<CompanyFilesBlock root={root} readOnly={readOnly} />);
 

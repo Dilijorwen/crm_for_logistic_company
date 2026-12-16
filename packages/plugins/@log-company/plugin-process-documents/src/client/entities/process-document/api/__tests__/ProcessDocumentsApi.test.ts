@@ -100,6 +100,18 @@ describe('ProcessDocumentsApi contract', () => {
     });
   });
 
+  it('получает журнал единым запросом и отличает ошибку формата от пустого журнала', async () => {
+    const journal = { companies: [{ id: '5', title: 'Нептун' }], sections: [], patterns: [], folders: [] };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { data: journal } })
+      .mockResolvedValueOnce({ data: { ...journal, patterns: [{}] } });
+    const api = new ProcessDocumentsApi({ request });
+    expect(await api.accessJournal()).toEqual(journal);
+    expect(request).toHaveBeenCalledWith({ method: 'post', url: 'processDocuments:accessJournal', data: {} });
+    await expect(api.accessJournal()).rejects.toThrow('некорректный журнал правил');
+  });
+
   it('uploads the folder hierarchy to the draft scope', async () => {
     const request = vi.fn().mockResolvedValue({});
     const api = new ProcessDocumentsApi({ request });
