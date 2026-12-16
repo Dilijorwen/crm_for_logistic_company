@@ -21,6 +21,20 @@ afterEach(() => {
 });
 
 describe('VM deployment', () => {
+  it.each([
+    ['21.0.0', 1],
+    ['22.0.0', 0],
+  ])('checks Node.js %s without throwing', (version, exitCode) => {
+    const script = readFileSync(join(deploy, 'bootstrap-ubuntu.sh'), 'utf8');
+    const versionCheck = script.match(/node -e '([^']+)'/)?.[1];
+    if (!versionCheck) throw new Error('Node.js version check is missing');
+
+    const probe = `Object.defineProperty(process.versions, 'node', { value: process.argv[1] }); ${versionCheck}`;
+    const result = spawnSync(process.execPath, ['-e', probe, version], { encoding: 'utf8' });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(exitCode);
+  });
+
   it('builds every Log Company plugin and deploys Cargo last', () => {
     const script = readFileSync(join(deploy, 'deploy.sh'), 'utf8');
     const plugins = script.match(/^plugins=\(\n([\s\S]*?)^\)/m)?.[1];

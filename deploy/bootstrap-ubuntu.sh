@@ -29,7 +29,7 @@ elif ! docker compose version >/dev/null 2>&1 || ! docker buildx version >/dev/n
 fi
 systemctl enable --now docker
 
-if ! command -v node >/dev/null || ! node -e 'process.exit(process.versions.node.split(".")[0] < 22)'; then
+if ! command -v node >/dev/null || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
   key_dir="$(mktemp -d)"
   trap 'rm -rf -- "${key_dir}"' EXIT
   curl --fail --silent --show-error --location \
