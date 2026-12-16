@@ -12,6 +12,7 @@ import type { Context } from '@nocobase/actions';
 import { SaxesParser } from 'saxes';
 import type { DriveEntry, DriveFile } from '../../../application/DocumentDrive';
 import { DavError, driveNames, href } from './DrivePath';
+import { supportedLock, type WebDavLocks } from './WebDavLocks';
 
 const dav = 'DAV:';
 const microsoft = 'urn:schemas-microsoft-com:';
@@ -65,7 +66,7 @@ async function selection(context: Context): Promise<Selection> {
   return { mode, properties };
 }
 
-function response(entry: DriveEntry, path: string[], request: Selection) {
+function response(entry: DriveEntry, path: string[], request: Selection, locks: WebDavLocks) {
   const directory = entry.kind === 'folder';
   const fields = new Map([
     ['displayname', xml(path[path.length - 1] ?? entry.title)],
@@ -82,6 +83,8 @@ function response(entry: DriveEntry, path: string[], request: Selection) {
   if (entry.kind === 'file') {
     if (entry.size !== undefined) fields.set('getcontentlength', String(entry.size));
     fields.set('getetag', xml(etag(entry)));
+    fields.set('supportedlock', entry.replace ? supportedLock : '');
+    fields.set('lockdiscovery', locks.discovery(entry, path));
   }
   const attributes = directory ? '00000010' : entry.replace ? '00000020' : '00000021';
   const requested =
@@ -115,14 +118,14 @@ function response(entry: DriveEntry, path: string[], request: Selection) {
   );
 }
 
-export async function propfind(context: Context, entry: DriveEntry, path: string[]) {
+export async function propfind(context: Context, entry: DriveEntry, path: string[], locks: WebDavLocks) {
   const depth = context.get('depth') || '1';
   if (!['0', '1'].includes(depth)) throw new DavError(403);
   const request = await selection(context);
-  const responses = [response(entry, path, request)];
+  const responses = [response(entry, path, request, locks)];
   if (depth === '1' && entry.kind === 'folder') {
     for (const child of driveNames((await entry.list()).entries)) {
-      responses.push(response(child.entry, [...path, child.name], request));
+      responses.push(response(child.entry, [...path, child.name], request, locks));
     }
   }
   context.status = 207;

@@ -23,8 +23,9 @@ import type { UploadedDocumentFile } from '../../../application/UploadProcessDoc
 import type { ProcessDocumentsActions } from '../ProcessDocumentsController';
 import { DavError, drivePath, locate } from './DrivePath';
 import { etag, propfind } from './Properties';
+import { WebDavLocks } from './WebDavLocks';
 
-const methods = ['OPTIONS', 'PROPFIND', 'HEAD', 'GET', 'MKCOL', 'PUT', 'DELETE', 'MOVE'];
+const methods = ['OPTIONS', 'PROPFIND', 'HEAD', 'GET', 'MKCOL', 'PUT', 'DELETE', 'MOVE', 'LOCK', 'UNLOCK'];
 type Target = Awaited<ReturnType<typeof locate>>;
 type Operations = Pick<ProcessDocumentsActions, 'uploadFiles' | 'deleteFile' | 'deleteFolder' | 'renameEntry'>;
 
@@ -41,7 +42,6 @@ function checkConditions(ctx: Context, entry?: DriveEntry) {
     value === '*' ? !!entry : !!tag && value.split(',').some((item) => item.trim() === tag);
   if (ctx.get('if-match') && !matches(ctx.get('if-match'))) throw new DavError(412);
   if (matches(ctx.get('if-none-match'))) throw new DavError(412);
-  if (ctx.get('if')) throw new DavError(412);
 }
 
 async function* byteRange(stream: Readable, start: number, end: number) {
@@ -120,6 +120,7 @@ async function receive(ctx: Context, name: string, save: (file: UploadedDocument
 
 export class WebDavController {
   private readonly requests = new WeakMap<IncomingMessage, { method: string; path: string }>();
+  private readonly locks = new WebDavLocks();
 
   constructor(
     private readonly actions: Operations,
@@ -184,17 +185,21 @@ export class WebDavController {
       const method = request.method;
       if (method === 'PROPFIND') {
         if (!entry) throw new DavError(404);
-        await propfind(ctx, entry, path);
+        this.locks.check(ctx, actor.userId, path, entry);
+        await propfind(ctx, entry, path, this.locks);
       } else if (method === 'GET' || method === 'HEAD') {
         if (!entry) throw new DavError(404);
         if (entry.kind === 'folder') throw new DavError(405);
+        this.locks.check(ctx, actor.userId, path, entry);
         await download(ctx, entry, method === 'HEAD');
       } else {
         checkConditions(ctx, entry);
-        if (method === 'PUT' || method === 'MKCOL') await this.create(ctx, method, target, actor);
-        else if (method === 'DELETE') await this.remove(ctx, entry, actor);
-        else if (method === 'MOVE') await this.rename(ctx, target, actor);
-        else throw new DavError(405);
+        await this.locks.change(ctx, method, actor.userId, path, entry, async () => {
+          if (method === 'PUT' || method === 'MKCOL') await this.create(ctx, method, target, actor);
+          else if (method === 'DELETE') await this.remove(ctx, entry, actor);
+          else if (method === 'MOVE') await this.rename(ctx, target, actor);
+          else throw new DavError(405);
+        });
       }
     } catch (error) {
       ctx.remove('Content-Length');

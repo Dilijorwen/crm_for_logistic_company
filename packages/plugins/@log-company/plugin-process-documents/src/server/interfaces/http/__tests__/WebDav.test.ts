@@ -97,10 +97,11 @@ async function setup() {
   };
   const args = [plugin, actions, {}, access, {}] as unknown as ConstructorParameters<typeof ProcessDocumentsController>;
   new ProcessDocumentsController(...args).register(true);
+  const session = { id: 8 };
   app.resourceManager.use(
     async (ctx, next) => {
       if (ctx.getBearerToken() !== example) ctx.throw(401);
-      ctx.state.currentUser = { id: 8 };
+      ctx.state.currentUser = { id: session.id };
       ctx.state.currentRole = 'manager';
       await next();
     },
@@ -122,7 +123,7 @@ async function setup() {
       'X-CRM-DAV-Host': 'localhost:8443',
     });
   }
-  return { dav, actions, contract, sections, directory, client };
+  return { dav, actions, contract, sections, directory, client, session };
 }
 
 describe('WebDAV раздела «Файлы»', () => {
@@ -260,5 +261,153 @@ describe('WebDAV раздела «Файлы»', () => {
       .send('test')
       .expect(403);
     expect(actions.uploadFiles.replaceShared).not.toHaveBeenCalled();
+  });
+});
+
+const lockBody = `<?xml version="1.0" encoding="utf-8"?>
+<D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope>
+<D:locktype><D:write/></D:locktype><D:owner><D:href>Windows</D:href></D:owner></D:lockinfo>`;
+
+describe('Блокировки WebDAV в Проводнике', () => {
+  const file = company + '/Акт.txt';
+
+  it('создаёт пустой TXT, блокирует, продлевает, записывает текст и освобождает файл', async () => {
+    const { dav, actions, directory } = await setup();
+    const title = 'Новый текстовый документ.txt';
+    const path = company + '/' + title;
+    await dav('OPTIONS', path, '').expect('Allow', /LOCK, UNLOCK/);
+    actions.uploadFiles.execute.mockImplementationOnce(async ({ files }) => {
+      expect(files[0]).toMatchObject({ originalName: title, size: 0, mimeType: 'text/plain' });
+      expect(await readFile(files[0].path, 'utf8')).toBe('');
+      directory.files.push({ id: '98', title, fileSize: 0, updatedAt: new Date(5000) });
+    });
+    await dav('PROPFIND', path).set('Depth', '0').expect(404);
+    await dav('PUT', path).set('If-None-Match', '*').set('Content-Length', '0').expect(201);
+    const locked = await dav('LOCK', path).set('Depth', '0').set('Timeout', 'Second-90').send(lockBody).expect(200);
+    const token = locked.headers['lock-token'];
+    expect(token).toMatch(/^<opaquelocktoken:[a-f0-9-]+>$/);
+    expect(locked.text).toContain(token.slice(1, -1));
+    expect(locked.text).toContain('Second-90');
+    const listing = await dav('PROPFIND', company).expect(207);
+    expect(listing.text).toContain('<D:supportedlock>');
+    expect(listing.text).toContain('<D:activelock>');
+    expect(listing.text).not.toContain('opaquelocktoken:');
+    const refresh = await dav('LOCK', path)
+      .set('If', '(' + token + ')')
+      .set('Timeout', 'Second-120')
+      .expect(200);
+    expect(refresh.text).toContain('Second-120');
+    expect(refresh.text).toContain(token.slice(1, -1));
+    await dav('HEAD', path)
+      .set('If', '(' + token + ')')
+      .expect(200);
+    await dav('HEAD', path).set('If', '(<opaquelocktoken:wrong>)').expect(412);
+    await dav('PUT', path)
+      .set('If', '<https://localhost:8443' + encodeURI(path) + '> (' + token + ')')
+      .send('test')
+      .expect(204);
+    expect(actions.uploadFiles.replaceShared).toHaveBeenCalledWith(
+      expect.objectContaining({ id: '98' }),
+      expect.objectContaining({ size: 4, originalName: title }),
+      expect.objectContaining({ userId: '8' }),
+    );
+    await dav('UNLOCK', path).set('Lock-Token', token).expect(204);
+    await dav('PUT', path)
+      .set('If', '(' + token + ')')
+      .send('test')
+      .expect(412);
+    await dav('PUT', path).send('test').expect(204);
+    expect((await dav('PROPFIND', path)).text).not.toContain('<D:activelock>');
+  });
+
+  it('не разрешает чужую запись, снятие или перенос блокировки и повторно проверяет права', async () => {
+    const { dav, actions, session, directory } = await setup();
+    const lock = await dav('LOCK', file).send(lockBody).expect(200);
+    const token = lock.headers['lock-token'];
+    await dav('LOCK', file).send(lockBody).expect(423);
+    await dav('PUT', file).send('test').expect(423);
+    await dav('MOVE', file)
+      .set('Destination', encodeURI(company + '/Копия.txt'))
+      .expect(423);
+    await dav('DELETE', file).expect(423);
+    await dav('PUT', file).set('If', '(<opaquelocktoken:wrong>)').send('test').expect(412);
+    await dav('PUT', file)
+      .set('If', '</another> (' + token + ')')
+      .send('test')
+      .expect(412);
+    await dav('PUT', file)
+      .set('If', '(Not ' + token + ')')
+      .send('test')
+      .expect(412);
+    await dav('PUT', file)
+      .set('If', '(' + token + ')')
+      .set('If-Match', '"outdated"')
+      .send('test')
+      .expect(412);
+    await dav('UNLOCK', file).set('Lock-Token', '<opaquelocktoken:wrong>').expect(409);
+    session.id = 9;
+    await dav('GET', file).expect(200);
+    await dav('PUT', file)
+      .set('If', '(' + token + ')')
+      .send('test')
+      .expect(423);
+    await dav('LOCK', file)
+      .set('If', '(' + token + ')')
+      .expect(423);
+    await dav('UNLOCK', file).set('Lock-Token', token).expect(403);
+    session.id = 8;
+    directory.permissions.canDelete = false;
+    await dav('PUT', file)
+      .set('If', '(' + token + ')')
+      .send('test')
+      .expect(403);
+    expect(actions.uploadFiles.replaceShared).not.toHaveBeenCalled();
+    expect(actions.deleteFile.execute).not.toHaveBeenCalled();
+    expect(actions.renameEntry.execute).not.toHaveBeenCalled();
+  });
+
+  it('исключает одновременный захват файла и защищает родительскую папку до снятия блокировки', async () => {
+    const { dav, directory } = await setup();
+    Object.assign(directory, {
+      folders: [{ id: '32', title: 'Проба', canDelete: true, canRename: true }],
+      currentFolder: { id: '32' },
+    });
+    const parent = company + '/Проба';
+    const path = parent + '/Акт.txt';
+    const attempts = await Promise.all([dav('LOCK', path).send(lockBody), dav('LOCK', path).send(lockBody)]);
+    expect(attempts.map(({ status }) => status).sort()).toEqual([200, 423]);
+    const token = attempts.find(({ status }) => status === 200)?.headers['lock-token'];
+    await dav('DELETE', parent).expect(423);
+    await dav('MOVE', parent)
+      .set('Destination', encodeURI(company + '/Новое'))
+      .expect(423);
+    await dav('UNLOCK', path).set('Lock-Token', token).expect(204);
+    await dav('MOVE', parent)
+      .set('Destination', encodeURI(company + '/Новое'))
+      .expect(201);
+  });
+
+  it('отклоняет недопустимые блокировки и освобождает файл после тайм-аута', async () => {
+    const { dav } = await setup();
+    await dav('LOCK', file, '').send(lockBody).expect(401);
+    await dav('LOCK', company + '/Нет.txt')
+      .send(lockBody)
+      .expect(404);
+    await dav('LOCK', company + '/Контракты/Действующий/2283/Документ.pdf')
+      .send(lockBody)
+      .expect(403);
+    await dav('LOCK', file).send('<!DOCTYPE a><lockinfo xmlns="DAV:"/>').expect(400);
+    await dav('LOCK', file).send(lockBody.replace('exclusive', 'shared')).expect(400);
+    await dav('LOCK', file).send('x'.repeat(70000)).expect(413);
+    const { headers } = await dav('LOCK', file).set('Timeout', 'Second-1').send(lockBody).expect(200);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000);
+    try {
+      await dav('LOCK', file)
+        .set('If', '(' + headers['lock-token'] + ')')
+        .expect(412);
+      await dav('PUT', file).send('test').expect(204);
+    } finally {
+      now.mockRestore();
+    }
   });
 });

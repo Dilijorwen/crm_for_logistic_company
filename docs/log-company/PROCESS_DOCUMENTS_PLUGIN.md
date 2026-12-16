@@ -207,7 +207,7 @@ yarn build @log-company/plugin-file-storage @log-company/plugin-process-document
 yarn tar @log-company/plugin-file-storage @log-company/plugin-process-documents
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.62.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.126.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.128.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```
@@ -238,8 +238,14 @@ docker compose restart app
 - Для Windows двойные кавычки преобразуются в «ёлочки», недопустимые символы — в подчёркивания.
   Совпадающие имена получают суффикс ` (2)` и далее. Для переименования сохраняйте расширение файла.
 - Поддерживаются OPTIONS, PROPFIND с глубиной 0 или 1, GET, HEAD, PUT, MKCOL, DELETE и MOVE в пределах одной папки
-  на свободное имя. Блокировки LOCK/UNLOCK и перенос между папками отсутствуют. Для редакторов, требующих
-  блокировку или сохранение через временный файл, сохраните документ локально и скопируйте готовый файл на диск.
+  на свободное имя. Для редакторов, сохраняющих через временный файл с последующей заменой, сохраняйте файл
+  локально и копируйте готовый документ на диск.
+- После создания пустого TXT Проводник может запросить исключительную блокировку записи (LOCK), записать
+  содержимое с полученным токеном и снять блокировку (UNLOCK). Блокировать можно существующий файл с правом
+  замены. Другой клиент может читать файл, но не может его изменить, удалить или переименовать до освобождения.
+  Блокировку можно продлевать, срок каждого продления ограничен часом. Блокировки действуют для запросов
+  WebDAV в одном процессе приложения и сбрасываются при его перезапуске. Изменения через CRM и напрямую по SMB
+  по-прежнему проверяются отдельно. Перед проверкой на Windows выберите новое имя и сверьте содержимое TXT в CRM.
 
 ## Файловый менеджер компаний
 
