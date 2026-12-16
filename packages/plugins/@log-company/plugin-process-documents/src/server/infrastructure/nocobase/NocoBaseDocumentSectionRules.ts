@@ -11,13 +11,14 @@ import { createHash } from 'node:crypto';
 import type { Transaction } from '@nocobase/database';
 import type { TransactionContext } from '../../application/ports/ProcessDocumentsRepository';
 import type { Plugin } from '@nocobase/server';
-import { documentRights } from '../../../contracts/processDocuments';
-import type { DocumentAccessRule, DocumentSection } from '../../../contracts/processDocuments';
+import { documentRecordId, documentRights, documentSections } from '../../../contracts/processDocuments';
+import type { DocumentAccessJournal, DocumentAccessRule, DocumentSection } from '../../../contracts/processDocuments';
 import type { DocumentSectionRulesRepository } from '../../application/DocumentSectionAccess';
+import type { AccessJournalRules } from '../../application/ReadDocumentAccessJournal';
 import { documentSectionRulesCollection } from '../../collections/processDocumentSectionRules';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 
-export class NocoBaseDocumentSectionRules implements DocumentSectionRulesRepository {
+export class NocoBaseDocumentSectionRules implements DocumentSectionRulesRepository, AccessJournalRules {
   constructor(private readonly plugin: Plugin) {}
 
   async read(section: DocumentSection, companyId: string | null): Promise<DocumentAccessRule[]> {
@@ -25,6 +26,33 @@ export class NocoBaseDocumentSectionRules implements DocumentSectionRulesReposit
       filterByTk: this.key(section, companyId),
     });
     return record?.get('rules') ?? [];
+  }
+
+  async readJournal(patternKeys: string[]) {
+    const ids = new Map(patternKeys.map((key) => [this.patternId(key), key]));
+    const sections: DocumentAccessJournal['sections'] = [];
+    const patterns = new Map<string, DocumentAccessRule[]>();
+    const rows = await this.plugin.db.getCollection(documentSectionRulesCollection).model.findAll({
+      attributes: ['id', 'rules'],
+      order: [['id', 'ASC']],
+    });
+    for (const row of rows) {
+      const id = String(row.get('id'));
+      const rules: DocumentAccessRule[] = row.get('rules');
+      if (!rules.length) continue;
+      const key = ids.get(id);
+      if (key) {
+        patterns.set(key, rules);
+        continue;
+      }
+      const [name, scope] = id.split(':');
+      const section = documentSections.find((value) => value === name);
+      const companyId = scope === 'all' ? null : documentRecordId(scope);
+      if (section && companyId !== undefined && this.key(section, companyId) === id) {
+        sections.push({ section, companyId, rules });
+      }
+    }
+    return { sections, patterns };
   }
 
   async save(

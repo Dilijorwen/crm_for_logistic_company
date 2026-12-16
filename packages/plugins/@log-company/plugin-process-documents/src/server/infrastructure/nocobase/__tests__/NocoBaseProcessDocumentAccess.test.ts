@@ -162,7 +162,7 @@ describe('Access to shared run documents', () => {
       code: 'DOCUMENT_ACCESS_DENIED',
     });
   });
-  it('открывает файлы связанного рейса без права на карточку, в том числе по ID', async () => {
+  it('открывает файлы связанного машины без права на карточку, в том числе по ID', async () => {
     const { actor, access, can } = fixture();
     can.mockReturnValue(null);
     await expect(access.assertRunAccess('87', 'read', actor, null)).resolves.toBeUndefined();
@@ -174,7 +174,7 @@ describe('Access to shared run documents', () => {
     expect(can).not.toHaveBeenCalled();
   });
 
-  it('для рейса вне каталога учитывает видимость исходной записи и точное назначение черновика', async () => {
+  it('для машины вне каталога учитывает видимость исходной записи и точное назначение черновика', async () => {
     const { actor, access, can, findRun } = fixture();
     findRun.mockResolvedValue({ get: () => [] });
     can.mockImplementation(({ action }) => (action === 'create' ? {} : null));
@@ -230,7 +230,7 @@ describe('Удаление документов ВЭД', () => {
 
   const allowDelete: DocumentAccessRule = { kind: 'role', subject: 'manager', rights: { read: true, delete: true } };
 
-  it('позволяет удалять документы поставки и рейса без изменения или удаления самих записей', async () => {
+  it('позволяет удалять документы поставки и машины без изменения или удаления самих записей', async () => {
     const { access, actor } = fixture({ common: [allowDelete] });
     await expect(access.assertAccess('42', 'delete', actor)).resolves.toBeUndefined();
     await expect(access.assertRunAccess('87', 'delete', actor, null)).resolves.toBeUndefined();
@@ -245,7 +245,7 @@ describe('Удаление документов ВЭД', () => {
     });
   });
 
-  it('учитывает запрет компании для поставки и общего комплекта рейса', async () => {
+  it('учитывает запрет компании для поставки и общего комплекта машины', async () => {
     const { access, actor, can } = fixture({
       common: [allowDelete],
       '10': [{ kind: 'user', subject: '7', rights: { delete: false } }],
@@ -308,7 +308,7 @@ it('учитывает запрет родителя для старых учр�
   expect((await access.sectionPermissions('10', actor)).sections.corporate).toBe(false);
 });
 
-it('одинаково определяет компании общего рейса для редактора прав и для файла', async () => {
+it('одинаково определяет компании общего машины для редактора прав и для файла', async () => {
   const { access, findRun, actor, can } = fixture();
   findRun.mockResolvedValue({ get: () => [{ company_id: '10' }, { company_id: null }, { company_id: '10' }] });
   expect(await access.documentCompanies({ mode: 'run', runId: '87' })).toEqual(['10']);

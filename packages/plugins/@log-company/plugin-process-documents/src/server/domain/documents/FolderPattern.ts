@@ -7,8 +7,16 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { contractAreaId } from '../../../contracts/processDocuments';
+import {
+  companyRequestFolderTitle,
+  companyRequestFolderTypes,
+  contractAreaId,
+  documentPatternKey,
+  shipmentDepartmentFolders,
+  type DocumentPatternOwner,
+} from '../../../contracts/processDocuments';
 import type { DocumentScope } from './DocumentScope';
+export { normalizeFolderPatternTitle } from '../../../contracts/processDocuments';
 
 export function folderPatternOwner(scope: DocumentScope) {
   if (scope.mode === 'draft') return 'shipment';
@@ -17,10 +25,13 @@ export function folderPatternOwner(scope: DocumentScope) {
   return scope.companyArea === 'company' || scope.companyArea === 'permits' ? scope.companyArea : 'corporate';
 }
 
-export function normalizeFolderPatternTitle(title: string): string {
-  return title.trim().normalize('NFC').toLowerCase();
+export function folderPatternKey(scope: DocumentScope, titles: readonly string[]): string {
+  return documentPatternKey(folderPatternOwner(scope), titles);
 }
 
-export function folderPatternKey(scope: DocumentScope, titles: readonly string[]): string {
-  return JSON.stringify([folderPatternOwner(scope), ...titles.map(normalizeFolderPatternTitle)]);
-}
+// Only these paths have a stable identity even before the first corresponding folder is created.
+export const standardFolderPatterns: { owner: DocumentPatternOwner; path: string[] }[] = [
+  { owner: 'company', path: [companyRequestFolderTitle] },
+  { owner: 'company', path: [companyRequestFolderTitle, companyRequestFolderTypes.our_companies] },
+  ...shipmentDepartmentFolders.map((title) => ({ owner: 'shipment' as const, path: [title] })),
+];

@@ -109,6 +109,49 @@ export interface DocumentAccessRule {
 }
 export type FolderAccess = FolderGrant[] | { rules: DocumentAccessRule[]; defaultAllow?: false };
 
+export type DocumentPatternOwner = 'company' | 'corporate' | 'permits' | 'contract' | 'run' | 'shipment' | 'cargo';
+
+export function normalizeFolderPatternTitle(title: string): string {
+  return title.trim().normalize('NFC').toLowerCase();
+}
+
+export function documentPatternKey(owner: DocumentPatternOwner, path: readonly string[]): string {
+  return JSON.stringify([owner, ...path.map(normalizeFolderPatternTitle)]);
+}
+
+export function documentPatternSections(owner: DocumentPatternOwner, path: readonly string[]): DocumentSection[] {
+  if (owner === 'cargo') return [];
+  if (owner === 'run' || owner === 'shipment') return ['ved'];
+  if (owner === 'contract') return ['contracts'];
+  if (owner === 'company' && isCompanyRequestFolder(path[0] ?? '')) {
+    return documentSectionPath(path[1] === companyRequestFolderTypes.our_companies ? 'corporate' : 'requests');
+  }
+  return documentSectionPath(owner);
+}
+
+export interface DocumentAccessJournal {
+  companies: { id: string; title: string }[];
+  sections: { section: DocumentSection; companyId: string | null; rules: DocumentAccessRule[] }[];
+  patterns: {
+    key: string;
+    owner: DocumentPatternOwner;
+    path: string[];
+    folderId?: string;
+    matchCount: number;
+    rules: DocumentAccessRule[];
+  }[];
+  folders: {
+    id: string;
+    parentId: string | null;
+    title: string;
+    key: string;
+    companyIds: string[];
+    ownerId: string;
+    ownerTitle: string;
+    grants: FolderAccess | null;
+  }[];
+}
+
 export interface FolderPatternAccessResponse {
   key: string;
   ownerLabel: string;
@@ -137,7 +180,7 @@ export type DocumentAccessChange =
   | ({ kind: 'folder'; folderId: DocumentIdentifier } & LocalFolderAccessChange)
   | {
       kind: 'pattern';
-      folderId: DocumentIdentifier;
+      folderId?: DocumentIdentifier;
       key: string;
       rules: DocumentAccessRule[];
       expectedRules: DocumentAccessRule[];

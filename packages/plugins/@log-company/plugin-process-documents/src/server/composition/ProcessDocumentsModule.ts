@@ -17,6 +17,8 @@ import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { AttachDraftDocumentsToProcess } from '../application/AttachDraftDocumentsToProcess';
 import { SaveDocumentAccessChanges } from '../application/SaveDocumentAccessChanges';
 import { ManageDocumentFolderPatterns } from '../application/ManageDocumentFolderPatterns';
+import { ReadDocumentAccessJournal } from '../application/ReadDocumentAccessJournal';
+import { NocoBaseAccessJournalCatalog } from '../infrastructure/nocobase/NocoBaseAccessJournalCatalog';
 import { NocoBaseFolderPatternCatalog } from '../infrastructure/nocobase/NocoBaseFolderPatternCatalog';
 import { CreateProcessDocumentFolder } from '../application/CreateProcessDocumentFolder';
 import { DeleteProcessDocument } from '../application/DeleteProcessDocument';
@@ -110,6 +112,7 @@ export class ProcessDocumentsModule {
       saveAccessChanges: new SaveDocumentAccessChanges(repository, scopeService, rules, (id, _actor, transaction) =>
         access.assertCompanyExists(id, transaction),
       ),
+      accessJournal: new ReadDocumentAccessJournal(new NocoBaseAccessJournalCatalog(this.plugin), rules),
       folderPatterns: new ManageDocumentFolderPatterns(
         scopeService,
         rules,

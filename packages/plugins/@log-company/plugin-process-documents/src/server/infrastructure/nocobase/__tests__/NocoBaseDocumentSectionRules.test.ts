@@ -64,3 +64,33 @@ it('читает несколько правил по путям одним за
   expect(model.findAll).toHaveBeenCalledTimes(1);
   await expect(adapter.savePattern(a, [], [], {})).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
 });
+
+it('в журнале различает разделы компании и общие правила по полному пути, игнорирует пустые и неизвестные ключи', async () => {
+  const rules: DocumentAccessRule[] = [{ kind: 'role', subject: 'manager', rights: { read: true } }];
+  const entries = new Map<string, DocumentAccessRule[]>([
+    ['ved:all', rules],
+    ['requests:14', rules],
+    ['contracts:14', []],
+    ['unknown:all', rules],
+    ['ved:other', rules],
+  ]);
+  const model = {
+    findByPk: async (id: string) => ({ get: () => entries.get(id) }),
+    upsert: async ({ id, rules }: { id: string; rules: DocumentAccessRule[] }) => entries.set(id, rules),
+    findAll: vi.fn(async () =>
+      Array.from(entries, ([id, rules]) => ({ get: (name: string) => (name === 'id' ? id : rules) })),
+    ),
+  };
+  const plugin = { db: { getCollection: () => ({ model }), sequelize: { query: vi.fn() } } } as unknown as Plugin;
+  const adapter = new NocoBaseDocumentSectionRules(plugin);
+  const key = '["run","бухгалтерия"]';
+  await adapter.savePattern(key, rules, [], {});
+  expect(await adapter.readJournal([key, '["shipment","бухгалтерия"]'])).toEqual({
+    sections: [
+      { section: 'ved', companyId: null, rules },
+      { section: 'requests', companyId: '14', rules },
+    ],
+    patterns: new Map([[key, rules]]),
+  });
+  expect(model.findAll).toHaveBeenCalledOnce();
+});

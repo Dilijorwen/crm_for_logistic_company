@@ -47,7 +47,7 @@ function setup(
 }
 
 describe('Назначение файлов при сохранении карточки', () => {
-  it('привязывает файлы поставки и рейса к разным записям, без компании и без копий', async () => {
+  it('привязывает файлы поставки и машины к разным записям, без компании и без копий', async () => {
     const { publish, upload } = setup();
     await publish.execute({ resource: 'shipments', recordId: '1043', actor, files }, outer);
     await publish.execute({ resource: 'transport_runs', recordId: '99', actor, files }, outer);

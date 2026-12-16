@@ -412,7 +412,7 @@ describe('document storage lifecycle', () => {
     expect(store).toHaveBeenCalledTimes(1);
   });
 
-  it('копирует прежний документ рейса и сохраняет его ID после переключения на SMB', async () => {
+  it('копирует прежний документ машины и сохраняет его ID после переключения на SMB', async () => {
     const entry = { title: 'Акт.txt', size: 4, mimeType: 'text/plain', updatedAt: new Date() };
     const snapshot: SharedDocumentFile[] = [];
     const open = vi.fn(async () => ({ content: 'edited', size: 6 }));

@@ -8,6 +8,7 @@
  */
 
 import {
+  documentPatternKey,
   maxDocumentAccessChanges,
   type DocumentAccessChange,
   type DocumentAccessRule,
@@ -15,7 +16,7 @@ import {
 } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { documentScopeLockKey, type DocumentScope } from '../domain/documents/DocumentScope';
-import { folderPatternKey } from '../domain/documents/FolderPattern';
+import { folderPatternKey, standardFolderPatterns } from '../domain/documents/FolderPattern';
 import type { DocumentScopeService } from './DocumentScopeService';
 import type { DocumentActor, ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
 
@@ -76,6 +77,12 @@ export class SaveDocumentAccessChanges {
     const owners = new Map<string, DocumentScope>();
     for (const change of changes) {
       if (change.kind === 'section') continue;
+      if (change.kind === 'pattern' && change.folderId === undefined) {
+        if (!standardFolderPatterns.some(({ owner, path }) => documentPatternKey(owner, path) === change.key)) {
+          throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите существующую папку для этого правила.');
+        }
+        continue;
+      }
       const id = String(change.folderId);
       if (folders.has(id)) continue;
       const folder = await this.scopes.requireFolderById(id);
@@ -90,6 +97,10 @@ export class SaveDocumentAccessChanges {
           const companyId = change.companyId == null ? null : String(change.companyId);
           if (companyId) await this.assertCompany(companyId, actor, transaction);
           await this.rules.saveSection(change.section, companyId, change.rules, change.expectedRules, transaction);
+          continue;
+        }
+        if (change.kind === 'pattern' && change.folderId === undefined) {
+          await this.rules.savePattern(change.key, change.rules, change.expectedRules, transaction);
           continue;
         }
         const id = String(change.folderId);

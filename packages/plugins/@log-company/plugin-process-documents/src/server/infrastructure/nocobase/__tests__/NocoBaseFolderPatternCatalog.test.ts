@@ -29,7 +29,11 @@ function fixture() {
   const getRepository = vi.fn(() => ({
     find: vi.fn(async () =>
       ['10', '20'].map((id) => ({
-        get: (name: string) => (name === 'id' ? id : id === '10' ? 'Нептун' : 'Альфа'),
+        get: (name: string) => {
+          if (name === 'id') return id;
+          if (name === 'run_number') return id === '10' ? 46 : null;
+          return id === '10' ? 'Нептун' : 'Альфа';
+        },
       })),
     ),
   }));
@@ -48,4 +52,10 @@ it('считает совпадения по всей цепочке в рамк
     matches: ['Нептун / Архив / Копии', 'Альфа / Архив / Копии'],
   });
   expect(query.mock.calls.every(([sql]) => sql.includes("company_area = 'company'"))).toBe(true);
+});
+
+it('в примерах прав показывает порядковый номер машины и не подставляет ID при пустом номере', async () => {
+  const { catalog } = fixture();
+  const result = await catalog.preview({ mode: 'run', runId: '10' }, ['Архив']);
+  expect(result.matches).toEqual(['ТС №46 / Архив', 'Транспортное средство / Архив']);
 });

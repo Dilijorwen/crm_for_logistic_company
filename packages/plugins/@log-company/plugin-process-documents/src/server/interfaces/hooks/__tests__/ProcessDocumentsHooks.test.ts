@@ -102,7 +102,7 @@ describe('ProcessDocumentsHooks shipment creation', () => {
         await runs.update({
           filterByTk: run.get('id'),
           updateAssociationValues: ['shipments'],
-          values: { shipments: [{ title: 'Поставка из рейса' }] },
+          values: { shipments: [{ title: 'Поставка из ТС' }] },
         });
       }
 

@@ -24,6 +24,7 @@ import {
 } from '@log-company/plugin-file-storage';
 import type { SaveDocumentAccessChanges } from '../../application/SaveDocumentAccessChanges';
 import type { ManageDocumentFolderPatterns } from '../../application/ManageDocumentFolderPatterns';
+import type { ReadDocumentAccessJournal } from '../../application/ReadDocumentAccessJournal';
 import { SetDocumentFolderAccess } from '../../application/SetDocumentFolderAccess';
 import type { RenameProcessDocumentEntry } from '../../application/RenameProcessDocumentEntry';
 import {
@@ -103,6 +104,7 @@ export interface ProcessDocumentsActions {
   deleteFolder: DeleteProcessDocumentFolder;
   attachDraftDocuments: AttachDraftDocumentsToProcess;
   folderPatterns: ManageDocumentFolderPatterns;
+  accessJournal: ReadDocumentAccessJournal;
   saveAccessChanges: SaveDocumentAccessChanges;
   setFolderAccess: SetDocumentFolderAccess;
   getFolderConstraints: GetDocumentFolderConstraints;
@@ -162,6 +164,7 @@ export class ProcessDocumentsController {
         folderDeleteSummary: this.folderDeleteSummary,
         deleteFolder: this.deleteFolder,
         getFolderPatternAccess: this.getFolderPatternAccess,
+        accessJournal: this.accessJournal,
         setFolderPatternAccess: this.setFolderPatternAccess,
         saveAccessChanges: this.saveAccessChanges,
         listCompanyFolderPatterns: this.listCompanyFolderPatterns,
@@ -191,6 +194,7 @@ export class ProcessDocumentsController {
       'folderDeleteSummary',
       'deleteFolder',
       'getFolderPatternAccess',
+      'accessJournal',
       'setFolderPatternAccess',
       'saveAccessChanges',
       'listCompanyFolderPatterns',
@@ -552,6 +556,14 @@ export class ProcessDocumentsController {
     });
   };
 
+  private readonly accessJournal = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      this.assertSettingsAccess(context);
+      context.body = await this.actions.accessJournal.execute(this.actor(context));
+      await next();
+    });
+  };
+
   private readonly getFolderPatternAccess = async (context: Context, next: Next): Promise<void> => {
     await this.handle(context, async () => {
       this.assertSettingsAccess(context);
@@ -611,8 +623,8 @@ export class ProcessDocumentsController {
       };
     }
     const folderId = documentRecordId(item.folderId);
-    if (!folderId) throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите папку.');
     if (item.kind === 'folder') {
+      if (!folderId) throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите папку.');
       return {
         kind: 'folder',
         folderId,
@@ -620,7 +632,13 @@ export class ProcessDocumentsController {
         expectedGrants: this.parseGrants(item.expectedGrants),
       };
     }
-    if (item.kind !== 'pattern' || typeof item.key !== 'string' || !item.key.length || item.key.length > 200000) {
+    if (
+      item.kind !== 'pattern' ||
+      (item.folderId !== undefined && !folderId) ||
+      typeof item.key !== 'string' ||
+      !item.key.length ||
+      item.key.length > 200000
+    ) {
       throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите образец папки.');
     }
     return {
@@ -803,7 +821,7 @@ export class ProcessDocumentsController {
       !/^[1-9][0-9]{0,18}$/.test(String(value)) ||
       (String(value).length === 19 && String(value) > '9223372036854775807')
     ) {
-      throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Неверный идентификатор компании или рейса.');
+      throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Неверный идентификатор компании или ТС.');
     }
     return String(value);
   }

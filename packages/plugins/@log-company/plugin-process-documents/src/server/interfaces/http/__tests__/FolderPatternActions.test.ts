@@ -17,11 +17,11 @@ function fixture() {
   const register = ({ actions: registered }: { actions: Record<string, Action> }) => {
     actions = registered;
   };
-  const editor = { get: vi.fn(), companyRoots: vi.fn(), save: vi.fn() };
+  const editor = { get: vi.fn(), companyRoots: vi.fn(), save: vi.fn(), journal: vi.fn() };
   const plugin = { app: { resourceManager: { define: register, use: vi.fn() }, acl: { allow: vi.fn() } } };
   const args = [
     plugin,
-    { folderPatterns: editor, saveAccessChanges: { execute: editor.save } },
+    { folderPatterns: editor, saveAccessChanges: { execute: editor.save }, accessJournal: { execute: editor.journal } },
     {},
     {},
     {},
@@ -44,6 +44,7 @@ function fixture() {
 it('закрывает подбор совпадений, список и общее изменение до проверки папки для рядовой роли', async () => {
   const { call, editor } = fixture();
   for (const action of [
+    'accessJournal',
     'listCompanyFolderPatterns',
     'getFolderPatternAccess',
     'setFolderPatternAccess',
@@ -53,8 +54,22 @@ it('закрывает подбор совпадений, список и общ
     await expect(call(action, {}, 'manager')).rejects.toMatchObject({ status: 403 });
   }
   expect(editor.companyRoots).not.toHaveBeenCalled();
+  expect(editor.journal).not.toHaveBeenCalled();
   expect(editor.get).not.toHaveBeenCalled();
   expect(editor.save).not.toHaveBeenCalled();
+});
+
+it('открывает журнал для администратора и передаёт типовой путь без ID на проверку', async () => {
+  const { call, editor } = fixture();
+  await call('accessJournal', {}, 'root', 'GET');
+  expect(editor.journal).toHaveBeenCalledWith(expect.objectContaining({ isRoot: true }));
+  const change = { kind: 'pattern', key: '["shipment","бухгалтерия"]', rules: [], expectedRules: [] };
+  await call('saveAccessChanges', { changes: [change] });
+  expect(editor.save).toHaveBeenCalledWith([change], expect.objectContaining({ isRoot: true }));
+  await expect(call('saveAccessChanges', { changes: [{ ...change, folderId: 'x' }] })).rejects.toMatchObject({
+    status: 400,
+  });
+  expect(editor.save).toHaveBeenCalledOnce();
 });
 it('принимает только POST, корректный образец и полный снимок ожидаемых прав', async () => {
   const { call, editor } = fixture();

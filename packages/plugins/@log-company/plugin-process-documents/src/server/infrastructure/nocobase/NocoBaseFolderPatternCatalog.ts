@@ -9,6 +9,7 @@
 
 import type { Plugin } from '@nocobase/server';
 import { isCompanyRequestFolder } from '../../../contracts/processDocuments';
+import { runCatalogTitle } from '../../../contracts/catalogFolders';
 import type { FolderPatternCatalog } from '../../application/ManageDocumentFolderPatterns';
 import type { DocumentScope } from '../../domain/documents/DocumentScope';
 import { folderPatternOwner, normalizeFolderPatternTitle } from '../../domain/documents/FolderPattern';
@@ -33,7 +34,7 @@ const owners: Record<Owner, [string, string, string]> = {
   corporate: ['our_companies', 'name', 'Компания'],
   permits: ['our_companies', 'name', 'Компания'],
   contract: ['contracts', 'name', 'Контракт'],
-  run: ['transport_runs', 'run_number', 'Рейс'],
+  run: ['transport_runs', 'run_number', 'Транспортное средство'],
   shipment: ['shipments', 'shipment_number', 'Поставка'],
   cargo: ['cargo_orders', 'id', 'Заказ карго'],
 };
@@ -72,10 +73,11 @@ export class NocoBaseFolderPatternCatalog implements FolderPatternCatalog {
           fields: [...new Set(['id', field])],
         })
       : [];
-    const names = new Map(records.map((row) => [String(row.get('id')), String(row.get(field) ?? row.get('id'))]));
+    const names = new Map(records.map((row) => [String(row.get('id')), String(row.get(field) ?? '')]));
     return {
       matchCount: matches.length,
       matches: examples.map(({ owner_id }) => {
+        if (owner === 'run') return [runCatalogTitle({ run_number: names.get(owner_id) }), ...path].join(' / ');
         const name = names.get(owner_id) || owner_id;
         const label = collection === 'our_companies' || collection === 'contracts' ? name : `${prefix} №${name}`;
         return [label, ...path].join(' / ');

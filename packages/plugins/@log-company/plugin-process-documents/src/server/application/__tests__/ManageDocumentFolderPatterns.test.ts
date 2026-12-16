@@ -53,6 +53,30 @@ function fixture() {
 }
 
 describe('Общие правила для папок', () => {
+  it('в одной транзакции задаёт права раздела и ещё не созданных стандартных папок без вымышленного ID', async () => {
+    const { save, policy, repository, transaction } = fixture();
+    const expectedRules: DocumentAccessRule[] = [];
+    const pattern = { kind: 'pattern' as const, rules, expectedRules };
+    const business = '["company","по запросу","учредительные документы"]';
+    const department = '["shipment","бухгалтерия"]';
+    await save.execute(
+      [
+        { kind: 'section', section: 'ved', rules, expectedRules },
+        { ...pattern, key: business },
+        { ...pattern, key: department },
+      ],
+      root,
+    );
+    expect(repository.withTransaction).toHaveBeenCalledOnce();
+    expect(repository.findFolderById).not.toHaveBeenCalled();
+    expect(policy.saveSection).toHaveBeenCalledWith('ved', null, rules, [], transaction);
+    expect(policy.savePattern).toHaveBeenCalledWith(business, rules, [], transaction);
+    expect(policy.savePattern).toHaveBeenCalledWith(department, rules, [], transaction);
+    await expect(save.execute([{ ...pattern, key: '["run","несуществующая папка"]' }], root)).rejects.toMatchObject({
+      code: 'INVALID_DOCUMENT_SCOPE',
+    });
+    expect(policy.savePattern).toHaveBeenCalledTimes(2);
+  });
   it('определяет правило по существующей папке и сохраняет локальное и общее изменение в одной транзакции', async () => {
     const { editor, save, catalog, policy, repository, transaction } = fixture();
     const response = await editor.get('90', root);

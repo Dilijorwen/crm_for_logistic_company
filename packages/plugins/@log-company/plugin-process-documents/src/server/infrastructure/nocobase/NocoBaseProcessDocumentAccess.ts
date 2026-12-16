@@ -190,7 +190,7 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     if (!run || (companyId && !companies.has(companyId))) {
       throw new ProcessDocumentsError(
         'OWNER_NOT_FOUND',
-        companyId ? 'Рейс не относится к этой компании.' : 'Рейс не найден.',
+        companyId ? 'ТС не относится к этой компании.' : 'ТС не найдено.',
       );
     }
     if (actor.isRoot) return;
@@ -200,7 +200,7 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     }
     if (!companies.size) {
       if (!(await this.canAccess('transport_runs', runId, this.actionFor(operation), actor, transaction))) {
-        throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к рейсу без компании.');
+        throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к ТС без компании.');
       }
       await this.sectionAccess.assert('ved', null, operation, actor);
       return;
@@ -209,7 +209,7 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
       for (const company of companies) {
         if (await this.sectionAccess.allows('ved', company, operation, actor)) return;
       }
-      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам рейса.');
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам ТС.');
     }
     for (const company of companies) await this.sectionAccess.assert('ved', company, operation, actor);
   }

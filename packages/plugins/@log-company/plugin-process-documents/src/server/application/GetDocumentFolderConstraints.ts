@@ -10,13 +10,13 @@
 import {
   companyRequestFolderTitle,
   companyRequestFolderTypes,
-  contractAreaId,
-  documentSectionPath,
+  documentPatternSections,
   isCompanyRequestFolder,
   type DocumentSection,
   type FolderAccessConstraint,
 } from '../../contracts/processDocuments';
 import type { DocumentScope } from '../domain/documents/DocumentScope';
+import { folderPatternOwner } from '../domain/documents/FolderPattern';
 import type { DocumentScopeService } from './DocumentScopeService';
 import type { DocumentSectionAccess } from './DocumentSectionAccess';
 import type { DocumentActor } from './ports/ProcessDocumentsRepository';
@@ -67,14 +67,10 @@ export class GetDocumentFolderConstraints {
         scope.mode === 'run' && companyContext ? [await this.sections.get('ved', companyContext)] : policies;
       constraints.push({ type: 'section', section: 'ved', title: titles.ved, policies, readPolicies });
     } else if (scope.mode === 'company') {
-      const area = scope.companyArea;
-      const sections = documentSectionPath(
-        contractAreaId(area) ? 'contracts' : area === 'permits' || area === 'company' ? area : 'corporate',
+      const sections = documentPatternSections(
+        folderPatternOwner(scope),
+        breadcrumbs.map(({ title }) => title),
       );
-      if (area === 'company' && breadcrumbs[0] && isCompanyRequestFolder(breadcrumbs[0].title)) {
-        sections.push('requests');
-        if (breadcrumbs[1]?.title === companyRequestFolderTypes.our_companies) sections.push('corporate');
-      }
       constraints.push(...(await this.companyConstraints(scope.companyId, sections)));
     }
     for (const ancestor of ancestors) {
