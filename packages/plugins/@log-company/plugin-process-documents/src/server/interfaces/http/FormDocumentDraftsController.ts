@@ -256,52 +256,70 @@ export class FormDocumentDraftsController {
   private async publishWorkspaceShipmentDrafts(context: WorkspaceDraftContext, next: Next): Promise<void> {
     const action = context.action;
     const values: unknown = action?.params?.values;
+    if (action?.resourceName !== 'transport_runs' || !['create', 'update'].includes(action.actionName))
+      return this.publishOnSave(context, next);
+    const multiple = Array.isArray(values);
     if (
-      action?.resourceName !== 'transport_runs' ||
-      !['create', 'update'].includes(action.actionName) ||
-      !values ||
-      typeof values !== 'object' ||
-      !('shipments' in values) ||
-      !Array.isArray(values.shipments)
+      multiple &&
+      (action.actionName !== 'create' || action.sourceId != null || String(action.params.workspaceUnified) !== 'true')
     )
       return this.publishOnSave(context, next);
-
-    const draftRows = values.shipments
-      .map(shipmentDraftTokens)
-      .filter((tokens) => tokens !== undefined && (!Array.isArray(tokens) || tokens.length > 0));
+    const runs: unknown[] = multiple ? values : [values];
+    const draftRows: Array<{ index: number; resource: 'transport_runs' | 'shipments'; rawTokens: unknown }> = [];
+    for (const [index, run] of runs.entries()) {
+      if (!run || typeof run !== 'object') continue;
+      if (multiple && '_workspaceRunDocuments' in run)
+        draftRows.push({ index, resource: 'transport_runs', rawTokens: run._workspaceRunDocuments });
+      if ('shipments' in run && Array.isArray(run.shipments)) {
+        for (const rawTokens of run.shipments.map(shipmentDraftTokens)) {
+          if (rawTokens !== undefined && (!Array.isArray(rawTokens) || rawTokens.length))
+            draftRows.push({ index, resource: 'shipments', rawTokens });
+        }
+      }
+    }
     if (!draftRows.length) return this.publishOnSave(context, next);
 
     await this.handle(context, async (actor) => {
       const ids = new Map<string, string>();
-      const batches: Array<{ key: string; batch: ReturnType<TemporaryDocumentDrafts['acquire']> }> = [];
+      const batches: Array<{
+        index: number;
+        resource: 'transport_runs' | 'shipments';
+        key: string;
+        batch: ReturnType<TemporaryDocumentDrafts['acquire']>;
+      }> = [];
+      let runIndex = 0;
       let saved = false;
       context[captureWorkspaceShipment] = (tokens, id) => ids.set(this.tokens(tokens).join(','), id);
       try {
-        for (const rawTokens of draftRows) {
+        for (const { index, resource, rawTokens } of draftRows) {
           if (Array.isArray(rawTokens) && rawTokens.includes(FORM_DOCUMENT_DRAFT_PENDING)) {
-            context.throw(409, 'Дождитесь загрузки документов поставок и сохраните рейс снова.');
+            context.throw(409, 'Дождитесь загрузки документов и сохраните ТС снова.');
           }
           const tokens = this.tokens(rawTokens);
-          const batch = this.drafts.acquire(tokens, actor.userId, { resource: 'shipments', recordId: null });
-          batches.push({ key: tokens.join(','), batch });
+          const batch = this.drafts.acquire(tokens, actor.userId, { resource, recordId: null });
+          batches.push({ index, resource, key: tokens.join(','), batch });
         }
         this.ensureHook('transport_runs');
-        this.workspaceCommits.set(context, async (_runId, transaction) => {
+        this.workspaceCommits.set(context, async (runId, transaction) => {
+          // NocoBase createMany saves rows in request order inside one transaction.
+          const current = batches.filter((item) => item.index === runIndex);
+          runIndex += 1;
+          if (!current.length) return;
           await this.receipts.claim(
-            batches.flatMap(({ batch }) => batch.receipts),
+            current.flatMap(({ batch }) => batch.receipts),
             transaction,
           );
-          for (const { key, batch } of batches) {
-            const id = ids.get(key);
+          for (const { resource, key, batch } of current) {
+            const id = resource === 'transport_runs' ? runId : ids.get(key);
             if (!id)
               throw new ProcessDocumentsError('FORM_DRAFT_BUSY', 'Не удалось сохранить черновик вместе с поставкой.');
             for (const destination of batch.destinations) {
               await this.publish.execute(
                 {
-                  resource: 'shipments',
+                  resource,
                   recordId: id,
                   ...destination,
-                  actor: { ...actor, creatingOwner: { resource: 'shipments', recordId: id } },
+                  actor: { ...actor, creatingOwner: { resource, recordId: id } },
                 },
                 {
                   transaction,
@@ -314,8 +332,10 @@ export class FormDocumentDraftsController {
             saved = true;
           });
         });
-        await this.publishOnSave(context, next);
-        if (!saved && context.status < 400) context.throw(409, 'Не удалось сохранить черновики поставок.');
+        if (multiple) await next();
+        else await this.publishOnSave(context, next);
+        if ((!saved || runIndex !== runs.length) && context.status < 400)
+          context.throw(409, 'Не удалось сохранить черновики документов.');
       } finally {
         this.workspaceCommits.delete(context);
         delete context[captureWorkspaceShipment];

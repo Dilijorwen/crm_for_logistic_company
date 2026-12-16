@@ -87,8 +87,8 @@ describe('Сохранение записи с временными докуме
     await rm(root, { recursive: true, force: true });
   });
 
-  async function stage(recordId: string | null = null) {
-    return drafts.stage('1', { resource: 'shipments', recordId }, async (directory) => {
+  async function stage(recordId: string | null = null, resource: 'shipments' | 'transport_runs' = 'shipments') {
+    return drafts.stage('1', { resource, recordId }, async (directory) => {
       const file = path.join(directory, 'file');
       await writeFile(file, 'hello');
       return { files: [{ path: file, size: 5, originalName: 'Контракты/Договор.txt', mimeType: 'text/plain' }] };
@@ -243,7 +243,7 @@ describe('Сохранение записи с временными докуме
     expect(await readdir(root)).toEqual([]);
   });
 
-  it('запрещает загрузку документов рейса до создания временных файлов', async () => {
+  it('запрещает загрузку документов машины до создания временных файлов', async () => {
     scopes.assertRunFormAccess.mockImplementation(async (_id, _folder, operation) => {
       if (operation === 'write') throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа');
     });
@@ -319,7 +319,47 @@ describe('Сохранение записи с временными докуме
     await draft.release();
   });
 
-  it('привязывает черновики к своим новым поставкам при сохранении рейса', async () => {
+  it('публикует файлы по отдельным ТС и карточкам в одной транзакции и позволяет повторить после ошибки', async () => {
+    const first = await stage(null, 'transport_runs');
+    const card = await stage();
+    const last = await stage(null, 'transport_runs');
+    const request = context(last.token);
+    request.action.resourceName = 'transport_runs';
+    request.action.params.workspaceUnified = true;
+    request.action.params.values = [
+      { _workspaceRunDocuments: [first.token] },
+      { shipments: [{ title: 'Для второго ТС', _workspaceShipmentDocuments: [card.token] }] },
+      { _workspaceRunDocuments: [last.token] },
+    ];
+    const runs = db.getRepository('transport_runs');
+    const submit = () =>
+      save(request, async () => {
+        await runs.create({
+          values: request.action.params.values,
+          context: request,
+          updateAssociationValues: ['shipments'],
+        });
+      });
+    upload.execute
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('Ошибка записи'));
+    await expect(submit()).rejects.toThrow();
+    expect(await runs.count()).toBe(0);
+    expect(await db.getRepository('shipments').count()).toBe(0);
+    upload.execute.mockClear();
+    await submit();
+    const rows = await runs.find({ sort: ['id'] });
+    const shipment = await db.getRepository('shipments').findOne({});
+    expect(rows).toHaveLength(3);
+    expect(upload.execute.mock.calls.map(([input]) => [input.resource, input.recordId])).toEqual([
+      ['transport_runs', String(rows[0].get('id'))],
+      ['shipments', String(shipment.get('id'))],
+      ['transport_runs', String(rows[2].get('id'))],
+    ]);
+  });
+
+  it('привязывает черновики к своим новым поставкам при сохранении машины', async () => {
     const first = await stage();
     const second = await stage();
     expect(upload.execute).not.toHaveBeenCalled();
@@ -348,7 +388,7 @@ describe('Сохранение записи с временными докуме
     expect(await readdir(root)).toEqual([]);
   });
 
-  it('откатывает рейс и поставки при сбое публикации черновика', async () => {
+  it('откатывает машину и поставки при сбое публикации черновика', async () => {
     const first = await stage();
     const second = await stage();
     const request = context('');
