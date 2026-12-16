@@ -55,7 +55,6 @@ import {
 
 const PAGE_SIZE = 50;
 const POLL_INTERVAL = 15000;
-const PROCESS_COLLECTION = 'shipments';
 const ASSOCIATION_RESOURCE = 'shipments.comments';
 const ATTACHMENT_FIELD = 'attachment';
 
