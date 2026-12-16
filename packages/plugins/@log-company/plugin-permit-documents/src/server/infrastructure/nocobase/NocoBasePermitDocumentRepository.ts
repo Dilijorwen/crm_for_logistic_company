@@ -122,16 +122,6 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
     return records.map((record: Model) => this.mapTechnicalRegulation(record.toJSON() as TechnicalRegulationRow));
   }
 
-  async markPending(documentId: string): Promise<boolean> {
-    const [, metadata] = (await this.plugin.db.sequelize.query(
-      `update permit_documents
-       set sync_status = 'PENDING', last_sync_error = null, "updatedAt" = :now
-       where id = :documentId and category <> 'voluntary'`,
-      { replacements: { documentId, now: new Date() } },
-    )) as unknown as [unknown, number | { rowCount?: number }];
-    return this.affectedRows(metadata) > 0;
-  }
-
   markNotFound(identity: PermitDocumentIdentity, checkedAt: Date): Promise<ApplySyncResult> {
     return this.updateIdentity(
       identity,
@@ -584,9 +574,5 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
   private generateId(): string {
     const application = this.plugin.app as typeof this.plugin.app & { snowflakeIdGenerator: SnowflakeIdGenerator };
     return String(application.snowflakeIdGenerator.generate());
-  }
-
-  private affectedRows(metadata: number | { rowCount?: number }): number {
-    return typeof metadata === 'number' ? metadata : metadata.rowCount || 0;
   }
 }

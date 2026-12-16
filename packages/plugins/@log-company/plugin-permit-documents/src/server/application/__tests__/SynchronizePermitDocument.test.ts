@@ -26,7 +26,6 @@ function fixture(externalId: string | null = null) {
       lastCheckedAt: null,
     }),
     findTechnicalRegulationsByFsaIds: vi.fn().mockResolvedValue([]),
-    markPending: vi.fn(),
     markNotFound: vi.fn().mockResolvedValue('UPDATED'),
     markError: vi.fn().mockResolvedValue('UPDATED'),
     applySuccess: vi.fn().mockResolvedValue('UPDATED'),

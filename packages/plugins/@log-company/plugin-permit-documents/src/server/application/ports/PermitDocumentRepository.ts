@@ -62,7 +62,6 @@ export interface PermitDocumentVoluntaryStatusRepository {
 export interface PermitDocumentRepository {
   findById(documentId: string): Promise<PermitDocumentSnapshot | null>;
   findTechnicalRegulationsByFsaIds(fsaIds: readonly number[]): Promise<TechnicalRegulationRecord[]>;
-  markPending(documentId: string): Promise<boolean>;
   markNotFound(identity: PermitDocumentIdentity, checkedAt: Date): Promise<ApplySyncResult>;
   markError(identity: PermitDocumentIdentity, checkedAt: Date, errorCode: string): Promise<ApplySyncResult>;
   applySuccess(
