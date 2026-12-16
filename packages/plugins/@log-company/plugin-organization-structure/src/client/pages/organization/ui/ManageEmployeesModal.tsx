@@ -11,7 +11,7 @@ import { Form, Modal } from 'antd';
 import React, { useEffect } from 'react';
 import { useOrganizationTranslation } from '../../../shared/lib';
 import type { OrganizationStructureService } from '../api/organizationStructureService';
-import type { Identifier, OrganizationDepartment, OrganizationEmployee } from '../model/types';
+import type { Identifier, OrganizationDepartment } from '../model/types';
 import { RemoteEmployeeSelect } from './RemoteEmployeeSelect';
 
 interface EmployeeSelectionValues {
