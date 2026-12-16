@@ -78,7 +78,7 @@ function NewRunAction({ model }: { model: LogisticsWorkspaceNewRunActionModel })
       setReferenceData(references);
       setOpen(true);
     } catch (reason) {
-      message.error(apiErrorMessage(reason, 'Не удалось открыть форму рейса'));
+      message.error(apiErrorMessage(reason, 'Не удалось открыть форму ТС'));
     } finally {
       setLoading(false);
     }
@@ -100,7 +100,7 @@ function NewRunAction({ model }: { model: LogisticsWorkspaceNewRunActionModel })
         disabled={!permissions.canCreateRun || props.disabled}
         onClick={openModal}
       >
-        {title || 'Новый рейс'}
+        {title || 'Новое транспортное средство'}
       </Button>
       <RunModal
         open={open}
@@ -129,7 +129,7 @@ function RunAction({ model, initialTab }: { model: ActionModel; initialTab: RunM
 
   const openModal = useCallback(async (): Promise<void> => {
     if (!ids) {
-      message.error('Не удалось определить рейс в рабочей строке');
+      message.error('Не удалось определить ТС в рабочей строке');
       return;
     }
     setLoading(true);
@@ -144,7 +144,7 @@ function RunAction({ model, initialTab }: { model: ActionModel; initialTab: RunM
       setReferenceData(references);
       setOpen(true);
     } catch (reason) {
-      message.error(apiErrorMessage(reason, 'Не удалось открыть рейс'));
+      message.error(apiErrorMessage(reason, 'Не удалось открыть ТС'));
     } finally {
       setLoading(false);
     }
@@ -157,7 +157,7 @@ function RunAction({ model, initialTab }: { model: ActionModel; initialTab: RunM
   }, [model, service]);
 
   const canEdit = ids ? permissions.canUpdateRun(ids.runId) : false;
-  const defaultTitle = initialTab === 'shipments' ? 'Поставки' : 'Рейс';
+  const defaultTitle = initialTab === 'shipments' ? 'Поставки' : 'Транспортное средство';
   return (
     <>
       <Button
@@ -259,12 +259,12 @@ function DeleteRunAction({ model }: { model: LogisticsWorkspaceDeleteRunActionMo
     setDeleting(true);
     try {
       if (!(await confirmWorkspaceDeletion(api, modal, { runIds: [ids.runId], shipmentIds: [] }))) return;
-      message.success('Рейс удалён');
+      message.success('ТС удалено');
       await refreshWorkspace(model).catch(() => {
-        message.warning('Не удалось обновить список рейсов.');
+        message.warning('Не удалось обновить список ТС.');
       });
     } catch (reason) {
-      message.error(workspaceDeletionError(reason, 'Не удалось удалить рейс.'));
+      message.error(workspaceDeletionError(reason, 'Не удалось удалить ТС.'));
     } finally {
       setDeleting(false);
     }
@@ -288,7 +288,7 @@ function DeleteRunAction({ model }: { model: LogisticsWorkspaceDeleteRunActionMo
 export class LogisticsWorkspaceNewRunActionModel extends ActionModel {
   static scene = ActionSceneEnum.collection;
 
-  defaultProps: WorkspaceButtonProps = { type: 'primary', title: 'Новый рейс', icon: 'PlusOutlined' };
+  defaultProps: WorkspaceButtonProps = { type: 'primary', title: 'Новое транспортное средство', icon: 'PlusOutlined' };
 
   getAclActionName() {
     return 'view';
@@ -300,7 +300,7 @@ export class LogisticsWorkspaceNewRunActionModel extends ActionModel {
 }
 
 LogisticsWorkspaceNewRunActionModel.define({
-  label: 'Новый рейс',
+  label: 'Новое транспортное средство',
   sort: 61,
   hide: (context) => !isLogisticsWorkspaceContext(context),
 });
@@ -308,7 +308,7 @@ LogisticsWorkspaceNewRunActionModel.define({
 export class LogisticsWorkspaceRunActionModel extends ActionModel {
   static scene = ActionSceneEnum.record;
 
-  defaultProps: WorkspaceButtonProps = { type: 'link', title: 'Рейс', icon: 'EditOutlined' };
+  defaultProps: WorkspaceButtonProps = { type: 'link', title: 'Транспортное средство', icon: 'EditOutlined' };
 
   getAclActionName() {
     return 'view';
@@ -320,7 +320,7 @@ export class LogisticsWorkspaceRunActionModel extends ActionModel {
 }
 
 LogisticsWorkspaceRunActionModel.define({
-  label: 'Открыть рейс',
+  label: 'Открыть ТС',
   sort: 56,
   hide: (context) => !isLogisticsWorkspaceContext(context),
 });
@@ -340,7 +340,7 @@ export class LogisticsWorkspaceLinksActionModel extends ActionModel {
 }
 
 LogisticsWorkspaceLinksActionModel.define({
-  label: 'Поставки рейса',
+  label: 'Поставки ТС',
   sort: 57,
   hide: (context) => !isLogisticsWorkspaceContext(context),
 });
@@ -380,7 +380,7 @@ export class LogisticsWorkspaceDeleteRunActionModel extends ActionModel {
 }
 
 LogisticsWorkspaceDeleteRunActionModel.define({
-  label: 'Удалить рейс',
+  label: 'Удалить ТС',
   sort: 59,
   hide: (context) => !isLogisticsWorkspaceContext(context),
 });

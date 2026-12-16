@@ -10,6 +10,7 @@
 import { CollectionBlockModel } from '@nocobase/client';
 import { FlowEngine, MultiRecordResource, SingleRecordResource } from '@nocobase/flow-engine';
 import { describe, expect, it, vi } from 'vitest';
+import { bindVehicleForm, SharedShipmentEdits, type VehicleDraftGroup } from '../../../../shared/lib';
 import {
   bindShipmentSaveLifecycle,
   refreshShipmentConsumers,
@@ -40,6 +41,59 @@ function addCollectionModel(
 }
 
 describe('refreshShipmentConsumers', () => {
+  it('обновляет соседнюю форму с общей карточкой ДТ, сохраняя правки и файлы', async () => {
+    const engine = new FlowEngine();
+    const source = engine.createResource(SingleRecordResource);
+    const sibling = new FlowEngine().createResource(SingleRecordResource);
+    source.setFilterByTk('301');
+    sibling.setFilterByTk('302');
+    const changed = new Set<string>();
+    const group: VehicleDraftGroup = {
+      keys: [],
+      forms: new Map(),
+      select: vi.fn(),
+      saving: false,
+      edits: new SharedShipmentEdits(),
+    };
+    const model = { submit: vi.fn(), getUserModifiedFields: () => changed };
+    bindVehicleForm(group, '301', { resource: source, model });
+    const unregister = bindVehicleForm(group, '302', { resource: sibling, model });
+    const update = vi.spyOn(sibling, 'refresh').mockResolvedValue(undefined);
+    const original = vi.spyOn(source, 'refresh').mockResolvedValue(undefined);
+    await refreshShipmentConsumers(engine, source);
+    expect(update).toHaveBeenCalledOnce();
+    expect(original).not.toHaveBeenCalled();
+    changed.add('shipments');
+    await refreshShipmentConsumers(engine, source);
+    changed.clear();
+    sibling.addRequestHeader('X-Log-Company-Form-Documents', 'file');
+    await refreshShipmentConsumers(engine, source);
+    sibling.removeRequestHeader('X-Log-Company-Form-Documents');
+    unregister();
+    await refreshShipmentConsumers(engine, source);
+    expect(update).toHaveBeenCalledOnce();
+  });
+
+  it('не заменяет данные соседнего ТС до сохранения правок', async () => {
+    const engine = new FlowEngine();
+    const resource = engine.createResource(SingleRecordResource);
+    resource.setFilterByTk('301');
+    const changed = new Set(['registration_number']);
+    const refresh = vi.spyOn(resource, 'refresh').mockResolvedValue(undefined);
+    engine.forEachModel = ((visit: (value: unknown) => void) => {
+      visit({
+        context: { resource },
+        getResourceSettingsInitParams: () => ({ collectionName: 'transport_runs' }),
+        getUserModifiedFields: () => changed,
+      });
+    }) as FlowEngine['forEachModel'];
+    await refreshShipmentConsumers(engine);
+    expect(refresh).not.toHaveBeenCalled();
+    changed.clear();
+    await refreshShipmentConsumers(engine);
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
   it('does not query inactive forms or association tables before their IDs are initialized', async () => {
     const engine = new FlowEngine();
     const form = engine.createResource(SingleRecordResource);

@@ -18,6 +18,7 @@ describe('workspace model registration', () => {
     const view = createViewScopedEngine(app.flowEngine);
     const classes = [
       'LogisticsWorkspaceCreateFormModel',
+      'LogisticsWorkspaceVehicleSectionModel',
       'LogisticsWorkspaceShipmentSubformModel',
       'LogisticsWorkspaceScopedSelectFieldModel',
       'LogisticsWorkspaceRunDocumentsModel',

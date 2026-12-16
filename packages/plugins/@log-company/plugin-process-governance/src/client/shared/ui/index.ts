@@ -7,4 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-export { ScopedNativeBlock } from './ScopedNativeBlock';
+export { NativeBlockTemplates, ScopedNativeBlock } from './ScopedNativeBlock';
+export { DecimalInput, formatDecimal } from './DecimalInput';
+export { VehiclePanel, VehicleDocuments } from './VehiclePanel';
+export { SharedShipmentNavigation, SharedShipmentLinks, VehicleKeyContext } from './SharedShipmentNavigation';

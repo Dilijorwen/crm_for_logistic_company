@@ -7,7 +7,9 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { Plugin } from '@nocobase/client';
+import { ReexportVehicleFieldModel } from './ui/ReexportVehicleFieldModel';
+import { ProcessNumberField, ProcessDisplayNumberField } from './ui/DecimalFields';
+import { Plugin, NumberFieldModel, DisplayNumberFieldModel } from '@nocobase/client';
 import enUS from '../../locale/en-US.json';
 import ruRU from '../../locale/ru-RU.json';
 import { StableFlowRoute } from './ui/StableFlowRoute';
@@ -28,6 +30,7 @@ import {
   LogisticsWorkspaceShipmentAddActionModel,
   LogisticsWorkspaceDisassociateActionModel,
   LogisticsWorkspaceAssociateActionModel,
+  LogisticsWorkspaceVehicleSectionModel,
   LogisticsWorkspacePopupActionModel,
 } from '../features/workspace-actions';
 import {
@@ -62,7 +65,9 @@ export class PluginProcessGovernanceClient extends Plugin {
   async afterAdd(): Promise<void> {
     // FlowEngine caches missing classes as error models, so register custom models before load hooks run.
     this.flowEngine.registerModels({
+      ReexportVehicleFieldModel,
       LogisticsWorkspaceCreateFormModel,
+      LogisticsWorkspaceVehicleSectionModel,
       LogisticsWorkspaceScopedSelectFieldModel,
       LogisticsWorkspaceShipmentFieldsGridModel,
       LogisticsWorkspaceShipmentSubformModel,
@@ -95,7 +100,18 @@ export class PluginProcessGovernanceClient extends Plugin {
     });
   }
 
+  async unload(): Promise<void> {
+    if (this.flowEngine.getModelClass('NumberFieldModel') === ProcessNumberField)
+      this.flowEngine.registerModels({ NumberFieldModel });
+    if (this.flowEngine.getModelClass('DisplayNumberFieldModel') === ProcessDisplayNumberField)
+      this.flowEngine.registerModels({ DisplayNumberFieldModel });
+  }
+
   async load(): Promise<void> {
+    if (this.flowEngine.getModelClass('NumberFieldModel') === NumberFieldModel)
+      this.flowEngine.registerModels({ NumberFieldModel: ProcessNumberField });
+    if (this.flowEngine.getModelClass('DisplayNumberFieldModel') === DisplayNumberFieldModel)
+      this.flowEngine.registerModels({ DisplayNumberFieldModel: ProcessDisplayNumberField });
     this.app.addComponents({ FlowRoute: StableFlowRoute });
     this.flowEngine.registerModels({ EditFormModel: ShipmentSynchronizedEditFormModel });
     this.app.router.add('admin.logistics-delete', {

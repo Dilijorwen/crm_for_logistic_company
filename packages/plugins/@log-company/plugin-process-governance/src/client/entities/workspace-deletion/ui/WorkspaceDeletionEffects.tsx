@@ -20,27 +20,27 @@ export function WorkspaceDeletionEffects({ preview }: { preview: WorkspaceDeleti
     <Flex vertical gap="middle" style={{ overflowWrap: 'anywhere' }}>
       {preview.runs.length > 0 && (
         <Typography.Text>
-          Рейсы к удалению ({preview.runs.length}) · {deletionRecordNumbers(preview.runs)}
+          ТС к удалению ({preview.runs.length}) · {deletionRecordNumbers(preview.runs)}
         </Typography.Text>
       )}
       {preview.shipments.length > 0 && (
         <Typography.Text>
-          Поставки к удалению ({preview.shipments.length}) · {deletionRecordNumbers(preview.shipments)}
+          Карточки ДТ к удалению ({preview.shipments.length}) · {deletionRecordNumbers(preview.shipments)}
         </Typography.Text>
       )}
       <Typography.Text>Связанные документы и папки выбранных записей будут удалены.</Typography.Text>
       {preview.standaloneShipments.length > 0 && (
         <Typography.Text>
-          Поставки, которые останутся без рейса · {deletionRecordNumbers(preview.standaloneShipments)}
+          Карточки ДТ, которые останутся без ТС · {deletionRecordNumbers(preview.standaloneShipments)}
         </Typography.Text>
       )}
       {preview.affectedRuns.length > 0 && (
         <Typography.Text>
-          Рейсы, из которых исчезнут выбранные поставки · {deletionRecordNumbers(preview.affectedRuns)}
+          ТС, из которых исчезнут выбранные карточки ДТ · {deletionRecordNumbers(preview.affectedRuns)}
         </Typography.Text>
       )}
       {preview.emptiedRuns.length > 0 && (
-        <Typography.Text>Рейсы, которые опустеют · {deletionRecordNumbers(preview.emptiedRuns)}</Typography.Text>
+        <Typography.Text>ТС, которые опустеют · {deletionRecordNumbers(preview.emptiedRuns)}</Typography.Text>
       )}
       <Alert type="warning" showIcon message="Удаление нельзя отменить." />
     </Flex>

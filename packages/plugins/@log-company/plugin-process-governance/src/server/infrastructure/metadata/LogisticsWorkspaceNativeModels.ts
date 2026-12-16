@@ -79,6 +79,7 @@ const SHIPMENT_NTM = [
 ];
 
 function fieldModel(field: FieldOptions): string {
+  if (field.name === 'parent_runs') return 'ReexportVehicleFieldModel';
   if (['belongsTo', 'belongsToMany', 'hasMany'].includes(field.type)) return 'RecordSelectFieldModel';
   if (field.interface === 'select') return 'SelectFieldModel';
   if (field.type === 'boolean') return 'CheckboxFieldModel';
@@ -167,8 +168,8 @@ function form(
                 title: create
                   ? 'Создать'
                   : collectionName === 'transport_runs'
-                    ? 'Сохранить рейс'
-                    : 'Сохранить поставку',
+                    ? 'Сохранить ТС'
+                    : 'Сохранить карточку ДТ',
                 type: 'primary',
               },
             },
@@ -275,7 +276,7 @@ function associatedShipments(): WorkspaceFlowTree {
   return {
     uid: 'lcwsrunshipments',
     use: 'TableBlockModel',
-    decoratorProps: { title: 'Поставки рейса' },
+    decoratorProps: { title: 'Карточки ДТ транспортного средства' },
     stepParams: {
       resourceSettings: {
         init: {
@@ -311,9 +312,9 @@ function associatedShipments(): WorkspaceFlowTree {
         {
           uid: 'lcwsrsnew',
           use: 'LogisticsWorkspaceNewShipmentActionModel',
-          props: { title: 'Добавить поставку' },
+          props: { title: 'Добавить карточку ДТ' },
           stepParams: {
-            buttonSettings: { general: { title: 'Добавить поставку', type: 'primary', icon: 'PlusOutlined' } },
+            buttonSettings: { general: { title: 'Добавить карточку ДТ', type: 'primary', icon: 'PlusOutlined' } },
             popupSettings: {
               openView: {
                 uid: WORKSPACE_CREATE_SHIPMENT_UID,
@@ -404,7 +405,7 @@ export function logisticsWorkspaceNativeTrees(): WorkspaceFlowTree[] {
         async: true,
         subModels: {
           tabs: [
-            tab('lcwsnewruntab', 'Новый рейс', [
+            tab('lcwsnewruntab', 'Новое транспортное средство', [
               context('lcwsnewruncontext', 'run', [form('lcwscreaterun', 'transport_runs', RUN_FIELDS, true)], true),
             ]),
           ],
@@ -429,7 +430,7 @@ export function logisticsWorkspaceNativeTrees(): WorkspaceFlowTree[] {
     },
     subModels: {
       page: sectionPage('lcwsnewshippage', [
-        tab('lcwsnewshiptab', 'Данные поставки', [
+        tab('lcwsnewshiptab', 'Данные карточки ДТ', [
           context(
             'lcwsnewshipcontext',
             'shipment',
@@ -479,14 +480,14 @@ export function logisticsWorkspaceNativeTrees(): WorkspaceFlowTree[] {
           use: 'ChildPageModel',
           async: true,
           stepParams: {
-            pageSettings: { general: { enableTabs: true, displayTitle: false, title: 'Редактирование рейса' } },
+            pageSettings: { general: { enableTabs: true, displayTitle: false, title: 'Редактирование процесса' } },
           },
           subModels: {
             tabs: [
-              tab('lcwsruntab', 'Рейс', [
+              tab('lcwsruntab', 'Процесс', [
                 context('lcwsruncontext', 'run', [form('lcwsrunform', 'transport_runs', [...RUN_FIELDS, 'shipments'])]),
               ]),
-              tab('lcwsshiptab', 'Поставки', [
+              tab('lcwsshiptab', 'Карточки ДТ', [
                 {
                   uid: 'lcwsshipmentselector',
                   use: 'LogisticsWorkspaceShipmentsBlockModel',
@@ -510,12 +511,12 @@ export function logisticsWorkspaceNativeTrees(): WorkspaceFlowTree[] {
     {
       uid: WORKSPACE_ADD_UID,
       use: 'LogisticsWorkspaceAddActionModel',
-      props: { title: 'Добавить процесс' },
+      props: { title: 'Создать процесс' },
       parentId: 'lclogworkspacetable',
       subKey: 'actions',
       subType: 'array',
       stepParams: {
-        buttonSettings: { general: { title: 'Добавить процесс', type: 'primary', icon: 'PlusOutlined' } },
+        buttonSettings: { general: { title: 'Создать процесс', type: 'primary', icon: 'PlusOutlined' } },
         popupSettings: {
           openView: {
             uid: WORKSPACE_CREATE_RUN_UID,

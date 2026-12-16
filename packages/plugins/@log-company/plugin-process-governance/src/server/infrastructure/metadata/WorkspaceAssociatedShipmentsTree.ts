@@ -10,10 +10,30 @@
 import { WORKSPACE_SHIPMENT_VIEW_UID } from '../../../shared/workspace';
 import { assignWorkspaceParents, workspaceColumn, type WorkspaceFlowTree } from './LogisticsWorkspaceNativeModels';
 
+export const shipmentReferenceTitles: Record<string, string> = {
+  chinese_client: 'Китайские клиенты',
+  company: 'Импортёр',
+  contract_record: 'Контракт',
+  customs_warehouse: 'СВХ',
+};
+
+function referenceColumn(uid: string, path: string) {
+  const title = shipmentReferenceTitles[path];
+  const column = workspaceColumn(uid, 'shipments', path);
+  const display = column.subModels?.field as WorkspaceFlowTree;
+  display.props = { titleField: 'name' };
+  column.stepParams = {
+    ...column.stepParams,
+    tableColumnSettings: { model: { use: 'DisplayTextFieldModel' }, title: { title }, fieldNames: { label: 'name' } },
+  };
+  column.props = { title, width: 140 };
+  return column;
+}
+
 const COLUMNS = [
-  ['shipment_number', 'Поставка'],
+  ['shipment_number', 'Карточка ДТ'],
   ['status', 'Статус'],
-  ['chinese_client.name', 'Клиент'],
+  ['chinese_client', shipmentReferenceTitles['chinese_client']],
   ['invoice_number', 'Инвойс'],
   ['application_number', 'ЗВ'],
   ['declaration_number', 'ДТ'],
@@ -25,6 +45,7 @@ const COLUMNS = [
 function columns(prefix: string, popup: boolean): WorkspaceFlowTree[] {
   return COLUMNS.map(([field, title], index) => {
     const column = workspaceColumn(`${prefix}${index}`, 'shipments', field, popup && field === 'shipment_number');
+    if (shipmentReferenceTitles[field]) return referenceColumn(column.uid, field);
     column.props = { title, width: field === 'declaration_number' ? 220 : 140 };
     if (popup && field === 'shipment_number') {
       const value = column.subModels?.field as WorkspaceFlowTree;
@@ -48,14 +69,9 @@ function columns(prefix: string, popup: boolean): WorkspaceFlowTree[] {
 /** The native record picker can run before the new run has an ID. */
 export function workspaceUnifiedShipmentPicker(uid: string): WorkspaceFlowTree {
   const tableUid = `${uid}pickertable`;
-  const referenceColumns = [
-    ['company.name', 'Импортер'],
-    ['contract_record.name', 'Контракт'],
-    ['customs_warehouse.name', 'СВХ'],
-  ].map(([path, title], index) => ({
-    ...workspaceColumn(`${tableUid}ref${index}`, 'shipments', path),
-    props: { title, width: 140 },
-  }));
+  const referenceColumns = ['company', 'contract_record', 'customs_warehouse'].map((path, index) =>
+    referenceColumn(`${tableUid}ref${index}`, path),
+  );
   const grid: WorkspaceFlowTree = {
     uid: `${uid}picker`,
     use: 'BlockGridModel',
@@ -155,9 +171,9 @@ export function workspaceAssociatedShipmentsTree(): WorkspaceFlowTree {
         {
           uid: 'lcwsrsnew',
           use: 'LogisticsWorkspaceShipmentAddActionModel',
-          props: { title: 'Добавить поставку', type: 'primary' },
+          props: { title: 'Добавить карточку ДТ', type: 'primary' },
           stepParams: {
-            buttonSettings: { general: { title: 'Добавить поставку', type: 'primary', icon: 'PlusOutlined' } },
+            buttonSettings: { general: { title: 'Добавить карточку ДТ', type: 'primary', icon: 'PlusOutlined' } },
             popupSettings: {
               openView: {
                 uid: 'lcwsnewshipment',

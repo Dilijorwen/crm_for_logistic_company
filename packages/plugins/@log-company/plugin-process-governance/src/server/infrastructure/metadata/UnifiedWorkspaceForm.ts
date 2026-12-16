@@ -108,7 +108,7 @@ export function configureUnifiedRunForm(form: WorkspaceFlowTree, isNew: boolean)
   const actions = form.subModels?.actions as WorkspaceFlowTree[];
   const submit = actions?.find((action) => action.use === 'FormSubmitActionModel');
   if (submit) {
-    const title = isNew ? 'Создать рейс' : 'Сохранить изменения';
+    const title = isNew ? 'Создать' : 'Сохранить изменения';
     submit.props = { ...submit.props, title };
     submit.stepParams = { ...submit.stepParams, buttonSettings: { general: { title, type: 'primary' } } };
   }

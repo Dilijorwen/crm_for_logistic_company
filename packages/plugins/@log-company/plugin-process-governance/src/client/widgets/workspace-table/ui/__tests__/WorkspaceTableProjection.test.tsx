@@ -8,7 +8,7 @@
  */
 
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { APIClient, TableBlockModel } from '@nocobase/client';
 import { FlowEngine, MultiRecordResource, SingleRecordResource } from '@nocobase/flow-engine';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,8 +17,10 @@ import type { WorkspaceRow } from '../../../../../shared/workspace';
 import { WorkspaceTableContext } from '../../model/WorkspaceTableContext';
 import { workspaceGroups } from '../../model/workspaceGroups';
 import { WorkspaceTableProjection } from '../WorkspaceTableProjection';
+import { WorkspaceVehicleSort } from '../WorkspaceTrip';
 import { WorkspaceRunSidebar } from '../WorkspaceRunSidebar';
 import { LogisticsWorkspaceTableBlockModel } from '../WorkspaceTableBlockModel';
+import { WorkspaceSummaryApi } from '../../api/WorkspaceSummaryApi';
 import { preserveClearedWorkspaceCell } from '../../api/preserveClearedWorkspaceCell';
 
 vi.mock('../../model/useRunSummary', () => ({
@@ -29,14 +31,43 @@ interface ContentProps {
   model: TableBlockModel;
   dataSource: WorkspaceRow[];
   columns: TableColumnsType<WorkspaceRow>;
-  pagination?: { showTotal(total: number): string };
+  pagination?: { total: number; pageSize: number; current: number } | false;
 }
 
 describe('native table row projection', () => {
-  it('merges only group cells, preserves native shipment cells and paginates by runs', () => {
+  it('changes the vehicle order without filtering trips and resets only the page', async () => {
+    const engine = new FlowEngine();
+    const table = engine.createModel({ use: TableBlockModel });
+    const resource = engine.createResource(MultiRecordResource<WorkspaceRow>);
+    table.context.defineProperty('resource', { value: resource });
+    resource.addRequestParameter('workspaceGroupByRun', true);
+    resource.setPage(3);
+    const refresh = vi.spyOn(resource, 'refresh').mockResolvedValue(undefined);
+    render(<WorkspaceVehicleSort table={table} />);
+    expect(screen.queryByRole('combobox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Сначала старые ТС' }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(resource.getRequestParameter('workspaceTripOrder')).toBe('oldest');
+    fireEvent.click(await screen.findByRole('button', { name: 'Сначала новые ТС' }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    expect(resource.getRequestParameter('workspaceTripOrder')).toBe('recent');
+    expect(resource.getRequestParameter('workspaceTripFilter')).toBeNull();
+    expect(resource.getRequestParameter('workspaceGroupByRun')).toBe(true);
+    expect(resource.getPage()).toBe(1);
+  });
+
+  it('merges only group cells, preserves native shipment cells and paginates by trips', () => {
     const table = new FlowEngine().createModel({ use: TableBlockModel });
     const rows = [{ id: '10:100' }, { id: '10:101' }, { id: '11:100' }, { id: '12:0' }];
-    table.context.defineProperty('resource', { value: { getMeta: () => ({ shipmentCount: 2 }) } });
+    const meta = {
+      shipmentCount: 2,
+      vehicleCount: 3,
+      tripCount: 1,
+      runTotals: {},
+      shipmentRuns: {},
+      trips: [{ number: 12, runIds: ['10', '11'], shipmentCount: 2 }],
+    };
+    table.context.defineProperty('resource', { value: { getMeta: () => meta } });
     const nativeRender = vi.fn(() => 'source value');
     const nativeOnCell = () => ({ title: 'native cell', editable: true });
     let result: ContentProps | undefined;
@@ -46,7 +77,11 @@ describe('native table row projection', () => {
     }
     render(
       <WorkspaceTableContext.Provider
-        value={{ table, groups: workspaceGroups(rows), collapsedRunIds: [], selectRun: vi.fn(), toggleRun: vi.fn() }}
+        value={{
+          table,
+          groups: workspaceGroups(rows, meta),
+          selectRun: vi.fn(),
+        }}
       >
         <WorkspaceTableProjection
           table={table}
@@ -54,6 +89,7 @@ describe('native table row projection', () => {
             <Content
               model={table}
               dataSource={rows}
+              pagination={{ total: 2, pageSize: 1, current: 1 }}
               columns={[
                 { dataIndex: 'shipment_number', render: nativeRender, onCell: nativeOnCell },
                 { dataIndex: 'status', onCell: nativeOnCell },
@@ -64,30 +100,32 @@ describe('native table row projection', () => {
         />
       </WorkspaceTableContext.Provider>,
     );
-    expect(result?.dataSource.map((row) => row.id)).toEqual([
-      'run:10',
-      '10:100',
-      '10:101',
-      'run:11',
-      '11:100',
-      'run:12',
-      '12:0',
-    ]);
-    const columns = result?.columns;
+    expect(result?.dataSource).toEqual(rows);
+    expect(result?.pagination).toBe(false);
+    expect(screen.queryByText(/процесс.*·.*ТС.*·.*карточки ДТ/)).toBeNull();
+    expect(screen.getByText('2')).toBeVisible();
+    if (!result) throw new Error('Таблица не отрисована');
+    const [trip, vehicle] = result.columns;
+    expect(trip.onCell?.(rows[0], 0)).toMatchObject({ rowSpan: 3 });
+    expect(trip.onCell?.(rows[2], 2)).toMatchObject({ rowSpan: 0 });
+    expect(trip.onCell?.(rows[3], 3)).toMatchObject({ rowSpan: 1 });
+    expect(vehicle.onCell?.(rows[0], 0)).toMatchObject({ rowSpan: 2 });
+    expect(vehicle.onCell?.(rows[1], 1)).toMatchObject({ rowSpan: 0 });
+    expect(vehicle.onCell?.(rows[2], 2)).toMatchObject({ rowSpan: 1 });
+    const columns = result?.columns.slice(3);
     expect(columns?.[0].onCell?.(rows[0], 1)).toEqual({ title: 'native cell', editable: false });
     expect(columns?.[1].onCell?.(rows[0], 1)).toMatchObject({ editable: true });
     expect(columns?.[2].onCell?.(rows[0], 1)).toMatchObject({ editable: false });
-    expect(columns?.[0].onCell?.({ id: 'run:10', workspaceHeader: true }, 0)).toMatchObject({ colSpan: 4 });
-    expect(columns?.[1].onCell?.({ id: 'run:10', workspaceHeader: true }, 0)).toMatchObject({ colSpan: 0 });
+    expect(columns?.[0].onCell?.(rows[3], 3)).toMatchObject({ colSpan: 4 });
+    expect(columns?.[1].onCell?.(rows[3], 3)).toMatchObject({ colSpan: 0 });
     const first = columns?.[0];
     if (first && 'render' in first) expect(first.render?.('100', rows[0], 1)).toBe('source value');
     if (first && 'render' in first) {
       render(<>{first.render?.(null, rows[3], 6)}</>);
-      expect(screen.getByText('Поставок пока нет')).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Добавить поставку' })).not.toBeInTheDocument();
+      expect(screen.getByText('Карточек ДТ пока нет')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Добавить карточку ДТ' })).not.toBeInTheDocument();
     }
     expect(nativeRender).toHaveBeenCalledWith('100', rows[0], 1);
-    expect(result?.pagination?.showTotal(2)).toBe('2 рейсов · 2 уникальных поставок');
   });
 });
 
@@ -139,16 +177,31 @@ it('keeps the full card entry point without offering to add a shipment in the si
         table,
         groups: workspaceGroups([{ id: '10:0', run_number: 30, transport_type: 'road' }]),
         selectedRunId: '10',
-        collapsedRunIds: [],
         selectRun: vi.fn(),
-        toggleRun: vi.fn(),
       }}
     >
       <WorkspaceRunSidebar />
     </WorkspaceTableContext.Provider>,
   );
 
-  expect(screen.getByText('Поставок пока нет')).toBeVisible();
-  expect(screen.queryByRole('button', { name: /Добавить поставку/ })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Открыть полную карточку рейса' })).toBeVisible();
+  expect(screen.getByText('Карточек ДТ пока нет')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Добавить карточку ДТ/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Открыть полную карточку ТС' })).toBeVisible();
+});
+
+it('показывает в краткой карточке порядковый номер и госномер обеих связанных машин', async () => {
+  const api = new APIClient();
+  const related = {
+    parent_runs: [{ id: '601', run_number: 46, vehicle: { registration_number: 'A001' } }],
+    child_runs: [{ id: '602', run_number: 50, registration_number_input: 'A002' }],
+  };
+  api.axios.defaults.adapter = async (config) => {
+    const run = config.url?.includes('transport_runs:get');
+    if (run)
+      expect(config.params.appends).toEqual(expect.arrayContaining(['parent_runs.vehicle', 'child_runs.vehicle']));
+    return { config, data: { data: run ? related : [] }, status: 200, headers: {}, statusText: 'OK' };
+  };
+  const summary = await new WorkspaceSummaryApi(api).get('600');
+  expect(summary.parents).toEqual([{ id: '601', number: '46', registration: 'A001' }]);
+  expect(summary.children).toEqual([{ id: '602', number: '50', registration: 'A002' }]);
 });

@@ -32,10 +32,13 @@ export function WorkspaceRecordHeader({ context, entity, recordId, level = 5 }: 
         const data = response.data?.data as Record<string, unknown> | undefined;
         const title =
           entity === 'run'
-            ? `Рейс №${data?.run_number ?? recordId}${
-                data?.registration_number_input ? ` · ${data.registration_number_input}` : ''
-              }`
-            : `Поставка №${data?.shipment_number ?? recordId}`;
+            ? [
+                data?.run_number == null ? 'Транспортное средство' : `ТС №${data.run_number}`,
+                data?.registration_number_input,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            : `Карточка ДТ №${data?.shipment_number ?? recordId}`;
         if (active) setState({ key, title });
       } catch (error) {
         console.error('Не удалось загрузить заголовок записи рабочего списка.', error);

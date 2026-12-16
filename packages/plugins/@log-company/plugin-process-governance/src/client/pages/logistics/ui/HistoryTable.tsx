@@ -35,14 +35,14 @@ function formatDate(value: string): string {
 
 const FIELD_LABELS: Record<string, string> = {
   status: 'Статус',
-  vehicle: 'Номер машины',
+  vehicle: 'Номер ТС',
   departure_city: 'Город отправления',
   managers: 'Менеджеры',
   declarants: 'Декларанты',
-  parent_runs: 'Родительские рейсы',
-  child_runs: 'Дочерние рейсы',
+  parent_runs: 'Исходное ТС для реэкспорта',
+  child_runs: 'ТС реэкспорта',
   shipments: 'Поставки',
-  runs: 'Рейсы',
+  runs: 'Транспортные средства',
   chinese_client: 'Китайские клиенты',
   company: 'Наша компания',
   route_delivery_number: 'Номер доставки',

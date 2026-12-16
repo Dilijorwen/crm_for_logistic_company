@@ -19,6 +19,7 @@ import {
 import { WORKSPACE_DELETION_LIMIT } from '../../../../shared/workspaceDeletion';
 import { confirmWorkspaceDeletion, workspaceDeletionError } from '../../../entities/workspace-deletion';
 import { openWorkspaceView } from './openWorkspaceView';
+import { workspacePageFlow } from './WorkspacePopupActionModel';
 import { WorkspaceSharedShipmentBadge } from '../ui/WorkspaceSharedShipmentBadge';
 import {
   isWorkspaceDeleteContext,
@@ -64,7 +65,8 @@ export class LogisticsWorkspaceNewRunActionModel extends AddNewActionModel {
     };
   }
 }
-LogisticsWorkspaceNewRunActionModel.define({ label: 'Новый рейс', hide: () => true });
+LogisticsWorkspaceNewRunActionModel.define({ label: 'Новое транспортное средство', hide: () => true });
+LogisticsWorkspaceNewRunActionModel.registerFlow(workspacePageFlow);
 
 export class LogisticsWorkspaceNewShipmentActionModel extends AddNewActionModel {
   static capabilityActionName = 'view';
@@ -98,7 +100,7 @@ export class LogisticsWorkspaceNewShipmentActionModel extends AddNewActionModel 
     };
   }
 }
-LogisticsWorkspaceNewShipmentActionModel.define({ label: 'Новая поставка', hide: () => true });
+LogisticsWorkspaceNewShipmentActionModel.define({ label: 'Новая карточка ДТ', hide: () => true });
 
 export class LogisticsWorkspaceRecordFieldModel extends DisplayTextFieldModel {
   onInit(options: unknown) {
@@ -151,16 +153,16 @@ export class LogisticsWorkspaceRecordFieldModel extends DisplayTextFieldModel {
     const shipmentId =
       current?.shipmentId || (recordId(this.context.record) ? String(recordId(this.context.record)) : null);
     return shipmentId ? (
-      <Space size={4}>
+      <Space direction={current ? 'vertical' : 'horizontal'} size={current ? 0 : 4}>
         {rendered}
-        <WorkspaceSharedShipmentBadge host={this} shipmentId={shipmentId} />
+        <WorkspaceSharedShipmentBadge host={this} shipmentId={shipmentId} runId={current?.runId} />
       </Space>
     ) : (
       rendered
     );
   }
 }
-LogisticsWorkspaceRecordFieldModel.define({ label: 'Рейс и поставка: всплывающее окно' });
+LogisticsWorkspaceRecordFieldModel.define({ label: 'ТС и карточка ДТ: всплывающее окно' });
 DisplayItemModel.bindModelToInterface(
   'LogisticsWorkspaceRecordFieldModel',
   ['input', 'textarea', 'integer', 'number'],
@@ -200,7 +202,7 @@ LogisticsWorkspaceBulkDeleteActionModel.registerFlow({
         }
         const shipmentIds = [...selection.keys()];
         if (!shipmentIds.length) {
-          ctx.message.warning('Выберите строки с поставками.');
+          ctx.message.warning('Выберите строки с карточками ДТ.');
           return;
         }
         if (shipmentIds.length > WORKSPACE_DELETION_LIMIT) {
@@ -210,13 +212,13 @@ LogisticsWorkspaceBulkDeleteActionModel.registerFlow({
         try {
           if (!(await confirmWorkspaceDeletion(ctx.api, ctx.modal, { runIds: [], shipmentIds }))) return;
         } catch (error) {
-          ctx.message.error(workspaceDeletionError(error, 'Не удалось удалить выбранные поставки.'));
+          ctx.message.error(workspaceDeletionError(error, 'Не удалось удалить выбранные карточки ДТ.'));
           return;
         }
         current?.setSelectedRows?.([]);
         const refreshEngine = ctx.model.flowEngine.previousEngine || ctx.model.flowEngine;
         notifyWorkspaceChanged(refreshEngine);
-        ctx.message.success('Выбранные поставки удалены.');
+        ctx.message.success('Выбранные карточки ДТ удалены.');
         await current?.refresh();
       },
     },

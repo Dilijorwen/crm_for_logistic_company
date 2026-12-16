@@ -33,7 +33,7 @@ it('показывает проверенные последствия и отп
   function Trigger() {
     const { modal } = App.useApp();
     return (
-      <Button onClick={() => confirmWorkspaceDeletion(client, modal, selection).then(finished)}>Удалить рейс</Button>
+      <Button onClick={() => confirmWorkspaceDeletion(client, modal, selection).then(finished)}>Удалить ТС</Button>
     );
   }
   render(
@@ -42,10 +42,10 @@ it('показывает проверенные последствия и отп
     </App>,
   );
 
-  const trigger = screen.getByRole('button', { name: 'Удалить рейс' });
+  const trigger = screen.getByRole('button', { name: 'Удалить ТС' });
   fireEvent.click(trigger);
   let confirmation = await screen.findByRole('dialog');
-  expect(within(confirmation).getByText(/Поставки, которые останутся без рейса.*№26/)).toBeInTheDocument();
+  expect(within(confirmation).getByText(/Карточки ДТ, которые останутся без ТС.*№26/)).toBeInTheDocument();
   expect(request.mock.calls.map(([options]) => options.url)).toEqual(['logisticsWorkspace:previewDeletion']);
   fireEvent.click(within(confirmation).getByRole('button', { name: 'Вернуться к выбору' }));
   await waitFor(() => expect(finished).toHaveBeenCalledWith(false));

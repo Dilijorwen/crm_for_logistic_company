@@ -35,3 +35,10 @@ export {
   LogisticsWorkspaceOpenDeletionActionModel,
   useWorkspaceDeletionPermissions,
 } from './model/WorkspaceOpenDeletionActionModel';
+
+export {
+  LogisticsWorkspaceVehicleSectionModel,
+  ProcessForm,
+  NewProcessEditor,
+  ProcessTree,
+} from './ui/ProcessVehicles';

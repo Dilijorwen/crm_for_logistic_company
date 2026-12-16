@@ -7,6 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+export { vehicleCount, uniqueShipmentCount } from './counts';
+
 export interface WorkspaceRecordIds {
   runId: string;
   shipmentId: string | null;
@@ -59,3 +61,8 @@ export function workspaceAnchors(args: Record<string, unknown> = {}): WorkspaceR
       (args.collectionName === 'shipments' ? sourceIdentifier(args.filterByTk) : null),
   };
 }
+
+export { reexportLinks, useWorkspaceProcess, fetchWorkspaceProcess } from './process';
+
+export { bindVehicleForm, vehicleDocumentTokens, vehicleFormGroups, type VehicleDraftGroup } from './vehicleDrafts';
+export { SharedShipmentEdits } from './sharedShipmentEdits';

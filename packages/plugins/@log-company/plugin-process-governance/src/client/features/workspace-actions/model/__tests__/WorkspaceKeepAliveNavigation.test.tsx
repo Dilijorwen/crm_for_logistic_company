@@ -59,15 +59,14 @@ function RunBody({ model }: { model: FlowModel }) {
   }, [model, runId]);
   return (
     <section data-testid="run-card">
-      {loaded ? `Загружен рейс ${runId}` : 'Загрузка рейса'}
+      {loaded ? `Загружено ТС ${runId}` : 'Загрузка ТС'}
       <WorkspaceShipmentAddButton host={model} runId={runId} rowId={`${runId}:0`} />
-      <button onClick={() => model.context.view.close()}>Закрыть рейс</button>
+      <button onClick={() => model.context.view.close()}>Закрыть ТС</button>
     </section>
   );
 }
 function MainRunHeaders({ model }: { model: FlowModel }) {
   const [selectedRunId, selectRun] = React.useState<string>();
-  const [collapsedRunIds, setCollapsed] = React.useState<string[]>([]);
   const table = model.subModels.table as unknown as TableBlockModel;
   const groups = workspaceGroups([
     { id: '10:101', run_number: 30, registration_number: 'P762MH', transport_type: 'road' },
@@ -79,12 +78,7 @@ function MainRunHeaders({ model }: { model: FlowModel }) {
         table,
         groups,
         selectedRunId,
-        collapsedRunIds,
         selectRun,
-        toggleRun: (id) =>
-          setCollapsed((current) =>
-            current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
-          ),
       }}
     >
       {groups.map((group) => (
@@ -266,7 +260,7 @@ function fixture({ eagerPopupPage = true, deferDocuments = false } = {}) {
   const Pages = observer(() => (
     <>
       <nav>
-        <button onClick={() => router.navigate('/admin/lclogworkspace')}>Рейсы и поставки</button>
+        <button onClick={() => router.navigate('/admin/lclogworkspace')}>Процессы</button>
         <button onClick={() => router.navigate('/admin/szir9dxa6nq')}>Документы</button>
       </nav>
       <KeepAlive uid={route.value.params.name}>
@@ -305,15 +299,15 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
     await screen.findByTestId('workspace-list');
     fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
     await screen.findByText('Документы загружаются');
-    fireEvent.click(screen.getByRole('button', { name: 'Рейсы и поставки', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Процессы', exact: true }));
     await act(async () => {
       documentsReady.value = true;
     });
-    const header = screen.getByRole('group', { name: 'Выбрать рейс №30' });
+    const header = screen.getByRole('group', { name: 'Выбрать ТС №30' });
     fireEvent.click(within(header).getByText('P762MH'));
-    await screen.findByText('Загружен рейс 10');
+    await screen.findByText('Загружено ТС 10');
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Закрыть рейс' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть ТС' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
     await screen.findByText('ТР ТС: документы');
@@ -323,14 +317,14 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
     const { request } = fixture();
     await screen.findByTestId('workspace-list');
     const list = screen.getByTestId('workspace-list');
-    for (const label of ['Рейс №30', 'P762MH', 'Рейс №31', 'P762MH']) {
+    for (const label of ['ТС №30', 'P762MH', 'ТС №31', 'P762MH']) {
       fireEvent.click(screen.getByText(label));
-      await screen.findByText(label === 'Рейс №31' ? 'Загружен рейс 11' : 'Загружен рейс 10');
-      fireEvent.click(screen.getByRole('button', { name: 'К списку рейсов и поставок' }));
+      await screen.findByText(label === 'ТС №31' ? 'Загружено ТС 11' : 'Загружено ТС 10');
+      fireEvent.click(screen.getByRole('button', { name: 'К списку процессов' }));
       await waitFor(() => expect(screen.queryByTestId('run-card')).toBeNull());
       fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
       await screen.findByText('ТР ТС: документы');
-      fireEvent.click(screen.getByRole('button', { name: 'Рейсы и поставки', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Процессы', exact: true }));
       await waitFor(() => expect(screen.getByTestId('workspace-list')).toBeVisible());
       expect(screen.getByTestId('workspace-list')).toBe(list);
     }
@@ -341,7 +335,7 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
     const { engine } = fixture();
     await screen.findByTestId('workspace-list');
     for (let attempt = 0; attempt < 3; attempt++) {
-      const add = screen.getByRole('button', { name: /Добавить поставку/ });
+      const add = screen.getByRole('button', { name: /Добавить карточку ДТ/ });
       await waitFor(() => expect(add).not.toBeDisabled());
       fireEvent.click(add);
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Привязать существующую' }));
@@ -353,7 +347,7 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
       await screen.findByText('ТР ТС: документы');
-      fireEvent.click(screen.getByRole('button', { name: 'Рейсы и поставки', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Процессы', exact: true }));
       await waitFor(() => expect(screen.getByTestId('workspace-list')).toBeVisible());
     }
   });
@@ -364,18 +358,18 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
     for (const fromCard of [false, true]) {
       fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
       await screen.findByText('ТР ТС: документы');
-      fireEvent.click(screen.getByRole('button', { name: 'Рейсы и поставки', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Процессы', exact: true }));
       if (fromCard) {
         fireEvent.click(screen.getByText('P762MH'));
-        await screen.findByText('Загружен рейс 10');
-        fireEvent.click(within(screen.getByTestId('run-card')).getByRole('button', { name: /Добавить поставку/ }));
+        await screen.findByText('Загружено ТС 10');
+        fireEvent.click(within(screen.getByTestId('run-card')).getByRole('button', { name: /Добавить карточку ДТ/ }));
       } else {
         const list = screen.getByTestId('workspace-list');
-        const header = within(list).getByRole('group', { name: 'Выбрать рейс №30' });
-        expect(within(header).queryByRole('button', { name: /Добавить поставку/ })).toBeNull();
-        fireEvent.click(within(list).getByRole('button', { name: /Добавить поставку/ }));
+        const header = within(list).getByRole('group', { name: 'Выбрать ТС №30' });
+        expect(within(header).queryByRole('button', { name: /Добавить карточку ДТ/ })).toBeNull();
+        fireEvent.click(within(list).getByRole('button', { name: /Добавить карточку ДТ/ }));
       }
-      fireEvent.click(await screen.findByRole('menuitem', { name: 'Создать новую поставку' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Создать новую карточку ДТ' }));
       const creation = await screen.findByTestId('creation-card');
       expect(creation.closest('[role="dialog"]')).not.toBeNull();
       expect(creation.closest('[role="dialog"]')).toHaveStyle({ width: '80%' });
@@ -383,8 +377,8 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
       fireEvent.click(screen.getByRole('button', { name: 'Отменить создание' }));
       await waitFor(() => expect(screen.queryByTestId('creation-card')).toBeNull());
       if (fromCard) {
-        expect(screen.getByTestId('run-card')).toHaveTextContent('Загружен рейс 10');
-        fireEvent.click(screen.getByRole('button', { name: 'Закрыть рейс' }));
+        expect(screen.getByTestId('run-card')).toHaveTextContent('Загружено ТС 10');
+        fireEvent.click(screen.getByRole('button', { name: 'Закрыть ТС' }));
         await waitFor(() => expect(screen.queryByTestId('run-card')).toBeNull());
       }
     }
@@ -395,7 +389,7 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
     await screen.findByTestId('workspace-list');
     fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
     await screen.findByText('ТР ТС: документы');
-    fireEvent.click(screen.getByRole('button', { name: 'Рейсы и поставки', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Процессы', exact: true }));
     const original = findOne.getMockImplementation();
     if (!original) throw new Error('Missing metadata fixture');
     let failed = false;
@@ -406,10 +400,10 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
       }
       return original(query);
     });
-    fireEvent.click(screen.getByText('Рейс №30'));
+    fireEvent.click(screen.getByText('ТС №30'));
     await screen.findByText('Не удалось загрузить карточку.');
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-    await screen.findByText('Загружен рейс 10');
+    await screen.findByText('Загружено ТС 10');
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
   });
 });

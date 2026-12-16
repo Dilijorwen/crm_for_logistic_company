@@ -19,6 +19,13 @@ import {
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import {
+  NewProcessEditor,
+  ProcessEditor,
+  ProcessForm,
+  LogisticsWorkspaceVehicleSectionModel,
+} from '../ProcessVehicles';
+import { ScopedNativeBlock } from '../../../../shared/ui';
 import { useWorkspaceRunPermissions } from '../../model/useWorkspaceRunPermissions';
 import { LogisticsWorkspaceOpenDeletionActionModel } from '../../model/WorkspaceOpenDeletionActionModel';
 import { LogisticsWorkspaceDisassociateActionModel } from '../WorkspaceShipmentActions';
@@ -57,11 +64,21 @@ function fixture() {
   return { engine, host };
 }
 
-async function mountUnifiedForm({ withFold = false, editing = false, withContract = false, restricted = false } = {}) {
+async function mountUnifiedForm({
+  inline = false,
+  vehicles = false,
+  sharedCard = false,
+  beforeVehicleRead = undefined as ((id: string) => Promise<void>) | undefined,
+  withFold = false,
+  editing = false,
+  withContract = false,
+  restricted = false,
+} = {}) {
   const app = new Application();
   const engine = app.flowEngine;
   await new PluginFlowEngine({}, app).load();
   engine.registerModels({
+    LogisticsWorkspaceVehicleSectionModel,
     EditFormModel: ShipmentSynchronizedEditFormModel,
     LogisticsWorkspaceCreateFormModel,
     LogisticsWorkspaceShipmentSubformModel,
@@ -85,8 +102,10 @@ async function mountUnifiedForm({ withFold = false, editing = false, withContrac
       : { allowAll: true },
   );
   engine.context.defineProperty('flowSettingsEnabled', { value: false });
+  const onClose = vi.fn();
   engine.context.defineProperty('view', {
     value: {
+      close: onClose,
       inputArgs: { dataSourceKey: 'main', collectionName: 'transport_runs', ...(editing ? { filterByTk: '10' } : {}) },
     },
   });
@@ -126,7 +145,7 @@ async function mountUnifiedForm({ withFold = false, editing = false, withContrac
         interface: 'm2m',
         target: 'shipments',
         targetKey: 'id',
-        uiSchema: { title: 'Поставки' },
+        uiSchema: { title: 'Карточки ДТ' },
       },
     ],
   });
@@ -225,36 +244,59 @@ async function mountUnifiedForm({ withFold = false, editing = false, withContrac
       },
     });
   }
+  const onChange = vi.fn();
   const pickerUid = 'unified-test-shipment-field';
+  const processVehicles = ['10', '11', '12'].map((id) => ({
+    id,
+    run_number: Number(id) + (sharedCard ? 36 : 0),
+    registration_number: 'AUTO-' + id,
+    sourceIds: [],
+    shipmentIds: sharedCard && id !== '12' ? [id, '101'] : [id],
+  }));
+  let sharedInvoice = 'INV-COMMON';
   engine.setModelRepository({
     findOne: vi.fn(async (query) =>
-      query?.parentId === pickerUid && query?.subKey === 'grid-block'
+      query?.uid === 'lcwsrunform' || query?.uid === 'lcwscreaterun'
         ? {
-            uid: 'native-shipment-picker',
-            use: 'BlockGridModel',
-            subModels: {
-              items: [
-                {
-                  use: 'TableSelectModel',
-                  stepParams: { resourceSettings: { init: { dataSourceKey: 'main', collectionName: 'shipments' } } },
-                  subModels: {
-                    columns: [
-                      {
-                        use: 'TableColumnModel',
-                        stepParams: {
-                          fieldSettings: {
-                            init: { dataSourceKey: 'main', collectionName: 'shipments', fieldPath: 'invoice_number' },
-                          },
-                        },
-                        subModels: { field: { use: 'DisplayTextFieldModel' } },
-                      },
-                    ],
-                  },
+            ...model.serialize(),
+            use: query.uid === 'lcwsrunform' ? 'EditFormModel' : 'LogisticsWorkspaceCreateFormModel',
+            stepParams: {
+              resourceSettings: {
+                init: {
+                  dataSourceKey: 'main',
+                  collectionName: 'transport_runs',
+                  ...(query.uid === 'lcwsrunform' ? { filterByTk: '{{ctx.view.inputArgs.workspaceRunId}}' } : {}),
                 },
-              ],
+              },
             },
           }
-        : null,
+        : query?.parentId === pickerUid && query?.subKey === 'grid-block'
+          ? {
+              uid: 'native-shipment-picker',
+              use: 'BlockGridModel',
+              subModels: {
+                items: [
+                  {
+                    use: 'TableSelectModel',
+                    stepParams: { resourceSettings: { init: { dataSourceKey: 'main', collectionName: 'shipments' } } },
+                    subModels: {
+                      columns: [
+                        {
+                          use: 'TableColumnModel',
+                          stepParams: {
+                            fieldSettings: {
+                              init: { dataSourceKey: 'main', collectionName: 'shipments', fieldPath: 'invoice_number' },
+                            },
+                          },
+                          subModels: { field: { use: 'DisplayTextFieldModel' } },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            }
+          : null,
     ),
     save: vi.fn(),
     destroy: vi.fn(),
@@ -273,13 +315,19 @@ async function mountUnifiedForm({ withFold = false, editing = false, withContrac
       actions: [
         {
           use: 'FormSubmitActionModel',
-          stepParams: { buttonSettings: { general: { title: 'Сохранить рейс', type: 'primary' } } },
+          stepParams: {
+            buttonSettings: { general: { title: 'Сохранить ТС', type: 'primary' } },
+            submitSettings: { afterSuccess: { actionAfterSuccess: editing ? 'stay' : 'previous' } },
+          },
         },
       ],
       grid: {
         use: 'FormGridModel',
         subModels: {
           items: [
+            ...(vehicles
+              ? [{ use: 'LogisticsWorkspaceVehicleSectionModel', props: { label: 'Основные данные' } }]
+              : []),
             {
               use: 'FormItemModel',
               stepParams: { fieldSettings: { init: field('shipments') } },
@@ -307,6 +355,24 @@ async function mountUnifiedForm({ withFold = false, editing = false, withContrac
   });
   const request = vi.spyOn(engine.context.api, 'request').mockImplementation(async (config) => {
     const url = String(config.url);
+    if (sharedCard && url.includes('transport_runs:update')) {
+      const patch = config.data?.shipments?.find((row: { id?: string }) => row.id === '101');
+      if (patch?.invoice_number !== undefined) sharedInvoice = patch.invoice_number;
+      if (config.data?._workspaceDetachedShipmentIds?.includes('101')) {
+        const vehicle = processVehicles.find((item) => item.id === String(config.params?.filterByTk));
+        if (vehicle) vehicle.shipmentIds = [vehicle.id];
+        processVehicles.splice(1);
+      }
+    }
+    if (url.includes('logistics_work_items:list')) {
+      const trip = {
+        number: 8,
+        runIds: processVehicles.map(({ id }) => id),
+        shipmentCount: 3,
+        vehicles: processVehicles,
+      };
+      return { data: { data: [], meta: { workspace: { trips: [trip] } } } };
+    }
     if (url.includes('contracts:list')) {
       return { data: { data: [], meta: { count: 0, page: 1, pageSize: 40 } } };
     }
@@ -331,6 +397,15 @@ async function mountUnifiedForm({ withFold = false, editing = false, withContrac
       };
     }
     if (url.includes('transport_runs:get')) {
+      if (vehicles && editing) {
+        const id = String(config.params?.filterByTk);
+        await beforeVehicleRead?.(id);
+        const shipments = [{ id, shipment_number: Number(id), invoice_number: 'INV-' + id }];
+        if (processVehicles.find((item) => item.id === id)?.shipmentIds.includes('101')) {
+          shipments.push({ id: '101', shipment_number: 2, invoice_number: sharedInvoice });
+        }
+        return { data: { data: { id, shipments }, meta: { currentFilterByTk: id } } };
+      }
       return {
         data: {
           data: {
@@ -350,12 +425,30 @@ async function mountUnifiedForm({ withFold = false, editing = false, withContrac
     <App>
       <FlowEngineProvider engine={engine}>
         <FlowEngineGlobalsContextProvider>
-          <FlowModelRenderer model={model} />
+          {vehicles && editing ? (
+            <ProcessEditor host={model} runId="10">
+              <ProcessForm>
+                <FlowModelRenderer model={model} />
+              </ProcessForm>
+            </ProcessEditor>
+          ) : vehicles ? (
+            <NewProcessEditor host={model}>
+              <FlowModelRenderer model={model} />
+            </NewProcessEditor>
+          ) : inline ? (
+            <ScopedNativeBlock
+              host={model}
+              templateUid="lcwscreaterun"
+              runDraft={{ joinRunId: '301', onChange, onClose }}
+            />
+          ) : (
+            <FlowModelRenderer model={model} />
+          )}
         </FlowEngineGlobalsContextProvider>
       </FlowEngineProvider>
     </App>,
   );
-  return { model, request };
+  return { model, request, onChange, onClose };
 }
 
 describe('FlowEngine permissions and shared native detach action', () => {
@@ -374,15 +467,15 @@ describe('FlowEngine permissions and shared native detach action', () => {
           <FlowEngineGlobalsContextProvider>
             <Routes>
               <Route path="/" element={<FlowModelRenderer model={model} />} />
-              <Route path="/admin/logistics-delete" element={<h2>Удаление рейсов и поставок</h2>} />
+              <Route path="/admin/logistics-delete" element={<h2>Удаление ТС и карточек ДТ</h2>} />
             </Routes>
           </FlowEngineGlobalsContextProvider>
         </FlowEngineProvider>
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Удалить рейсы и поставки' }));
-    expect(await screen.findByRole('heading', { name: 'Удаление рейсов и поставок' })).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: 'Удалить ТС и карточки ДТ' }));
+    expect(await screen.findByRole('heading', { name: 'Удаление ТС и карточек ДТ' })).toBeVisible();
   });
 
   it('does not render a deletion button for a role with read-only access', async () => {
@@ -396,7 +489,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await model.dispatchEvent('beforeRender');
     render(<MemoryRouter>{model.render()}</MemoryRouter>);
 
-    expect(screen.queryByRole('button', { name: 'Удалить рейсы и поставки' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Удалить ТС и карточки ДТ' })).not.toBeInTheDocument();
   });
 
   it('allows the native administrator without the legacy ACL React provider', async () => {
@@ -494,16 +587,16 @@ describe('FlowEngine permissions and shared native detach action', () => {
   });
 
   async function selectShipmentAction(label: string) {
-    fireEvent.click(await screen.findByRole('button', { name: /Добавить поставку/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Добавить карточку ДТ/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: label }));
   }
 
   it('keeps invalid shipment rows on their own tabs and saves both when corrected', async () => {
     const { model, request } = await mountUnifiedForm();
-    await screen.findByText('Поставок пока нет');
-    await selectShipmentAction('Создать новую поставку');
-    await selectShipmentAction('Создать новую поставку');
-    await screen.findByRole('tab', { name: 'Новая поставка 2' });
+    await screen.findByText('Карточек ДТ пока нет');
+    await selectShipmentAction('Создать новую карточку ДТ');
+    await selectShipmentAction('Создать новую карточку ДТ');
+    await screen.findByRole('tab', { name: 'Новая карточка ДТ 2' });
     expect(model.form.getFieldValue('shipments')).toEqual([
       expect.objectContaining({ status: 'queue' }),
       expect.objectContaining({ status: 'queue' }),
@@ -512,10 +605,10 @@ describe('FlowEngine permissions and shared native detach action', () => {
       await expect(model.submit()).rejects.toBeDefined();
     });
     expect(request.mock.calls.some(([config]) => String(config.url).includes('transport_runs:create'))).toBe(false);
-    fireEvent.click(screen.getByRole('tab', { name: 'Новая поставка 1' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Новая карточка ДТ 1' }));
     expect(screen.getAllByRole('textbox')).toHaveLength(1);
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'INV-10' } });
-    fireEvent.click(screen.getByRole('tab', { name: 'Новая поставка 2' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Новая карточка ДТ 2' }));
     const secondInvoice = await screen.findByRole('textbox');
     fireEvent.change(secondInvoice, { target: { value: 'INV-20' } });
     await model.submit();
@@ -530,6 +623,222 @@ describe('FlowEngine permissions and shared native detach action', () => {
     });
   });
 
+  it('загружает все ТС с их карточками заранее и переключает готовые формы без новых запросов', async () => {
+    const { request } = await mountUnifiedForm({ vehicles: true, editing: true });
+    const fetched = () =>
+      request.mock.calls
+        .filter(([config]) => String(config.url).includes('transport_runs:get'))
+        .map(([config]) => String(config.params?.filterByTk))
+        .sort();
+    await waitFor(() => expect(fetched()).toEqual(['10', '11', '12']));
+    await screen.findByDisplayValue('INV-12');
+    await screen.findByDisplayValue('INV-11');
+    const original = await screen.findByDisplayValue('INV-10');
+    fireEvent.change(original, { target: { value: 'МОЯ ПРАВКА' } });
+    for (const id of ['12', '11', '10']) {
+      fireEvent.click(screen.getByRole('tab', { name: 'ТС №' + id + ' · AUTO-' + id }));
+      expect(screen.getByRole('textbox')).toHaveValue(id === '10' ? 'МОЯ ПРАВКА' : 'INV-' + id);
+    }
+    expect(fetched()).toEqual(['10', '11', '12']);
+    expect(screen.getByRole('textbox')).toBe(original);
+  });
+
+  it('открывает именно общую карточку у второго ТС без повторной загрузки и сохраняет незавершённый ввод', async () => {
+    const { request } = await mountUnifiedForm({ vehicles: true, editing: true, sharedCard: true });
+    const currentTab = (name: string) => screen.getByRole('tab', { name });
+    const common = () => screen.getByRole('group', { name: 'Общая карточка ДТ' });
+    const calls = () => request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:get'));
+    await screen.findByDisplayValue('INV-11');
+    await screen.findByDisplayValue('INV-12');
+    await screen.findByDisplayValue('INV-10');
+    expect(screen.queryByRole('group', { name: 'Общая карточка ДТ' })).toBeNull();
+    fireEvent.click(currentTab('Карточка №2'));
+    await screen.findByRole('group', { name: 'Общая карточка ДТ' });
+    expect(within(common()).getByText('ТС №46')).toHaveAttribute('aria-current', 'true');
+    expect(within(common()).queryByText('ТС №48')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'МОЯ ПРАВКА' } });
+    fireEvent.click(within(common()).getByText('ТС №47'));
+    expect(currentTab('ТС №47 · AUTO-11')).toHaveAttribute('aria-selected', 'true');
+    expect(currentTab('Карточка №2')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('textbox')).toHaveValue('МОЯ ПРАВКА');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'ИЗ ВТОРОГО ТС' } });
+    fireEvent.click(within(common()).getByText('ТС №46'));
+    expect(screen.getByRole('textbox')).toHaveValue('ИЗ ВТОРОГО ТС');
+    expect(calls()).toHaveLength(3);
+  });
+
+  it('сохраняет общую ДТ один раз при создании двух ТС и оставляет обе привязки', async () => {
+    const { request } = await mountUnifiedForm({ vehicles: true });
+    async function attach() {
+      await selectShipmentAction('Привязать существующую');
+      const dialog = await screen.findByRole('dialog');
+      const row = await within(dialog).findByRole('row', { name: /INV-EXISTING/ });
+      fireEvent.click(within(row).getByRole('checkbox'));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
+      await screen.findByRole('tab', { name: 'Карточка №21' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    await attach();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Сначала' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить ТС' }));
+    await screen.findByRole('tab', { name: 'Новое ТС 2' });
+    await attach();
+    expect(screen.getByRole('textbox')).toHaveValue('Сначала');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Итог' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    const create = () => request.mock.calls.find(([config]) => String(config.url).includes('transport_runs:create'));
+    await waitFor(() => expect(create()).toBeDefined());
+    expect(create()?.[0].data.map((row: { shipments: unknown[] }) => row.shipments)).toEqual([
+      [{ id: '101', invoice_number: 'Итог' }],
+      [{ id: '101' }],
+    ]);
+  });
+
+  it('не отправляет старый инвойс повторно после сохранения с соседнего ТС', async () => {
+    const { request } = await mountUnifiedForm({ vehicles: true, editing: true, sharedCard: true });
+    await screen.findByDisplayValue('INV-11');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Карточка №2' }));
+    const peer = (n: number) => within(screen.getByRole('group', { name: 'Общая карточка ДТ' })).getByText('ТС №' + n);
+    const updates = () => request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:update'));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Первый' } });
+    fireEvent.click(peer(47));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Общий' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    await waitFor(() => expect(updates()).toHaveLength(1));
+    await waitFor(() =>
+      expect(
+        request.mock.calls.filter(([c]) => String(c.url).includes('logistics_work_items:list')).length,
+      ).toBeGreaterThan(1),
+    );
+    fireEvent.click(peer(46));
+    expect(screen.getByRole('textbox')).toHaveValue('Общий');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    await waitFor(() => expect(updates()).toHaveLength(2));
+    expect(updates().map(([c]) => c.data.shipments[1])).toEqual([
+      { id: '101', invoice_number: 'Общий' },
+      { id: '101' },
+    ]);
+  });
+
+  it('после разделения процесса показывает и сохраняет именно оставшееся ТС', async () => {
+    const { request } = await mountUnifiedForm({ vehicles: true, editing: true, sharedCard: true });
+    await screen.findByDisplayValue('INV-11');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Карточка №2' }));
+    fireEvent.click(within(await screen.findByRole('group', { name: 'Общая карточка ДТ' })).getByText('ТС №47'));
+    fireEvent.click(screen.getByRole('button', { name: /Отвязать$/ }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Отвязать' }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Карточка №2' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /ТС №47/ })).toBeNull());
+    expect(screen.getByRole('tab', { name: /ТС №46/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('group', { name: 'Общая карточка ДТ' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Карточка №10' }));
+    expect(screen.getByRole('textbox')).toHaveValue('INV-10');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Изменение' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    await waitFor(() =>
+      expect(
+        request.mock.calls
+          .filter(([c]) => String(c.url).includes('transport_runs:update'))
+          .map(([c]) => c.params?.filterByTk),
+      ).toEqual(['11', '10']),
+    );
+  });
+
+  it('сохраняет доступ к несохранённым правкам отделившегося ТС', async () => {
+    const { request } = await mountUnifiedForm({ vehicles: true, editing: true, sharedCard: true });
+    await screen.findByDisplayValue('INV-11');
+    fireEvent.click(await screen.findByRole('tab', { name: /ТС №47/ }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Своя правка' } });
+    fireEvent.click(screen.getByRole('tab', { name: /ТС №46/ }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Карточка №2' }));
+    fireEvent.click(screen.getByRole('button', { name: /Отвязать$/ }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Отвязать' }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Карточка №2' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'ТС №47 · вне процесса' }));
+    expect(screen.getByText(/ТС больше не входит/)).toBeVisible();
+    expect(screen.getByRole('textbox')).toHaveValue('Своя правка');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: /ТС №47/ })).toBeNull());
+    const updates = request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:update'));
+    expect(updates.map(([config]) => config.params?.filterByTk)).toEqual(['10', '11']);
+    expect(updates[1][0].data.shipments[0]).toMatchObject({ id: '11', invoice_number: 'Своя правка' });
+  });
+
+  it('показывает связь из состава процесса ещё до загрузки формы второго ТС', async () => {
+    let release: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await mountUnifiedForm({
+      vehicles: true,
+      editing: true,
+      sharedCard: true,
+      beforeVehicleRead: async (id) => {
+        if (id === '11') await pending;
+      },
+    });
+    await screen.findByRole('tab', { name: /ТС №47/ });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Карточка №2' }));
+    const peer = () => screen.getByRole('button', { name: 'Показать эту карточку · ТС №47' });
+    expect(peer()).toBeDisabled();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Пока загружается' } });
+    release?.();
+    await waitFor(() => expect(peer()).toBeEnabled());
+    fireEvent.click(peer());
+    expect(screen.getByRole('textbox')).toHaveValue('Пока загружается');
+  });
+
+  it('создаёт процесс с двумя ТС и их карточками только после проверки обоих черновиков', async () => {
+    const { model, request, onClose } = await mountUnifiedForm({ vehicles: true });
+    await screen.findByRole('button', { name: 'Добавить ТС' });
+    await selectShipmentAction('Создать новую карточку ДТ');
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить ТС' }));
+    await screen.findByRole('tab', { name: 'Новое ТС 2' });
+    await selectShipmentAction('Создать новую карточку ДТ');
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'INV-SECOND' } });
+    const section = model.subModels.grid.subModels.items[0] as LogisticsWorkspaceVehicleSectionModel;
+    await waitFor(() => expect(section.getUserModifiedFields().has('draft-2')).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Новое ТС 1' })).toHaveAttribute('aria-selected', 'true'),
+    );
+    const creates = () => request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:create'));
+    expect(creates()).toHaveLength(0);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'INV-FIRST' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Новое ТС 2' }));
+    expect(screen.getByRole('textbox')).toHaveValue('INV-SECOND');
+    const filesSaved = vi.fn(() => model.resource.removeRequestHeader('X-Log-Company-Form-Documents'));
+    model.resource.on('saved', filesSaved);
+    model.resource.addRequestHeader('X-Log-Company-Form-Documents', 'first-file');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(creates()).toHaveLength(1);
+    expect(filesSaved).toHaveBeenCalledOnce();
+    expect(section.getUserModifiedFields().size).toBe(0);
+    expect(creates()[0][0].data).toHaveLength(2);
+    expect(creates()[0][0].data[0]._workspaceRunDocuments).toEqual(['first-file']);
+    expect(creates()[0][0].data[1]).not.toHaveProperty('_workspaceRunDocuments');
+    expect(creates()[0][0].data).toMatchObject([
+      { shipments: [{ invoice_number: 'INV-FIRST', status: 'queue' }] },
+      { shipments: [{ invoice_number: 'INV-SECOND', status: 'queue' }] },
+    ]);
+  });
+
+  it('передаёт связь с процессом через штатное создание ТС и возвращает ключ без закрытия страницы', async () => {
+    const { request, onChange, onClose } = await mountUnifiedForm({ inline: true });
+    const button = await screen.findByRole('button', { name: 'Сохранить ТС' });
+    fireEvent.click(button);
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ id: '10' }));
+    expect(onClose).toHaveBeenCalledOnce();
+    const create = request.mock.calls.find(([config]) => String(config.url).includes('transport_runs:create'))?.[0];
+    expect(create?.params).toMatchObject({ workspaceUnified: true, workspaceJoinRunId: '301' });
+    expect(create?.params?.filterByTk).toBeUndefined();
+    expect(request.mock.calls.some(([config]) => String(config.url).includes('transport_runs:update'))).toBe(false);
+  });
+
   it.each([false, true])('submits the current shipment tabs through the toolbar (editing=%s)', async (editing) => {
     const { model, request } = await mountUnifiedForm({ editing, restricted: true });
     await selectShipmentAction('Привязать существующую');
@@ -540,15 +849,15 @@ describe('FlowEngine permissions and shared native detach action', () => {
       ),
     );
     fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
-    await screen.findByRole('tab', { name: editing ? '№23' : '№21' });
+    await screen.findByRole('tab', { name: editing ? 'Карточка №23' : 'Карточка №21' });
     for (const invoice of ['INV-NEW-1', 'INV-NEW-2', 'INV-NEW-3']) {
-      await selectShipmentAction('Создать новую поставку');
+      await selectShipmentAction('Создать новую карточку ДТ');
       fireEvent.change(await screen.findByRole('textbox'), { target: { value: invoice } });
     }
     for (let index = editing ? 0 : 1; index < (editing ? 3 : 4); index++) {
       model.form.setFieldValue(['shipments', index, 'customs_warehouse'], { id: '99' });
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить рейс' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     const action = editing ? 'transport_runs:update' : 'transport_runs:create';
     await waitFor(() => expect(request.mock.calls.some(([config]) => String(config.url).includes(action))).toBe(true));
     const save = request.mock.calls.find(([config]) => String(config.url).includes(action))?.[0];
@@ -564,7 +873,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
 
   it('keeps fields in a collapsed section connected to the native run form', async () => {
     const { model } = await mountUnifiedForm({ withFold: true });
-    await selectShipmentAction('Создать новую поставку');
+    await selectShipmentAction('Создать новую карточку ДТ');
     const section = await screen.findByRole('button', { name: /Инвойс и товары/ });
     expect(section).toHaveAttribute('aria-expanded', 'false');
     await act(async () => {
@@ -579,8 +888,8 @@ describe('FlowEngine permissions and shared native detach action', () => {
 
   it('filters contracts by the importer of each shipment in the native selector', async () => {
     const { model, request } = await mountUnifiedForm({ withContract: true });
-    await selectShipmentAction('Создать новую поставку');
-    await selectShipmentAction('Создать новую поставку');
+    await selectShipmentAction('Создать новую карточку ДТ');
+    await selectShipmentAction('Создать новую карточку ДТ');
     const filters = () =>
       request.mock.calls
         .filter(([config]) => String(config.url).includes('contracts:list'))
@@ -606,11 +915,11 @@ describe('FlowEngine permissions and shared native detach action', () => {
       model.form.setFieldValue(['shipments', 0, 'company'], { id: '51' });
       model.form.setFieldValue(['shipments', 1, 'company'], { id: '52' });
     });
-    fireEvent.click(screen.getByRole('tab', { name: 'Новая поставка 1' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Новая карточка ДТ 1' }));
     fireEvent.mouseDown(await screen.findByRole('combobox'));
     await waitFor(() => expect(filters()).toContainEqual(expectedFilter('51')));
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape', code: 'Escape', keyCode: 27 });
-    fireEvent.click(screen.getByRole('tab', { name: 'Новая поставка 2' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Новая карточка ДТ 2' }));
     fireEvent.mouseDown(await screen.findByRole('combobox'));
     await waitFor(() => expect(filters()).toContainEqual(expectedFilter('52')));
   });
@@ -630,7 +939,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     const row = await within(dialog).findByRole('row', { name: /INV-EXISTING/ });
     fireEvent.click(within(row).getByRole('checkbox'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
-    await screen.findByRole('tab', { name: '№21' });
+    await screen.findByRole('tab', { name: 'Карточка №21' });
     expect(model.form.getFieldValue(['shipments', 0])).toMatchObject({
       company: { id: '51' },
       contract_record: { id: '61' },
@@ -644,10 +953,10 @@ describe('FlowEngine permissions and shared native detach action', () => {
 
   it('removes a draft from the toolbar without losing another shipment’s values', async () => {
     const { model, request } = await mountUnifiedForm();
-    await selectShipmentAction('Создать новую поставку');
-    await selectShipmentAction('Создать новую поставку');
+    await selectShipmentAction('Создать новую карточку ДТ');
+    await selectShipmentAction('Создать новую карточку ДТ');
     fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'INV-REMAINING' } });
-    fireEvent.click(screen.getByRole('tab', { name: 'Новая поставка 1' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Новая карточка ДТ 1' }));
     fireEvent.click(screen.getByRole('button', { name: /Убрать черновик/ }));
     expect(screen.getAllByRole('tab')).toHaveLength(1);
     expect(await screen.findByRole('textbox')).toHaveValue('INV-REMAINING');
@@ -658,21 +967,21 @@ describe('FlowEngine permissions and shared native detach action', () => {
 
   it('keeps the shipment on cancel and saves the unlink only after confirmation', async () => {
     const { model, request } = await mountUnifiedForm({ editing: true });
-    await screen.findByRole('tab', { name: '№21' });
+    await screen.findByRole('tab', { name: 'Карточка №21' });
     const detach = screen.getByRole('button', { name: /Отвязать$/ });
     fireEvent.click(detach);
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Отвязать поставку №21 от рейса?')).toBeInTheDocument();
+    expect(within(dialog).getByText('Отвязать карточку №21 от ТС?')).toBeInTheDocument();
     expect(model.form.getFieldValue('_workspaceDetachedShipmentIds')).toBeUndefined();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
-    expect(screen.getByRole('tab', { name: '№21' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Карточка №21' })).toBeInTheDocument();
     expect(model.form.getFieldValue('_workspaceDetachedShipmentIds')).toBeUndefined();
 
     fireEvent.click(detach);
     const reopened = await screen.findByRole('dialog');
     fireEvent.click(within(reopened).getByRole('button', { name: 'Отвязать' }));
-    await waitFor(() => expect(screen.queryByRole('tab', { name: '№21' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Карточка №21' })).not.toBeInTheDocument());
     expect(screen.getByRole('textbox')).toHaveValue('INV-KEEP');
     expect(request.mock.calls.some(([config]) => /:update|:remove/.test(String(config.url)))).toBe(false);
     await act(async () => {

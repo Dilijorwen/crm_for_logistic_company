@@ -12,6 +12,7 @@ import { DATA_SOURCE_DIRTY_EVENT, FlowModelRenderer, type FlowModel, type FlowEn
 import { Empty } from 'antd';
 import React from 'react';
 import { workspaceAnchors } from '../../../shared/lib';
+import { ProcessForm, NewProcessEditor, ProcessTree } from '../../../features/workspace-actions';
 import { WorkspaceRecordHeader } from '../../../features/workspace-record-header';
 
 interface WorkspaceView {
@@ -58,6 +59,15 @@ export class LogisticsWorkspaceContextBlockModel extends BlockModel {
     });
   }
 
+  private get processTab() {
+    return ['lcwsruncontext', 'lcwsrunhistorycontext', 'lcwsruntreecontext'].includes(this.uid);
+  }
+
+  render() {
+    if (this.processTab && !this.context.flowSettingsEnabled) return this.renderComponent();
+    return super.render();
+  }
+
   renderComponent() {
     const view = this.props.isolated
       ? this.workspaceView
@@ -69,12 +79,17 @@ export class LogisticsWorkspaceContextBlockModel extends BlockModel {
         <Empty
           description={
             this.props.entity === 'run'
-              ? 'Не удалось определить рейс. Закройте окно и откройте его заново из рабочего списка.'
-              : 'В этой строке ещё нет поставки. Добавьте или привяжите её на вкладке «Рейс».'
+              ? 'Не удалось определить ТС. Закройте окно и откройте его заново из рабочего списка.'
+              : 'В этой строке ещё нет карточки ДТ. Добавьте или привяжите её на вкладке «Процесс».'
           }
         />
       );
     }
+    const grid = <FlowModelRenderer model={this.subModels?.grid as FlowModel} showFlowSettings={false} />;
+    if (this.uid === 'lcwsruncontext') return <ProcessForm>{grid}</ProcessForm>;
+    if (this.uid === 'lcwsnewruncontext') return <NewProcessEditor host={this}>{grid}</NewProcessEditor>;
+    if (this.uid === 'lcwsruntreecontext') return <ProcessTree>{grid}</ProcessTree>;
+    if (this.processTab) return grid;
     return (
       <>
         {!this.props.creation && sourceId ? (
@@ -84,7 +99,7 @@ export class LogisticsWorkspaceContextBlockModel extends BlockModel {
             recordId={sourceId}
           />
         ) : null}
-        <FlowModelRenderer model={this.subModels?.grid as FlowModel} showFlowSettings={false} />
+        {grid}
       </>
     );
   }
@@ -127,7 +142,7 @@ export class LogisticsWorkspaceContextBlockModel extends BlockModel {
 }
 
 LogisticsWorkspaceContextBlockModel.define({
-  label: 'Контекст рейса или поставки',
+  label: 'Контекст ТС или карточки ДТ',
   createModelOptions: {
     use: 'LogisticsWorkspaceContextBlockModel',
     props: { entity: 'shipment' },
@@ -139,7 +154,7 @@ LogisticsWorkspaceContextBlockModel.registerFlow({
   title: 'Источник данных',
   steps: {
     source: {
-      title: 'Рейс или поставка',
+      title: 'ТС или карточка ДТ',
       uiSchema: {
         entity: {
           type: 'string',
@@ -147,8 +162,8 @@ LogisticsWorkspaceContextBlockModel.registerFlow({
           'x-decorator': 'FormItem',
           'x-component': 'Select',
           enum: [
-            { value: 'run', label: 'Рейс' },
-            { value: 'shipment', label: 'Поставка' },
+            { value: 'run', label: 'Транспортное средство' },
+            { value: 'shipment', label: 'Карточка ДТ' },
           ],
         },
       },
@@ -182,6 +197,6 @@ export class LogisticsWorkspaceTabsBlockModel extends BlockModel {
   }
 }
 LogisticsWorkspaceTabsBlockModel.define({
-  label: 'Вкладки поставки',
+  label: 'Вкладки карточки ДТ',
   createModelOptions: { use: 'LogisticsWorkspaceTabsBlockModel', subModels: { page: { use: 'ChildPageModel' } } },
 });

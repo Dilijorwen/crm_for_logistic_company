@@ -155,14 +155,14 @@ function WorkspaceDeletionContent() {
           <Button type="text" icon={<ArrowLeftOutlined />} disabled={isBusy} onClick={goBack}>
             К рабочему списку
           </Button>
-          <Typography.Title level={1}>Удаление рейсов и поставок</Typography.Title>
+          <Typography.Title level={1}>Удаление ТС и карточек ДТ</Typography.Title>
           <Typography.Text type="secondary">Отметьте записи и проверьте последствия перед удалением.</Typography.Text>
         </header>
         {error && <Alert className="workspace-deletion__error" type="error" showIcon message={error} />}
         {!canOpen ? (
-          <Alert type="warning" showIcon message="У вас нет права удалять рейсы или поставки." />
+          <Alert type="warning" showIcon message="У вас нет права удалять ТС или карточки ДТ." />
         ) : !canReadRuns && !canReadShipments ? (
-          <Alert type="warning" showIcon message="У вас нет права просматривать списки рейсов и поставок." />
+          <Alert type="warning" showIcon message="У вас нет права просматривать списки ТС и карточек ДТ." />
         ) : (
           <div className="workspace-deletion__layout">
             <Flex vertical gap="large">
@@ -170,15 +170,15 @@ function WorkspaceDeletionContent() {
                 <section aria-labelledby="workspace-deletion-runs">
                   <div className="workspace-deletion__section-heading">
                     <Typography.Title id="workspace-deletion-runs" level={4}>
-                      Рейсы
+                      Транспортные средства
                     </Typography.Title>
                     {numberOfRuns !== undefined && <Typography.Text type="secondary">{numberOfRuns}</Typography.Text>}
                   </div>
                   <DeletionList
                     state={runs}
-                    paginationLabel="Страницы рейсов"
-                    empty="Рейсов нет."
-                    error="Не удалось загрузить рейсы."
+                    paginationLabel="Страницы ТС"
+                    empty="Нет ТС."
+                    error="Не удалось загрузить ТС."
                   >
                     {(rows) =>
                       rows.map((run) => (
@@ -199,7 +199,7 @@ function WorkspaceDeletionContent() {
                 <section aria-labelledby="workspace-deletion-standalone">
                   <div className="workspace-deletion__section-heading">
                     <Typography.Title id="workspace-deletion-standalone" level={4}>
-                      Поставки без рейса
+                      Карточки ДТ без ТС
                     </Typography.Title>
                     {numberOfStandalone !== undefined && (
                       <Typography.Text type="secondary">{numberOfStandalone}</Typography.Text>
@@ -207,9 +207,9 @@ function WorkspaceDeletionContent() {
                   </div>
                   <DeletionList
                     state={standalone}
-                    paginationLabel="Страницы поставок без рейса"
-                    empty="Поставок без рейса нет."
-                    error="Не удалось загрузить поставки без рейса."
+                    paginationLabel="Страницы карточек ДТ без ТС"
+                    empty="Карточек ДТ без ТС нет."
+                    error="Не удалось загрузить карточки ДТ без ТС."
                   >
                     {(rows) =>
                       rows.map((row) => (
@@ -227,11 +227,11 @@ function WorkspaceDeletionContent() {
                 <Flex vertical gap="middle" aria-live="polite" className="workspace-deletion__selected">
                   {total ? (
                     <>
-                      <SelectionSummary records={[...selected.runs.values()]} label="Рейсы" />
-                      <SelectionSummary records={[...selected.shipments.values()]} label="Поставки" />
+                      <SelectionSummary records={[...selected.runs.values()]} label="Транспортные средства" />
+                      <SelectionSummary records={[...selected.shipments.values()]} label="Карточки ДТ" />
                     </>
                   ) : (
-                    <Typography.Text type="secondary">Отметьте рейс или поставку в списке.</Typography.Text>
+                    <Typography.Text type="secondary">Отметьте ТС или карточку ДТ в списке.</Typography.Text>
                   )}
                   {total >= WORKSPACE_DELETION_LIMIT && (
                     <Typography.Text type="secondary">

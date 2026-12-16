@@ -7,8 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { DownOutlined, PlusOutlined } from '@ant-design/icons';
-import { Button, Dropdown } from 'antd';
+import { DownOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
+import { Button, Dropdown, Tooltip } from 'antd';
 import React, { useRef, useState } from 'react';
 import type { WorkspaceViewHost } from '../../../shared/lib';
 import { openWorkspaceCreateShipment } from '../model/openWorkspaceView';
@@ -19,11 +19,13 @@ export function WorkspaceShipmentAddButton({
   host,
   runId,
   compact = false,
+  associateOnly = false,
 }: {
   host: WorkspaceViewHost;
   runId: string;
   rowId: string;
   compact?: boolean;
+  associateOnly?: boolean;
 }) {
   const { canCreate, canAssociate, loading } = useWorkspaceRunPermissions(host, runId);
   const pending = useRef(false);
@@ -36,12 +38,29 @@ export function WorkspaceShipmentAddButton({
       if (action === 'create') await openWorkspaceCreateShipment(host, runId);
       else await openWorkspaceAssociation(host, runId);
     } catch (error) {
-      console.error('Не удалось открыть действие с поставками.', error);
-      host.context.message.error('Не удалось открыть действие с поставками. Повторите попытку.');
+      console.error('Не удалось открыть действие с карточками ДТ.', error);
+      host.context.message.error('Не удалось открыть действие с карточками ДТ. Повторите попытку.');
     } finally {
       pending.current = false;
       setOpening(false);
     }
+  }
+  if (associateOnly) {
+    if (!canAssociate) return null;
+    return (
+      <Tooltip title="Привязать карточку ДТ">
+        <Button
+          size="small"
+          loading={opening}
+          aria-label="Привязать карточку ДТ"
+          icon={<LinkOutlined />}
+          onClick={(event) => {
+            event.stopPropagation();
+            return open('associate');
+          }}
+        />
+      </Tooltip>
+    );
   }
   return (
     <Dropdown
@@ -49,7 +68,7 @@ export function WorkspaceShipmentAddButton({
       disabled={opening || (!canCreate && !canAssociate)}
       menu={{
         items: [
-          { key: 'create', label: 'Создать новую поставку', disabled: !canCreate },
+          { key: 'create', label: 'Создать новую карточку ДТ', disabled: !canCreate },
           { key: 'associate', label: 'Привязать существующую', disabled: !canAssociate },
         ],
         onClick: ({ key, domEvent }) => {
@@ -64,7 +83,7 @@ export function WorkspaceShipmentAddButton({
         icon={<PlusOutlined />}
         onClick={(event) => event.stopPropagation()}
       >
-        {compact ? 'Поставка' : 'Добавить поставку'} <DownOutlined />
+        {compact ? 'Карточка ДТ' : 'Добавить карточку ДТ'} <DownOutlined />
       </Button>
     </Dropdown>
   );

@@ -30,7 +30,7 @@ export function useWorkspaceRunPermissions(host: WorkspaceViewHost, runId: strin
         ]);
         if (active) setState({ loading: false, canCreate: Boolean(create), canAssociate: Boolean(associate) });
       } catch (error) {
-        console.error('Не удалось проверить права действий рейса.', error);
+        console.error('Не удалось проверить права действий ТС.', error);
         if (active) setState({ loading: false, canCreate: false, canAssociate: false });
       }
     }

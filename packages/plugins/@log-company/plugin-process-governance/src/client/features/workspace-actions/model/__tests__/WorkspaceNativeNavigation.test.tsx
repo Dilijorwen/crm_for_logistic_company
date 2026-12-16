@@ -43,22 +43,22 @@ const Content = observer(({ model }: { model: FlowModel }) => {
     return (
       <section data-testid="work-list">
         <input aria-label="Поиск рабочего списка" />
-        <button onClick={() => openWorkspaceRun(model, '10')}>Рейс 30</button>
-        <button onClick={() => openWorkspaceRun(model, '11')}>Рейс 35</button>
+        <button onClick={() => openWorkspaceRun(model, '10')}>ТС 30</button>
+        <button onClick={() => openWorkspaceRun(model, '11')}>ТС 35</button>
       </section>
     );
   if (uid === 'lcwsrecordpopup')
     return (
       <section data-testid="run-card">
-        <span>Рейс ID {String(args.workspaceRunId)}</span>
-        <input aria-label="Черновик рейса" />
-        <button onClick={() => view.navigation?.changeTo({ tabUid: 'lcwsshiptab' })}>Поставки рейса</button>
+        <span>Транспортное средство ID {String(args.workspaceRunId)}</span>
+        <input aria-label="Черновик ТС" />
+        <button onClick={() => view.navigation?.changeTo({ tabUid: 'lcwsshiptab' })}>Карточки ДТ ТС</button>
         <output data-testid="active-run-tab">{view.navigation?.viewParams.tabUid}</output>
-        <button onClick={() => openWorkspaceShipment(model, String(args.workspaceRunId), '101')}>Поставка 21</button>
+        <button onClick={() => openWorkspaceShipment(model, String(args.workspaceRunId), '101')}>Карточка ДТ 21</button>
         <button onClick={() => openWorkspaceCreateShipment(model, String(args.workspaceRunId))}>
-          Создать поставку
+          Создать карточку ДТ
         </button>
-        <button onClick={() => view.close()}>Закрыть рейс</button>
+        <button onClick={() => view.close()}>Закрыть ТС</button>
       </section>
     );
   return (
@@ -138,41 +138,41 @@ describe('native CRM view lifecycle without a browser', () => {
     const { route } = fixture();
     const search = await screen.findByRole('textbox', { name: 'Поиск рабочего списка' });
     fireEvent.change(search, { target: { value: 'ЮРА' } });
-    fireEvent.click(screen.getByText('Рейс 30'));
+    fireEvent.click(screen.getByText('ТС 30'));
     const run = await screen.findByTestId('run-card');
-    const draft = screen.getByRole('textbox', { name: 'Черновик рейса' });
+    const draft = screen.getByRole('textbox', { name: 'Черновик ТС' });
     fireEvent.change(draft, { target: { value: 'сохранить состояние' } });
-    fireEvent.click(screen.getByText('Поставки рейса'));
+    fireEvent.click(screen.getByText('Карточки ДТ ТС'));
     await waitFor(() => expect(screen.getByTestId('active-run-tab')).toHaveTextContent('lcwsshiptab'));
     run.scrollTop = 120;
     for (let iteration = 0; iteration < 3; iteration++) {
-      fireEvent.click(screen.getByText('Поставка 21'));
+      fireEvent.click(screen.getByText('Карточка ДТ 21'));
       await waitFor(() => expect(screen.getByTestId('shipment-id')).toHaveTextContent('101'));
       expect(route.value.pathname).toContain('/view/lcwsshippagepopup/');
-      await screen.findByRole('button', { name: 'К поставкам рейса №30' });
-      fireEvent.click(screen.getByRole('button', { name: /К поставкам рейса/ }));
+      await screen.findByRole('button', { name: 'К карточкам ДТ ТС №30' });
+      fireEvent.click(screen.getByRole('button', { name: /К карточкам ДТ ТС/ }));
       await waitFor(() => expect(screen.queryByTestId('shipment-card')).toBeNull());
       expect(screen.getByTestId('run-card')).toBe(run);
       expect(run.scrollTop).toBe(120);
       expect(draft).toHaveValue('сохранить состояние');
     }
-    fireEvent.click(screen.getByText('Закрыть рейс'));
+    fireEvent.click(screen.getByText('Закрыть ТС'));
     await waitFor(() => expect(screen.queryByTestId('run-card')).toBeNull());
     expect(search).toHaveValue('ЮРА');
-    fireEvent.click(screen.getByText('Рейс 35'));
-    await waitFor(() => expect(screen.getByTestId('run-card')).toHaveTextContent('Рейс ID 11'));
+    fireEvent.click(screen.getByText('ТС 35'));
+    await waitFor(() => expect(screen.getByTestId('run-card')).toHaveTextContent('Транспортное средство ID 11'));
   });
 
   it('opens and cancels creation, retaining the source run and allowing another opening', async () => {
     fixture();
-    fireEvent.click(await screen.findByText('Рейс 30'));
+    fireEvent.click(await screen.findByText('ТС 30'));
     await screen.findByTestId('run-card');
     for (let iteration = 0; iteration < 2; iteration++) {
-      fireEvent.click(screen.getByText('Создать поставку'));
+      fireEvent.click(screen.getByText('Создать карточку ДТ'));
       await waitFor(() => expect(screen.getByTestId('creation-run')).toHaveTextContent('"runs":[{"id":"10"}]'));
-      fireEvent.click(screen.getByRole('button', { name: /К поставкам рейса/ }));
+      fireEvent.click(screen.getByRole('button', { name: /К карточкам ДТ ТС/ }));
       await waitFor(() => expect(screen.queryByTestId('shipment-card')).toBeNull());
-      expect(screen.getByTestId('run-card')).toHaveTextContent('Рейс ID 10');
+      expect(screen.getByTestId('run-card')).toHaveTextContent('Транспортное средство ID 10');
     }
   });
 });

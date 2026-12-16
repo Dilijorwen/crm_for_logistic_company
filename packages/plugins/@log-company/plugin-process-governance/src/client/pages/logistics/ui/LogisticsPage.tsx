@@ -122,10 +122,10 @@ export function LogisticsPage() {
       isDeletingRun.current = true;
       try {
         if (!(await confirmWorkspaceDeletion(api, modal, { runIds: [item.run.id], shipmentIds: [] }))) return;
-        message.success('Рейс удалён');
+        message.success('ТС удалено');
         await load();
       } catch (reason) {
-        message.error(workspaceDeletionError(reason, 'Не удалось удалить рейс.'));
+        message.error(workspaceDeletionError(reason, 'Не удалось удалить ТС.'));
       } finally {
         isDeletingRun.current = false;
       }
@@ -134,7 +134,7 @@ export function LogisticsPage() {
   );
 
   if (!permissions.canViewRuns) {
-    return <Result status="403" title="403" subTitle="У вашей роли нет доступа к рейсам." />;
+    return <Result status="403" title="403" subTitle="У вашей роли нет доступа к ТС." />;
   }
 
   return (
@@ -146,7 +146,7 @@ export function LogisticsPage() {
               Таможенное оформление
             </Typography.Title>
             <Typography.Text type="secondary">
-              Общий рабочий список рейсов и поставок. Каждая строка показывает поставку в конкретном рейсе.
+              Общий рабочий список ТС и поставок. Каждая строка показывает поставку в конкретном ТС.
             </Typography.Text>
           </div>
           <Space>
@@ -155,7 +155,7 @@ export function LogisticsPage() {
             </Button>
             {permissions.canCreateRun ? (
               <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreatingRun(true)}>
-                Создать рейс
+                Создать ТС
               </Button>
             ) : null}
           </Space>
@@ -167,7 +167,7 @@ export function LogisticsPage() {
           <Flex gap="small" wrap="wrap" className="lc-logistics-panel-toolbar">
             <Input.Search
               allowClear
-              placeholder="Машина, рейс, поставка, клиент, ДТ"
+              placeholder="ТС, госномер, поставка, клиент, ДТ"
               value={filters.search}
               onChange={(event) => updateFilters({ search: event.target.value })}
               style={{ minWidth: 280, flex: 1 }}
@@ -214,7 +214,7 @@ export function LogisticsPage() {
               <Spin size="large" />
             </div>
           ) : workItems.length === 0 ? (
-            <Empty description="По выбранным условиям рейсы и поставки не найдены" />
+            <Empty description="По выбранным условиям ТС и поставки не найдены" />
           ) : (
             <LogisticsWorkspaceTable
               items={workItems}

@@ -1,8 +1,8 @@
 {
   "name": "@log-company/plugin-process-governance",
-  "displayName": "Рейсы и поставки",
-  "description": "Управление рейсами, поставками, машинами, связями и историей изменений.",
-  "version": "2.0.151",
+  "displayName": "Процессы",
+  "description": "Управление транспортными средствами, карточками ДТ, связями и историей изменений.",
+  "version": "2.0.164",
   "main": "dist/server/index.js",
   "peerDependencies": {
     "@ant-design/icons": "*",

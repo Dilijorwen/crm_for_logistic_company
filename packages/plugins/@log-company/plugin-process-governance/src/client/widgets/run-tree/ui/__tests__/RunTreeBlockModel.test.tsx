@@ -38,7 +38,7 @@ function renderModel(context: unknown): TreeElementProps {
 
 describe('RunTreeBlockModel', () => {
   it('registers the run tree block in the NocoBase designer', () => {
-    expect(define).toHaveBeenCalledWith({ label: 'Дерево рейсов', sort: 547 });
+    expect(define).toHaveBeenCalledWith({ label: 'Дерево ТС', sort: 547 });
   });
 
   it('passes the current run record to the visual block', () => {

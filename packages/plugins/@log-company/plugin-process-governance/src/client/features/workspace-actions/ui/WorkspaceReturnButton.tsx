@@ -12,6 +12,14 @@ import { Button } from 'antd';
 import React, { useEffect, useState } from 'react';
 import { workspaceAnchors, type WorkspaceViewHost } from '../../../shared/lib';
 
+export function ProcessListButton({ onBack }: { onBack: () => void }) {
+  return (
+    <Button type="text" icon={<ArrowLeftOutlined aria-hidden="true" />} onClick={onBack}>
+      К списку процессов
+    </Button>
+  );
+}
+
 export function WorkspaceReturnButton({ host }: { host: WorkspaceViewHost }) {
   const args = host.context.view?.inputArgs || {};
   const runId = args.workspaceReturnToRun ? workspaceAnchors(args).runId : '';
@@ -28,7 +36,7 @@ export function WorkspaceReturnButton({ host }: { host: WorkspaceViewHost }) {
         if (active && (typeof value === 'string' || typeof value === 'number')) setNumber({ runId, value });
       } catch (error) {
         // A secondary title request must not prevent the page or its back action from opening.
-        console.error('Не удалось загрузить номер рейса для ссылки возврата.', error);
+        console.error('Не удалось загрузить номер ТС в CRM для ссылки возврата.', error);
       }
     }
     load();
@@ -37,7 +45,7 @@ export function WorkspaceReturnButton({ host }: { host: WorkspaceViewHost }) {
     };
   }, [host, runId]);
   const suffix = number?.runId === runId ? ` №${number.value}` : '';
-  const title = runId ? `К поставкам рейса${suffix}` : 'К рейсам и поставкам';
+  const title = runId ? `К карточкам ДТ ТС${suffix}` : 'К процессам';
   return (
     <Button
       type="link"

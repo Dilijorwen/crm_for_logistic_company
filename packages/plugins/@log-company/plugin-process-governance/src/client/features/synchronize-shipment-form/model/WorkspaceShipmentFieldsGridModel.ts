@@ -13,6 +13,17 @@ import type { FlowModel, GridCellV2, GridLayoutData, GridLayoutV2, GridRowV2 } f
 type FieldRow = Omit<GridRowV2, 'cells'> & { cells: Array<GridCellV2 & { items: [string] }> };
 
 export class LogisticsWorkspaceShipmentFieldsGridModel extends FormGridModel {
+  onInit(options: Parameters<FormGridModel['onInit']>[0]) {
+    super.onInit(options);
+    // NocoBase 2.0.60 calls map() on the row Set during linkage rules, before the subform mounts.
+    const { forks } = this;
+    if (forks instanceof Set && !('map' in forks)) {
+      Object.defineProperty(forks, 'map', {
+        value: <Result>(mapRow: (row: FlowModel) => Result) => Array.from(forks, mapRow),
+      });
+    }
+  }
+
   private isVisibleField(field: FlowModel): boolean {
     // Match the native renderer's row fork and observe its hidden state before ACL runs.
     const key = `${this.context.fieldKey}:${field.uid}`;
@@ -110,4 +121,4 @@ export class LogisticsWorkspaceShipmentFieldsGridModel extends FormGridModel {
   }
 }
 
-LogisticsWorkspaceShipmentFieldsGridModel.define({ ...FormGridModel.meta, label: 'Поля поставки' });
+LogisticsWorkspaceShipmentFieldsGridModel.define({ ...FormGridModel.meta, label: 'Поля карточки ДТ' });

@@ -17,14 +17,12 @@ function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-/** Resolve serializable native route parameters into the source form's context. */
-export class LogisticsWorkspacePopupActionModel extends PopupActionModel {}
-LogisticsWorkspacePopupActionModel.define({ ...PopupActionModel.meta, label: 'Карточка рейса или поставки' });
-LogisticsWorkspacePopupActionModel.registerFlow({
+/** Use the same page container for process creation and editing, keeping NocoBase's view lifecycle. */
+export const workspacePageFlow: typeof openViewFlow = {
   ...openViewFlow,
   steps: {
-    resolve: {
-      async handler(ctx) {
+    workspacePage: {
+      handler(ctx) {
         const viewer = ctx.viewer;
         ctx.defineProperty('viewer', {
           value: new Proxy(viewer, {
@@ -44,6 +42,20 @@ LogisticsWorkspacePopupActionModel.registerFlow({
             },
           }),
         });
+      },
+    },
+    ...openViewFlow.steps,
+  },
+};
+
+/** Resolve serializable native route parameters into the source form's context. */
+export class LogisticsWorkspacePopupActionModel extends PopupActionModel {}
+LogisticsWorkspacePopupActionModel.define({ ...PopupActionModel.meta, label: 'ТС или карточка ДТ' });
+LogisticsWorkspacePopupActionModel.registerFlow({
+  ...workspacePageFlow,
+  steps: {
+    resolve: {
+      async handler(ctx) {
         const args = ctx.inputArgs;
         const isRun = ctx.model.uid === WORKSPACE_RUN_VIEW_UID;
         const isCreate = ctx.model.uid === WORKSPACE_CREATE_SHIPMENT_VIEW_UID;
@@ -53,6 +65,7 @@ LogisticsWorkspacePopupActionModel.registerFlow({
         }
         const anchor = workspaceAnchors({ ...args, workspaceRunId: isRun ? args.workspaceRunId : args.sourceId });
         args.workspaceRunId = anchor.runId;
+        if (isRun) args.workspaceSelectedCardId = anchor.shipmentId;
         args.workspaceShipmentId = isRun || isCreate ? null : anchor.shipmentId;
         args.sourceId = null;
         args.associationName = null;
@@ -62,6 +75,6 @@ LogisticsWorkspacePopupActionModel.registerFlow({
         args.workspaceReturnToRun = !isRun && opener?.viewUid === WORKSPACE_RUN_VIEW_UID;
       },
     },
-    ...openViewFlow.steps,
+    ...workspacePageFlow.steps,
   },
 });

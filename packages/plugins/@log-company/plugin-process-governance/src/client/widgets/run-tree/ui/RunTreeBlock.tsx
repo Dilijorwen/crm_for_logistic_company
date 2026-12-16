@@ -78,11 +78,11 @@ const TREE_ENTITY_CONFIG: Record<TreeEntityKind, TreeEntityConfig> = {
     parentRelation: 'parent_runs',
     childRelation: 'child_runs',
     historyEntityField: 'transport_run_id',
-    heading: 'Дерево рейсов',
-    currentLabel: 'Текущий рейс',
-    missingLabel: 'Сначала сохраните рейс, чтобы увидеть дерево связей.',
-    inaccessibleLabel: 'Нет доступа к связанному рейсу',
-    loadError: 'Не удалось загрузить дерево рейсов',
+    heading: 'Дерево ТС',
+    currentLabel: 'Текущее ТС',
+    missingLabel: 'Сначала сохраните ТС, чтобы увидеть дерево связей.',
+    inaccessibleLabel: 'Нет доступа к связанному ТС',
+    loadError: 'Не удалось загрузить дерево ТС',
   },
 };
 
@@ -292,7 +292,7 @@ function formatDateTime(value?: string) {
 
 function lastChangedLabel(node: ProcessRecord | undefined, entityKind: TreeEntityKind) {
   if (!node || node.inaccessible) {
-    return `Последнее изменение: нет доступа к данным ${entityKind === 'run' ? 'рейса' : 'процесса'}`;
+    return `Последнее изменение: нет доступа к данным ${entityKind === 'run' ? 'ТС' : 'процесса'}`;
   }
   const changedBy = userName(node.updatedBy) || userName(node.createdBy);
   const changedAt = node.updatedAt || node.createdAt;
@@ -315,13 +315,14 @@ function nodeTitle(node: ProcessRecord | undefined, entityKind: TreeEntityKind, 
   if (entityKind === 'process') {
     return node.title || fallback;
   }
-  const number = node.run_number ? `Рейс №${node.run_number}` : 'Рейс';
+  const number = node.run_number ? `ТС №${node.run_number}` : 'Транспортное средство';
   const registrationNumber = node.vehicle?.registration_number;
   return registrationNumber ? `${number} — ${registrationNumber}` : number;
 }
 
 function historyNodeLabel(node: ProcessRecord, entityKind: TreeEntityKind): string {
-  return entityKind === 'run' ? `Рейс №${node.run_number || node.id}` : node.title || String(node.id);
+  if (entityKind === 'run') return node.run_number == null ? 'Транспортное средство' : `ТС №${node.run_number}`;
+  return node.title || String(node.id);
 }
 
 function formatEdgeLabel(info?: EdgeInfo) {

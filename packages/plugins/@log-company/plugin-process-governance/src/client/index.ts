@@ -10,4 +10,5 @@
 export { default } from './app/plugin';
 export * from './app/plugin';
 export * from './shared/lib';
+export { DecimalInput, formatDecimal, VehicleDocuments } from './shared/ui';
 export * from './features/change-process-status';

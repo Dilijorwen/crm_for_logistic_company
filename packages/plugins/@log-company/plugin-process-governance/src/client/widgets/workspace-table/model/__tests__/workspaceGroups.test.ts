@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceRow } from '../../../../../shared/workspace';
-import { groupedTableRows, synchronizedShipmentSelection, workspaceGroups } from '../workspaceGroups';
+import { groupedTableRows, processKey, synchronizedShipmentSelection, workspaceGroups } from '../workspaceGroups';
 
 const rows: WorkspaceRow[] = [
   { id: '10:100', run_number: 30, shipment_number: 20 },
@@ -36,10 +36,44 @@ describe('workspace run groups and shared shipment selection', () => {
     expect(groups[0].shipments).toHaveLength(1);
   });
 
-  it('collapses only one group while keeping every run header and the empty state', () => {
-    const projected = groupedTableRows(workspaceGroups(rows), ['10']);
-    expect(projected.map((row) => row.id)).toEqual(['run:10', 'run:11', '11:100', 'run:12', '12:0']);
+  it('сворачивает весь процесс в одну строку без данных первой карточки и сохраняет соседнее ТС', () => {
+    const trip = { number: 7, runIds: ['10', '11'], shipmentCount: 2 };
+    const groups = workspaceGroups(rows, { shipmentCount: 2, runTotals: {}, shipmentRuns: {}, trips: [trip] });
+    const key = processKey(trip);
+    const projected = groupedTableRows(groups, new Set([key]));
+    expect(projected.rows).toEqual([{ id: key, workspaceHeader: true }, rows[3]]);
+    expect(projected.cells.get(key)).toMatchObject({ tripSpan: 1, vehicleSpan: 0 });
+    expect(groupedTableRows(groups.slice(1), new Set([key])).rows).toEqual(projected.rows);
+    expect(groupedTableRows(groups, new Set()).rows).toEqual(rows);
     expect(rows).toHaveLength(4);
+  });
+
+  it('сворачивает только выбранную доступную часть процесса с общим номером', () => {
+    const trips = [
+      { number: 12, runIds: ['10', '12'], shipmentCount: 1 },
+      { number: 12, runIds: ['11'], shipmentCount: 1 },
+    ];
+    const visible = [{ id: '10:100' }, { id: '11:101' }];
+    const groups = workspaceGroups(visible, { shipmentCount: 2, runTotals: {}, shipmentRuns: {}, trips });
+    const key = processKey({ ...trips[0], runIds: ['12', '10'] });
+    const result = groupedTableRows(groups, new Set([key]));
+    expect(result.rows).toEqual([{ id: key, workspaceHeader: true }, visible[1]]);
+    expect(result.cells.get('11:101')?.vehicleSpan).toBe(1);
+  });
+
+  it('keeps only direct pairs and spans the entire chain when expanded', () => {
+    const chain = [{ id: '3:3' }, { id: '2:2' }, { id: '2:3' }, { id: '1:2' }];
+    const groups = workspaceGroups(chain, {
+      shipmentCount: 2,
+      runTotals: {},
+      shipmentRuns: {},
+      trips: [{ number: 12, runIds: ['3', '2', '1'], shipmentCount: 2 }],
+    });
+    const projected = groupedTableRows(groups, new Set());
+    expect(projected.rows).toEqual(chain);
+    expect(projected.cells.get('3:3')?.tripSpan).toBe(4);
+    expect(projected.cells.get('2:2')?.vehicleSpan).toBe(2);
+    expect(projected.cells.get('2:3')?.vehicleSpan).toBe(0);
   });
 
   it('selects every occurrence of a shipment and deselects them together', () => {

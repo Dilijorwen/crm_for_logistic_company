@@ -17,7 +17,7 @@ import {
 import { LOGISTICS_COLLECTIONS } from '../../../../shared/logistics';
 import { WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD } from '../../../../shared/workspace';
 import { configureUnifiedShipmentSave } from './unifiedShipmentSave';
-import { LOGISTICS_RECORDS_CHANGED } from '../../../shared/lib';
+import { LOGISTICS_RECORDS_CHANGED, vehicleDocumentTokens, vehicleFormGroups } from '../../../shared/lib';
 
 interface DirtyFormModel {
   resetUserModifiedFields?: () => void;
@@ -29,6 +29,7 @@ interface ShipmentConsumerRefreshResult {
 }
 
 interface CollectionBlockLike {
+  getUserModifiedFields?(): ReadonlySet<string>;
   context: {
     resource?: unknown;
   };
@@ -60,6 +61,23 @@ export async function refreshShipmentConsumers(
   const visitedEngines = new Set<FlowEngine>();
   let engine: FlowEngine | undefined = sourceEngine;
 
+  function canRefresh(resource: SingleRecordResource, model: Pick<CollectionBlockLike, 'getUserModifiedFields'>) {
+    return (
+      resource !== excludedResource &&
+      !resource.isNewRecord &&
+      resource.getFilterByTk() &&
+      !model.getUserModifiedFields?.().size &&
+      !vehicleDocumentTokens(resource)
+    );
+  }
+
+  // Vehicles can share a declaration even when their scoped engines are siblings.
+  if (excludedResource) {
+    vehicleFormGroups.get(excludedResource)?.forms.forEach(({ resource, model }) => {
+      if (canRefresh(resource, model)) resources.add(resource);
+    });
+  }
+
   while (engine && !visitedEngines.has(engine)) {
     visitedEngines.add(engine);
     engine.forEachModel((model) => {
@@ -67,15 +85,11 @@ export async function refreshShipmentConsumers(
         return;
       }
       const resource = model.context.resource;
-      if (
-        resource !== excludedResource &&
-        (resource instanceof SingleRecordResource || resource instanceof MultiRecordResource)
-      ) {
-        // Inactive tabs may have models but no resolved resource anchor yet.
-        if (resource instanceof SingleRecordResource && (resource.isNewRecord || !resource.getFilterByTk())) return;
-        if (model.getResourceSettingsInitParams().associationName && !resource.getSourceId()) return;
-        resources.add(resource);
-      }
+      if (resource instanceof SingleRecordResource) {
+        if (!canRefresh(resource, model)) return;
+      } else if (!(resource instanceof MultiRecordResource)) return;
+      if (model.getResourceSettingsInitParams().associationName && !resource.getSourceId()) return;
+      resources.add(resource);
     });
     engine = engine.previousEngine;
   }
@@ -136,7 +150,7 @@ export function bindShipmentSaveLifecycle(
 
     const refreshResult = await synchronizeSavedShipment(formModel, sourceEngine, resource);
     if (refreshResult.errors.length > 0) {
-      console.warn('Не удалось обновить связанные блоки рейса после сохранения поставки.', refreshResult.errors);
+      console.warn('Не удалось обновить связанные блоки ТС после сохранения карточки ДТ.', refreshResult.errors);
     }
   };
 }

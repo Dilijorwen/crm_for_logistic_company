@@ -130,7 +130,7 @@ function fixture() {
 }
 
 async function openSelector() {
-  const button = await screen.findByRole('button', { name: /Добавить поставку/ });
+  const button = await screen.findByRole('button', { name: /Добавить карточку ДТ/ });
   await waitFor(() => expect(button).not.toBeDisabled());
   fireEvent.click(button);
   fireEvent.click(await screen.findByText('Привязать существующую'));
@@ -206,17 +206,17 @@ describe('standalone native shipment association lifecycle', () => {
     await openSelector();
     for (const checkbox of screen.getAllByRole('checkbox')) expect(checkbox).not.toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Привязать' }));
-    await screen.findByText('Выберите хотя бы одну поставку.');
+    await screen.findByText('Выберите хотя бы одну карточку ДТ.');
     expect(request.mock.calls.some(([config]) => String(config.url).includes('shipments:add'))).toBe(false);
   });
 
   it('reports a failed configuration request and allows retry without refreshing the page', async () => {
     const { findOne } = fixture();
     findOne.mockRejectedValueOnce(new Error('network unavailable'));
-    const button = await screen.findByRole('button', { name: /Добавить поставку/ });
+    const button = await screen.findByRole('button', { name: /Добавить карточку ДТ/ });
     fireEvent.click(button);
     fireEvent.click(await screen.findByText('Привязать существующую'));
-    await screen.findByText('Не удалось открыть действие с поставками. Повторите попытку.');
+    await screen.findByText('Не удалось открыть действие с карточками ДТ. Повторите попытку.');
     expect(screen.queryByRole('dialog')).toBeNull();
     await openSelector();
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
@@ -234,14 +234,14 @@ describe('standalone native shipment association lifecycle', () => {
       }
       return original(query);
     });
-    const button = await screen.findByRole('button', { name: /Добавить поставку/ });
+    const button = await screen.findByRole('button', { name: /Добавить карточку ДТ/ });
     fireEvent.click(button);
     fireEvent.click(await screen.findByText('Привязать существующую'));
-    await screen.findByText('Не удалось загрузить поставки.');
+    await screen.findByText('Не удалось загрузить карточки ДТ.');
     expect(screen.getByRole('button', { name: 'Привязать' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     await screen.findByText('IN-4590');
-    expect(screen.queryByText('Не удалось загрузить поставки.')).toBeNull();
+    expect(screen.queryByText('Не удалось загрузить карточки ДТ.')).toBeNull();
   });
 
   it('retains selection after a failed mutation and prevents a duplicate submission', async () => {
@@ -270,7 +270,7 @@ describe('standalone native shipment association lifecycle', () => {
     await act(async () => {
       failMutation(new Error('write unavailable'));
     });
-    await screen.findByText('Не удалось привязать поставки. Повторите попытку.');
+    await screen.findByText('Не удалось привязать карточки ДТ. Повторите попытку.');
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(within(screen.getByRole('row', { name: /IN-4590/ })).getByRole('checkbox')).toBeChecked();
     request.mockImplementation(original);

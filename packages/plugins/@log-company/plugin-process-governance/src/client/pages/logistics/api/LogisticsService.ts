@@ -209,7 +209,7 @@ export class LogisticsService {
       appends: ['vehicle', 'departure_city', 'managers', 'declarants', 'parent_runs', 'shipments'],
     });
     const run = normalizeRun(responseRecord(response));
-    if (!run.id) throw new Error('Рейс не найден или недоступен. Обновите рабочий список.');
+    if (!run.id) throw new Error('ТС не найдено или недоступно. Обновите рабочий список.');
     return run;
   }
 

@@ -221,9 +221,9 @@ async function ensureRouteEntrySchema(db: Database, transaction: Transaction): P
 
 async function createRecordActions(createNode: (node: FlowNode) => Promise<void>): Promise<void> {
   const actions = [
-    { uid: 'lclogworkrun', use: 'LogisticsWorkspaceRunActionModel', title: 'Рейс' },
-    { uid: 'lclogworklinks', use: 'LogisticsWorkspaceLinksActionModel', title: 'Поставки' },
-    { uid: 'lclogworkshipment', use: 'LogisticsWorkspaceShipmentActionModel', title: 'Поставка' },
+    { uid: 'lclogworkrun', use: 'LogisticsWorkspaceRunActionModel', title: 'Транспортное средство' },
+    { uid: 'lclogworklinks', use: 'LogisticsWorkspaceLinksActionModel', title: 'Карточки ДТ' },
+    { uid: 'lclogworkshipment', use: 'LogisticsWorkspaceShipmentActionModel', title: 'Карточка ДТ' },
     { uid: 'lclogworkdelete', use: 'LogisticsWorkspaceDeleteRunActionModel', title: 'Удалить' },
   ] as const;
   for (const [index, action] of actions.entries()) {
@@ -250,7 +250,7 @@ async function createCollectionActions(createNode: (node: FlowNode) => Promise<v
       uid: 'lclogworksearch',
       use: 'CollectionSearchActionModel',
       props: {
-        searchPlaceholder: 'Машина, рейс, поставка, клиент, ДТ',
+        searchPlaceholder: 'ТС, госномер, карточка ДТ, клиент',
         searchableFieldNames: [
           'run_number',
           'registration_number',
@@ -266,7 +266,7 @@ async function createCollectionActions(createNode: (node: FlowNode) => Promise<v
     {
       uid: 'lclogworknewrun',
       use: 'LogisticsWorkspaceNewRunActionModel',
-      props: { title: 'Новый рейс', type: 'primary', icon: 'PlusOutlined' },
+      props: { title: 'Создать процесс', type: 'primary', icon: 'PlusOutlined' },
     },
   ] as const;
   for (const [index, action] of actions.entries()) {

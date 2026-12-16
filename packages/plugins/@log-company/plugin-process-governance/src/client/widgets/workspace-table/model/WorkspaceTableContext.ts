@@ -15,9 +15,8 @@ export interface WorkspaceTableState {
   table: TableBlockModel;
   groups: WorkspaceRunGroup[];
   selectedRunId?: string;
-  collapsedRunIds: string[];
-  selectRun(id: string): void;
-  toggleRun(id: string): void;
+  overviewRequest?: { target: string };
+  selectRun(id?: string): void;
 }
 
 export const WorkspaceTableContext = React.createContext<WorkspaceTableState | null>(null);

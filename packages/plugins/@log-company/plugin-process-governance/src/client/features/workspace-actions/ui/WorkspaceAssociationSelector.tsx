@@ -33,7 +33,7 @@ export function WorkspaceAssociationSelector({ model }: { model: AssociateAction
   async function submit() {
     if (pending.current || !grid) return;
     if (!model.selectedRows.length) {
-      ctx.message.warning('Выберите хотя бы одну поставку.');
+      ctx.message.warning('Выберите хотя бы одну карточку ДТ.');
       return;
     }
     pending.current = true;
@@ -42,8 +42,8 @@ export function WorkspaceAssociationSelector({ model }: { model: AssociateAction
       await model.associateSelectedRows();
       await ctx.view.close();
     } catch (cause) {
-      console.error('Не удалось привязать поставки.', cause);
-      ctx.message.error('Не удалось привязать поставки. Повторите попытку.');
+      console.error('Не удалось привязать карточки ДТ.', cause);
+      ctx.message.error('Не удалось привязать карточки ДТ. Повторите попытку.');
     } finally {
       pending.current = false;
       setSubmitting(false);
@@ -52,12 +52,12 @@ export function WorkspaceAssociationSelector({ model }: { model: AssociateAction
   const { Header, Footer } = ctx.view;
   return (
     <>
-      {Header && <Header title="Привязать существующую поставку" />}
+      {Header && <Header title="Привязать существующую карточку ДТ" />}
       {error ? (
         <Alert
           type="error"
           showIcon
-          message="Не удалось загрузить поставки."
+          message="Не удалось загрузить карточки ДТ."
           action={<Button onClick={retry}>Повторить</Button>}
         />
       ) : grid ? (

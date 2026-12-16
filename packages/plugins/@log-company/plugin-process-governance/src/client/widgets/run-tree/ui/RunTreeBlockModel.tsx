@@ -42,6 +42,6 @@ export class RunTreeBlockModel extends BlockModel {
 }
 
 RunTreeBlockModel.define({
-  label: 'Дерево рейсов',
+  label: 'Дерево ТС',
   sort: 547,
 });

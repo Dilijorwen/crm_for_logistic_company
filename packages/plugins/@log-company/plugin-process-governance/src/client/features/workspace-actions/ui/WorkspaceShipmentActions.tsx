@@ -86,20 +86,20 @@ export class LogisticsWorkspaceShipmentAddActionModel extends LogisticsWorkspace
         disabled={Boolean(this.props.loading || this.props.disabled)}
         menu={{
           items: [
-            { key: 'create', label: 'Создать новую поставку' },
+            { key: 'create', label: 'Создать новую карточку ДТ' },
             { key: 'associate', label: 'Привязать существующую' },
           ],
           onClick: ({ key, domEvent }) => (key === 'create' ? this.onClick(domEvent) : this.associate()),
         }}
       >
         <Button type="primary" icon={<PlusOutlined />} loading={this.props.loading}>
-          Добавить поставку <DownOutlined />
+          Добавить карточку ДТ <DownOutlined />
         </Button>
       </Dropdown>
     );
   }
 }
-LogisticsWorkspaceShipmentAddActionModel.define({ label: 'Добавить или привязать поставку' });
+LogisticsWorkspaceShipmentAddActionModel.define({ label: 'Добавить или привязать карточку ДТ' });
 
 export class LogisticsWorkspaceDisassociateActionModel extends DisassociateActionModel {
   render() {

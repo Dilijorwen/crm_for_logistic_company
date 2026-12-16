@@ -34,7 +34,7 @@ function WorkspaceOpenDeletionButton({ permitted, disabled }: { permitted?: bool
         danger
         disabled={disabled}
         icon={<DeleteOutlined aria-hidden />}
-        aria-label="Удалить рейсы и поставки"
+        aria-label="Удалить ТС и карточки ДТ"
         onClick={() => navigate(WORKSPACE_DELETION_PATH)}
       />
     </Tooltip>
@@ -51,7 +51,7 @@ export class LogisticsWorkspaceOpenDeletionActionModel extends ActionModel {
 }
 
 LogisticsWorkspaceOpenDeletionActionModel.define({
-  label: 'Удалить рейсы и поставки',
+  label: 'Удалить ТС и карточки ДТ',
   hide: (context) => !isWorkspaceContext(context),
 });
 

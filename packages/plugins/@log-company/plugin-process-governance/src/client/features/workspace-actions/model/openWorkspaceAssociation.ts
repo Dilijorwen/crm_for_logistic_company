@@ -13,9 +13,9 @@ import type { WorkspaceViewHost } from '../../../shared/lib';
 
 /** Reuse the saved native selector in a fresh source context, without opening a run card. */
 export async function openWorkspaceAssociation(host: WorkspaceViewHost, runId: string): Promise<void> {
-  if (!/^[1-9]\d*$/.test(runId)) throw new Error('Не удалось определить рейс для привязки.');
+  if (!/^[1-9]\d*$/.test(runId)) throw new Error('Не удалось определить ТС для привязки.');
   const definition = await host.flowEngine.modelRepository?.findOne({ uid: 'lcwsrsassociate' });
-  if (!definition?.uid) throw new Error('Не удалось загрузить настройки выбора поставок.');
+  if (!definition?.uid) throw new Error('Не удалось загрузить настройки выбора карточек ДТ.');
   const engine = createBlockScopedEngine(host.flowEngine);
   const table = engine.createModel({
     use: 'TableBlockModel',

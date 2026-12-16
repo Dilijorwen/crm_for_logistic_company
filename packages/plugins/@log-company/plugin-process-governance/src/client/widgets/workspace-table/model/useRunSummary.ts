@@ -26,7 +26,7 @@ export function useRunSummary(host: WorkspaceViewHost, runId: string) {
         const data = await new WorkspaceSummaryApi(host.context.api).get(runId);
         if (active) setState({ data, loading: false, error: false });
       } catch (error) {
-        console.error('Не удалось загрузить краткие сведения рейса.', error);
+        console.error('Не удалось загрузить краткие сведения ТС.', error);
         if (active) setState({ loading: false, error: true });
       }
     }

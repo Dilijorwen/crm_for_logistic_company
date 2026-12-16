@@ -38,4 +38,4 @@ export class LogisticsWorkspaceShipmentSectionsGridModel extends FormGridModel<S
     );
   }
 }
-LogisticsWorkspaceShipmentSectionsGridModel.define({ ...FormGridModel.meta, label: 'Разделы поставки' });
+LogisticsWorkspaceShipmentSectionsGridModel.define({ ...FormGridModel.meta, label: 'Разделы карточки ДТ' });

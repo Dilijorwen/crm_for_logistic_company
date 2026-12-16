@@ -19,7 +19,7 @@ export async function openWorkspaceView(model: WorkspaceViewHost, uid: string, i
   const navigation = model.context.view?.navigation;
   if (!navigation) throw new Error('Не удалось определить навигацию рабочего списка.');
   const popup = await model.flowEngine.loadModel({ uid });
-  if (!popup) throw new Error('Не удалось загрузить карточку рейса или поставки.');
+  if (!popup) throw new Error('Не удалось загрузить ТС или карточку ДТ.');
   const runId = workspaceAnchors(input).runId;
   const params = {
     viewUid: uid,
@@ -48,8 +48,6 @@ export function openWorkspaceRun(
   tabUid = 'lcwsruntab',
   additional: Record<string, unknown> = {},
 ) {
-  const select = model.context.selectWorkspaceRun as ((id: string) => void) | undefined;
-  if (typeof select === 'function') select(runId);
   return openWorkspaceView(model, WORKSPACE_RUN_VIEW_UID, {
     collectionName: 'logistics_work_items',
     filterByTk: rowId,

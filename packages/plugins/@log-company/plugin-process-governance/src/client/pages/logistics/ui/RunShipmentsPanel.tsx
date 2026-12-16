@@ -77,7 +77,7 @@ export function RunShipmentsPanel({
       await service.attachShipments(runId, selectedIds);
       setSelectedIds([]);
       await refresh();
-      message.success('Поставки добавлены в рейс');
+      message.success('Поставки добавлены к ТС');
     } catch (reason) {
       message.error(apiErrorMessage(reason, 'Не удалось добавить поставку'));
     } finally {
@@ -88,13 +88,13 @@ export function RunShipmentsPanel({
   const detach = useCallback(
     (shipment: ShipmentRecord): void => {
       modal.confirm({
-        title: `Убрать поставку №${shipment.shipmentNumber} из этого рейса?`,
-        okText: 'Убрать из рейса',
+        title: `Убрать поставку №${shipment.shipmentNumber} из этого ТС?`,
+        okText: 'Убрать из ТС',
         cancelText: 'Отмена',
         async onOk() {
           await service.detachShipment(runId, shipment.id);
           await Promise.all([load(), onChanged()]);
-          message.success('Поставка убрана из рейса');
+          message.success('Поставка убрана из ТС');
         },
       });
     },
@@ -104,7 +104,7 @@ export function RunShipmentsPanel({
   const shipmentSaved = async (created: ShipmentRecord | null): Promise<void> => {
     if (created) {
       await service.attachShipments(runId, [created.id]);
-      message.success('Поставка создана и добавлена в рейс');
+      message.success('Поставка создана и добавлена к ТС');
     } else {
       message.success('Поставка обновлена');
     }
@@ -159,7 +159,7 @@ export function RunShipmentsPanel({
                 type="text"
                 danger
                 icon={<StopOutlined />}
-                aria-label="Убрать из рейса"
+                aria-label="Убрать из ТС"
                 onClick={() => detach(record)}
               />
             ) : null}
@@ -208,7 +208,7 @@ export function RunShipmentsPanel({
         ) : null}
       </Flex>
       {items.length === 0 ? (
-        <Empty description="К рейсу ещё не добавлены поставки" />
+        <Empty description="К ТС ещё не добавлены поставки" />
       ) : (
         <Table rowKey="id" size="small" columns={columns} dataSource={items} pagination={false} scroll={{ x: 900 }} />
       )}

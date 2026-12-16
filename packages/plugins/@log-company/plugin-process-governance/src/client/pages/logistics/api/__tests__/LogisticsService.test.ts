@@ -61,7 +61,7 @@ describe('LogisticsService', () => {
 
   it('does not open an empty form for a missing source record and propagates API errors', async () => {
     const { service, api } = setup();
-    await expect(service.getRun('101')).rejects.toThrow('Рейс не найден');
+    await expect(service.getRun('101')).rejects.toThrow('ТС не найдено');
     await expect(service.getShipment('202')).rejects.toThrow('Поставка не найдена');
     const shipments = api.resource('shipments') as unknown as ResourceStub;
     shipments.get.mockRejectedValue(new Error('API unavailable'));

@@ -80,7 +80,7 @@ function renderPage() {
   );
 }
 
-describe('Страница удаления рейсов и поставок', () => {
+describe('Страница удаления машин и карточек ДТ', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     runs.mockImplementation(async (page: number) => ({
@@ -105,39 +105,39 @@ describe('Страница удаления рейсов и поставок', (
 
   it('сохраняет выбор между страницами и удаляет только после просмотра серверных последствий', async () => {
     renderPage();
-    const linked = screen.getByRole('region', { name: 'Рейсы' });
-    const standalone = screen.getByRole('region', { name: 'Поставки без рейса' });
-    fireEvent.click(await within(linked).findByRole('checkbox', { name: 'Отметить рейс №148' }));
+    const linked = screen.getByRole('region', { name: 'Транспортные средства' });
+    const standalone = screen.getByRole('region', { name: 'Карточки ДТ без ТС' });
+    fireEvent.click(await within(linked).findByRole('checkbox', { name: 'Отметить ТС №148' }));
     expect(linkedShipments).not.toHaveBeenCalled();
-    fireEvent.click(within(linked).getByRole('button', { name: 'Поставки рейса №148' }));
-    fireEvent.click(await within(linked).findByRole('checkbox', { name: 'Отметить поставку №33' }));
-    fireEvent.click(await within(standalone).findByRole('checkbox', { name: 'Отметить поставку №44' }));
+    fireEvent.click(within(linked).getByRole('button', { name: 'Карточки ДТ ТС №148' }));
+    fireEvent.click(await within(linked).findByRole('checkbox', { name: 'Отметить карточку ДТ №33' }));
+    fireEvent.click(await within(standalone).findByRole('checkbox', { name: 'Отметить карточку ДТ №44' }));
     fireEvent.click(within(linked).getByTitle('2'));
-    expect(await within(linked).findByRole('checkbox', { name: 'Отметить рейс №149' })).not.toBeChecked();
-    fireEvent.click(within(linked).getByRole('button', { name: 'Поставки рейса №149' }));
-    expect(await within(linked).findByRole('checkbox', { name: 'Отметить поставку №33' })).toBeChecked();
+    expect(await within(linked).findByRole('checkbox', { name: 'Отметить ТС №149' })).not.toBeChecked();
+    fireEvent.click(within(linked).getByRole('button', { name: 'Карточки ДТ ТС №149' }));
+    expect(await within(linked).findByRole('checkbox', { name: 'Отметить карточку ДТ №33' })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Проверить удаление' }));
     const confirmation = await screen.findByRole('dialog');
     const selection = { runIds: ['1'], shipmentIds: ['501', '502'] };
     expect(preview).toHaveBeenCalledWith(selection);
-    expect(within(confirmation).getByText(/Поставки, которые останутся без рейса.*№45/)).toBeInTheDocument();
-    expect(within(confirmation).getByText(/Рейсы, которые опустеют.*№149/)).toBeInTheDocument();
+    expect(within(confirmation).getByText(/Карточки ДТ, которые останутся без ТС.*№45/)).toBeInTheDocument();
+    expect(within(confirmation).getByText(/ТС, которые опустеют.*№149/)).toBeInTheDocument();
     expect(remove).not.toHaveBeenCalled();
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Удалить выбранное' }));
     await waitFor(() => expect(remove).toHaveBeenCalledWith(selection, 'confirmed-preview'));
     await waitFor(() => expect(notify).toHaveBeenCalled());
   });
 
-  it('объясняет запрет на конкретную поставку и сохраняет остальной список при ошибке вложенной загрузки', async () => {
+  it('объясняет запрет на конкретную карточку ДТ и сохраняет остальной список при ошибке вложенной загрузки', async () => {
     shipments.mockResolvedValue({ rows: [{ ...separate, blockReason: 'forbidden' }], total: 1 });
     linkedShipments.mockRejectedValue(new Error('offline'));
     renderPage();
-    const blocked = await screen.findByRole('checkbox', { name: 'Отметить поставку №44' });
+    const blocked = await screen.findByRole('checkbox', { name: 'Отметить карточку ДТ №44' });
     expect(blocked).toBeDisabled();
     expect(blocked).toHaveAccessibleDescription('Нет права на удаление.');
-    const run = await screen.findByRole('checkbox', { name: 'Отметить рейс №148' });
-    fireEvent.click(screen.getByRole('button', { name: 'Поставки рейса №148' }));
-    expect(await screen.findByText('Не удалось загрузить поставки рейса.')).toBeVisible();
+    const run = await screen.findByRole('checkbox', { name: 'Отметить ТС №148' });
+    fireEvent.click(screen.getByRole('button', { name: 'Карточки ДТ ТС №148' }));
+    expect(await screen.findByText('Не удалось загрузить карточки ДТ ТС.')).toBeVisible();
     expect(run).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Проверить удаление' })).toBeDisabled();
   });
@@ -145,7 +145,7 @@ describe('Страница удаления рейсов и поставок', (
   it('после конфликта сохраняет выбор и запрашивает свежее подтверждение', async () => {
     remove.mockRejectedValueOnce({ response: { status: 409 } });
     renderPage();
-    const shipment = await screen.findByRole('checkbox', { name: 'Отметить поставку №44' });
+    const shipment = await screen.findByRole('checkbox', { name: 'Отметить карточку ДТ №44' });
     fireEvent.click(shipment);
     const review = screen.getByRole('button', { name: 'Проверить удаление' });
     fireEvent.click(review);

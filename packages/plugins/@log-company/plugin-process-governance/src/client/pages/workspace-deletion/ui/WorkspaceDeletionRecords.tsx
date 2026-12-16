@@ -22,7 +22,7 @@ import { useDeletionPage } from '../model/useDeletionPage';
 const deletionBlockMessage: Record<WorkspaceDeletionBlockReason, string> = {
   notFound: 'Запись больше недоступна. Обновите список.',
   forbidden: 'Нет права на удаление.',
-  linkedRunForbidden: 'Для удаления нужен доступ ко всем рейсам этой поставки.',
+  linkedRunForbidden: 'Для удаления нужен доступ ко всем ТС этой карточки ДТ.',
 };
 
 export interface RecordSelection {
@@ -69,8 +69,8 @@ function DeletionCheckbox({
 
 export function ShipmentChoice({ row, selection }: { row: DeletionShipment; selection: RecordSelection }) {
   return (
-    <DeletionCheckbox record={row} selection={selection} title={`Отметить поставку №${row.number}`}>
-      <Typography.Text strong>Поставка №{row.number}</Typography.Text>
+    <DeletionCheckbox record={row} selection={selection} title={`Отметить карточку ДТ №${row.number}`}>
+      <Typography.Text strong>Карточка ДТ №{row.number}</Typography.Text>
       {row.client !== '—' && <Typography.Text>{row.client}</Typography.Text>}
       <Typography.Text type="secondary">
         Инвойс {row.invoice} · ДТ {row.declaration} · ЗВ {row.application}
@@ -136,9 +136,9 @@ function RunShipments({
   return (
     <DeletionList
       state={state}
-      paginationLabel={`Страницы поставок рейса №${run.number}`}
-      empty="У рейса нет доступных поставок."
-      error="Не удалось загрузить поставки рейса."
+      paginationLabel={`Страницы карточек ДТ ТС №${run.number}`}
+      empty="У ТС нет доступных карточек ДТ."
+      error="Не удалось загрузить карточки ДТ ТС."
     >
       {(rows) => (
         <ul className="workspace-deletion__linked">
@@ -175,8 +175,8 @@ export function RunChoice({
       className={selected ? 'workspace-deletion__run workspace-deletion__run--selected' : 'workspace-deletion__run'}
     >
       <div className="workspace-deletion__run-heading">
-        <DeletionCheckbox record={run} selection={runSelection} title={`Отметить рейс №${run.number}`}>
-          <Typography.Text strong>Рейс №{run.number}</Typography.Text>
+        <DeletionCheckbox record={run} selection={runSelection} title={`Отметить ТС №${run.number}`}>
+          <Typography.Text strong>ТС №{run.number}</Typography.Text>
           <Typography.Text type="secondary">
             {run.transport} · {run.registration}
           </Typography.Text>
@@ -190,13 +190,13 @@ export function RunChoice({
           <Button
             type="text"
             className="workspace-deletion__run-toggle"
-            aria-label={`Поставки рейса №${run.number}`}
+            aria-label={`Карточки ДТ ТС №${run.number}`}
             aria-controls={shipmentsId}
             aria-expanded={isExpanded}
             icon={isExpanded ? <DownOutlined /> : <RightOutlined />}
             onClick={() => setExpanded((value) => !value)}
           >
-            <span className="workspace-deletion__run-toggle-label">Поставки</span>
+            <span className="workspace-deletion__run-toggle-label">Карточки ДТ</span>
           </Button>
         )}
       </div>

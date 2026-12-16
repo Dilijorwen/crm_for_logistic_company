@@ -192,10 +192,14 @@ export function LogisticsWorkspaceTable({
     const shipmentColumns: TableColumnsType<LogisticsWorkItem> = [];
 
     if (has('runNumber')) {
-      runColumns.push({ title: '№ рейса', width: 100, render: (_, item) => item.run.runNumber });
+      runColumns.push({ title: '№ ТС в CRM', width: 100, render: (_, item) => item.run.runNumber });
     }
     if (has('registrationNumber')) {
-      runColumns.push({ title: 'Машина', width: 145, render: (_, item) => item.run.registrationNumber || '—' });
+      runColumns.push({
+        title: 'Транспортное средство',
+        width: 145,
+        render: (_, item) => item.run.registrationNumber || '—',
+      });
     }
     if (has('createdAt')) {
       runColumns.push({ title: 'Создан', width: 120, render: (_, item) => formatDate(item.run.createdAt) });
@@ -215,7 +219,7 @@ export function LogisticsWorkspaceTable({
     }
     if (has('parentRuns')) {
       runColumns.push({
-        title: 'Родительские рейсы',
+        title: 'Исходное ТС для реэкспорта',
         width: 180,
         render: (_, item) => referenceNames(item.run.parentRuns),
       });
@@ -451,7 +455,7 @@ export function LogisticsWorkspaceTable({
     }
 
     return [
-      { title: 'Рейс', children: runColumns },
+      { title: 'Транспортное средство', children: runColumns },
       { title: 'Поставка', children: shipmentColumns },
       {
         title: 'Действия',
@@ -469,31 +473,31 @@ export function LogisticsWorkspaceTable({
                 onClick={() => onEditShipment(item)}
               />
             </Tooltip>
-            <Tooltip title="Настроить рейс и связи с поставками">
+            <Tooltip title="Настроить ТС и связи с поставками">
               <Button
                 type="text"
                 icon={<LinkOutlined />}
-                aria-label="Настроить рейс и связи с поставками"
+                aria-label="Настроить ТС и связи с поставками"
                 disabled={!canEditRun(item.run.id)}
                 onClick={() => onManageRunShipments(item)}
               />
             </Tooltip>
-            <Tooltip title="Редактировать рейс">
+            <Tooltip title="Редактировать ТС">
               <Button
                 type="text"
                 icon={<SettingOutlined />}
-                aria-label="Редактировать рейс"
+                aria-label="Редактировать ТС"
                 disabled={!canEditRun(item.run.id)}
                 onClick={() => onEditRun(item)}
               />
             </Tooltip>
             {canDeleteRun(item.run.id) ? (
-              <Tooltip title="Удалить рейс">
+              <Tooltip title="Удалить ТС">
                 <Button
                   type="text"
                   danger
                   icon={<DeleteOutlined />}
-                  aria-label="Удалить рейс"
+                  aria-label="Удалить ТС"
                   onClick={() => onDeleteRun(item)}
                 />
               </Tooltip>

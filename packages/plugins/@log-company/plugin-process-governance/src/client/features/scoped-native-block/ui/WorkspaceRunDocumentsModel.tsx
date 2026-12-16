@@ -32,8 +32,8 @@ export class LogisticsWorkspaceRunDocumentsModel extends FlowModel {
     if (typeof runId === 'string' || typeof runId === 'number')
       return <WorkspaceRunDocuments model={this} runId={String(runId)} />;
     return (
-      <Card size="small" title="Документы рейса">
-        <Typography.Text type="secondary">Документы станут доступны после первого сохранения рейса.</Typography.Text>
+      <Card size="small" title="Документы ТС">
+        <Typography.Text type="secondary">Документы станут доступны после первого сохранения ТС.</Typography.Text>
       </Card>
     );
   }

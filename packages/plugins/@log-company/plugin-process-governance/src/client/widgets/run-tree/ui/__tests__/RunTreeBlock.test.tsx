@@ -90,16 +90,16 @@ describe('RunTreeBlock for transport runs', () => {
 
     render(<RunTreeBlock entityKind="run" recordId="e" />);
 
-    await waitFor(() => expect(screen.getAllByText('Текущий рейс')).toHaveLength(2));
-    expect(screen.getByText('Дерево рейсов')).toBeInTheDocument();
-    expect(screen.getByText('Рейс №1')).toBeInTheDocument();
-    expect(screen.getByText('Рейс №2')).toBeInTheDocument();
-    expect(screen.getAllByText('Рейс №3')).toHaveLength(2);
-    expect(screen.getAllByText('Рейс №4')).toHaveLength(2);
-    expect(screen.getAllByText('Рейс №3').every((item) => item.closest('button')?.disabled)).toBe(true);
-    expect(screen.getByText('Рейс №1').closest('button')).toBeEnabled();
-    expect(screen.getByText('Рейс №2').closest('button')).toBeEnabled();
-    expect(screen.getAllByText('Рейс №4').every((item) => !item.closest('button')?.disabled)).toBe(true);
+    await waitFor(() => expect(screen.getAllByText('Текущее ТС')).toHaveLength(2));
+    expect(screen.getByText('Дерево ТС')).toBeInTheDocument();
+    expect(screen.getByText('ТС №1')).toBeInTheDocument();
+    expect(screen.getByText('ТС №2')).toBeInTheDocument();
+    expect(screen.getAllByText('ТС №3')).toHaveLength(2);
+    expect(screen.getAllByText('ТС №4')).toHaveLength(2);
+    expect(screen.getAllByText('ТС №3').every((item) => item.closest('button')?.disabled)).toBe(true);
+    expect(screen.getByText('ТС №1').closest('button')).toBeEnabled();
+    expect(screen.getByText('ТС №2').closest('button')).toBeEnabled();
+    expect(screen.getAllByText('ТС №4').every((item) => !item.closest('button')?.disabled)).toBe(true);
     expect(screen.queryByText(/Статус:/)).not.toBeInTheDocument();
     expect(resource).toHaveBeenCalledWith('transport_runs.parent_runs', 'e');
     expect(resource).toHaveBeenCalledWith('transport_runs.child_runs', 'e');
@@ -111,8 +111,8 @@ describe('RunTreeBlock for transport runs', () => {
 
     render(<RunTreeBlock entityKind="run" />);
 
-    await waitFor(() => expect(screen.getAllByText('Текущий рейс')).toHaveLength(2));
-    expect(screen.queryByText('Сначала сохраните рейс, чтобы увидеть дерево связей.')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText('Текущее ТС')).toHaveLength(2));
+    expect(screen.queryByText('Сначала сохраните ТС, чтобы увидеть дерево связей.')).not.toBeInTheDocument();
   });
 
   it('builds a route to another run while preserving the current detail view', () => {

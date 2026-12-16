@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { WorkspaceRow, WorkspaceTableMeta } from '../../../../shared/workspace';
+import type { WorkspaceRow, WorkspaceTableMeta, WorkspaceTrip } from '../../../../shared/workspace';
 import { workspaceRecordIds } from '../../../shared/lib';
 
 export interface WorkspaceRunGroup {
@@ -15,17 +15,18 @@ export interface WorkspaceRunGroup {
   row: WorkspaceRow;
   shipments: WorkspaceRow[];
   total: number;
-  parity: number;
+  trip?: WorkspaceTrip;
 }
 
 export function workspaceGroups(rows: WorkspaceRow[], meta?: WorkspaceTableMeta): WorkspaceRunGroup[] {
   const groups = new Map<string, WorkspaceRunGroup>();
+  const trips = new Map(meta?.trips?.flatMap((trip) => trip.runIds.map((id) => [id, trip] as const)));
   for (const row of rows) {
     const ids = workspaceRecordIds(row.id);
     if (!ids) continue;
     let group = groups.get(ids.runId);
     if (!group) {
-      group = { id: ids.runId, row, shipments: [], total: 0, parity: groups.size % 2 };
+      group = { id: ids.runId, row, shipments: [], total: 0, trip: trips.get(ids.runId) };
       groups.set(ids.runId, group);
     }
     if (ids.shipmentId) group.shipments.push(row);
@@ -34,12 +35,35 @@ export function workspaceGroups(rows: WorkspaceRow[], meta?: WorkspaceTableMeta)
   return [...groups.values()];
 }
 
-export function groupedTableRows(groups: WorkspaceRunGroup[], collapsed: string[]): WorkspaceRow[] {
-  return groups.flatMap((group) => {
-    const header = { ...group.row, id: `run:${group.id}`, workspaceHeader: true };
-    if (collapsed.includes(group.id)) return [header];
-    return [header, ...(group.shipments.length ? group.shipments : [{ ...group.row, id: `${group.id}:0` }])];
-  });
+export function processKey(trip: WorkspaceTrip) {
+  // Access scopes can split one process number into several independent groups.
+  return 'process:' + (trip.number ?? '') + ':' + [...trip.runIds].sort().join(',');
+}
+
+export function groupedTableRows(groups: WorkspaceRunGroup[], collapsed: ReadonlySet<string>) {
+  const rows: WorkspaceRow[] = [];
+  const cells = new Map<string, { group: WorkspaceRunGroup; tripSpan: number; vehicleSpan: number }>();
+  let first: { group: WorkspaceRunGroup; tripSpan: number } | undefined;
+  for (const group of groups) {
+    const key = group.trip && processKey(group.trip);
+    if (key && collapsed.has(key)) {
+      if (!cells.has(key)) {
+        rows.push({ id: key, workspaceHeader: true });
+        cells.set(key, { group, tripSpan: 1, vehicleSpan: 0 });
+      }
+      first = undefined;
+      continue;
+    }
+    const items = group.shipments.length ? group.shipments : [group.row];
+    for (const [index, row] of items.entries()) {
+      const cell = { group, tripSpan: 0, vehicleSpan: index === 0 ? items.length : 0 };
+      if (!first || (group.trip ? first.group.trip !== group.trip : first.group !== group)) first = cell;
+      first.tripSpan++;
+      cells.set(row.id, cell);
+      rows.push(row);
+    }
+  }
+  return { rows, cells };
 }
 
 /** Selecting/deselecting one occurrence changes every visible occurrence of that shipment. */

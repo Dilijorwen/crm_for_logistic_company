@@ -19,10 +19,10 @@ describe('logistics API response helpers', () => {
   it('uses the first public API error without exposing internal error objects', () => {
     expect(
       apiErrorMessage(
-        { response: { data: { errors: [{ message: 'Сначала уберите поставку из всех рейсов.' }] } } },
+        { response: { data: { errors: [{ message: 'Сначала уберите поставку из всех ТС.' }] } } },
         'Ошибка',
       ),
-    ).toBe('Сначала уберите поставку из всех рейсов.');
+    ).toBe('Сначала уберите поставку из всех ТС.');
     expect(apiErrorMessage(new Error('secret details'), 'Ошибка')).toBe('Ошибка');
   });
 });

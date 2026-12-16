@@ -55,7 +55,7 @@ function runs(value: unknown): SummaryRun[] {
   return items(value).map((item) => ({
     id: String(item.id),
     number: label(item.run_number),
-    registration: label(item.registration_number_input),
+    registration: label(item.registration_number_input || object(item.vehicle).registration_number),
   }));
 }
 
@@ -64,9 +64,10 @@ export class WorkspaceSummaryApi {
 
   async get(runId: string): Promise<RunSummary> {
     const results = await Promise.allSettled([
-      this.api
-        .resource('transport_runs')
-        .get({ filterByTk: runId, appends: ['managers', 'declarants', 'parent_runs', 'child_runs'] }),
+      this.api.resource('transport_runs').get({
+        filterByTk: runId,
+        appends: ['managers', 'declarants', 'parent_runs', 'parent_runs.vehicle', 'child_runs', 'child_runs.vehicle'],
+      }),
       this.api.resource('transport_runs.shipments', runId).list({
         paginate: false,
         fields: [

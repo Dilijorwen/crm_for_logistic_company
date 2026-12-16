@@ -55,7 +55,7 @@ function RunTreeAction({ model }: { model: RunTreeActionModel }) {
   const [open, setOpen] = useState(false);
   const record = actionRecord(model);
   const { title, ...buttonProps } = model.props;
-  const dialogTitle = record.run_number ? `Дерево рейса №${record.run_number}` : 'Дерево рейса';
+  const dialogTitle = record.run_number ? `Дерево ТС №${record.run_number}` : 'Дерево ТС';
 
   return (
     <>
@@ -66,7 +66,7 @@ function RunTreeAction({ model }: { model: RunTreeActionModel }) {
         disabled={!record.id || buttonProps.disabled}
         onClick={() => setOpen(true)}
       >
-        {title || 'Дерево рейсов'}
+        {title || 'Дерево ТС'}
       </Button>
       <Modal destroyOnClose footer={null} open={open} width={980} title={dialogTitle} onCancel={() => setOpen(false)}>
         <RunTreeBlock entityKind="run" recordId={record.id} />
@@ -80,7 +80,7 @@ export class RunTreeActionModel extends ActionModel {
 
   defaultProps: ButtonProps = {
     type: 'link',
-    title: 'Дерево рейсов',
+    title: 'Дерево ТС',
     icon: 'ApartmentOutlined',
   };
 
@@ -94,7 +94,7 @@ export class RunTreeActionModel extends ActionModel {
 }
 
 RunTreeActionModel.define({
-  label: 'Дерево рейсов',
+  label: 'Дерево ТС',
   sort: 55,
   hide(context) {
     return !isTransportRunActionContext(context);

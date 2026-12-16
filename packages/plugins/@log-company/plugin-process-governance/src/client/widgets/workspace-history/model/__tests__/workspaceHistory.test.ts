@@ -11,10 +11,28 @@ import type { APIClient } from '@nocobase/client';
 import { describe, expect, it, vi } from 'vitest';
 import { loadWorkspaceHistory } from '../workspaceHistory';
 
-function fixture(shipments: Array<{ id: string; shipment_number: number }>) {
+function fixture(shipments: Array<{ id: string; shipment_number: number }>, shared = false) {
   const commands = {
-    transport_runs: { get: vi.fn().mockResolvedValue({ data: { data: { id: '7', run_number: 30 } } }) },
-    'transport_runs.shipments': { list: vi.fn().mockResolvedValue({ data: { data: shipments } }) },
+    logistics_work_items: {
+      list: vi.fn().mockResolvedValue({
+        data: {
+          data: shipments.flatMap((row) => [
+            ...(shared ? [{ ...row, id: '8:' + row.id }] : []),
+            { ...row, id: '7:' + row.id },
+          ]),
+          meta: {
+            workspace: {
+              trips: [
+                {
+                  runIds: shared ? ['7', '8'] : ['7'],
+                  vehicles: [{ id: '7', run_number: 30 }, ...(shared ? [{ id: '8', run_number: 31 }] : [])],
+                },
+              ],
+            },
+          },
+        },
+      }),
+    },
     'transport_runs.history': {
       list: vi.fn().mockResolvedValue({ data: { data: [{ id: '1', createdAt: '2026-11-18T10:00:00Z' }] } }),
     },
@@ -31,8 +49,8 @@ function fixture(shipments: Array<{ id: string; shipment_number: number }>) {
   return { api: { resource } as unknown as Pick<APIClient, 'resource'>, resource };
 }
 
-describe('Общая история рейса', () => {
-  it('объединяет записи рейса и доступных поставок по времени с указанием источника', async () => {
+describe('Общая история процесса', () => {
+  it('объединяет записи машины и доступных карточек ДТ по времени с указанием источника', async () => {
     const { api, resource } = fixture([
       { id: '13', shipment_number: 23 },
       { id: '28', shipment_number: 41 },
@@ -44,16 +62,24 @@ describe('Общая история рейса', () => {
     expect(resource).toHaveBeenCalledWith('shipments.history', '13');
     expect(resource).toHaveBeenCalledWith('shipments.history', '28');
     expect(entries.map(({ key, source }) => ({ key, source }))).toEqual([
-      { key: 'shipment:1', source: 'Поставка №23' },
-      { key: 'run:1', source: 'Рейс №30' },
-      { key: 'shipment:3', source: 'Поставка №41' },
+      { key: 'shipment:1', source: 'Карточка ДТ №23' },
+      { key: 'run:1', source: 'ТС №30' },
+      { key: 'shipment:3', source: 'Карточка ДТ №41' },
     ]);
   });
 
-  it('не запрашивает историю поставок, если доступных связанных поставок нет', async () => {
+  it('не запрашивает историю карточек ДТ, если доступных связанных карточек ДТ нет', async () => {
     const { api, resource } = fixture([]);
 
-    expect(await loadWorkspaceHistory(api, '7')).toMatchObject([{ source: 'Рейс №30' }]);
+    expect(await loadWorkspaceHistory(api, '7')).toMatchObject([{ source: 'ТС №30' }]);
     expect(resource).not.toHaveBeenCalledWith('shipments.history', expect.anything());
   });
+});
+
+it('запрашивает историю общей карточки только раз и включает обе машины', async () => {
+  const { api, resource } = fixture([{ id: '13', shipment_number: 23 }], true);
+  const entries = await loadWorkspaceHistory(api, '7');
+  expect(entries.map((entry) => entry.source).sort()).toEqual(['Карточка ДТ №23', 'ТС №30', 'ТС №31']);
+  expect(resource.mock.calls.filter(([name]) => name === 'shipments.history')).toHaveLength(1);
+  expect(await loadWorkspaceHistory(api, '8')).toEqual(entries);
 });

@@ -12,7 +12,7 @@ import type { WorkspaceFlowTree } from './LogisticsWorkspaceNativeModels';
 const SECTIONS = [
   { title: 'Основные данные', fields: ['transport_type', 'registration_number_input', 'departure_city'] },
   { title: 'Ответственные', fields: ['managers', 'declarants'] },
-  { title: 'Связи рейсов', fields: ['parent_runs'] },
+  { title: 'Реэкспорт', fields: ['parent_runs'] },
 ];
 
 /** Native dividers and native form items keep a single form, validation and submit. */
@@ -37,7 +37,10 @@ export function workspaceRunFormSections(grid: WorkspaceFlowTree): WorkspaceFlow
     const uid = `${grid.uid}section${index}`;
     grouped.push({
       uid,
-      use: 'DividerItemModel',
+      use:
+        index === 0 && ['lcwscreaterungrid', 'lcwsrunformgrid'].includes(grid.uid)
+          ? 'LogisticsWorkspaceVehicleSectionModel'
+          : 'DividerItemModel',
       stepParams: { markdownItemSetting: { title: { label: section.title, orientation: 'left' } } },
     });
     rows[uid] = [[uid]];

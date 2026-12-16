@@ -109,7 +109,7 @@ export function RunModal({
       if (isFormValidationError(reason)) {
         return;
       }
-      setError(apiErrorMessage(reason, 'Не удалось сохранить рейс'));
+      setError(apiErrorMessage(reason, 'Не удалось сохранить ТС'));
     } finally {
       setSaving(false);
     }
@@ -129,7 +129,7 @@ export function RunModal({
     <Modal
       open={open}
       width={1050}
-      title={savedRun ? `Рейс №${savedRun.runNumber}` : 'Новый рейс'}
+      title={savedRun ? `ТС №${savedRun.runNumber}` : 'Новое транспортное средство'}
       okText={savedRun ? 'Сохранить' : 'Создать и перейти к поставкам'}
       cancelText="Закрыть"
       confirmLoading={saving}
@@ -145,7 +145,7 @@ export function RunModal({
         items={[
           {
             key: 'run',
-            label: 'Рейс',
+            label: 'Транспортное средство',
             children: (
               <Form form={form} layout="vertical" disabled={!canSave} className="lc-logistics-run-form">
                 <Form.Item
@@ -157,9 +157,9 @@ export function RunModal({
                 </Form.Item>
                 <Form.Item
                   name="registrationNumber"
-                  label="Номер машины"
+                  label="Номер ТС"
                   extra="Допустимы латинские буквы, цифры и спецсимволы. Удаляются только пробелы, похожие русские буквы — приводятся к латинским."
-                  rules={[{ required: true, message: 'Укажите номер машины' }]}
+                  rules={[{ required: true, message: 'Укажите номер ТС' }]}
                 >
                   <Input autoComplete="off" maxLength={32} />
                 </Form.Item>
@@ -177,7 +177,7 @@ export function RunModal({
                 <Form.Item name="declarantIds" label="Декларанты">
                   <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={userOptions} />
                 </Form.Item>
-                <Form.Item name="parentRunIds" label="Родительские рейсы">
+                <Form.Item name="parentRunIds" label="Исходное ТС для реэкспорта">
                   <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={runOptions} />
                 </Form.Item>
               </Form>

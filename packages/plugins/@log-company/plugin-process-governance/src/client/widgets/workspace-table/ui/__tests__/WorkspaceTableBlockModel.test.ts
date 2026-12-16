@@ -51,6 +51,15 @@ describe('workspace integration with native columns and templates', () => {
     expect(table).toBeInstanceOf(TableTemplatesBlockModel);
   });
 
+  it('keeps the group page size when native sorting omits pagination', () => {
+    const { resource } = setup();
+    resource.setPageSize(50);
+    Reflect.apply(resource.setPageSize, resource, []);
+    expect(resource.getRequestParameter('pageSize')).toBe(50);
+    resource.setPageSize(20);
+    expect(resource.getPageSize()).toBe(20);
+  });
+
   it('synchronizes shared selections through the unchanged native resource', () => {
     const { resource } = setup();
     resource.setData([{ id: '10:100' }, { id: '11:100' }, { id: '10:101' }, { id: '12:0' }]);
@@ -74,9 +83,12 @@ describe('workspace integration with native columns and templates', () => {
         },
       },
     });
-    const select = table.context.selectWorkspaceRun as (id: string) => void;
+    const select = table.context.selectWorkspaceRun as (id: string, target?: string) => void;
     const getLinks = table.context.getWorkspaceShipmentRuns as (id: string) => unknown[];
+    select('10', '11');
+    expect(owner.workspaceState.overviewRequest?.target).toBe('11');
     select('10');
+    expect(owner.workspaceState.overviewRequest).toBeUndefined();
     expect(owner.workspaceState.selectedRunId).toBe('10');
     expect(getLinks('100')).toHaveLength(2);
     expect(table.flowEngine.context.view.inputArgs).toEqual({});

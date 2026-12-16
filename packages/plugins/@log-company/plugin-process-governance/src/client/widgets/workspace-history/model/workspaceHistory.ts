@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { fetchWorkspaceProcess, workspaceRecordIds } from '../../../shared/lib';
 import type { APIClient } from '@nocobase/client';
 
 interface HistoryRow {
@@ -35,30 +36,29 @@ export async function loadWorkspaceHistory(
   api: Pick<APIClient, 'resource'>,
   runId: string,
 ): Promise<WorkspaceHistoryEntry[]> {
-  const {
-    data: { data: run },
-  } = await api.resource('transport_runs').get({ filterByTk: runId, fields: ['run_number'] });
-  const [runHistory, related] = await Promise.all([
-    api.resource('transport_runs.history', runId).list(historyQuery),
-    api.resource('transport_runs.shipments', runId).list({ paginate: false, fields: ['id', 'shipment_number'] }),
-  ]);
-  const shipments: Array<{ id: string | number; shipment_number?: string | number }> = related.data.data;
-  const runRows: HistoryRow[] = runHistory.data.data;
-  const runEntries = runRows.map((row) => ({
-    ...row,
-    key: `run:${row.id}`,
-    source: recordLabel('Рейс', run.run_number),
-  }));
-  const shipmentEntries = await Promise.all(
-    shipments.map(async (shipment) => {
-      const source = recordLabel('Поставка', shipment.shipment_number);
-      const response = await api.resource('shipments.history', shipment.id).list(historyQuery);
-      const rows: HistoryRow[] = response.data.data;
-      return rows.map((row) => ({ ...row, key: `shipment:${row.id}`, source }));
-    }),
-  );
-  const entries = runEntries.concat(...shipmentEntries);
-
+  const { trip, rows } = await fetchWorkspaceProcess(api, runId);
+  const shipments = new Map<string, string>();
+  for (const row of rows) {
+    const id = workspaceRecordIds(row.id)?.shipmentId;
+    if (id)
+      shipments.set(
+        id,
+        recordLabel('Карточка ДТ', row.shipment_number == null ? undefined : String(row.shipment_number)),
+      );
+  }
+  async function history(type: 'run' | 'shipment', id: string, source: string) {
+    const response = await api
+      .resource(type === 'run' ? 'transport_runs.history' : 'shipments.history', id)
+      .list(historyQuery);
+    const events: HistoryRow[] = response.data.data;
+    return events.map((event) => ({ ...event, key: type + ':' + event.id, source }));
+  }
+  const entries = (
+    await Promise.all([
+      ...(trip.vehicles ?? []).map((vehicle) => history('run', vehicle.id, recordLabel('ТС', vehicle.run_number))),
+      ...[...shipments].map(([id, label]) => history('shipment', id, label)),
+    ])
+  ).flat();
   return entries.sort(
     (first, second) =>
       Date.parse(second.createdAt) - Date.parse(first.createdAt) || second.key.localeCompare(first.key),

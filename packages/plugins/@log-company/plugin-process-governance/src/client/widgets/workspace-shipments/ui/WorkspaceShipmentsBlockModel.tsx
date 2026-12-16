@@ -48,7 +48,7 @@ function WorkspaceShipments({ model, runId }: { model: LogisticsWorkspaceShipmen
       setItems(shipments);
       setSelected((value) => (value === 'list' || shipments.some((item) => item.id === value) ? value : 'list'));
     } catch (failure) {
-      console.error('Не удалось загрузить поставки рейса.', failure);
+      console.error('Не удалось загрузить карточки ДТ ТС.', failure);
       if (current === generation.current) setError(true);
     } finally {
       if (current === generation.current) setLoading(false);
@@ -76,7 +76,7 @@ function WorkspaceShipments({ model, runId }: { model: LogisticsWorkspaceShipmen
       dirty &&
       !(await model.context.modal.confirm({
         title: 'Есть несохранённые изменения',
-        content: 'Переключить поставку и отменить эти изменения?',
+        content: 'Переключить карточку ДТ и отменить эти изменения?',
         okText: 'Переключить',
         cancelText: 'Остаться',
       }))
@@ -89,7 +89,7 @@ function WorkspaceShipments({ model, runId }: { model: LogisticsWorkspaceShipmen
       <Alert
         type="error"
         showIcon
-        message="Не удалось загрузить поставки рейса"
+        message="Не удалось загрузить карточки ДТ ТС"
         action={<Button onClick={load}>Повторить</Button>}
       />
     );
@@ -118,7 +118,7 @@ function WorkspaceShipments({ model, runId }: { model: LogisticsWorkspaceShipmen
     <Spin spinning={loading}>
       <Tabs activeKey={selected} onChange={changeTab} items={tabItems} />
       {!loading && !items.length ? (
-        <Empty description="В рейсе пока нет поставок. Добавьте новую или выберите существующие на вкладке «Рейс»." />
+        <Empty description="В ТС пока нет карточек ДТ. Добавьте новую или выберите существующие на вкладке «Транспортное средство»." />
       ) : null}
     </Spin>
   );
@@ -142,8 +142,8 @@ export class LogisticsWorkspaceShipmentsBlockModel extends BlockModel {
     return runId ? (
       <WorkspaceShipments key={runId} model={this} runId={runId} />
     ) : (
-      <Empty description="Рейс не выбран" />
+      <Empty description="ТС не выбрано" />
     );
   }
 }
-LogisticsWorkspaceShipmentsBlockModel.define({ label: 'Поставки рейса по номерам' });
+LogisticsWorkspaceShipmentsBlockModel.define({ label: 'Карточки ДТ ТС по номерам' });

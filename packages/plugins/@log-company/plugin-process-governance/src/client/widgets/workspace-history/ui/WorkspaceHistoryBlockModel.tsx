@@ -66,7 +66,7 @@ function WorkspaceHistory({ runId, engine }: { runId: string; engine: FlowEngine
     };
   }, [api, revision, runId]);
 
-  if (error) return <Alert type="error" showIcon message="Не удалось загрузить историю рейса и поставок." />;
+  if (error) return <Alert type="error" showIcon message="Не удалось загрузить историю процесса." />;
   return (
     <Table
       rowKey="key"
@@ -89,9 +89,9 @@ export class LogisticsWorkspaceHistoryBlockModel extends TableBlockModel {
     return runId ? (
       <WorkspaceHistory key={runId} runId={runId} engine={this.flowEngine} />
     ) : (
-      <Empty description="Рейс не выбран" />
+      <Empty description="Процесс не выбран" />
     );
   }
 }
 
-LogisticsWorkspaceHistoryBlockModel.define({ label: 'История рейса и поставок' });
+LogisticsWorkspaceHistoryBlockModel.define({ label: 'История процесса' });

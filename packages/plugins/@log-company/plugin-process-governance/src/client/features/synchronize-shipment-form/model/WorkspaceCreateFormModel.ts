@@ -16,7 +16,6 @@ import { configureUnifiedShipmentSave } from './unifiedShipmentSave';
 export class LogisticsWorkspaceCreateFormModel extends CreateFormModel {
   createResource(context: FlowModelContext, params: ResourceSettingsInitParams) {
     const resource = super.createResource(context, params);
-    if (this.props.workspaceUnified) configureUnifiedShipmentSave(resource);
     const save = resource.save.bind(resource);
     resource.save = async (data, options) => {
       const result = await save(data, options);
@@ -25,6 +24,8 @@ export class LogisticsWorkspaceCreateFormModel extends CreateFormModel {
         this.context.message.warning('Запись создана, но связанные списки не обновились. Обновите страницу.');
       return result;
     };
+    if (this.props.workspaceUnified)
+      configureUnifiedShipmentSave(resource, context.view?.inputArgs?.workspaceJoinRunId);
     return resource;
   }
 }
@@ -32,7 +33,7 @@ const metadata = CreateFormModel.meta;
 if (!metadata) throw new Error('CreateFormModel metadata is not registered');
 LogisticsWorkspaceCreateFormModel.define({
   ...metadata,
-  label: 'Форма создания рейса или поставки',
+  label: 'Форма создания ТС или карточки ДТ',
   createModelOptions: {
     use: 'LogisticsWorkspaceCreateFormModel',
     subModels: { grid: { use: 'FormGridModel' } },

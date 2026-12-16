@@ -74,7 +74,7 @@ export function ScopedShipmentEditor({
         onReady(engine);
         setState({ engine, context, model });
       } catch (error) {
-        console.error('Не удалось открыть редактор поставки.', error);
+        console.error('Не удалось открыть редактор карточки ДТ.', error);
         if (active) setState({ error: true });
       }
     }
@@ -86,7 +86,7 @@ export function ScopedShipmentEditor({
     };
   }, [host, shipmentId, runId, onReady]);
   if (state.error)
-    return <Alert type="error" message="Не удалось загрузить выбранную поставку. Откройте её повторно." showIcon />;
+    return <Alert type="error" message="Не удалось загрузить выбранную карточку ДТ. Откройте её повторно." showIcon />;
   if (!state.engine || !state.context || !state.model) return <Skeleton active />;
   return (
     <FlowEngineProvider engine={state.engine}>

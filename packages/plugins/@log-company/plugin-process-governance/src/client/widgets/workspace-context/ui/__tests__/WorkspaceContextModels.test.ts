@@ -7,12 +7,101 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createBlockScopedEngine, FlowContext, FlowEngine, FlowModel } from '@nocobase/flow-engine';
-import { Application, CollectionBlockModel, EditFormModel } from '@nocobase/client';
+import { createElement, type ReactElement } from 'react';
+import { fireEvent, render } from '@testing-library/react';
+import {
+  FlowEngineProvider,
+  FlowViewContextProvider,
+  FlowModelRenderer,
+  createBlockScopedEngine,
+  FlowContext,
+  FlowEngine,
+  FlowModel,
+} from '@nocobase/flow-engine';
+import { Application, CollectionBlockModel, EditFormModel, PluginFlowEngine } from '@nocobase/client';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  LogisticsWorkspaceNewRunActionModel,
+  LogisticsWorkspacePopupActionModel,
+} from '../../../../features/workspace-actions';
 import { LogisticsWorkspaceContextBlockModel, LogisticsWorkspaceTabsBlockModel } from '../WorkspaceContextModels';
 
 describe('native workspace source context', () => {
+  it.each([
+    ['lclogworknewrun', LogisticsWorkspaceNewRunActionModel, 'lcwsnewruncontext'],
+    ['lcwsrecordpopup', LogisticsWorkspacePopupActionModel, 'lcwsruncontext'],
+  ] as const)('показывает единственную кнопку возврата над формой в окне %s', async (uid, action, blockUid) => {
+    const app = new Application();
+    const engine = app.flowEngine;
+    await new PluginFlowEngine({}, app).load();
+    const trip = { number: 1, runIds: ['10'], vehicles: [], shipmentCount: 0 };
+    vi.spyOn(engine.context.api, 'request').mockResolvedValue({
+      data: { data: [], meta: { workspace: { trips: [trip] } } },
+    });
+    engine.context.acl.setData({ allowAll: true });
+    engine.context.defineProperty('flowSettingsEnabled', { value: false });
+    engine.context.defineProperty('themeToken', { value: { colorBgLayout: '#fff' } });
+    const close = vi.fn().mockResolvedValue(false);
+    const creation = uid === 'lclogworknewrun';
+    const inputArgs = {
+      viewUid: uid,
+      collectionName: 'transport_runs',
+      workspaceRunId: creation ? null : '10',
+      formData: {},
+    };
+    const view = { inputArgs, close };
+    engine.context.defineProperty('view', { value: view });
+    const open = vi.fn(async (_options: { content: (view: unknown) => ReactElement }) => undefined);
+    engine.context.defineProperty('viewer', { value: { open } });
+    class EmptyDraft extends FlowModel {
+      render() {
+        return createElement('input', { 'aria-label': 'Номер ТС' });
+      }
+    }
+    const model = engine.createModel<LogisticsWorkspaceContextBlockModel>({
+      uid: blockUid,
+      use: LogisticsWorkspaceContextBlockModel,
+      props: { entity: 'run', creation },
+      subModels: { grid: { use: EmptyDraft } },
+    });
+    vi.spyOn(engine, 'loadOrCreateModel').mockResolvedValue(model);
+    const popup = engine.createModel({
+      uid,
+      use: action,
+      stepParams: {
+        popupSettings: {
+          openView: {
+            dataSourceKey: 'main',
+            collectionName: 'transport_runs',
+            mode: 'dialog',
+            size: 'large',
+            navigation: false,
+          },
+        },
+      },
+    });
+    await popup.applyFlow('popupSettings', inputArgs);
+    const content = open.mock.calls[0][0].content(view);
+    const page = render(
+      createElement(
+        FlowEngineProvider,
+        { engine },
+        createElement(FlowViewContextProvider, { context: engine.context }, content),
+      ),
+    );
+    const input = await page.findByRole('textbox', { name: 'Номер ТС' });
+    const back = page.getByRole('button', { name: 'К списку процессов' });
+    const navigation = page.getByRole('navigation', { name: 'Навигация по процессу' });
+    expect(navigation).toContainElement(back);
+    expect(page.container.firstElementChild).toBe(navigation);
+    expect(navigation).not.toContainElement(input);
+    fireEvent.change(input, { target: { value: 'A001' } });
+    fireEvent.click(back);
+    expect(close).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledWith();
+    expect(input).toHaveValue('A001');
+  });
+
   it.each([
     ['shipment', 'shipments', '100'],
     ['run', 'transport_runs', '10'],
@@ -80,6 +169,33 @@ describe('native workspace source context', () => {
     expect(tabs.context.view.inputArgs.workspaceShipmentId).toBe('100');
     expect(outer.inputArgs.tabUid).toBe('lcwsshiptab');
   });
+  it.each(['lcwsruntreecontext', 'lcwsrunhistorycontext'])(
+    'рендерит %s одним блоком без лишней карточки и заголовка ТС',
+    async (uid) => {
+      const app = new Application();
+      const engine = app.flowEngine;
+      const request = vi.spyOn(app.apiClient, 'request');
+      engine.context.defineProperty('view', { value: { inputArgs: { filterByTk: '10:100' } } });
+      class Content extends FlowModel {
+        render() {
+          return createElement('div', null, 'Содержимое вкладки');
+        }
+      }
+      const model = engine.createModel<LogisticsWorkspaceContextBlockModel>({
+        uid,
+        use: LogisticsWorkspaceContextBlockModel,
+        props: { entity: 'run' },
+        subModels: { grid: { use: Content } },
+      });
+      const rendered = render(
+        createElement(FlowEngineProvider, { engine }, createElement(FlowModelRenderer, { model })),
+      );
+      expect(await rendered.findByText('Содержимое вкладки')).toBeTruthy();
+      expect(rendered.container.querySelector('.ant-card')).toBeNull();
+      expect(request.mock.calls.some(([options]) => String(options.url).includes('transport_runs:get'))).toBe(false);
+      expect(model.context.view.inputArgs.filterByTk).toBe('10');
+    },
+  );
   it('passes the real source key to nested blocks without changing the popup key', () => {
     const engine = new FlowEngine();
     const parent = engine.createModel({ use: FlowModel });

@@ -32,7 +32,7 @@ export async function refineWorkspacePresentation(db: Database, existingTransact
     };
     await db.getRepository('desktopRoutes').update({
       filter: { schemaUid: 'lclogworkspace' },
-      values: { title: 'Рейсы и поставки', icon: null },
+      values: { title: 'Процессы', icon: null },
       transaction,
     });
     for (const uid of ['lcwsadd', 'lclogworknewrun', 'lcwsrecordpopup']) {

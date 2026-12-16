@@ -7,11 +7,13 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { ArrowLeftOutlined } from '@ant-design/icons';
 import { FlowModelRenderer, useFlowViewContext, type FlowModel } from '@nocobase/flow-engine';
 import { Alert, Button, Skeleton, Space } from 'antd';
 import React, { useEffect, useMemo } from 'react';
-import { WORKSPACE_RUN_VIEW_UID } from '../../../../shared/workspace';
+import { WORKSPACE_CREATE_RUN_VIEW_UID, WORKSPACE_RUN_VIEW_UID } from '../../../../shared/workspace';
+import { workspaceAnchors } from '../../../shared/lib';
+import { ProcessEditor } from './ProcessVehicles';
+import { ProcessListButton } from './WorkspaceReturnButton';
 import { useWorkspaceViewModel } from '../model/useWorkspaceViewModel';
 
 /** Keep native page models, designer settings and openView's unsaved-form close handler. */
@@ -28,6 +30,7 @@ export function WorkspaceFlowPage({
   const ctx = useFlowViewContext();
   const navigation = ctx.view?.navigation;
   const tabUid = navigation?.viewParams?.tabUid;
+  const runId = workspaceAnchors(ctx.view?.inputArgs).runId;
   const isRun = parentId === WORKSPACE_RUN_VIEW_UID;
   useEffect(() => {
     if (isRun && tabUid === 'lcwsshiptab') {
@@ -53,23 +56,30 @@ export function WorkspaceFlowPage({
         }
       />
     );
+  const page = model ? (
+    <FlowModelRenderer
+      model={model}
+      hideRemoveInSettings
+      showFlowSettings={{ showBackground: false, showBorder: false }}
+      showErrorFallback
+      {...rest}
+    />
+  ) : (
+    <Skeleton active />
+  );
   return (
     <>
-      {isRun && (
-        <Button type="text" icon={<ArrowLeftOutlined aria-hidden="true" />} onClick={() => ctx.view.close()}>
-          К списку рейсов и поставок
-        </Button>
+      {(isRun || parentId === WORKSPACE_CREATE_RUN_VIEW_UID) && (
+        <nav aria-label="Навигация по процессу">
+          <ProcessListButton onBack={() => ctx.view.close()} />
+        </nav>
       )}
-      {model ? (
-        <FlowModelRenderer
-          model={model}
-          hideRemoveInSettings
-          showFlowSettings={{ showBackground: false, showBorder: false }}
-          showErrorFallback
-          {...rest}
-        />
+      {isRun && runId && model ? (
+        <ProcessEditor key={runId} host={model} runId={runId}>
+          {page}
+        </ProcessEditor>
       ) : (
-        <Skeleton active />
+        page
       )}
     </>
   );

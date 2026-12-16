@@ -50,7 +50,7 @@ function object(value: unknown): Record<string, unknown> {
 }
 
 const DEFAULT_COLUMNS = [
-  ['shipment_number', 'Поставка', 150],
+  ['shipment_number', 'Карточка ДТ', 150],
   ['status', 'Статус', 140],
   ['chinese_client_name', 'Клиент', 120],
   ['invoice_number', 'Инвойс', 120],
@@ -280,7 +280,7 @@ async function placeWorkspaceInInformation(db: Database, transaction: Transactio
   let workspace = await routes.findOne({ filter: { schemaUid: LOGISTICS_WORKSPACE_ROUTE_UID }, transaction });
   const values = {
     parentId: information.get('id'),
-    title: 'Рейсы и поставки',
+    title: 'Процессы',
     type: 'flowPage',
     hideInMenu: false,
     sort: 0,

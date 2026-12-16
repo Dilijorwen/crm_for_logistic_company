@@ -53,7 +53,7 @@ function hasManyShipments(collectionName: string, foreignKey: string) {
       onDelete: 'RESTRICT',
       uiSchema: {
         type: 'array',
-        title: 'Поставки',
+        title: 'Карточки ДТ',
         'x-component': 'AssociationField',
         'x-component-props': {
           multiple: true,
@@ -98,7 +98,7 @@ export const clientShipmentsField = {
   onDelete: 'RESTRICT',
   uiSchema: {
     type: 'array',
-    title: 'Поставки',
+    title: 'Карточки ДТ',
     'x-component': 'AssociationField',
     'x-component-props': { multiple: true, fieldNames: { value: 'id', label: 'shipment_number' } },
   },

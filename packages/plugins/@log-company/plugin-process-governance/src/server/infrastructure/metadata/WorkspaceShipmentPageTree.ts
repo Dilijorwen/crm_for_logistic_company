@@ -70,7 +70,7 @@ export function workspaceShipmentPageTree(): WorkspaceFlowTree {
             {
               uid: 'lcwsshipmentfulltab',
               use: 'ChildPageTabModel',
-              stepParams: { pageTabSettings: { tab: { title: 'Поставка' } } },
+              stepParams: { pageTabSettings: { tab: { title: 'Карточка ДТ' } } },
               subModels: {
                 grid: {
                   uid: 'lcwsshipmentfullgrid',

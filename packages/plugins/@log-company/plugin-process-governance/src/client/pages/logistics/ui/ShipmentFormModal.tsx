@@ -8,6 +8,7 @@
  */
 
 import { Checkbox, Col, DatePicker, Form, Input, InputNumber, Modal, Row, Select, Tabs } from 'antd';
+import { DecimalInput } from '../../../shared/ui';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -243,7 +244,7 @@ export function ShipmentFormModal({
       </Col>
       <Col xs={24} md={12}>
         <Form.Item name="invoiceValue" label="Стоимость по инвойсу">
-          <InputNumber decimalSeparator="," min={0} precision={2} style={{ width: '100%' }} />
+          <DecimalInput stringMode={false} precision={2} style={{ width: '100%' }} />
         </Form.Item>
       </Col>
       <Col xs={24} md={12}>
@@ -295,7 +296,7 @@ export function ShipmentFormModal({
       {(['customsPaymentsAmount', 'ecoFee', 'ktcAmount', 'ntmHonestSignSum'] as const).map((name) => (
         <Col xs={24} md={12} key={name}>
           <Form.Item name={name} label={FIELD_LABELS[name]}>
-            <InputNumber decimalSeparator="," min={0} precision={2} style={{ width: '100%' }} />
+            <DecimalInput stringMode={false} precision={2} style={{ width: '100%' }} />
           </Form.Item>
         </Col>
       ))}

@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { ExpandOutlined } from '@ant-design/icons';
+import { CloseOutlined, ExpandOutlined } from '@ant-design/icons';
 import { Alert, Button, Collapse, Descriptions, Empty, Popover, Skeleton, Space, Tabs, Tag, Typography } from 'antd';
 import React from 'react';
 import { LOGISTICS_STATUS_COLORS, LOGISTICS_STATUS_LABELS, type LogisticsStatus } from '../../../../shared/logistics';
@@ -21,6 +21,7 @@ import {
 import { useWorkspaceTable } from '../model/WorkspaceTableContext';
 import type { WorkspaceRunGroup } from '../model/workspaceGroups';
 import { useRunSummary } from '../model/useRunSummary';
+import { ProcessSidebar } from './ProcessSidebar';
 import { rowText, transportIcon } from './WorkspaceRunHeader';
 
 function Overview({ group }: { group: WorkspaceRunGroup }) {
@@ -32,7 +33,7 @@ function Overview({ group }: { group: WorkspaceRunGroup }) {
       <Alert
         type="error"
         showIcon
-        message="Не удалось загрузить сведения рейса"
+        message="Не удалось загрузить сведения ТС"
         action={<Button onClick={state.reload}>Повторить</Button>}
       />
     );
@@ -55,7 +56,7 @@ function Overview({ group }: { group: WorkspaceRunGroup }) {
       items={[
         {
           key: 'data',
-          label: 'Данные рейса',
+          label: 'Данные ТС',
           children: (
             <Descriptions
               size="small"
@@ -88,7 +89,7 @@ function Overview({ group }: { group: WorkspaceRunGroup }) {
         },
         {
           key: 'shipments',
-          label: `Поставки · ${summary.shipments.length}`,
+          label: `Карточки ДТ · ${summary.shipments.length}`,
           children: (
             <>
               {summary.shipments.map((shipment) => (
@@ -111,17 +112,17 @@ function Overview({ group }: { group: WorkspaceRunGroup }) {
                   <WorkspaceShipmentDetachButton host={table} runId={group.id} shipmentId={shipment.id} />
                 </div>
               ))}
-              {!summary.shipments.length && <Typography.Text type="secondary">Поставок пока нет</Typography.Text>}
+              {!summary.shipments.length && <Typography.Text type="secondary">Карточек ДТ пока нет</Typography.Text>}
             </>
           ),
         },
         {
           key: 'links',
-          label: 'Связи рейсов',
+          label: 'Реэкспорт',
           children: (
             <Space direction="vertical">
-              <div>Основные рейсы: {links(summary.parents)}</div>
-              <div>Зависимые рейсы: {links(summary.children)}</div>
+              <div>Исходные ТС для реэкспорта: {links(summary.parents)}</div>
+              <div>ТС реэкспорта: {links(summary.children)}</div>
               <Popover
                 trigger="click"
                 placement="bottomRight"
@@ -141,29 +142,38 @@ function Overview({ group }: { group: WorkspaceRunGroup }) {
 export function WorkspaceRunSidebar() {
   const state = useWorkspaceTable();
   const group = state.groups.find((item) => item.id === state.selectedRunId);
+  if (group?.trip) return <ProcessSidebar key={group.id} group={group} />;
   if (!group)
     return (
       <aside className="lc-workspace-sidebar">
-        <Empty description="Выберите рейс, чтобы посмотреть информацию" />
+        <Empty description="Выберите ТС, чтобы посмотреть информацию" />
       </aside>
     );
   return (
-    <aside className="lc-workspace-sidebar" aria-label="Информация о рейсе">
+    <aside className="lc-workspace-sidebar" aria-label="Информация о ТС">
       <div className="lc-workspace-sidebar-heading">
-        <Typography.Text strong>Информация о рейсе</Typography.Text>
-        <Button
-          type="text"
-          icon={<ExpandOutlined />}
-          aria-label="Открыть полную карточку рейса"
-          onClick={() => openWorkspaceRun(state.table, group.id, group.row.id)}
-        />
+        <Typography.Text strong>Информация о ТС</Typography.Text>
+        <Space size={2}>
+          <Button
+            type="text"
+            icon={<ExpandOutlined />}
+            aria-label="Открыть полную карточку ТС"
+            onClick={() => openWorkspaceRun(state.table, group.id, group.row.id)}
+          />
+          <Button
+            type="text"
+            icon={<CloseOutlined />}
+            aria-label="Закрыть панель ТС"
+            onClick={() => state.selectRun()}
+          />
+        </Space>
       </div>
       <Typography.Title level={4}>
         <Space wrap size="small">
           <span role="img" aria-label={TRANSPORT_TYPE_LABELS[group.row.transport_type as TransportType]}>
             {transportIcon(group.row.transport_type)}
           </span>
-          <span>Рейс №{rowText(group.row, 'run_number')}</span>
+          <span>ТС №{rowText(group.row, 'run_number')}</span>
           <span>{rowText(group.row, 'registration_number')}</span>
         </Space>
       </Typography.Title>
