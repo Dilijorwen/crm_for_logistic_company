@@ -8,7 +8,7 @@
  */
 
 import type { APIClient } from '@nocobase/client';
-import type { CargoGoodsItem, CargoPayment, CargoStatus } from '../../../contracts/cargo';
+import type { CargoCurrency, CargoGoodsItem, CargoPayment, CargoStatus } from '../../../contracts/cargo';
 
 export type Identifier = string | number;
 export interface Reference {
@@ -36,7 +36,7 @@ export interface OrderValues {
   upd_number?: string | null;
   upd_date?: string | null;
   china_payment?: string | null;
-  china_currency?: 'USD' | 'CNY' | null;
+  china_currency?: CargoCurrency | null;
   china_purchase_rate?: string | null;
   russia_costs?: string | null;
 }
