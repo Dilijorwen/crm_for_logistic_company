@@ -29,6 +29,7 @@ import {
   RemoteSchemaTemplateManagerPlugin,
   RemoteSchemaTemplateManagerProvider,
   SortableItem,
+  useAPIClient,
   useDesignable,
   useGlobalTheme,
   useMenuDragEnd,
@@ -996,6 +997,12 @@ export const AdminProvider = (props) => {
 };
 
 export const AdminLayout = (props) => {
+  const api = useAPIClient();
+  const { pathname, search, hash } = useLocation();
+  if (!api.auth.token) {
+    return <Navigate replace to={`/signin?redirect=${encodeURIComponent(pathname + search + hash)}`} />;
+  }
+
   return (
     <AdminProvider>
       <InternalAdminLayout {...props} />

@@ -7,11 +7,42 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { ACLMenuItemProvider, AdminLayout, BlockSchemaComponentPlugin, CurrentUserProvider } from '@nocobase/client';
-import { renderAppOptions, screen, waitFor } from '@nocobase/test/client';
+import {
+  ACLMenuItemProvider,
+  AdminLayout,
+  APIClient,
+  APIClientContext,
+  BlockSchemaComponentPlugin,
+  CurrentUserProvider,
+} from '@nocobase/client';
+import { render, renderAppOptions, screen, waitFor } from '@nocobase/test/client';
 import React from 'react';
+import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router-dom';
 
 describe('AdminLayout', () => {
+  it('sends guests to sign-in before loading roles and keeps the full destination', async () => {
+    const api = new APIClient();
+    api.auth.token = '';
+    const request = vi.spyOn(api, 'request');
+    const destination = '/admin/chats?tab=direct&sort=recent#latest';
+    function SignIn() {
+      const [params] = useSearchParams();
+      return <span>{params.get('redirect')}</span>;
+    }
+    render(
+      <MemoryRouter initialEntries={[destination]}>
+        <APIClientContext.Provider value={api}>
+          <Routes>
+            <Route path="/admin/*" element={<AdminLayout />} />
+            <Route path="/signin" element={<SignIn />} />
+          </Routes>
+        </APIClientContext.Provider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(destination)).toBeTruthy();
+    expect(request).not.toHaveBeenCalled();
+  });
+
   // 该测试点，已有 e2e 测试，跳过
   it.skip('should render correctly', async () => {
     await renderAppOptions({
