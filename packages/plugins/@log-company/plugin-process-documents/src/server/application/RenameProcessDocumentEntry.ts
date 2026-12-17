@@ -112,6 +112,20 @@ export class RenameProcessDocumentEntry {
           throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
         }
         record(change);
+        await this.shared.record(
+          shareTarget.scope,
+          input.actor,
+          [
+            {
+              kind: 'renamed',
+              target: input.kind,
+              targetId: input.id,
+              title: existingTitle,
+              nextTitle,
+            },
+          ],
+          transaction,
+        );
       }
       await this.repository.renameEntry(input.kind, input.id, nextTitle, transaction);
     };

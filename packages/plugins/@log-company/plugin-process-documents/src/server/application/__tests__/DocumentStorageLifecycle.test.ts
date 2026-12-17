@@ -437,10 +437,16 @@ describe('document storage lifecycle', () => {
       size: 8,
     });
     expect(open).toHaveBeenCalledWith(['Поставки', '42', 'Акты', 'Первый.txt']);
-    snapshot.shift();
-    expect((await deps.list.execute({ ...input, folderId: folders[0].id })).files.map(({ title }) => title)).toEqual([
-      'Второй.txt',
-    ]);
+    const removed = snapshot.shift();
+    if (!removed) throw new Error('Нет файла для проверки');
+    const afterRemoval = await deps.list.execute({ ...input, folderId: folders[0].id });
+    expect(afterRemoval.files.map(({ title }) => title)).toEqual(['Второй.txt']);
+    expect(afterRemoval.unavailableFiles).toEqual([{ id: files[0].id, title: 'Первый.txt', reason: 'missingFile' }]);
+    expect(await deps.repository.findDocumentById(files[0].id)).toBeTruthy();
+    snapshot.unshift(removed);
+    const returned = await deps.list.execute({ ...input, folderId: folders[0].id });
+    expect(returned.files[0].id).toBe(files[0].id);
+    expect(returned.unavailableFiles).toBeUndefined();
 
     share.list.mockClear();
     deps.assertAccess.mockRejectedValueOnce(new ProcessDocumentsError('SHIPMENT_ACCESS_DENIED', 'Нет доступа'));

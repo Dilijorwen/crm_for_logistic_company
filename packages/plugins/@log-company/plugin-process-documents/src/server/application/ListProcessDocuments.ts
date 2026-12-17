@@ -16,7 +16,7 @@ import { folderPatternKey } from '../domain/documents/FolderPattern';
 import { allowsFolderOperation } from '../domain/documents/FolderAccess';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { DocumentScopeService } from './DocumentScopeService';
-import type { SharedProcessDocuments } from './SharedProcessDocuments';
+import type { SharedListing, SharedProcessDocuments } from './SharedProcessDocuments';
 import {
   companyRequestFolderTitle,
   companyRequestFolderTypes,
@@ -26,7 +26,8 @@ import {
   type DocumentAccessRule,
 } from '../../contracts/processDocuments';
 
-import type { CompanyDocumentTarget } from '../domain/documents/DocumentScope';
+import { isSharedDocumentKey } from './ports/DocumentShare';
+import type { CompanyDocumentTarget, DocumentScope } from '../domain/documents/DocumentScope';
 import { isShipmentDepartmentFolder, isManagedCompanyFolder } from '../domain/documents/DocumentScope';
 
 export interface ListProcessDocumentsInput extends CompanyDocumentTarget {
@@ -43,7 +44,30 @@ export class ListProcessDocuments {
     private readonly shared?: SharedProcessDocuments,
   ) {}
 
-  async execute(input: ListProcessDocumentsInput) {
+  private async readFiles(
+    scope: DocumentScope,
+    folderId: string | null,
+    actor: DocumentActor,
+    partial: boolean,
+  ): Promise<SharedListing> {
+    if (!this.shared?.supports(scope)) {
+      const files = await this.repository.listDocuments(scope, folderId);
+      if (partial && files.some((file) => isSharedDocumentKey(file.storageKey))) {
+        return { files: files.filter((file) => !isSharedDocumentKey(file.storageKey)), storageIssue: 'disabled' };
+      }
+      return { files };
+    }
+    try {
+      return await this.shared.refresh(scope, folderId, actor, partial);
+    } catch (error) {
+      if (!partial || !(error instanceof ProcessDocumentsError)) throw error;
+      if (error.code === 'DOCUMENT_SHARE_ACCESS_DENIED') return { files: [], storageIssue: 'denied' };
+      if (error.code === 'DOCUMENT_SHARE_UNAVAILABLE') return { files: [], storageIssue: 'offline' };
+      throw error;
+    }
+  }
+
+  async execute(input: ListProcessDocumentsInput, partial = false) {
     const scope = await this.scopeService.resolve({ ...input, operation: 'read' });
     let folderId = input.folderId;
     let currentFolder: DocumentFolderRecord | null = null;
@@ -71,16 +95,17 @@ export class ListProcessDocuments {
         throw error;
       }
     };
-    const [folders, files, breadcrumbs, canWrite, canDelete, canRename] = await Promise.all([
+    const [folders, listing, breadcrumbs, writeAllowed, deleteAllowed, renameAllowed] = await Promise.all([
       this.repository.listFolders(scope, folderId),
-      this.shared?.supports(scope)
-        ? this.shared.refresh(scope, folderId, input.actor)
-        : this.repository.listDocuments(scope, folderId),
+      this.readFiles(scope, folderId, input.actor, partial),
       this.scopeService.getBreadcrumbs(folderId, scope),
       can('write'),
       can('delete'),
       can('rename'),
     ]);
+    const canWrite = writeAllowed && !listing.storageIssue;
+    const canDelete = deleteAllowed && !listing.storageIssue;
+    const canRename = renameAllowed && !listing.storageIssue;
     let emptyRequestFolders: CompanyRequestFolderName[] = [];
     const companyFolders = scope.mode === 'company' && scope.companyArea === 'company';
     const isRequestFolder = currentFolder?.parentFolderId === null && isCompanyRequestFolder(currentFolder.title);
@@ -146,13 +171,14 @@ export class ListProcessDocuments {
           allowsFolderOperation(folder.grants, right, input.actor) &&
           (!section || allows(section, right));
         if (!(await allowed('read'))) return [];
+        const blocked = listing.blockedFolderIds?.has(folder.id);
         const protectedFolder = isShipmentDepartmentFolder(folder) || isManagedCompanyFolder(scope, path);
         return [
           {
             ...folder,
-            canWrite: canWrite && (await allowed('write')),
-            canRename: !protectedFolder && !section && canRename && (await allowed('rename')),
-            canDelete: !protectedFolder && canDelete && (await allowed('delete')),
+            canWrite: !blocked && canWrite && (await allowed('write')),
+            canRename: !blocked && !protectedFolder && !section && canRename && (await allowed('rename')),
+            canDelete: !blocked && !protectedFolder && canDelete && (await allowed('delete')),
           },
         ];
       }),
@@ -165,7 +191,9 @@ export class ListProcessDocuments {
       },
       breadcrumbs,
       folders: visibleFolders.flat(),
-      files,
+      files: listing.files,
+      ...(listing.storageIssue && { storageIssue: listing.storageIssue }),
+      ...(listing.unavailableFiles?.length && { unavailableFiles: listing.unavailableFiles }),
       ...(emptyRequestFolders.length && { emptyRequestFolders }),
       ...(companyFolders && { virtualFolderWrite }),
       permissions: {

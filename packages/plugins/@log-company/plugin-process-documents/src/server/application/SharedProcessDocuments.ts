@@ -8,7 +8,9 @@
  */
 
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
-import type { DocumentScope } from '../domain/documents/DocumentScope';
+import type { FolderIssue, UnavailableFile } from '../../contracts/documentIntegrity';
+import type { DocumentChange, DocumentJournal } from './ports/DocumentJournal';
+import { documentScopeLockKey, type DocumentScope } from '../domain/documents/DocumentScope';
 import type { DocumentScopeService } from './DocumentScopeService';
 import {
   isSharedDocumentKey,
@@ -24,6 +26,13 @@ import type {
   TransactionContext,
 } from './ports/ProcessDocumentsRepository';
 
+export interface SharedListing {
+  files: ProcessDocumentRecord[];
+  unavailableFiles?: UnavailableFile[];
+  storageIssue?: FolderIssue;
+  blockedFolderIds?: ReadonlySet<string>;
+}
+
 export class SharedProcessDocuments {
   constructor(
     private readonly share: DocumentShare,
@@ -35,7 +44,14 @@ export class SharedProcessDocuments {
       document: ProcessDocumentRecord,
     ) => Promise<() => Promise<void>>,
     private readonly logger: ApplicationLogger,
+    private readonly journal?: DocumentJournal,
   ) {}
+
+  async record(scope: DocumentScope, actor: DocumentActor, changes: readonly DocumentChange[], tx: TransactionContext) {
+    if (!this.journal || !changes.length || !this.supports(scope)) return;
+    if (!actor.userId) throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Войдите в систему.');
+    await this.journal.record(documentScopeLockKey(scope), actor.userId, changes, tx);
+  }
 
   supports(scope: DocumentScope): boolean {
     return scope.mode !== 'draft';
@@ -145,7 +161,12 @@ export class SharedProcessDocuments {
     }
   }
 
-  async refresh(scope: DocumentScope, folderId: string | null, actor: DocumentActor): Promise<ProcessDocumentRecord[]> {
+  async refresh(
+    scope: DocumentScope,
+    folderId: string | null,
+    actor: DocumentActor,
+    partial = false,
+  ): Promise<SharedListing> {
     const rollback: Array<() => Promise<void>> = [];
     try {
       return await this.repository.withTransaction(async (transaction) => {
@@ -173,12 +194,53 @@ export class SharedProcessDocuments {
             documents.some((document) => isSharedDocumentKey(document.storageKey)) ||
             !(await this.share.ensureFolder(path, this.canCreate(scope, folderId, transaction)))
           ) {
-            throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
+            if (!partial)
+              throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
+            const unavailableFiles = documents
+              .filter((d) => isSharedDocumentKey(d.storageKey))
+              .map(({ id, title }) => ({ id, title, reason: 'missingFolder' as const }));
+            await this.record(
+              scope,
+              actor,
+              unavailableFiles.map(({ id, title }) => ({
+                target: 'file',
+                targetId: id,
+                title,
+                kind: 'missingFolder',
+              })),
+              transaction,
+            );
+            return { files: [], storageIssue: 'missingFolder', unavailableFiles };
           }
+          snapshot = await this.share.list(path);
+          if (!snapshot.exists)
+            throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Не удалось прочитать сетевую папку.');
         }
         const children = await this.repository.listFolders(scope, folderId, transaction);
+        const blockedFolderIds = new Set<string>();
         for (const child of children) {
-          await this.share.ensureFolder([...path, child.title], this.canCreate(scope, child.id, transaction));
+          try {
+            const ready = await this.share.ensureFolder(
+              [...path, child.title],
+              this.canCreate(scope, child.id, transaction),
+            );
+            if (!ready) blockedFolderIds.add(child.id);
+          } catch (error) {
+            if (
+              !(error instanceof ProcessDocumentsError) ||
+              !['DOCUMENT_SHARE_ACCESS_DENIED', 'DOCUMENT_SHARE_UNAVAILABLE', 'DOCUMENT_NAME_CONFLICT'].includes(
+                error.code,
+              )
+            )
+              throw error;
+            blockedFolderIds.add(child.id);
+          }
+        }
+        // A child may fail independently. Verify the parent again before writing any observations.
+        if (blockedFolderIds.size) {
+          snapshot = await this.share.list(path);
+          if (!snapshot.exists)
+            throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Не удалось прочитать сетевую папку.');
         }
 
         const titles = new Map<string, ProcessDocumentRecord>();
@@ -213,9 +275,27 @@ export class SharedProcessDocuments {
             'Не удалось прочитать скопированные документы.',
           );
         }
+        const unavailableFiles: UnavailableFile[] = [];
+        const observations: DocumentChange[] = [];
         for (const [title, document] of titles) {
-          if (!present.has(title)) await this.repository.deleteDocument(document.id, transaction);
+          const missing = !present.has(title);
+          if (!readable.has(title)) {
+            unavailableFiles.push({
+              id: document.id,
+              title: document.title,
+              reason: missing ? 'missingFile' : 'unreadable',
+            });
+          }
+          if (missing || readable.has(title)) {
+            observations.push({
+              target: 'file',
+              targetId: document.id,
+              title: document.title,
+              kind: missing ? 'missingFile' : 'returned',
+            });
+          }
         }
+        await this.record(scope, actor, observations, transaction);
         const childNames = new Set(children.map(({ title }) => title.toLowerCase()));
         const result: ProcessDocumentRecord[] = [];
         for (const entry of snapshot.files) {
@@ -255,7 +335,7 @@ export class SharedProcessDocuments {
           }
           result.push({ ...document, ...metadata });
         }
-        return result;
+        return { files: result, blockedFolderIds, ...(unavailableFiles.length && { unavailableFiles }) };
       });
     } catch (error) {
       for (const cleanup of rollback.reverse()) {
@@ -274,7 +354,7 @@ export class SharedProcessDocuments {
     return [...this.ownerPath(scope), ...breadcrumbs.map(({ title }) => title)];
   }
 
-  private ownerPath(scope: DocumentScope): string[] {
+  ownerPath(scope: DocumentScope): string[] {
     switch (scope.mode) {
       case 'run':
         return ['Рейсы', scope.runId];

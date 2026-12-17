@@ -224,6 +224,8 @@ export interface ProcessDocumentDto extends DocumentFolderDto {
 }
 
 export interface DocumentsListResponse {
+  storageIssue?: import('./documentIntegrity').FolderIssue;
+  unavailableFiles?: import('./documentIntegrity').UnavailableFile[];
   currentFolder?: DocumentFolderDto | null;
   breadcrumbs: Array<{ id: DocumentIdentifier; title: string }>;
   folders: DocumentFolderDto[];

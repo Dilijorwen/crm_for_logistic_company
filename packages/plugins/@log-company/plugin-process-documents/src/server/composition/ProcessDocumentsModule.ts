@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { NocoBaseDocumentJournal } from '../infrastructure/persistence/nocobase/NocoBaseDocumentJournal';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { Plugin } from '@nocobase/server';
@@ -77,6 +78,7 @@ export class ProcessDocumentsModule {
     const smbEnabled = this.plugin.app.name === 'main' && process.env.PROCESS_DOCUMENTS_SMB_ENABLED === 'true';
     const scopeService = new DocumentScopeService(repository, access, rules);
     const share = new MountedDocumentShare('/mnt/crm-files', '/run/log-company-smb.id');
+    const journal = new NocoBaseDocumentJournal(this.plugin.db);
     const shared = smbEnabled
       ? new SharedProcessDocuments(
           share,
@@ -91,6 +93,7 @@ export class ProcessDocumentsModule {
               async () => false,
             ),
           logger,
+          journal,
         )
       : undefined;
     const folderService = new DocumentFolderService(repository, scopeService, identifierGenerator, shared);

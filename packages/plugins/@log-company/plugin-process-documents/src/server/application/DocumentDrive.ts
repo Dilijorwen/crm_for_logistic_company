@@ -206,7 +206,10 @@ export class DocumentDrive {
   }
 
   private async scoped(scope: Scope, folderId: string | null, entries: DriveEntry[] = []): Promise<DriveListing> {
-    const result = await this.actions.list.execute({ ...scope, actor: this.actor, draftToken: null, folderId });
+    const input = { ...scope, actor: this.actor, draftToken: null, folderId };
+    const result = entries.length
+      ? await this.actions.list.execute(input, true)
+      : await this.actions.list.execute(input);
     // The browser can fall back to the root when a folder disappears. A filesystem path cannot.
     if (folderId && result.currentFolder?.id !== folderId) {
       throw new ProcessDocumentsError('FOLDER_NOT_FOUND', 'Папка не найдена.');

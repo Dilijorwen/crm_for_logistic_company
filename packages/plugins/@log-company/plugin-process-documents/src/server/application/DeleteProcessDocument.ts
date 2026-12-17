@@ -45,7 +45,19 @@ export class DeleteProcessDocument {
         if (!this.shared || !record) {
           throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Удалите этот файл в сетевой папке.');
         }
-        record(await this.shared.removeFile(scope, current, transaction));
+        const change = await this.shared.removeFile(scope, current, transaction);
+        if (!change)
+          throw new ProcessDocumentsError(
+            'DOCUMENT_ACCESS_CONFLICT',
+            'Файл отсутствует. Обратитесь к администратору для проверки документов.',
+          );
+        record(change);
+        await this.shared.record(
+          scope,
+          input.actor,
+          [{ kind: 'deleted', target: 'file', targetId: current.id, title: current.title }],
+          transaction,
+        );
       }
       await this.repository.deleteDocument(current.id, transaction);
       if (!sharedFile) await this.storage.enqueueDeletion([current.storageKey], transaction);

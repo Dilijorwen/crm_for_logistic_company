@@ -45,6 +45,31 @@ export class MountedDocumentShare implements DocumentShare {
     private readonly identityFile?: string,
   ) {}
 
+  async inspect(segments: readonly string[]) {
+    this.validate(segments);
+    return this.run(async () => {
+      const parent = await this.directory(segments.slice(0, -1), 'optional');
+      if (!parent) return 'missingFolder' as const;
+      const title = segments[segments.length - 1];
+      const matches = (await readdir(parent)).filter((name) => name.toLowerCase() === title.toLowerCase());
+      if (!matches.length) return 'missingFile' as const;
+      if (matches.length !== 1) return 'unreadable' as const;
+      return (await this.inspectFile(parent, matches[0])) ?? ('unreadable' as const);
+    });
+  }
+
+  private async inspectFile(directory: string, title: string): Promise<SharedDocumentFile | undefined> {
+    const path = join(directory, title);
+    const stat = await lstat(path);
+    if (!stat.isFile() || stat.size > processDocumentUpload.maxFileBytes) return;
+    try {
+      const mimeType = await inspectUpload({ path, originalName: title, size: stat.size }, processDocumentUpload);
+      return { title, size: stat.size, updatedAt: stat.mtime, mimeType };
+    } catch (error) {
+      if (!(error instanceof InvalidUploadError)) throw error;
+    }
+  }
+
   async list(segments: readonly string[]): ReturnType<DocumentShare['list']> {
     return this.run(async () => {
       const directory = await this.directory(segments, 'optional');
@@ -52,17 +77,15 @@ export class MountedDocumentShare implements DocumentShare {
       const files: SharedDocumentFile[] = [];
       const present: string[] = [];
       for (const entry of await readdir(directory, { withFileTypes: true })) {
-        if (!entry.isFile() || !isName(entry.name)) continue;
-        const path = join(directory, entry.name);
-        const stat = await lstat(path);
-        if (!stat.isFile()) continue;
+        if (!isName(entry.name)) continue;
         present.push(entry.name);
-        if (stat.size > processDocumentUpload.maxFileBytes) continue;
+        if (!entry.isFile()) continue;
         try {
-          const mimeType = await inspectUpload({ path, originalName: entry.name, size: stat.size }, processDocumentUpload);
-          files.push({ title: entry.name, size: stat.size, updatedAt: stat.mtime, mimeType });
+          const file = await this.inspectFile(directory, entry.name);
+          if (file) files.push(file);
         } catch (error) {
-          if (!(error instanceof InvalidUploadError)) throw error;
+          if (!['EACCES', 'EPERM', 'ENOENT'].includes(errorCode(error) ?? '')) throw error;
+          // The name was observed. Never treat a failed read as evidence that the file is gone.
         }
       }
       return { exists: true, files, present };
@@ -218,7 +241,11 @@ export class MountedDocumentShare implements DocumentShare {
       const staged = await this.stageEntry(segments, kind, expected);
       if (!staged || !knownPaths) return staged;
       try {
-        await this.assertKnownEntries(staged.stagedPath, knownPaths);
+        const remaining = new Set(knownPaths);
+        await this.assertKnownEntries(staged.stagedPath, remaining);
+        if ([...remaining].some((name) => !name.endsWith('/'))) {
+          throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'В папке отсутствуют документы. Проверьте целостность файлов.');
+        }
         return staged;
       } catch (error) {
         await staged.rollback();
@@ -274,11 +301,11 @@ export class MountedDocumentShare implements DocumentShare {
     await rename(source, destination);
   }
 
-  private async assertKnownEntries(directory: string, known: ReadonlySet<string>, parent = '') {
+  private async assertKnownEntries(directory: string, known: Set<string>, parent = '') {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const path = parent + entry.name;
       const expected = entry.isDirectory() ? path + '/' : path;
-      if ((!entry.isFile() && !entry.isDirectory()) || !known.has(expected)) {
+      if ((!entry.isFile() && !entry.isDirectory()) || !known.delete(expected)) {
         throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке есть элементы, отсутствующие в CRM.');
       }
       if (entry.isDirectory()) await this.assertKnownEntries(join(directory, entry.name), known, expected);
@@ -336,6 +363,9 @@ export class MountedDocumentShare implements DocumentShare {
       return await operation();
     } catch (error) {
       if (error instanceof ProcessDocumentsError) throw error;
+      if (errorCode(error) === 'EACCES' || errorCode(error) === 'EPERM') {
+        throw new ProcessDocumentsError('DOCUMENT_SHARE_ACCESS_DENIED', 'Хранилище отказало CRM в доступе. Проверьте права SMB.');
+      }
       if (errorCode(error) === 'EEXIST') {
         throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке уже есть файл с таким именем.');
       }

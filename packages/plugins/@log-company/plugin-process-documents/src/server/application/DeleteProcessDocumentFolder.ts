@@ -61,6 +61,22 @@ export class DeleteProcessDocumentFolder {
             transaction,
           ),
         );
+        await this.shared.record(
+          scope,
+          input.actor,
+          [
+            ...affectedDocuments
+              .filter((d) => isSharedDocumentKey(d.storageKey))
+              .map(({ id, title }) => ({ kind: 'deleted' as const, target: 'file' as const, targetId: id, title })),
+            ...orderedFolders.map(({ id, title }) => ({
+              kind: 'deleted' as const,
+              target: 'folder' as const,
+              targetId: id,
+              title,
+            })),
+          ],
+          transaction,
+        );
       } else if (affectedDocuments.some((document) => isSharedDocumentKey(document.storageKey))) {
         throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Папка содержит документы из сетевого хранилища.');
       }

@@ -31,7 +31,7 @@ export class DownloadProcessDocument {
     let document = await this.scopeService.requireDocument(input.documentId);
     const scope = await this.scopeService.resolveForDocument(document, input.draftToken, 'read', input.actor);
     if (this.shared?.supports(scope) && !isSharedDocumentKey(document.storageKey)) {
-      const files = await this.shared.refresh(scope, document.folderId, input.actor);
+      const { files } = await this.shared.refresh(scope, document.folderId, input.actor);
       const current = files.find(({ id }) => id === input.documentId);
       if (!current) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ в сетевой папке не найден.');
       document = current;

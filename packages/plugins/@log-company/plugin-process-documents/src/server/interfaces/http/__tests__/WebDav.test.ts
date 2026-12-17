@@ -149,6 +149,25 @@ describe('WebDAV раздела «Файлы»', () => {
     );
   });
 
+  it('сохраняет независимые разделы на диске при пропаже сетевой папки и блокирует запись в неё', async () => {
+    const { dav, actions, directory } = await setup();
+    Object.assign(directory, {
+      files: [],
+      storageIssue: 'missingFolder',
+      permissions: { canWrite: false, canDelete: false, canRename: false },
+    });
+    const listing = await dav('PROPFIND', company).expect(207);
+    expect(actions.list.execute).toHaveBeenCalledWith(expect.objectContaining({ companyId: '10' }), true);
+    expect(listing.text).toContain('Контракты');
+    expect(listing.text).toContain('ВЭД');
+    expect(listing.text).not.toContain('Акт.txt');
+    await dav('PUT', company + '/Акт.txt')
+      .send('test')
+      .expect(403);
+    expect(actions.uploadFiles.execute).not.toHaveBeenCalled();
+    await dav('PROPFIND', company + '/Контракты').expect(207);
+  });
+
   it('уважает Depth, запрошенные свойства и запреты на разделы', async () => {
     const { dav, sections, actions } = await setup();
     sections.contracts = false;

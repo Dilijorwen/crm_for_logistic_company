@@ -340,13 +340,16 @@ export class ProcessDocumentsController {
   private readonly list = async (context: Context, next: Next): Promise<void> => {
     await this.handle(context, async () => {
       const values = this.actionValues(context);
-      const result = await this.actions.list.execute({
-        ...this.owner(values),
-        shipmentId: parseIdentifier(values.shipmentId),
-        draftToken: this.draftToken(values),
-        folderId: normalizeNullableIdentifier(values.folderId),
-        actor: this.actor(context),
-      });
+      const result = await this.actions.list.execute(
+        {
+          ...this.owner(values),
+          shipmentId: parseIdentifier(values.shipmentId),
+          draftToken: this.draftToken(values),
+          folderId: normalizeNullableIdentifier(values.folderId),
+          actor: this.actor(context),
+        },
+        true,
+      );
       const body: DocumentsListResponse = {
         ...result,
         currentFolder: result.currentFolder
@@ -918,6 +921,7 @@ export class ProcessDocumentsController {
     if (code === 'DOCUMENT_NAME_CONFLICT' || code === 'DOCUMENT_ACCESS_CONFLICT') return 409;
     if (code === 'ATTACHMENT_IN_USE' || code === 'ATTACHMENT_STORAGE_UNSUPPORTED') return 409;
     if (code === 'ATTACHMENT_STORAGE_FAILED' || code === 'DOCUMENT_SHARE_UNAVAILABLE') return 503;
+    if (code === 'DOCUMENT_SHARE_ACCESS_DENIED') return 403;
     if (code === 'DOCUMENT_ACCESS_DENIED' || code === 'SHIPMENT_ACCESS_DENIED' || code === 'DRAFT_ACCESS_DENIED') {
       return 403;
     }
