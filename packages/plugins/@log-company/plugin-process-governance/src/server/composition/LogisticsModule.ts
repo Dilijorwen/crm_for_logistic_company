@@ -43,7 +43,7 @@ export class LogisticsModule {
     new WorkspaceDeletionController(this.plugin).register();
     registerTransportTripHooks(
       this.plugin.db,
-      (transaction, changes) => synchronizeTripNumbers(this.plugin.db, transaction, changes),
+      (transaction, changes, deleting) => synchronizeTripNumbers(this.plugin.db, transaction, changes, deleting),
       (transaction, id, anchor) => joinProcess(this.plugin.db, transaction, id, anchor),
     );
     const repository = new NocoBaseLogisticsRepository(this.plugin);

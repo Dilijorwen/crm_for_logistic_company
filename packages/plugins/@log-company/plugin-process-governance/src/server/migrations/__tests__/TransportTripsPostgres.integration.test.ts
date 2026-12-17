@@ -7,8 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createMockDatabase, type Database, type MigrationContext } from '@nocobase/database';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Context } from '@nocobase/actions';
+import { createMockDatabase, type Database, type MigrationContext, type Transaction } from '@nocobase/database';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DeleteWorkspaceShipments } from '../../application/logistics/DeleteWorkspaceShipments';
+import type { planTripNumbers } from '../../domain/logistics/TransportTrips';
+import { NocoBaseWorkspaceDeletion } from '../../infrastructure/persistence/nocobase/NocoBaseWorkspaceDeletion';
 import ProcessMigration, { processLabels } from '../20261216010000-workspace-processes';
 import { creatingProcess, processAnchor } from '../../interfaces/processAnchor';
 import Migration, { vehicleLabelPatch } from '../20261215020000-transport-trips';
@@ -34,6 +38,11 @@ const enabled =
 
 describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', () => {
   let db: Database;
+  type Transfers = ReturnType<typeof planTripNumbers>['transfers'];
+  const transfers: Transfers = [];
+  beforeEach(() => {
+    transfers.length = 0;
+  });
   beforeAll(async () => {
     db = await createMockDatabase();
     db.collection({
@@ -81,9 +90,13 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
    `);
     registerTransportTripHooks(
       db,
-      (tx, changes) => synchronizeTripNumbers(db, tx, changes),
+      (tx, changes, deleting) => synchronizeTripNumbers(db, tx, changes, deleting),
       (tx, id, anchor) => joinProcess(db, tx, id, anchor),
     );
+    db.on('logistics.processNumbersTransferred', (event: { transfers: Transfers; transaction: Transaction }) => {
+      expect(event.transaction).toBeDefined();
+      transfers.push(...event.transfers);
+    });
   });
   afterAll(async () => {
     if (db) await db.close();
@@ -197,6 +210,84 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     await db.getRepository('transport_runs').destroy({ filterByTk: 102 });
     expect((await numbers()).has('102')).toBe(false);
     expect((await numbers()).get('104')).toBe(1);
+  });
+
+  async function createProcess(size: number) {
+    await new Migration({ db } as MigrationContext).up();
+    await new ProcessMigration({ db } as MigrationContext).up();
+    const card = await db.getRepository('shipments').create({ values: { shipment_number: 50 } });
+    const shipmentId = String(card.get('id'));
+    const runIds: string[] = [];
+    for (let index = 0; index < size; index++) {
+      const run = await db.getRepository('transport_runs').create({
+        values: { run_number: 100 + index, shipments: [shipmentId] },
+      });
+      runIds.push(String(run.get('id')));
+    }
+    const numbers = await db.sequelize.transaction((transaction) => readTripNumbers(db, transaction));
+    const number = numbers.get(runIds[0]);
+    expect(number).toBeGreaterThan(0);
+    expect(runIds.every((id) => numbers.get(id) === number)).toBe(true);
+    return { runIds, shipmentId, number };
+  }
+
+  it.each([
+    { size: 2, survivor: 1 },
+    { size: 2, survivor: 0 },
+    { size: 3, survivor: 2 },
+  ])('сохраняет переписку у оставшегося ТС $survivor из $size при удалении общей ДТ', async ({ size, survivor }) => {
+    const { runIds, shipmentId, number } = await createProcess(size);
+    const context = { can: () => ({}) } as unknown as Context;
+    const deletion = new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(db, context));
+    const selection = { runIds: runIds.filter((_, index) => index !== survivor), shipmentIds: [shipmentId] };
+    const preview = await deletion.previewSelection(selection);
+    expect(preview.emptiedRuns.map(({ id }) => id)).toEqual([runIds[survivor]]);
+    await deletion.executeSelection({ ...selection, expectedRevision: preview.revision });
+    expect(transfers).toEqual([{ from: number, runId: runIds[survivor] }]);
+    expect(await db.getRepository('transport_runs').findById(runIds[survivor])).toBeTruthy();
+    const numbers = await db.sequelize.transaction((transaction) => readTripNumbers(db, transaction));
+    expect(runIds.some((id) => numbers.has(id))).toBe(false);
+  });
+
+  it('сохраняет номер и общую переписку при замене последней ДТ новой в одной форме', async () => {
+    const {
+      runIds: [runId],
+      shipmentId,
+      number,
+    } = await createProcess(1);
+    await db.getRepository('transport_runs').update({
+      filterByTk: runId,
+      values: { shipments: [{ shipment_number: 51 }] },
+      updateAssociationValues: ['shipments'],
+    });
+    const cards = await db.getRepository('transport_runs.shipments', runId).find();
+    expect(cards).toHaveLength(1);
+    expect(String(cards[0].get('id'))).not.toBe(shipmentId);
+    const numbers = await db.sequelize.transaction((transaction) => readTripNumbers(db, transaction));
+    expect(numbers.get(runId)).toBe(number);
+    expect(transfers).toEqual([]);
+  });
+
+  it('проверяет реэкспорт после замены ДТ и откатывает запрещённую привязку', async () => {
+    const parent = await createProcess(1);
+    const child = await createProcess(1);
+    const runId = child.runIds[0];
+    await db.getRepository('transport_run_parent_links').create({
+      values: { child_run_id: runId, parent_run_id: parent.runIds[0] },
+    });
+    const before = await db.sequelize.transaction((transaction) => readTripNumbers(db, transaction));
+    const earlierTransfers = transfers.slice();
+    await expect(
+      db.getRepository('transport_runs').update({
+        filterByTk: runId,
+        values: { shipments: [parent.shipmentId] },
+        updateAssociationValues: ['shipments'],
+      }),
+    ).rejects.toThrow('новую карточку ДТ');
+    const cards = await db.getRepository('transport_runs.shipments', runId).find();
+    expect(cards.map((card) => String(card.get('id')))).toEqual([child.shipmentId]);
+    expect(await db.sequelize.transaction((transaction) => readTripNumbers(db, transaction))).toEqual(before);
+    expect(transfers).toEqual(earlierTransfers);
   });
 });
 

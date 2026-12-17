@@ -18,26 +18,74 @@ import { creatingProcess, processAnchor } from '../processAnchor';
 interface Options {
   transaction?: Transaction;
 }
+interface UpdateOptions extends Options {
+  sanitized?: boolean;
+  values?: Record<string, unknown>;
+  associationContext?: unknown;
+}
 interface LinkModel {
   get(field: string): unknown;
 }
 
 export function registerTransportTripHooks(
   db: Database,
-  synchronize: (transaction: Transaction, changes?: ChangedRelation[]) => Promise<void>,
+  synchronize: (transaction: Transaction, changes?: ChangedRelation[], deleting?: ReadonlySet<string>) => Promise<void>,
   join?: (transaction: Transaction, runId: string, anchorId: string) => Promise<void>,
 ) {
   if (db.sequelize.getDialect() !== 'postgres') return;
+  const { runShipments, runParents, runs, shipments } = LOGISTICS_COLLECTIONS;
+  const removing = new WeakMap<Transaction, Set<string>>();
+  const edits = new WeakMap<Transaction, { owner: LinkModel; changes?: ChangedRelation[] }>();
+  const bulkDeletes = new WeakSet<Options>();
+
   async function sync(options: Options = {}, changes: ChangedRelation[] = []) {
+    const transaction = options.transaction;
+    const edit = transaction && edits.get(transaction);
+    if (edit) {
+      (edit.changes ??= []).push(...changes);
+      return;
+    }
     try {
-      if (options.transaction) await synchronize(options.transaction, changes);
+      if (transaction) await synchronize(transaction, changes, removing.get(transaction));
       else await db.sequelize.transaction((tx) => synchronize(tx, changes));
     } catch (error) {
       if (error instanceof LogisticsError) throw asLogisticsHttpError(error);
       throw error;
     }
   }
-  const { runShipments, runParents, runs, shipments } = LOGISTICS_COLLECTIONS;
+  db.on(
+    'logistics.runsSelectedForDeletion',
+    ({ transaction, runIds }: { transaction: Transaction; runIds: string[] }) => {
+      removing.set(transaction, new Set(runIds));
+    },
+  );
+  db.on(runs + '.beforeDestroy', (row: LinkModel, { transaction }: Options) => {
+    if (!transaction) return;
+    const ids = removing.get(transaction) ?? new Set<string>();
+    ids.add(String(row.get('id')));
+    removing.set(transaction, ids);
+  });
+
+  // Repository.update calls set() before creating new children. Only the completed
+  // association set represents the edited process. Direct model writes have no completion event.
+  for (const collection of [runs, shipments]) {
+    const fields = collection === runs ? ['shipments', 'parent_runs', 'child_runs'] : ['runs'];
+    db.on(collection + '.beforeUpdate', (owner: LinkModel, options: UpdateOptions) => {
+      const { transaction, values } = options;
+      if (!transaction || !options.sanitized || options.associationContext || edits.has(transaction)) return;
+      if (values && fields.some((field) => Object.prototype.hasOwnProperty.call(values, field))) {
+        edits.set(transaction, { owner });
+      }
+    });
+    db.on(collection + '.afterUpdateWithAssociations', async (owner: LinkModel, options: Options) => {
+      const transaction = options.transaction;
+      if (!transaction) return;
+      const edit = edits.get(transaction);
+      if (edit?.owner !== owner) return;
+      edits.delete(transaction);
+      if (edit.changes) await sync(options, edit.changes);
+    });
+  }
   if (join)
     db.on(runs + '.afterCreate', async (row: LinkModel, options: Options) => {
       const batch = creatingProcess.getStore();
@@ -62,7 +110,13 @@ export function registerTransportTripHooks(
     db.on(collection + '.afterBulkUpdate', (options: Options) => sync(options));
   }
   for (const collection of [runShipments, runParents, runs, shipments]) {
-    db.on(collection + '.afterDestroy', (_row: unknown, options: Options) => sync(options));
+    // Sequelize sends both the individual events and a final bulk event.
+    db.on(collection + '.beforeBulkDestroy', (options: Options) => {
+      bulkDeletes.add(options);
+    });
+    db.on(collection + '.afterDestroy', (_row: unknown, options: Options) => {
+      if (!bulkDeletes.has(options)) return sync(options);
+    });
     db.on(collection + '.afterBulkDestroy', (options: Options) => sync(options));
   }
 }

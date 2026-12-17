@@ -82,6 +82,12 @@ class DeletionSession implements WorkspaceDeletionSession {
     if (!verifyPreview) {
       for (const runId of runIds) await this.assertPermission('transport_runs', 'list', runId);
     }
+    if (selectedRuns.length) {
+      await this.db.emitAsync('logistics.runsSelectedForDeletion', {
+        runIds: selectedRuns,
+        transaction: this.transaction,
+      });
+    }
     return { shipmentIds, runIds };
   }
 

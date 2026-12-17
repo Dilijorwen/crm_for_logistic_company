@@ -57,7 +57,12 @@ export async function joinProcess(db: Database, transaction: Transaction, runId:
   );
 }
 
-export async function synchronizeTripNumbers(db: Database, transaction: Transaction, changes: ChangedRelation[] = []) {
+export async function synchronizeTripNumbers(
+  db: Database,
+  transaction: Transaction,
+  changes: ChangedRelation[] = [],
+  deleting?: ReadonlySet<string>,
+) {
   await db.sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:key))', {
     replacements: { key: 'log-company-transport-trip-numbers' },
     transaction,
@@ -71,7 +76,7 @@ export async function synchronizeTripNumbers(db: Database, transaction: Transact
   const previous = await readTripNumbers(db, transaction);
   const connections = await readVehicleConnections(db, transaction);
   if (changes.length) assertSeparateReexportCards(links, connections, changes);
-  const { updates, removed, transfers } = planTripNumbers(links, previous, connections);
+  const { updates, removed, transfers } = planTripNumbers(links, previous, connections, deleting);
   if (removed.length) {
     await db.sequelize.query('DELETE FROM logistics_trip_memberships WHERE transport_run_id IN (:removed)', {
       transaction,

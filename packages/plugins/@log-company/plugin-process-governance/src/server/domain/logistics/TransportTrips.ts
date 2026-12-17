@@ -79,12 +79,29 @@ export function transportGroups(links: TransportLink[], connections: VehicleConn
   return groups;
 }
 
+// A workspace deletion detaches declarations before deleting vehicles. A vehicle
+// scheduled for deletion cannot win the split while its process has a survivor.
+function survivingTripLinks(links: TransportLink[], previous: Map<string, number>, deleting: ReadonlySet<string>) {
+  const survivingNumbers = new Set<number>();
+  for (const [runId, number] of previous) {
+    if (!deleting.has(runId)) survivingNumbers.add(number);
+  }
+  return links.filter(({ runId }) => {
+    if (!deleting.has(runId)) return true;
+    // Keep the existing deletion behaviour when the entire process disappears.
+    const number = previous.get(runId);
+    return number !== undefined && !survivingNumbers.has(number);
+  });
+}
+
 /** Links arrive in vehicle creation order, which breaks ties when a trip splits. */
 export function planTripNumbers(
   links: TransportLink[],
   previous: Map<string, number>,
   connections: VehicleConnection[] = [],
+  deleting?: ReadonlySet<string>,
 ) {
+  if (deleting?.size) links = survivingTripLinks(links, previous, deleting);
   const groups = transportGroups(links, connections).filter(
     (group) => group.runIds.length > 1 || group.shipmentIds.size,
   );

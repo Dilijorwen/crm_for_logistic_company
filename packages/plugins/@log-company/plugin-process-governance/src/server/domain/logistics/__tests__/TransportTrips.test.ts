@@ -48,6 +48,23 @@ describe('Постоянные номера рейсов', () => {
   it('возвращает обсуждение оставшемуся ТС, если последнюю ДТ отвязали', () => {
     expect(planTripNumbers([{ runId: '3', shipmentId: null }], current).transfers).toEqual([{ from: 13, runId: '3' }]);
   });
+  it('исключает удаляемые ТС из выбора владельца обсуждения при одновременной отвязке ДТ', () => {
+    const links = ['1', '2', '3'].map((runId) => ({ runId, shipmentId: null }));
+    expect(planTripNumbers(links, current, [], new Set(['1'])).transfers).toEqual([
+      { from: 12, runId: '2' },
+      { from: 13, runId: '3' },
+    ]);
+    expect(planTripNumbers(links, current, [], new Set(['1', '2']))).toEqual(planTripNumbers(links, current));
+  });
+  it('учитывает только остающиеся ТС при разделе процесса на несколько нумерованных частей', () => {
+    const links = [link('1', '2'), link('2', '2'), link('3', '3'), link('4', '3')];
+    const previous = new Map(links.map(({ runId }) => [runId, 12]));
+    expect(planTripNumbers(links, previous, [], new Set(['1']))).toEqual({
+      removed: ['1'],
+      updates: [{ number: undefined, runIds: ['2'] }],
+      transfers: [],
+    });
+  });
   it('сохраняет номер за большей частью при разделении и освобождает пустые ТС', () => {
     const links = [link('1', '2'), link('2', '3'), link('4', '3')];
     expect(planTripNumbers(links, new Map([...current, ['4', 12]]))).toEqual({
