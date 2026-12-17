@@ -60,8 +60,11 @@ export const CurrentUserProvider = (props) => {
   const app = useApp();
   const navigate = useNavigate();
   const location = useLocation();
-  const result = useRequest<any>(() =>
-    api
+  const result = useRequest(() => {
+    if (!api.auth.token) {
+      return Promise.resolve(undefined);
+    }
+    return api
       .request({
         url: '/auth:check',
         skipNotify: true,
@@ -83,8 +86,8 @@ export const CurrentUserProvider = (props) => {
           meta: userMeta,
         });
         return res?.data;
-      }),
-  );
+      });
+  });
 
   const { render } = useAppSpin();
 
