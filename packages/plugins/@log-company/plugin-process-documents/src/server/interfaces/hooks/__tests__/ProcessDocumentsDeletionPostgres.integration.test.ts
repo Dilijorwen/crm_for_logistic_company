@@ -21,6 +21,7 @@ import { ManageDocumentFolderPatterns } from '../../../application/ManageDocumen
 import { DocumentScopeService } from '../../../application/DocumentScopeService';
 import { DeleteProcessDocumentsForProcess } from '../../../application/DeleteProcessDocumentsForProcess';
 import type { DocumentStorage } from '../../../application/ports/DocumentStorage';
+import { sharedDocumentKey } from '../../../application/ports/DocumentShare';
 import { FileDeletionQueue } from '../../../../../../plugin-file-storage/src/server/infrastructure/nocobase/FileDeletionQueue';
 import type { FileStorageService } from '../../../../../../plugin-file-storage/src/server/infrastructure/FileStorageService';
 
@@ -234,6 +235,31 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
     expect(await queuedKeys()).toEqual([attachedDraftKey, currentKey, 'shipments/72001/'].sort());
     await queue.flush();
     expect([...objects]).toEqual([anotherShipmentKey]);
+    expect(await queuedKeys()).toEqual([]);
+  });
+
+  it('keeps the shipment and all file metadata when a shared file blocks deletion', async () => {
+    const key = sharedDocumentKey('73003');
+    await repository.createDocument({
+      id: '73003',
+      title: 'shared.pdf',
+      originalFilename: 'shared.pdf',
+      scope: { mode: 'shipment', shipmentId: '72001' },
+      folderId: null,
+      storageKey: key,
+      mimeType: 'application/pdf',
+      fileSize: 1,
+      actorId: null,
+    });
+    const shipments = database.getRepository('shipments');
+    await expect(shipments.destroy({ filterByTk: 72001 })).rejects.toMatchObject({
+      status: 409,
+      code: 'OWNER_HAS_SHARED_DOCUMENTS',
+    });
+    expect(await shipments.count({ filter: { id: 72001 } })).toBe(1);
+    expect((await repository.findDocumentById('73001'))?.storageKey).toBe(currentKey);
+    expect((await repository.findDocumentById('73002'))?.storageKey).toBe(attachedDraftKey);
+    expect((await repository.findDocumentById('73003'))?.storageKey).toBe(key);
     expect(await queuedKeys()).toEqual([]);
   });
 

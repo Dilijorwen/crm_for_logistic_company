@@ -9,7 +9,10 @@
 
 import type { Plugin } from '@nocobase/server';
 import { AttachDraftDocumentsToProcess } from '../../application/AttachDraftDocumentsToProcess';
-import { DeleteProcessDocumentsForProcess } from '../../application/DeleteProcessDocumentsForProcess';
+import type {
+  DeleteProcessDocumentsForProcess,
+  DeleteProcessDocumentsForProcessInput,
+} from '../../application/DeleteProcessDocumentsForProcess';
 import type { DocumentFolderService } from '../../application/DocumentFolderService';
 import { ValidateDocumentFolderPlacement } from '../../application/ValidateDocumentFolderPlacement';
 import { ValidateProcessDocumentPlacement } from '../../application/ValidateProcessDocumentPlacement';
@@ -102,20 +105,17 @@ export class ProcessDocumentsHooks {
 
     this.plugin.db.on('cargo_orders.beforeDestroy', async (model: NocoBaseModel, options: HookOptions) => {
       const cargoOrderId = parseIdentifier(model.get('id'));
-      if (cargoOrderId) await this.deleteProcessDocuments.execute({ cargoOrderId, transaction: options.transaction });
+      if (cargoOrderId) await this.beforeOwnerDestroy({ cargoOrderId, transaction: options.transaction });
     });
 
     this.plugin.db.on('transport_runs.beforeDestroy', async (model: NocoBaseModel, options: HookOptions) => {
       const runId = parseIdentifier(model.get('id'));
-      if (runId) await this.deleteProcessDocuments.execute({ runId, transaction: options.transaction });
+      if (runId) await this.beforeOwnerDestroy({ runId, transaction: options.transaction });
     });
 
     this.plugin.db.on(`${SHIPMENTS_COLLECTION}.beforeDestroy`, async (model: NocoBaseModel, options: HookOptions) => {
       const shipmentId = parseIdentifier(model.get('id'));
-      if (!shipmentId) {
-        return;
-      }
-      await this.deleteProcessDocuments.execute({ shipmentId, transaction: options.transaction });
+      if (shipmentId) await this.beforeOwnerDestroy({ shipmentId, transaction: options.transaction });
     });
 
     this.plugin.db.on(`${FOLDERS_COLLECTION}.beforeDestroy`, async (model: NocoBaseModel) => {
@@ -165,6 +165,17 @@ export class ProcessDocumentsHooks {
       }
       await this.storage.enqueueDeletion([storageKey], options.transaction);
     });
+  }
+
+  private async beforeOwnerDestroy(input: DeleteProcessDocumentsForProcessInput) {
+    try {
+      await this.deleteProcessDocuments.execute(input);
+    } catch (error) {
+      if (error instanceof ProcessDocumentsError && error.code === 'OWNER_HAS_SHARED_DOCUMENTS') {
+        throw Object.assign(error, { status: 409, statusCode: 409 });
+      }
+      throw error;
+    }
   }
 
   private async previousFolder(model: NocoBaseModel, transaction?: TransactionContext) {

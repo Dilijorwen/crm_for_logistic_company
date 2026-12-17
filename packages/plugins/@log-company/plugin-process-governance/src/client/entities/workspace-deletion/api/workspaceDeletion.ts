@@ -8,6 +8,7 @@
  */
 
 import type { APIClient } from '@nocobase/client';
+import { SHARED_DOCUMENTS_CONFLICT } from '../../../../shared/workspaceDeletion';
 import type {
   WorkspaceDeletionAvailability,
   WorkspaceDeletionInput,
@@ -50,8 +51,9 @@ export async function deleteWorkspaceSelection(
 }
 
 function errorResponse(error: unknown) {
-  return (error as { response?: { status?: number; data?: { errors?: Array<{ message?: unknown }> } } } | null)
-    ?.response;
+  return (
+    error as { response?: { status?: number; data?: { errors?: Array<{ code?: unknown; message?: unknown }> } } } | null
+  )?.response;
 }
 
 export function isWorkspaceDeletionConflict(error: unknown): boolean {
@@ -59,7 +61,11 @@ export function isWorkspaceDeletionConflict(error: unknown): boolean {
 }
 
 export function workspaceDeletionError(error: unknown, fallback: string): string {
-  if (isWorkspaceDeletionConflict(error)) return 'Данные изменились. Проверьте удаление ещё раз.';
-  const detail = errorResponse(error)?.data?.errors?.[0]?.message;
-  return typeof detail === 'string' && detail ? detail : fallback;
+  const detail = errorResponse(error)?.data?.errors?.[0];
+  if (isWorkspaceDeletionConflict(error)) {
+    return detail?.code === SHARED_DOCUMENTS_CONFLICT.code
+      ? SHARED_DOCUMENTS_CONFLICT.message
+      : 'Данные изменились. Проверьте удаление ещё раз.';
+  }
+  return typeof detail?.message === 'string' && detail.message ? detail.message : fallback;
 }

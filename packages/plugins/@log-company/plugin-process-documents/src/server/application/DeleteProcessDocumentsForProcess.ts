@@ -9,6 +9,7 @@
 
 import { documentStorageOwnerPath } from './documentStorageOwnerPath';
 import { isSharedDocumentKey } from './ports/DocumentShare';
+import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { DocumentScope } from '../domain/documents/DocumentScope';
 import type { DocumentStorage } from './ports/DocumentStorage';
 import type { ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
@@ -40,11 +41,17 @@ export class DeleteProcessDocumentsForProcess {
   private async enqueueCleanup(owner: RemovalOwner, transaction: TransactionContext): Promise<void> {
     await this.repository.lockDocumentScope(owner, transaction);
     const documents = await this.repository.listDocumentsByOwner(owner, transaction);
+    if (documents.some(({ storageKey }) => isSharedDocumentKey(storageKey))) {
+      throw new ProcessDocumentsError(
+        'OWNER_HAS_SHARED_DOCUMENTS',
+        'У записи есть файлы в сетевой папке. Сохраните нужные файлы и удалите их через блок «Документы» перед удалением записи.',
+      );
+    }
     const prefix = `${documentStorageOwnerPath(owner)}/`;
     await this.repository.deleteDocumentsByOwner(owner, transaction);
     await this.repository.deleteFoldersByOwner(owner, transaction);
     await this.storage.enqueueDeletion(
-      documents.map((document) => document.storageKey).filter((key) => !isSharedDocumentKey(key)),
+      documents.map((document) => document.storageKey),
       transaction,
     );
     await this.storage.enqueuePrefixDeletion(prefix, transaction);

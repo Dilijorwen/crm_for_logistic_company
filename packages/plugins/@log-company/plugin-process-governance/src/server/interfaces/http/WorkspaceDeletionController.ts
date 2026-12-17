@@ -11,6 +11,20 @@ import type { Context, Next } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
 import { DeleteWorkspaceShipments, WorkspaceDeletionError } from '../../application/logistics/DeleteWorkspaceShipments';
 import { NocoBaseWorkspaceDeletion } from '../../infrastructure/persistence/nocobase/NocoBaseWorkspaceDeletion';
+import { SHARED_DOCUMENTS_CONFLICT } from '../../../shared/workspaceDeletion';
+
+function reportDocumentConflict(context: Context, error: unknown) {
+  if (
+    error instanceof Error &&
+    error.name === 'ProcessDocumentsError' &&
+    'code' in error &&
+    error.code === SHARED_DOCUMENTS_CONFLICT.code &&
+    'status' in error &&
+    error.status === 409
+  ) {
+    context.throw(409, SHARED_DOCUMENTS_CONFLICT.message, { code: SHARED_DOCUMENTS_CONFLICT.code });
+  }
+}
 
 export class WorkspaceDeletionController {
   constructor(private readonly plugin: Plugin) {}
@@ -49,6 +63,7 @@ export class WorkspaceDeletionController {
               new NocoBaseWorkspaceDeletion(this.plugin.db, context),
             ).execute(rowIds);
           } catch (error) {
+            reportDocumentConflict(context, error);
             if (error instanceof WorkspaceDeletionError) {
               const status = error.code === 'INVALID_SELECTION' ? 400 : error.code === 'NOT_FOUND' ? 404 : 403;
               context.throw(status, error.message);
@@ -75,6 +90,7 @@ export class WorkspaceDeletionController {
         const deletion = new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(this.plugin.db, context));
         context.body = await deletion[action](context.action.params.values);
       } catch (error) {
+        if (action === 'executeSelection') reportDocumentConflict(context, error);
         if (error instanceof WorkspaceDeletionError) {
           const statuses = { INVALID_SELECTION: 400, NOT_FOUND: 404, FORBIDDEN: 403, SELECTION_CHANGED: 409 };
           context.throw(statuses[error.code], error.message);

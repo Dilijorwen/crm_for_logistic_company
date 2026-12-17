@@ -9,6 +9,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { DeleteProcessDocumentsForProcess } from '../DeleteProcessDocumentsForProcess';
+import { sharedDocumentKey } from '../ports/DocumentShare';
 import type { DocumentStorage } from '../ports/DocumentStorage';
 import type {
   ProcessDocumentRecord,
@@ -58,6 +59,26 @@ function dependencies(documents: ProcessDocumentRecord[]) {
 }
 
 describe('DeleteProcessDocumentsForProcess', () => {
+  it.each([{ shipmentId: '41' }, { runId: '42' }, { cargoOrderId: '43' }])(
+    'сохраняет документы и папки владельца %j, пока есть хотя бы один сетевой файл',
+    async (owner) => {
+      const deps = dependencies([
+        documentRecord('1', 'shipments/drafts/token/1.pdf'),
+        { ...documentRecord('2', sharedDocumentKey('2')), folderId: '7' },
+      ]);
+      const useCase = new DeleteProcessDocumentsForProcess(deps.repository, deps.storage);
+
+      await expect(useCase.execute({ ...owner, transaction: deps.transaction })).rejects.toMatchObject({
+        code: 'OWNER_HAS_SHARED_DOCUMENTS',
+        message: expect.stringContaining('сетевой папке'),
+      });
+      expect(deps.deleteDocumentsByOwner).not.toHaveBeenCalled();
+      expect(deps.deleteFoldersByOwner).not.toHaveBeenCalled();
+      expect(deps.enqueueDeletion).not.toHaveBeenCalled();
+      expect(deps.enqueuePrefixDeletion).not.toHaveBeenCalled();
+    },
+  );
+
   it('queues exact linked and shipment-prefixed keys in the shipment transaction', async () => {
     const firstDocument = documentRecord('document-1', 'shipments/drafts/token/document-1.pdf');
     const secondDocument = documentRecord('document-2', 'shipments/shipment-1/document-2.pdf');

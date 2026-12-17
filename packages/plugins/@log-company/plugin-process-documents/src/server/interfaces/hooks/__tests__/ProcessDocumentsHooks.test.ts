@@ -20,6 +20,7 @@ import type {
   TransactionContext,
 } from '../../../application/ports/ProcessDocumentsRepository';
 import { ProcessDocumentsHooks } from '../ProcessDocumentsHooks';
+import { ProcessDocumentsError } from '../../../domain/documents/DocumentErrors';
 import { DocumentFolderService } from '../../../application/DocumentFolderService';
 import type { DocumentScopeService } from '../../../application/DocumentScopeService';
 
@@ -140,6 +141,20 @@ describe('ProcessDocumentsHooks shipment creation', () => {
 });
 
 describe('ProcessDocumentsHooks shipment deletion', () => {
+  it.each(['shipments', 'transport_runs', 'cargo_orders'])(
+    'перед удалением %s возвращает понятную ошибку конфликта сетевых документов',
+    async (collection) => {
+      const { handlers, deleteProcessDocumentsExecute } = hookFixture();
+      const handler = handlers.get(collection + '.beforeDestroy');
+      if (!handler) throw new Error('Обработчик удаления не зарегистрирован.');
+      const message = 'У записи есть файлы в сетевой папке.';
+      deleteProcessDocumentsExecute.mockRejectedValueOnce(
+        new ProcessDocumentsError('OWNER_HAS_SHARED_DOCUMENTS', message),
+      );
+      await expect(handler({ get: () => '41' }, { transaction: {} })).rejects.toMatchObject({ status: 409, message });
+    },
+  );
+
   it('collects documents before a shipment is destroyed', async () => {
     const { handlers, deleteProcessDocumentsExecute } = hookFixture();
     const handler = handlers.get('shipments.beforeDestroy');

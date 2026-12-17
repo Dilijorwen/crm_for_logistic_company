@@ -142,6 +142,21 @@ describe('Страница удаления машин и карточек ДТ'
     expect(screen.getByRole('button', { name: 'Проверить удаление' })).toBeDisabled();
   });
 
+  it('при наличии сетевых документов объясняет отказ без внутренних деталей и сохраняет выбор', async () => {
+    remove.mockRejectedValueOnce({
+      response: { status: 409, data: { errors: [{ code: 'OWNER_HAS_SHARED_DOCUMENTS', message: 'Внутренний путь' }] } },
+    });
+    renderPage();
+    const shipment = await screen.findByRole('checkbox', { name: 'Отметить карточку ДТ №44' });
+    fireEvent.click(shipment);
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить удаление' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Удалить выбранное' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(shipment).toBeChecked();
+    expect(screen.getByText(/файлы в сетевой папке/)).toBeVisible();
+    expect(screen.queryByText('Внутренний путь')).not.toBeInTheDocument();
+  });
+
   it('после конфликта сохраняет выбор и запрашивает свежее подтверждение', async () => {
     remove.mockRejectedValueOnce({ response: { status: 409 } });
     renderPage();
