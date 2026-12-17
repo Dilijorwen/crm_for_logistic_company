@@ -11,17 +11,16 @@ import { useApp } from '@nocobase/client';
 import React, { useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
-export const AuthProvider: React.FC = (props) => {
+export const AuthProvider: React.FC<React.PropsWithChildren> = (props) => {
   const app = useApp();
   const navigate = useNavigate();
   const location = useLocation();
+  const token = new URLSearchParams(location.search).get('token');
 
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const authenticator = params.get('authenticator');
-    const token = params.get('token');
-
     if (token) {
+      const params = new URLSearchParams(location.search);
+      const authenticator = params.get('authenticator');
       app.apiClient.auth.setToken(token);
       app.apiClient.auth.setAuthenticator(authenticator);
 
@@ -35,7 +34,7 @@ export const AuthProvider: React.FC = (props) => {
         { replace: true },
       );
     }
-  }, [location.search, app, navigate, location.pathname]);
+  }, [token, location.search, app, navigate, location.pathname]);
 
-  return <>{props.children}</>;
+  return token ? null : <>{props.children}</>;
 };
