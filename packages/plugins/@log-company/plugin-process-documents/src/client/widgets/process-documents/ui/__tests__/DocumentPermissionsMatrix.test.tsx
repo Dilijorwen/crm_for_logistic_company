@@ -17,7 +17,7 @@ import { ProcessDocumentsApi } from '../../../../entities/process-document';
 import { DocumentPermissionsMatrix } from '../DocumentPermissionsMatrix';
 import { DocumentFolderAccessDialog, DocumentOwnerFoldersAccessDialog } from '../DocumentFolderAccessDialog';
 import { DocumentSectionAccessDialog } from '../DocumentSectionAccessDialog';
-import { folderAccessRules, isChecked } from '../../model/permissionMatrix';
+import { folderAccessRules, isChecked, togglePermission } from '../../model/permissionMatrix';
 
 const client = vi.hoisted(() => ({ list: vi.fn(), resource: vi.fn() }));
 vi.mock('@nocobase/client', () => ({ useAPIClient: () => client }));
@@ -220,6 +220,24 @@ it('применяет оба черновика по кнопке сохран�
     }),
   );
 });
+
+it.each(['rename', 'delete'] as const)(
+  'разрешение %s сохраняет прежний запрет загрузки у роли и у наследующего её сотрудника',
+  (right) => {
+    const manager = { kind: 'role' as const, subject: 'manager', title: 'Менеджеры', roles: ['manager'] };
+    const employee = { kind: 'user' as const, subject: '18', title: 'Анна', roles: ['manager'] };
+    const values = {
+      rules: [{ kind: manager.kind, subject: manager.subject, rights: { read: true, write: false } }],
+      defaultAllow: defaultDocumentSectionRights('ved'),
+    };
+    for (const person of [manager, employee]) {
+      const updated = { ...values, rules: togglePermission(values, [person], right, true) };
+      expect(isChecked(updated, person, right)).toBe(true);
+      expect(isChecked(updated, person, 'read')).toBe(true);
+      expect(isChecked(updated, person, 'write')).toBe(false);
+    }
+  },
+);
 
 it('показывает прежний запрет записи и снимает его при повторном включении просмотра', async () => {
   const request = vi.fn(async () => ({ data: { constraints: [] } }));

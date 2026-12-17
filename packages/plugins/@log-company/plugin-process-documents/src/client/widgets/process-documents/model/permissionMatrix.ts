@@ -117,7 +117,7 @@ export function togglePermission(
       set('read', allow);
       set('write', allow);
     } else {
-      if (allow) {
+      if (allow && isChecked(values, recipient, 'write')) {
         set('read', true);
         set('write', true);
       }
