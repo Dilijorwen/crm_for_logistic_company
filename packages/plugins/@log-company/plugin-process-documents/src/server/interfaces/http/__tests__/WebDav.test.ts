@@ -253,6 +253,12 @@ describe('WebDAV раздела «Файлы»', () => {
     directory.files.push({ id: '8', title: 'акт.txt', fileSize: 4, updatedAt: new Date(5000) });
     const content = await dav('PROPFIND', company).expect(207);
     expect(content.text).toContain('акт (2).txt');
+    const alias = await dav('PROPFIND', company + '/акт (2).txt').expect(207);
+    expect(alias.text).toContain('<D:supportedlock></D:supportedlock>');
+    expect(alias.text).toContain('>00000021</Win32FileAttributes>');
+    await dav('LOCK', company + '/акт (2).txt')
+      .send(lockBody)
+      .expect(403);
     await dav('GET', company + '/акт (2).txt').expect(200);
     expect(actions.download.execute).toHaveBeenCalledWith(expect.objectContaining({ documentId: '8' }));
     await dav('PUT', company + '/акт (2).txt')
@@ -268,6 +274,20 @@ const lockBody = `<?xml version="1.0" encoding="utf-8"?>
 
 describe('Блокировки WebDAV в Проводнике', () => {
   const file = company + '/Акт.txt';
+
+  it('не блокирует для записи файл с преобразованным именем, сохраняя чтение и переименование', async () => {
+    const { dav, actions, directory } = await setup();
+    directory.files[0].title = 'Отчёт "А".txt';
+    const path = company + '/Отчёт «А».txt';
+    const listing = await dav('PROPFIND', company).expect(207);
+    expect(listing.text).toContain('<D:supportedlock></D:supportedlock>');
+    await dav('GET', path).expect(200);
+    await dav('LOCK', path).send(lockBody).expect(403);
+    await dav('PUT', path).send('test').expect(403);
+    expect(actions.uploadFiles.replaceShared).not.toHaveBeenCalled();
+    await dav('MOVE', path).set('Destination', encodeURI(file)).expect(201);
+    expect(actions.renameEntry.execute).toHaveBeenCalledWith(expect.objectContaining({ id: '7', title: 'Акт' }));
+  });
 
   it('создаёт пустой TXT, блокирует, продлевает, записывает текст и освобождает файл', async () => {
     const { dav, actions, directory } = await setup();

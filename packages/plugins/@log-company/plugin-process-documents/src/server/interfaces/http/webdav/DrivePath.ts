@@ -67,6 +67,9 @@ export function driveNames(entries: DriveEntry[]) {
       index++;
     } while (names.has(name.toLowerCase()));
     names.add(name.toLowerCase());
+    if (entry.kind === 'file' && entry.replace && entry.replace.title !== name) {
+      return { name, entry: { ...entry, replace: undefined } };
+    }
     return { name, entry };
   });
 }
