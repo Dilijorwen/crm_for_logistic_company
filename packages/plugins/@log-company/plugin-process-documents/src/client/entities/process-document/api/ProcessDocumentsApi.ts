@@ -30,6 +30,7 @@ import type {
   CompanyRequestFolderName,
 } from '../../../../contracts/processDocuments';
 import type { CatalogSearchRequest, CatalogSearchResponse } from '../../../../contracts/documentCatalog';
+import type { IntegrityPage, DocumentEventPage, UnavailableFile } from '../../../../contracts/documentIntegrity';
 import { appendDocumentFiles, type SelectedDocument } from './FormDocumentDraftsApi';
 
 export interface ProcessDocumentsTransport {
@@ -92,6 +93,20 @@ export class ProcessDocumentsApi {
       breadcrumbs: data.breadcrumbs,
       folders: data.folders,
       files: data.files,
+      ...((data.storageIssue === 'disabled' ||
+        data.storageIssue === 'offline' ||
+        data.storageIssue === 'denied' ||
+        data.storageIssue === 'missingFolder') && { storageIssue: data.storageIssue }),
+      ...(Array.isArray(data.unavailableFiles) && {
+        unavailableFiles: data.unavailableFiles.filter(
+          (file): file is UnavailableFile =>
+            isDocument(file) &&
+            typeof file.id === 'string' &&
+            'reason' in file &&
+            typeof file.reason === 'string' &&
+            ['missingFile', 'missingFolder', 'unreadable'].includes(file.reason),
+        ),
+      }),
       ...(Array.isArray(emptyRequestFolders) && {
         emptyRequestFolders: standardFolders.filter((name) => emptyRequestFolders.includes(name)),
       }),
@@ -110,6 +125,38 @@ export class ProcessDocumentsApi {
         ...(record(data.permissions).canManageAccess === true ? { canManageAccess: true } : {}),
       },
     };
+  }
+
+  async checkIntegrity(query: { after?: string; documentId?: string }, signal?: AbortSignal): Promise<IntegrityPage> {
+    const data = responseData(
+      await this.transport.request({ url: 'processDocuments:checkIntegrity', method: 'post', data: query, signal }),
+    );
+    if (
+      typeof data.checked !== 'number' ||
+      !Array.isArray(data.issues) ||
+      (data.next !== undefined && (typeof data.next !== 'string' || data.next === query.after))
+    ) {
+      throw new Error('Не удалось получить результаты проверки документов.');
+    }
+    return { checked: data.checked, issues: data.issues, next: typeof data.next === 'string' ? data.next : undefined };
+  }
+
+  async documentEvents(before?: string): Promise<DocumentEventPage> {
+    const data = responseData(await this.request('documentEvents', { before }));
+    if (!Array.isArray(data.events)) throw new Error('Не удалось получить журнал документов.');
+    return { events: data.events, next: typeof data.next === 'string' ? data.next : undefined };
+  }
+
+  async restoreMissing(documentId: string, version: string, file: File) {
+    const data = new FormData();
+    data.append('documentId', documentId);
+    data.append('version', version);
+    appendDocumentFiles(data, [{ file, name: file.name }]);
+    await this.request('restoreMissing', data);
+  }
+
+  async forgetMissing(documentId: string, version: string) {
+    await this.request('forgetMissing', { documentId, version, confirm: true });
   }
 
   async upload(

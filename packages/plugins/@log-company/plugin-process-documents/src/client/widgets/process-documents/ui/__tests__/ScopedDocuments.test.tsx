@@ -14,6 +14,7 @@ import React from 'react';
 import { ConfigProvider, theme } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDocumentTab } from '../DocumentPreviewDialog';
+import { DocumentIntegrityDialog } from '../DocumentIntegrityDialog';
 import { ScopedDocuments } from '../ScopedDocuments';
 import { ShipmentWithOrders } from '../ShipmentWithOrders';
 import { FormDocumentListContext } from '../DocumentsList';
@@ -756,5 +757,130 @@ describe('Доступ к открытой папке', () => {
 
     await screen.findByText('Папка пуста');
     expect(screen.queryByRole('button', { name: /Доступ к папке/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Проверка целостности документов', () => {
+  beforeEach(() => {
+    request.mockReset();
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: (query: string) => ({
+        matches: false,
+        media: query,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+      }),
+    });
+  });
+
+  it('не показывает управление пропажей обычному пользователю и открывает другую ветку', async () => {
+    request.mockResolvedValue({
+      data: {
+        breadcrumbs: [],
+        files: [],
+        folders: [],
+        permissions: { canWrite: false, canDelete: false },
+        storageIssue: 'missingFolder',
+        unavailableFiles: [{ id: '4', title: 'Пропал.txt', reason: 'missingFolder' }],
+      },
+    });
+    const open = vi.fn();
+    render(<ScopedDocuments requestScope={scope} extraFolders={[{ id: '7', title: 'Контракты', open }]} />);
+    expect(await screen.findByText('Пропал.txt')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Проверить' })).toBeNull();
+    fireEvent.click(screen.getByText('Контракты'));
+    expect(open).toHaveBeenCalled();
+  });
+
+  it('проходит все страницы, отправляет выбранную копию и открывает журнал операций', async () => {
+    const version = 'b'.repeat(64);
+    const issue = {
+      id: '19',
+      owner: 'company:1',
+      title: 'Копия.txt',
+      size: 3,
+      folders: ['Файлы'],
+      reason: 'missingFolder',
+      version,
+    };
+    const changed = vi.fn();
+    const uploaded = vi.fn();
+    request.mockImplementation(async ({ url, data }) => {
+      if (url === 'processDocuments:checkIntegrity')
+        return {
+          data: data.after === '18' ? { checked: 1, issues: [issue] } : { checked: 18, issues: [], next: '18' },
+        };
+      if (url === 'processDocuments:restoreMissing') {
+        uploaded(data.get('documentId'), data.get('version'), data.get('filePaths'), data.get('files').size);
+        return { data: true };
+      }
+      if (url === 'processDocuments:documentEvents')
+        return {
+          data: {
+            events: [
+              {
+                id: '7',
+                kind: 'restored',
+                title: 'Копия.txt',
+                target: 'file',
+                targetId: '19',
+                actorId: '8',
+                owner: 'company:1',
+                occurredAt: '2026-01-01T00:00:00Z',
+              },
+            ],
+          },
+        };
+      throw new Error('Неверный запрос');
+    });
+    render(<DocumentIntegrityDialog api={new ProcessDocumentsApi(client)} onClose={vi.fn()} onChanged={changed} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить все документы' }));
+    expect(await screen.findByText('Проверено документов — 19. Проблем — 1.')).toBeInTheDocument();
+    const input = document.querySelector('input[type=file]');
+    if (!input) throw new Error('Нет кнопки загрузки');
+    fireEvent.change(input, { target: { files: [new File(['CRM'], 'Копия.txt', { type: 'text/plain' })] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Восстановить' }));
+    await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+    expect(uploaded).toHaveBeenCalledWith('19', version, JSON.stringify(['Копия.txt']), 3);
+    fireEvent.click(screen.getByRole('tab', { name: 'Журнал операций' }));
+    expect(await screen.findByText('Восстановление из копии')).toBeInTheDocument();
+  });
+
+  it('запрашивает подтверждение администратора и передаёт версию только после согласия', async () => {
+    const file = { id: '9', title: 'Утерян.txt', reason: 'missingFile' };
+    const version = 'a'.repeat(64);
+    let forgotten = false;
+    request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:checkIntegrity')
+        return { data: { checked: 1, issues: [{ ...file, version, size: 3, owner: 'company:1', folders: ['Акты'] }] } };
+      if (url === 'processDocuments:forgetMissing') {
+        forgotten = true;
+        return { data: true };
+      }
+      return {
+        data: {
+          breadcrumbs: [],
+          files: [],
+          folders: [],
+          permissions: { canManageAccess: true, canDelete: true, canWrite: true },
+          unavailableFiles: forgotten ? [] : [file],
+        },
+      };
+    });
+    render(<ScopedDocuments requestScope={scope} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Удалить запись' }));
+    expect(await screen.findByText('Удалить запись о пропавшем файле?')).toBeTruthy();
+    expect(forgotten).toBe(false);
+    const buttons = screen.getAllByRole('button', { name: 'Удалить запись' });
+    fireEvent.click(buttons[buttons.length - 1]);
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith({
+        url: 'processDocuments:forgetMissing',
+        method: 'post',
+        data: { documentId: '9', version, confirm: true },
+      }),
+    );
   });
 });

@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { DocumentIntegrityDialog } from './DocumentIntegrityDialog';
 import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Empty, Input, Spin, Typography, message } from 'antd';
 import {
@@ -144,6 +145,7 @@ export function CompanyFileWindows({
   const documents = useMemo(() => new ProcessDocumentsApi(client), [client]);
   const style = useDocumentsTheme();
   const [companies, setCompanies] = useState<CatalogItem[]>();
+  const [checking, setChecking] = useState(false);
   const [canManage, setCanManage] = useState(false);
   const [editing, setEditing] = useState<{ company?: CatalogItem }>();
   const [error, setError] = useState<string>();
@@ -313,12 +315,23 @@ export function CompanyFileWindows({
             }
           }}
         />
+        {canManage && <Button onClick={() => setChecking(true)}>Проверка документов</Button>}
         {canManage && (
           <Button icon={<LockOutlined aria-hidden="true" />} onClick={() => setEditing({})}>
             Права на документы
           </Button>
         )}
       </div>
+      {checking && canManage && (
+        <DocumentIntegrityDialog
+          api={documents}
+          onClose={() => setChecking(false)}
+          onChanged={() => {
+            onAccessChanged();
+            onDocumentsChanged();
+          }}
+        />
+      )}
       {editing && (
         <DocumentSectionAccessDialog
           api={documents}

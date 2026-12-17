@@ -29,6 +29,7 @@ import {
   openDocumentFolderDialog,
   openDocumentRenameDialog,
 } from './DocumentBrowser';
+import { DocumentIntegrityDialog, issueText } from './DocumentIntegrityDialog';
 import { DocumentsList, FormDocumentListContext } from './DocumentsList';
 import { DocumentFolderAccessDialog } from './DocumentFolderAccessDialog';
 import { openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
@@ -87,6 +88,7 @@ export function ScopedDocuments({
   const [modal, modalHolder] = Modal.useModal();
   const api = useMemo(() => new ProcessDocumentsApi(apiClient), [apiClient]);
   const [accessFolder, setAccessFolder] = useState<FolderItem>();
+  const [checkingId, setCheckingId] = useState<string>();
   const [preview, setPreview] = useState<FileItem>();
   const [emptyTrail, setEmptyTrail] = useState<CompanyRequestFolderName[]>([]);
   const gesture: FolderGesture = useRef();
@@ -98,6 +100,8 @@ export function ScopedDocuments({
     breadcrumbs,
     folders,
     files,
+    unavailableFiles,
+    storageIssue,
     emptyRequestFolders,
     virtualFolderWrite,
     canWrite: effectiveCanWrite,
@@ -245,7 +249,7 @@ export function ScopedDocuments({
     (file: FileItem) => {
       modal.confirm({
         title: `Удалить файл «${file.title}»?`,
-        content: 'Файл будет безвозвратно удалён из CRM и MinIO. Восстановить его будет невозможно.',
+        content: 'Файл будет безвозвратно удалён из CRM и хранилища. Восстановить его будет невозможно.',
         okText: 'Удалить',
         okButtonProps: { danger: true },
         cancelText: 'Отмена',
@@ -267,7 +271,7 @@ export function ScopedDocuments({
           title: `Удалить папку «${folder.title}»?`,
           content: `Будут удалены папка «${folder.title}», ${summary.folders || 0} вложенных папок и ${
             summary.files || 0
-          } файлов. Все файлы будут безвозвратно удалены из MinIO.`,
+          } файлов. Все файлы будут безвозвратно удалены из хранилища.`,
           okText: 'Удалить папку',
           okButtonProps: { danger: true },
           cancelText: 'Отмена',
@@ -335,6 +339,7 @@ export function ScopedDocuments({
     !readOnly &&
     !loading &&
     !error &&
+    !storageIssue &&
     !effectiveCanWrite;
   const rootLabel = title ?? rootTitle ?? 'Документы';
   const path = [...(catalog?.path ?? [rootLabel]), ...folderBreadcrumbs.map((crumb) => crumb.title)];
@@ -430,6 +435,50 @@ export function ScopedDocuments({
       )}
       {modalHolder}
       {error ? <Alert type="warning" showIcon message={error} /> : null}
+      {!error && storageIssue && (
+        <Alert
+          type="warning"
+          showIcon
+          message={issueText[storageIssue]}
+          action={
+            <Button loading={loading} onClick={load}>
+              Проверить повторно
+            </Button>
+          }
+        />
+      )}
+      {!error && !isVirtual && !!unavailableFiles?.length && (
+        <Alert
+          type="warning"
+          showIcon
+          message="Недоступные документы"
+          description={
+            <div style={{ maxHeight: 160, overflow: 'auto' }}>
+              {unavailableFiles.map((file) => (
+                <div key={file.id} style={{ overflowWrap: 'anywhere' }}>
+                  <strong>{file.title}</strong> — {issueText[file.reason]}
+                  {canManageAccess && !readOnly && (
+                    <Button type="link" disabled={loading} onClick={() => setCheckingId(file.id)}>
+                      Проверить
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          }
+        />
+      )}
+      {checkingId && canManageAccess && !readOnly && (
+        <DocumentIntegrityDialog
+          api={api}
+          documentId={checkingId}
+          onChanged={() => {
+            reportChange?.();
+            load();
+          }}
+          onClose={() => setCheckingId(undefined)}
+        />
+      )}
       {uploadDenied && <Alert type="info" showIcon message="У вас нет права загружать документы в разделе ВЭД." />}
       {hasPendingDraft ? (
         <Alert type="info" showIcon message="Документы будут прикреплены к карточке ДТ после сохранения формы." />
@@ -493,7 +542,9 @@ export function ScopedDocuments({
               }),
           })),
         ]}
-        hasOtherEntries={!isVirtual && !!(children && folderId === rootFolderId)}
+        hasOtherEntries={
+          !!storageIssue || (!isVirtual && (!!unavailableFiles?.length || !!(children && folderId === rootFolderId)))
+        }
         folderNavigation={{
           folders: isVirtual ? [] : folders,
           folderId: isVirtual || folderId === rootFolderId ? null : folderId,
