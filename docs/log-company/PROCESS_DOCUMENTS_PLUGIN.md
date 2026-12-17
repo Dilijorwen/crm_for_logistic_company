@@ -1,5 +1,8 @@
 # Блок «Документы»
 
+Версия `2.0.138` поддерживает изменение свойств при копировании файлов с рабочего стола Windows на [диск WebDAV](#диск-webdav).
+Миграция добавляет необязательное поле `process_documents.file_properties` для свойств файла. Существующие файлы остаются на месте.
+
 Версия `2.0.137` вместе с плагином процессов `2.0.160` откладывает загрузку документов ТС и карточек ДТ до первого выбора соответствующего ТС. При переключении между уже открытыми вкладками блоки документов остаются подключёнными, чтобы сохранить временные файлы.
 
 С версии `2.0.136` при создании нескольких ТС в одном процессе черновики файлов передаются отдельно для каждого ТС в `_workspaceRunDocuments` и для каждой новой карточки в `_workspaceShipmentDocuments`. Публикация проходит в транзакции создания процесса. При сбое черновики остаются доступны для повторного сохранения.
@@ -220,7 +223,7 @@ yarn build @log-company/plugin-file-storage @log-company/plugin-process-document
 yarn tar @log-company/plugin-file-storage @log-company/plugin-process-documents
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.62.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.137.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.138.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```
@@ -261,6 +264,15 @@ docker compose restart app
   Блокировку можно продлевать, срок каждого продления ограничен часом. Блокировки действуют для запросов
   WebDAV в одном процессе приложения и сбрасываются при его перезапуске. Изменения через CRM и напрямую по SMB
   по-прежнему проверяются отдельно. Перед проверкой на Windows выберите новое имя и сверьте содержимое TXT в CRM.
+- При копировании Проводник передаёт свойства файла через `PROPPATCH` до и после записи содержимого.
+  Для файла с правом замены можно установить и снять `Win32FileAttributes`, `Win32CreationTime`,
+  `Win32LastAccessTime` и `Win32LastModifiedTime` из пространства имён `urn:schemas-microsoft-com:`.
+  При активной блокировке нужен её токен. CRM сохраняет все изменения одного запроса в одной транзакции.
+  Неподдерживаемое свойство получает статус 403, остальные свойства того же запроса получают 424.
+  Эти значения отображаются на диске WebDAV. Права CRM, время версии на SMB и даты аудита остаются прежними.
+  После изменения файла на SMB диск снова показывает фактическое время изменения.
+  Для проверки скопируйте с рабочего стола непустой TXT с уникальным именем, обновите папку в CRM,
+  скачайте файл и сравните содержимое с оригиналом.
 
 ## Файловый менеджер компаний
 

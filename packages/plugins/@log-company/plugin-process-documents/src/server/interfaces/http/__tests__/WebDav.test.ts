@@ -83,6 +83,7 @@ async function setup() {
       if (files.length) expect(await readFile(files[0].path, 'utf8')).toBe('test');
     }),
     replaceShared: vi.fn(),
+    updateSharedProperties: vi.fn(),
   };
   const actions = {
     companyFileCatalog,
@@ -272,8 +273,98 @@ const lockBody = `<?xml version="1.0" encoding="utf-8"?>
 <D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope>
 <D:locktype><D:write/></D:locktype><D:owner><D:href>Windows</D:href></D:owner></D:lockinfo>`;
 
+const update = (properties: string) =>
+  `<D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:schemas-microsoft-com:">
+    <D:set><D:prop>${properties}</D:prop></D:set>
+  </D:propertyupdate>`;
+const attributes = '<Z:Win32FileAttributes>00000020</Z:Win32FileAttributes>';
+const timestamp = 'Thu, 17 Dec 2026 01:55:00 GMT';
+
 describe('Блокировки WebDAV в Проводнике', () => {
   const file = company + '/Акт.txt';
+
+  it('принимает свойства Проводника до и после записи содержимого и возвращает их при чтении', async () => {
+    const { dav, actions, directory } = await setup();
+    await dav('OPTIONS', '/', '').expect('Allow', /PROPPATCH/);
+    const lock = await dav('LOCK', file).send(lockBody).expect(200);
+    const condition = '(' + lock.headers['lock-token'] + ')';
+    const patch = (body: string) => dav('PROPPATCH', file).set('If', condition).send(update(body));
+    const first = await patch(attributes).expect(207);
+    expect(first.text).toContain('HTTP/1.1 200 OK');
+    expect(first.text).toContain(encodeURI(file).replace('&', '%26'));
+    expect(first.text).toContain('Win32FileAttributes');
+    expect(actions.uploadFiles.updateSharedProperties).toHaveBeenCalledWith(
+      expect.objectContaining({ id: '7' }),
+      { attributes: 32 },
+      expect.objectContaining({ userId: '8' }),
+    );
+    await dav('HEAD', file).expect(200);
+    await dav('PUT', file).set('If', condition).send('test').expect(204);
+    const dates = ['Win32CreationTime', 'Win32LastAccessTime', 'Win32LastModifiedTime']
+      .map((field) => `<Z:${field}>${timestamp}</Z:${field}>`)
+      .join('');
+    await patch(dates).expect(207);
+    const iso = new Date(timestamp).toISOString();
+    expect(actions.uploadFiles.updateSharedProperties.mock.calls[1][1]).toEqual({
+      created: iso,
+      accessed: iso,
+      modified: iso,
+    });
+    await dav('UNLOCK', file).set('Lock-Token', lock.headers['lock-token']).expect(204);
+    Object.assign(directory.files[0], {
+      fileProperties: { created: iso, accessed: iso, modified: iso, attributes: 0x22, contentModifiedAt: 5000 },
+    });
+    const listing = await dav('PROPFIND', file).expect(207);
+    expect(listing.text).toContain('>00000022</Win32FileAttributes>');
+    expect(listing.text).toContain('>' + timestamp + '</Win32LastAccessTime>');
+    expect(listing.text).toContain('<D:creationdate>' + iso + '</D:creationdate>');
+    expect(listing.text).toContain('<D:getlastmodified>' + timestamp + '</D:getlastmodified>');
+    await dav('GET', file).expect(200).expect('Last-Modified', timestamp);
+    directory.files[0].updatedAt = new Date(6000);
+    await dav('HEAD', file).expect(200).expect('Last-Modified', new Date(6000).toUTCString());
+    await dav('PROPPATCH', file)
+      .send(
+        '<propertyupdate xmlns="DAV:"><remove><prop><Win32FileAttributes xmlns="urn:schemas-microsoft-com:"/></prop></remove></propertyupdate>',
+      )
+      .expect(207);
+    expect(actions.uploadFiles.updateSharedProperties.mock.calls[2][1]).toEqual({ attributes: null });
+    expect(actions.deleteFile.execute).not.toHaveBeenCalled();
+  });
+
+  it('не применяет часть запроса при защищённых и ошибочных свойствах', async () => {
+    const { dav, actions } = await setup();
+    const patch = (body: string) => dav('PROPPATCH', file).send(body);
+    const denied = await patch(update(attributes + '<D:getetag>fake</D:getetag>')).expect(207);
+    expect(denied.text).toContain('HTTP/1.1 403 Forbidden');
+    expect(denied.text).toContain('HTTP/1.1 424 Failed Dependency');
+    expect(denied.text).not.toContain('200 OK');
+    await patch(update('<Z:Win32LastModifiedTime>yesterday</Z:Win32LastModifiedTime>')).expect(400);
+    await patch(update('<Z:Win32FileAttributes>00000010</Z:Win32FileAttributes>')).expect(400);
+    await patch(update(attributes + attributes)).expect(400);
+    await patch(update('<Z:Win32CreationTime><D:prop/></Z:Win32CreationTime>')).expect(400);
+    await patch('<!DOCTYPE x>' + update(attributes)).expect(400);
+    await patch(update(' '.repeat(17000))).expect(413);
+    await patch('<broken>').expect(400);
+    expect(actions.uploadFiles.updateSharedProperties).not.toHaveBeenCalled();
+  });
+
+  it('защищает свойства теми же правами, версией и блокировкой, что и содержимое', async () => {
+    const { dav, actions, directory } = await setup();
+    const body = update(attributes);
+    await dav('PROPPATCH', file, '').send(body).expect(401);
+    await dav('PROPPATCH', company + '/Нет.txt')
+      .send(body)
+      .expect(404);
+    await dav('PROPPATCH', company).send(body).expect(403);
+    await dav('PROPPATCH', file).set('If-Match', '"other"').send(body).expect(412);
+    directory.permissions.canDelete = false;
+    await dav('PROPPATCH', file).send(body).expect(403);
+    directory.permissions.canDelete = true;
+    await dav('LOCK', file).send(lockBody).expect(200);
+    await dav('PROPPATCH', file).send(body).expect(423);
+    await dav('PROPPATCH', file).set('If', '(<opaquelocktoken:wrong>)').send(body).expect(412);
+    expect(actions.uploadFiles.updateSharedProperties).not.toHaveBeenCalled();
+  });
 
   it('не блокирует для записи файл с преобразованным именем, сохраняя чтение и переименование', async () => {
     const { dav, actions, directory } = await setup();

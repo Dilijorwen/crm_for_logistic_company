@@ -45,6 +45,7 @@ interface FolderRow {
 }
 
 interface DocumentRow {
+  file_properties?: ProcessDocumentRecord['fileProperties'] | string | null;
   id: string | number | bigint;
   title: string;
   original_filename: string;
@@ -435,6 +436,18 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     if (!rows.length) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ больше не существует.');
   }
 
+  async updateFileProperties(
+    id: string,
+    properties: NonNullable<ProcessDocumentRecord['fileProperties']>,
+    transaction: TransactionContext,
+  ): Promise<void> {
+    const [rows] = await this.plugin.db.sequelize.query(
+      `update ${DOCUMENTS_COLLECTION} set file_properties = :properties where id = :id returning id`,
+      { replacements: { id, properties: JSON.stringify(properties) }, transaction: this.asTransaction(transaction) },
+    );
+    if (!rows.length) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ больше не существует.');
+  }
+
   async hasSharedDocuments(
     scope: DocumentScope,
     folderId: string | null,
@@ -553,6 +566,8 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
 
   private mapDocument(row: DocumentRow): ProcessDocumentRecord {
     return {
+      fileProperties:
+        typeof row.file_properties === 'string' ? JSON.parse(row.file_properties) : row.file_properties ?? undefined,
       id: String(row.id),
       title: row.title,
       originalFilename: row.original_filename,

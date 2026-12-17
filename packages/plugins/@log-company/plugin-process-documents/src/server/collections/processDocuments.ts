@@ -23,6 +23,7 @@ export default defineCollection({
   filterTargetKey: ['id'],
   migrationRules: ['overwrite', 'schema-only'],
   fields: [
+    { type: 'jsonb', name: 'file_properties', hidden: true },
     { type: 'string', name: 'company_area', hidden: true },
     { type: 'bigInt', name: 'company_id', hidden: true },
     { type: 'bigInt', name: 'cargo_order_id', hidden: true },

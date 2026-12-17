@@ -23,9 +23,10 @@ import type { UploadedDocumentFile } from '../../../application/UploadProcessDoc
 import type { ProcessDocumentsActions } from '../ProcessDocumentsController';
 import { DavError, drivePath, locate } from './DrivePath';
 import { etag, propfind } from './Properties';
+import { proppatch } from './PropertyUpdate';
 import { WebDavLocks } from './WebDavLocks';
 
-const methods = ['OPTIONS', 'PROPFIND', 'HEAD', 'GET', 'MKCOL', 'PUT', 'DELETE', 'MOVE', 'LOCK', 'UNLOCK'];
+const methods = ['OPTIONS', 'PROPFIND', 'PROPPATCH', 'HEAD', 'GET', 'MKCOL', 'PUT', 'DELETE', 'MOVE', 'LOCK', 'UNLOCK'];
 type Target = Awaited<ReturnType<typeof locate>>;
 type Operations = Pick<ProcessDocumentsActions, 'uploadFiles' | 'deleteFile' | 'deleteFolder' | 'renameEntry'>;
 
@@ -58,7 +59,8 @@ async function download(ctx: Context, file: DriveFile, head: boolean) {
   ctx.type = 'application/octet-stream';
   ctx.set('X-Content-Type-Options', 'nosniff');
   ctx.set('ETag', etag(file));
-  if (file.modified) ctx.lastModified = new Date(file.modified);
+  const modified = file.fileProperties?.modified ?? file.modified;
+  if (modified) ctx.lastModified = new Date(modified);
   if (file.size !== undefined) ctx.length = file.size;
   if (ctx.get('if-none-match') === etag(file) || ctx.get('if-none-match') === '*') {
     ctx.status = 304;
@@ -196,7 +198,14 @@ export class WebDavController {
         checkConditions(ctx, entry);
         await this.locks.change(ctx, method, actor.userId, path, entry, async () => {
           if (method === 'PUT' || method === 'MKCOL') await this.create(ctx, method, target, actor);
-          else if (method === 'DELETE') await this.remove(ctx, entry, actor);
+          else if (method === 'PROPPATCH') {
+            if (!entry) throw new DavError(404);
+            if (entry.kind !== 'file' || !entry.replace) throw new DavError(403);
+            const previous = entry.replace;
+            await proppatch(ctx, entry, path, (changes) =>
+              this.actions.uploadFiles.updateSharedProperties(previous, changes, actor),
+            );
+          } else if (method === 'DELETE') await this.remove(ctx, entry, actor);
           else if (method === 'MOVE') await this.rename(ctx, target, actor);
           else throw new DavError(405);
         });

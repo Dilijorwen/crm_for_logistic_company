@@ -19,7 +19,7 @@ import type { DownloadProcessDocument } from './DownloadProcessDocument';
 import type { ListProcessDocuments, ListProcessDocumentsInput } from './ListProcessDocuments';
 import type { CatalogListQuery, ReadCompanyFileCatalog } from './ReadCompanyFileCatalog';
 import type { ReadPermitCatalog } from './ReadPermitCatalog';
-import type { DocumentActor, ProcessDocumentRecord } from './ports/ProcessDocumentsRepository';
+import type { DocumentActor, DocumentFileProperties, ProcessDocumentRecord } from './ports/ProcessDocumentsRepository';
 
 type Scope = Omit<ListProcessDocumentsInput, 'actor' | 'draftToken' | 'folderId'>;
 export interface DriveDestination extends Scope {
@@ -43,6 +43,7 @@ export interface DriveFile extends Entry {
   id: string;
   size?: number;
   mimeType?: string;
+  fileProperties?: DocumentFileProperties;
   replace?: ProcessDocumentRecord;
   open(): Promise<{ content: unknown; size?: number }>;
 }
@@ -234,6 +235,7 @@ export class DocumentDrive {
     };
     for (const name of result.emptyRequestFolders ?? []) entries.push(pending([name]));
     for (const file of result.files) {
+      const properties = file.fileProperties;
       entries.push({
         kind: 'file',
         id: file.id,
@@ -241,6 +243,11 @@ export class DocumentDrive {
         size: file.fileSize,
         mimeType: file.mimeType,
         modified: file.updatedAt ?? file.createdAt,
+        fileProperties: properties && {
+          ...properties,
+          modified:
+            properties.contentModifiedAt === new Date(file.updatedAt ?? 0).getTime() ? properties.modified : undefined,
+        },
         change: editable
           ? { id: file.id, canRename: result.permissions.canRename, canDelete: result.permissions.canDelete }
           : undefined,

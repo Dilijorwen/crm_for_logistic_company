@@ -11,6 +11,39 @@ import { Database } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { expect, it } from 'vitest';
 import { NocoBaseProcessDocumentsRepository } from '../NocoBaseProcessDocumentsRepository';
+import AddFileProperties from '../../../../migrations/20261217010000-document-file-properties';
+
+it('добавляет свойства к существующим документам и откатывает изменение целиком', async () => {
+  const db = new Database({ dialect: 'sqlite', storage: ':memory:', logging: false });
+  try {
+    const repository = new NocoBaseProcessDocumentsRepository({ db } as unknown as Plugin);
+    await db.sequelize.query('create table process_documents (id text primary key, title text, storage_key text)');
+    await db.sequelize.query("insert into process_documents values ('7','Акт.txt','smb:7')");
+    const migration = new AddFileProperties({
+      db,
+      sequelize: db.sequelize,
+      queryInterface: db.sequelize.getQueryInterface(),
+    });
+    await migration.up();
+    expect((await repository.findDocumentById('7')).fileProperties).toBeUndefined();
+    const properties = { attributes: 32, created: '2026-12-17T01:55:00.000Z' };
+    await repository.withTransaction((tx) => repository.updateFileProperties('7', properties, tx));
+    await migration.up();
+    await expect(
+      repository.withTransaction(async (tx) => {
+        await repository.updateFileProperties('7', { attributes: 2 }, tx);
+        await repository.updateFileProperties('8', {}, tx);
+      }),
+    ).rejects.toMatchObject({ code: 'DOCUMENT_NOT_FOUND' });
+    expect(await repository.findDocumentById('7')).toMatchObject({
+      fileProperties: properties,
+      title: 'Акт.txt',
+      storageKey: 'smb:7',
+    });
+  } finally {
+    await db.close();
+  }
+});
 
 it('проверяет сетевые файлы только в нужной ветке и сохраняет метаданные в транзакции', async () => {
   const db = new Database({ dialect: 'sqlite', storage: ':memory:', logging: false });

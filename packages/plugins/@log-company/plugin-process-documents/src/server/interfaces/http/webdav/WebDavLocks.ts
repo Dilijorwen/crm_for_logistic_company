@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { SaxesParser } from 'saxes';
 import type { DriveEntry, DriveFile } from '../../../application/DocumentDrive';
 import { DavError, drivePath, href } from './DrivePath';
+import { readXmlBody } from './XmlBody';
 
 const exclusiveWrite = '<D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype>';
 export const supportedLock = '<D:lockentry>' + exclusiveWrite + '</D:lockentry>';
@@ -67,17 +68,8 @@ function condition(ctx: Context, path: string[]): string | undefined {
 }
 
 async function isLockRefresh(ctx: Context) {
-  const maxBytes = 16 * 1024;
-  if (ctx.request.length > maxBytes) throw new DavError(413);
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of ctx.req) {
-    size += chunk.length;
-    if (size > maxBytes) throw new DavError(413);
-    chunks.push(chunk);
-  }
-  if (!ctx.req.complete || (ctx.request.length != null && ctx.request.length !== size)) throw new DavError(400);
-  if (!size) return true;
+  const body = await readXmlBody(ctx);
+  if (!body) return true;
   const parser = new SaxesParser({ xmlns: true });
   const stack: string[] = [];
   const seen = new Set<string>();
@@ -104,7 +96,7 @@ async function isLockRefresh(ctx: Context) {
     stack.push(local);
   });
   parser.on('closetag', () => stack.pop());
-  parser.write(Buffer.concat(chunks).toString('utf8')).close();
+  parser.write(body).close();
   if (!seen.has('exclusive') || !seen.has('write')) fail();
   return false;
 }

@@ -111,6 +111,10 @@ function dependencies(
       const index = documents.findIndex((item) => item.id === id);
       if (index >= 0) documents[index] = { ...documents[index], ...metadata };
     }),
+    updateFileProperties: vi.fn(async (id: string, fileProperties: ProcessDocumentRecord['fileProperties']) => {
+      const index = documents.findIndex((item) => item.id === id);
+      if (index >= 0) documents[index] = { ...documents[index], fileProperties };
+    }),
     listFolderTitles: async (scope: DocumentScope, parentFolderId: string | null) =>
       folders
         .filter((folder) => folder.parentFolderId === parentFolderId && recordMatchesScope(folder, scope))
@@ -207,6 +211,47 @@ function dependencies(
 }
 
 describe('document storage lifecycle', () => {
+  it('обновляет свойства диска без изменения байтов и времени версии на SMB, отклоняет устаревшие правки', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-file-properties-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), 'test');
+      const deps = dependencies(new MountedDocumentShare(root));
+      const request = {
+        companyId: '10',
+        companyArea: 'company' as const,
+        shipmentId: null,
+        folderId: null,
+        draftToken: null,
+        actor,
+      };
+      const file = { path: join(root, 'source'), originalName: 'Акт.txt', size: 3, mimeType: 'text/plain' };
+      await writeFile(file.path, 'abc');
+      await deps.upload.execute({ ...request, files: [file] });
+      const read = async () => (await deps.list.execute(request)).files[0];
+      const original = await read();
+      const modified = '2026-12-17T01:55:00.000Z';
+      await deps.upload.updateSharedProperties(original, { attributes: 32, modified }, actor);
+      await deps.upload.updateSharedProperties(original, { created: modified, attributes: null }, actor);
+      const current = await read();
+      expect(current.fileProperties).toEqual({
+        modified,
+        created: modified,
+        contentModifiedAt: new Date(original.updatedAt).getTime(),
+      });
+      expect(current.updatedAt).toEqual(original.updatedAt);
+      const path = join(root, 'Компании', '10', 'Файлы', file.originalName);
+      expect(await readFile(path, 'utf8')).toBe('abc');
+      await writeFile(path, 'Другая версия');
+      await read();
+      await expect(deps.upload.updateSharedProperties(original, { attributes: 2 }, actor)).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_CONFLICT',
+      });
+      expect(deps.repository.updateFileProperties).toHaveBeenCalledTimes(2);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it('заменяет содержимое для сетевого диска с сохранением ID, проверкой версии и откатом при ошибке БД', async () => {
     const root = await mkdtemp(join(tmpdir(), 'crm-drive-'));
     try {

@@ -36,7 +36,17 @@ export interface DocumentFolderRecord extends CompanyDocumentTarget {
   author?: string;
 }
 
+export interface DocumentFileProperties {
+  created?: string;
+  accessed?: string;
+  modified?: string;
+  attributes?: number;
+}
+
+export type DocumentFilePropertyChanges = { [K in keyof DocumentFileProperties]?: DocumentFileProperties[K] | null };
+
 export interface ProcessDocumentRecord extends CompanyDocumentTarget {
+  fileProperties?: DocumentFileProperties & { contentModifiedAt?: number };
   id: string;
   title: string;
   originalFilename: string;
@@ -132,6 +142,11 @@ export interface ProcessDocumentsRepository {
   renameEntry(kind: 'folder' | 'file', id: string, title: string, transaction: TransactionContext): Promise<void>;
   replaceDocumentStorageKey(id: string, key: string, transaction: TransactionContext): Promise<void>;
   updateDocumentMetadata(id: string, metadata: SharedDocumentMetadata, transaction: TransactionContext): Promise<void>;
+  updateFileProperties(
+    id: string,
+    properties: NonNullable<ProcessDocumentRecord['fileProperties']>,
+    transaction: TransactionContext,
+  ): Promise<void>;
   hasSharedDocuments(scope: DocumentScope, folderId: string | null, transaction?: TransactionContext): Promise<boolean>;
   deleteFolder(id: string, transaction?: TransactionContext): Promise<void>;
   deleteDocument(id: string, transaction?: TransactionContext): Promise<void>;

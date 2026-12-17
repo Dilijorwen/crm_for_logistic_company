@@ -13,10 +13,11 @@ import { SaxesParser } from 'saxes';
 import type { DriveEntry, DriveFile } from '../../../application/DocumentDrive';
 import { DavError, driveNames, href } from './DrivePath';
 import { supportedLock, type WebDavLocks } from './WebDavLocks';
+import { readXmlBody } from './XmlBody';
 
 const dav = 'DAV:';
-const microsoft = 'urn:schemas-microsoft-com:';
-const xml = (text: string) =>
+export const microsoft = 'urn:schemas-microsoft-com:';
+export const xml = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export function etag(entry: DriveFile) {
@@ -24,18 +25,18 @@ export function etag(entry: DriveFile) {
   return '"' + createHash('sha256').update(JSON.stringify(data)).digest('hex') + '"';
 }
 
+export function propertyStatus(properties: string, code: string) {
+  return properties
+    ? '<D:propstat><D:prop>' + properties + '</D:prop><D:status>HTTP/1.1 ' + code + '</D:status></D:propstat>'
+    : '';
+}
+
 type Property = { local: string; uri: string };
 type Selection = { mode: 'allprop' | 'propname' | 'prop'; properties: Property[] };
 
 async function selection(context: Context): Promise<Selection> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of context.req) {
-    size += chunk.length;
-    if (size > 65536) throw new DavError(413);
-    chunks.push(chunk);
-  }
-  if (!size) return { mode: 'allprop', properties: [] };
+  const body = await readXmlBody(context, 65536);
+  if (!body) return { mode: 'allprop', properties: [] };
   const parser = new SaxesParser({ xmlns: true });
   let depth = 0;
   let mode: Selection['mode'] | undefined;
@@ -61,7 +62,7 @@ async function selection(context: Context): Promise<Selection> {
   parser.on('error', () => {
     throw new DavError(400);
   });
-  parser.write(Buffer.concat(chunks).toString('utf8')).close();
+  parser.write(body).close();
   if (!mode) throw new DavError(400);
   return { mode, properties };
 }
@@ -75,45 +76,45 @@ function response(entry: DriveEntry, path: string[], request: Selection, locks: 
     ['ishidden', '0'],
     ['iscollection', directory ? '1' : '0'],
   ]);
-  if (entry.modified) {
-    const date = new Date(entry.modified);
-    fields.set('getlastmodified', date.toUTCString());
-    fields.set('creationdate', date.toISOString());
-  }
+  const properties = entry.kind === 'file' ? entry.fileProperties : undefined;
+  const modified = properties?.modified ?? entry.modified;
+  const created = properties?.created ?? entry.modified;
+  if (modified) fields.set('getlastmodified', new Date(modified).toUTCString());
+  if (created) fields.set('creationdate', new Date(created).toISOString());
   if (entry.kind === 'file') {
     if (entry.size !== undefined) fields.set('getcontentlength', String(entry.size));
     fields.set('getetag', xml(etag(entry)));
     fields.set('supportedlock', entry.replace ? supportedLock : '');
     fields.set('lockdiscovery', locks.discovery(entry, path));
   }
-  const attributes = directory ? '00000010' : entry.replace ? '00000020' : '00000021';
+  const attributes = directory ? 0x10 : (properties?.attributes ?? 0x20) | (entry.replace ? 0 : 1);
+  const windows = new Map([['Win32FileAttributes', attributes.toString(16).padStart(8, '0')]]);
+  if (properties?.created) windows.set('Win32CreationTime', new Date(properties.created).toUTCString());
+  if (properties?.accessed) windows.set('Win32LastAccessTime', new Date(properties.accessed).toUTCString());
+  if (properties?.modified) windows.set('Win32LastModifiedTime', new Date(properties.modified).toUTCString());
+  if (attributes & 2) fields.set('ishidden', '1');
   const requested =
     request.mode === 'prop'
       ? request.properties
       : [
           ...Array.from(fields.keys(), (local) => ({ local, uri: dav })),
-          { local: 'Win32FileAttributes', uri: microsoft },
+          ...Array.from(windows.keys(), (local) => ({ local, uri: microsoft })),
         ];
   let present = '';
   let absent = '';
   for (const { local, uri } of requested) {
-    const value =
-      uri === dav ? fields.get(local) : uri === microsoft && local === 'Win32FileAttributes' ? attributes : undefined;
+    const value = uri === dav ? fields.get(local) : uri === microsoft ? windows.get(local) : undefined;
     const tag = uri === dav ? 'D:' + local : local;
     const namespace = uri === dav ? '' : ' xmlns="' + xml(uri) + '"';
     if (value === undefined) absent += '<' + tag + namespace + '/>';
     else present += '<' + tag + namespace + '>' + (request.mode === 'propname' ? '' : value) + '</' + tag + '>';
   }
-  const status = (properties: string, code: string) =>
-    properties
-      ? '<D:propstat><D:prop>' + properties + '</D:prop><D:status>HTTP/1.1 ' + code + '</D:status></D:propstat>'
-      : '';
   return (
     '<D:response><D:href>' +
     xml(href(path, entry)) +
     '</D:href>' +
-    status(present, '200 OK') +
-    status(absent, '404 Not Found') +
+    propertyStatus(present, '200 OK') +
+    propertyStatus(absent, '404 Not Found') +
     '</D:response>'
   );
 }

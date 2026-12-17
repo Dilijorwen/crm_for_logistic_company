@@ -28,6 +28,7 @@ import type {
 } from './ports/DocumentStorage';
 import type {
   DocumentActor,
+  DocumentFilePropertyChanges,
   DocumentFolderRecord,
   ProcessDocumentRecord,
   ProcessDocumentsRepository,
@@ -77,27 +78,56 @@ export class UploadProcessDocuments {
     return scope;
   }
 
+  private async lockForEdit(expected: ProcessDocumentRecord, actor: DocumentActor, tx: TransactionContext) {
+    if (!this.shared || !isSharedDocumentKey(expected.storageKey)) {
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Файл недоступен для замены.');
+    }
+    const scope = await this.scopeService.resolveForDocument(expected, null, 'write', actor, tx);
+    await this.repository.lockDocumentScope(scope, tx);
+    const current = await this.scopeService.requireDocument(expected.id, tx);
+    assertRecordMatchesScope(current, scope);
+    await this.scopeService.resolveForDocument(current, null, 'write', actor, tx);
+    await this.scopeService.resolveForDocument(current, null, 'delete', actor, tx);
+    if (
+      current.title !== expected.title ||
+      current.folderId !== expected.folderId ||
+      current.storageKey !== expected.storageKey ||
+      current.fileSize !== expected.fileSize ||
+      new Date(current.updatedAt ?? 0).getTime() !== new Date(expected.updatedAt ?? 0).getTime()
+    ) {
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Документ изменился. Обновите папку.');
+    }
+    return { scope, current };
+  }
+
+  async updateSharedProperties(
+    expected: ProcessDocumentRecord,
+    changes: DocumentFilePropertyChanges,
+    actor: DocumentActor,
+  ) {
+    await this.repository.withTransaction(async (tx) => {
+      const { current } = await this.lockForEdit(expected, actor, tx);
+      const properties = { ...current.fileProperties };
+      for (const key of ['created', 'accessed', 'modified', 'attributes'] as const) {
+        const value = changes[key];
+        if (value === undefined) continue;
+        if (value === null) delete properties[key];
+        else Object.assign(properties, { [key]: value });
+      }
+      // The SMB modification time is the version used to detect concurrent changes.
+      if (changes.modified === null) delete properties.contentModifiedAt;
+      else if (changes.modified) properties.contentModifiedAt = new Date(current.updatedAt ?? 0).getTime();
+      await this.repository.updateFileProperties(current.id, properties, tx);
+    });
+  }
+
   async replaceShared(expected: ProcessDocumentRecord, file: UploadedDocumentFile, actor: DocumentActor) {
     const shared = this.shared;
-    if (!shared || !isSharedDocumentKey(expected.storageKey) || file.originalName !== expected.title) {
+    if (!shared || file.originalName !== expected.title) {
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Файл недоступен для замены.');
     }
     await shared.edit(async (tx, record) => {
-      const scope = await this.scopeService.resolveForDocument(expected, null, 'write', actor, tx);
-      await this.repository.lockDocumentScope(scope, tx);
-      const current = await this.scopeService.requireDocument(expected.id, tx);
-      assertRecordMatchesScope(current, scope);
-      await this.scopeService.resolveForDocument(current, null, 'write', actor, tx);
-      await this.scopeService.resolveForDocument(current, null, 'delete', actor, tx);
-      if (
-        current.title !== expected.title ||
-        current.folderId !== expected.folderId ||
-        current.storageKey !== expected.storageKey ||
-        current.fileSize !== expected.fileSize ||
-        new Date(current.updatedAt ?? 0).getTime() !== new Date(expected.updatedAt ?? 0).getTime()
-      ) {
-        throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Документ изменился. Обновите папку.');
-      }
+      const { scope, current } = await this.lockForEdit(expected, actor, tx);
       const previous = await shared.removeFile(scope, current, tx, true);
       if (!previous) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ больше не существует.');
       record(previous);
