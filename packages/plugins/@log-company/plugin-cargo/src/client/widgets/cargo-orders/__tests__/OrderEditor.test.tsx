@@ -169,6 +169,27 @@ describe('карточка карго', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it.each(['-1 250,00', '−123', '1e3', '15+20', '2,5.6'])(
+    'сохраняет ошибочный ввод %s для исправления, не отправляя платёж',
+    async (value) => {
+      update.mockResolvedValue({ data: { data: [order] } });
+      const saved = vi.fn();
+      render(<OrderEditor order={order} onSaved={saved} />);
+      const amount = await screen.findByLabelText('Сумма, ₽');
+      fireEvent.change(amount, { target: { value } });
+      fireEvent.blur(amount);
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+      expect(await screen.findByText('Введите неотрицательное число')).toBeTruthy();
+      expect(amount).toHaveValue(value);
+      expect(update).not.toHaveBeenCalled();
+      expect(saved).not.toHaveBeenCalled();
+      fireEvent.change(amount, { target: { value: '1 250,00 ₽' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+      await waitFor(() => expect(saved).toHaveBeenCalledWith(order.id));
+      expect(update.mock.calls[0][0].values.payments[0].amount).toBe('1250.00');
+    },
+  );
+
   it('показывает три знака курса и считает затраты по отправляемому значению', async () => {
     update.mockResolvedValue({ data: { data: [order] } });
     const existing: Order = {

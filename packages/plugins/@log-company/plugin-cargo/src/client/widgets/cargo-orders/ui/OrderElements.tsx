@@ -17,6 +17,7 @@ import { DecimalInput, formatDecimal } from '@log-company/plugin-process-governa
 import { ReferenceSelect } from './ReferenceSelect';
 
 export const required = { required: true, message: 'Заполните поле' };
+export const decimalRule = { pattern: /^\d+(?:\.\d+)?$/, message: 'Введите неотрицательное число' };
 export function OrderBackButton({ onClose, disabled }: { onClose: () => void; disabled?: boolean }) {
   return (
     <Button type="text" disabled={disabled} icon={<ArrowLeftOutlined aria-hidden />} onClick={onClose}>
@@ -116,7 +117,13 @@ export function ChinaCost() {
     >
       <Typography.Text>Расход на оплату в КНР</Typography.Text>
       <Typography.Text strong>
-        <Rubles value={currency && calculateChinaCost(amount, rate)} />
+        <Rubles
+          value={
+            currency && decimalRule.pattern.test(amount) && decimalRule.pattern.test(rate)
+              ? calculateChinaCost(amount, rate)
+              : null
+          }
+        />
       </Typography.Text>
     </Flex>
   );
@@ -129,7 +136,8 @@ export function PaymentFields({ editable }: { editable: boolean }) {
     <Card
       title="Поступления от клиента"
       extra={
-        amounts.length > 0 && (
+        amounts.length > 0 &&
+        amounts.every(({ amount }) => decimalRule.pattern.test(String(amount))) && (
           <Typography.Text strong>
             <Rubles value={totalPayments(amounts)} />
           </Typography.Text>
@@ -179,9 +187,9 @@ export function PaymentFields({ editable }: { editable: boolean }) {
                   <Form.Item
                     name={[field.name, 'amount']}
                     label="Сумма, ₽"
-                    rules={[required, { pattern: /[1-9]/, message: 'Сумма должна быть больше нуля' }]}
+                    rules={[required, decimalRule, { pattern: /[1-9]/, message: 'Сумма должна быть больше нуля' }]}
                   >
-                    <DecimalInput style={{ width: '100%' }} precision={2} disabled={!editable} />
+                    <DecimalInput preserveInvalidInput style={{ width: '100%' }} precision={2} disabled={!editable} />
                   </Form.Item>
                 </div>
                 <div

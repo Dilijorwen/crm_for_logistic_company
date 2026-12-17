@@ -14,7 +14,15 @@ import { Alert, Button, Card, Collapse, Flex, Form, Input, Select, Spin, Typogra
 import { CARGO_PURCHASE_RATE_SCALE, CARGO_STATUS_LABELS } from '../../../../contracts/cargo';
 import { CargoSaveError, createOrder, Identifier, Order, OrderValues, updateOrder } from '../../../entities/cargo';
 import { useCargoAccess, changedOrderValues } from '../model';
-import { ChinaCost, GoodsFields, OrderBackButton, OrderLoadError, PaymentFields, required } from './OrderElements';
+import {
+  ChinaCost,
+  decimalRule,
+  GoodsFields,
+  OrderBackButton,
+  OrderLoadError,
+  PaymentFields,
+  required,
+} from './OrderElements';
 import { ReferenceSelect } from './ReferenceSelect';
 import { ShipmentField } from './ShipmentField';
 import { DecimalInput } from '@log-company/plugin-process-governance/client';
@@ -101,10 +109,12 @@ export function OrderEditor({
         name={name}
         label={label}
         rules={
-          name === 'china_purchase_rate' ? [{ pattern: /[1-9]/, message: 'Курс должен быть больше нуля' }] : undefined
+          name === 'china_purchase_rate'
+            ? [decimalRule, { pattern: /[1-9]/, message: 'Курс должен быть больше нуля' }]
+            : [decimalRule]
         }
       >
-        <DecimalInput precision={precision} disabled={!canWrite(name)} style={{ width: '100%' }} />
+        <DecimalInput preserveInvalidInput precision={precision} disabled={!canWrite(name)} style={{ width: '100%' }} />
       </Form.Item>
     );
   const hasIdentity = show('client_id') || (order && show('status'));
