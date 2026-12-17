@@ -8,10 +8,11 @@
  */
 
 import React from 'react';
-import { Alert, Button, Checkbox, Col, Row, Select, Space, Table, theme, Typography } from 'antd';
+import { Button, Checkbox, Col, Row, Select, Space, Table, theme, Typography } from 'antd';
 import { LockOutlined } from '@ant-design/icons';
 import type { DocumentRight } from '../../../../contracts/processDocuments';
 import {
+  captions,
   editableDocumentRights,
   isChecked,
   isEditable,
@@ -23,7 +24,7 @@ import {
 import { journalPermissions } from '../model/journalPermissions';
 import { placeScope, subjectId, type Journal, type JournalPlace } from '../model/permissionJournal';
 import { groups, type PermissionJournalEditor, type RuleSelection } from '../model/usePermissionJournal';
-import { captions, folderCount } from './AccessRuleJournal';
+import { folderCount } from './AccessRuleJournal';
 import { AccessRuleTree } from './AccessRuleTree';
 
 function rightDescription(values: PermissionValues, person: Recipient, right: DocumentRight, place: JournalPlace) {
@@ -51,6 +52,9 @@ function rightDescription(values: PermissionValues, person: Recipient, right: Do
   ) {
     return state + ' для всех компаний';
   }
+  if ((right === 'download' || right === 'write') && place.kind === 'section' && isChecked(values, person, right)) {
+    return 'Разрешено ранее';
+  }
   if (place.kind !== 'section' && isChecked(values, person, right)) {
     return 'Унаследовано от «' + (place.path[place.path.length - 2] ?? 'Файлы в корне компании') + '»';
   }
@@ -68,7 +72,6 @@ function PermissionRows({
 }) {
   const { selected, saving } = editor;
   const title = place.path[place.path.length - 1];
-  const oldWrite = selected.some((person) => isChecked(values, person, 'read') && !isChecked(values, person, 'write'));
   const keys = new Set(selected.map(subjectId));
   const otherRules = values.rules.filter((rule) => !keys.has(subjectId(rule)));
   const rows = editableDocumentRights.map((right) => {
@@ -123,15 +126,15 @@ function PermissionRows({
         ]}
       />
       <Typography.Text type="secondary">
-        Просмотр включает загрузку там, где она предусмотрена.{' '}
+        {place.kind === 'section' && place.section === 'ved'
+          ? 'Загрузка через таможенное оформление.'
+          : place.kind === 'section' && place.section === 'contracts'
+            ? 'В файловом менеджере загрузка доступна только в папках доп. соглашений.'
+            : place.kind === 'section' && place.section === 'permits'
+              ? 'Загрузка через карточку разрешительного документа.'
+              : 'Загрузка и скачивание настраиваются отдельно.'}{' '}
         {place.kind !== 'section' && 'Снимите галочку, чтобы ограничить доступ. Верните её, чтобы снять ограничение.'}
       </Typography.Text>
-      {oldWrite && (
-        <Alert
-          type="warning"
-          message="Ранее загрузка была запрещена отдельно. Проверьте ограничения этой папки и её родителей."
-        />
-      )}
       {otherRules.length < values.rules.length && (
         <Button type="link" danger disabled={saving} onClick={() => editor.change(place, otherRules)}>
           {selected.length > 1 ? 'Убрать правила выбранных получателей' : 'Убрать правило'}

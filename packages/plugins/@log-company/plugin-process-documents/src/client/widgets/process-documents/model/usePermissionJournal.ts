@@ -12,6 +12,7 @@ import { getDocumentErrorText, type ProcessDocumentsApi } from '../../../entitie
 import { documentRights, type DocumentAccessRule, type DocumentSection } from '../../../../contracts/processDocuments';
 import {
   buildJournal,
+  inScope,
   sectionId,
   subjectId,
   type Journal,
@@ -48,7 +49,7 @@ export function usePermissionJournal(api: ProcessDocumentsApi, companyId?: strin
     initialSection && atSection(initialSection, companyId),
   );
   const [drafts, setDrafts] = useState<JournalDrafts>({});
-  const [recent, setRecent] = useState<RuleSelection[]>([]);
+
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
   const [saveError, setSaveError] = useState<string>();
@@ -89,13 +90,23 @@ export function usePermissionJournal(api: ProcessDocumentsApi, companyId?: strin
     if (equal(rules, place.rules)) delete updated[place.id];
     else updated[place.id] = rules;
     setDrafts(updated);
-    const tabs = recent.filter((tab) => tab.placeId !== place.id || tab.who !== who);
-    const keys = new Set(selected.map(subjectId));
-    const affected = (rule: DocumentAccessRule) => keys.has(subjectId(rule));
-    if (!equal(place.rules.filter(affected), rules.filter(affected))) tabs.push(selection);
-    setRecent(tabs.filter((tab) => updated[tab.placeId]));
     setSaveError(undefined);
   }
+  const tabs = useMemo(() => {
+    if (!journal || !selection || !who) return [];
+    const result: Array<RuleSelection & { changed: boolean }> = [];
+    const applies = (rule: DocumentAccessRule) =>
+      who === 'roles' ? rule.kind === 'role' : who === 'staff' ? rule.kind === 'user' : subjectId(rule) === who;
+    for (const place of journal.places.values()) {
+      if (!inScope(place, selection.companyId) && place.id !== selection.placeId) continue;
+      const before = place.rules.filter(applies);
+      const after = drafts[place.id]?.filter(applies) ?? before;
+      if (before.length || after.length || place.id === selection.placeId) {
+        result.push({ companyId: selection.companyId, placeId: place.id, who, changed: !equal(before, after) });
+      }
+    }
+    return result;
+  }, [journal, drafts, selection, who]);
   async function save(afterSave: () => void) {
     if (busy.current || !journal || !Object.keys(drafts).length) return;
     busy.current = true;
@@ -125,7 +136,7 @@ export function usePermissionJournal(api: ProcessDocumentsApi, companyId?: strin
     recipients,
     selected,
     change,
-    recent,
+    tabs,
     drafts,
     save,
     saving,
@@ -135,13 +146,23 @@ export function usePermissionJournal(api: ProcessDocumentsApi, companyId?: strin
       setResult(undefined);
       setRetry((value) => value + 1);
     },
-    add: () =>
-      select(
-        atSection(
-          'ved',
-          selection ? selection.companyId : ['everything', 'global'].includes(filter) ? undefined : filter,
-        ),
-      ),
+    add: () => {
+      const companyId = selection
+        ? selection.companyId
+        : ['everything', 'global'].includes(filter)
+          ? undefined
+          : filter;
+      const next =
+        journal && who
+          ? Array.from(journal.places.values()).find(
+              (place) =>
+                place.kind === 'section' &&
+                inScope(place, companyId) &&
+                !(drafts[place.id] ?? place.rules).some((rule) => subjectId(rule) === who),
+            )
+          : undefined;
+      select({ ...atSection(next?.kind === 'section' ? next.section : 'ved', companyId), who });
+    },
   };
 }
 

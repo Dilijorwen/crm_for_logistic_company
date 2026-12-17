@@ -8,49 +8,40 @@
  */
 
 import React, { useMemo } from 'react';
-import { Button, Input, Select, Space, Table, Tag, Typography } from 'antd';
+import { Button, Input, Select, Space, Table, Typography } from 'antd';
 import { EditOutlined, SearchOutlined } from '@ant-design/icons';
 import type { DocumentAccessRule } from '../../../../contracts/processDocuments';
-import { editableDocumentRights } from '../model/permissionMatrix';
 import { inScope, placeScope, subjectId, type Journal, type JournalPlace } from '../model/permissionJournal';
 import { recipientTitle, type PermissionJournalEditor } from '../model/usePermissionJournal';
 
-type Row = { key: string; place: JournalPlace; rule: DocumentAccessRule; name: string; scope: string };
-export const captions = { read: 'Просмотр', rename: 'Переименование', delete: 'Удаление' } as const;
-
-function RuleTags({ rights }: Pick<DocumentAccessRule, 'rights'>) {
-  return (
-    <Space wrap size={[0, 4]}>
-      {editableDocumentRights.map(
-        (right) =>
-          rights[right] !== undefined && (
-            <Tag key={right} color={rights[right] ? 'success' : 'error'}>
-              {rights[right] ? 'Разрешено' : 'Запрещено'} · {captions[right].toLowerCase()}
-            </Tag>
-          ),
-      )}
-      {rights.write === false && rights.read !== false && <Tag color="warning">Прежний запрет загрузки</Tag>}
-      {rights.write === true && rights.read === undefined && <Tag>Прежнее разрешение загрузки</Tag>}
-    </Space>
-  );
-}
-
+type Row = { key: string; places: JournalPlace[]; rule: DocumentAccessRule; name: string; scope: string };
 export function AccessRuleJournal({ editor, journal }: { editor: PermissionJournalEditor; journal: Journal }) {
   const { recipients, filter, drafts } = editor;
   const [query, setQuery] = React.useState('');
   const rows = useMemo(() => {
-    const result: Row[] = [];
+    const result = new Map<string, Row>();
     const search = query.trim().toLowerCase();
     for (const place of journal.places.values()) {
       if (filter !== 'everything' && !inScope(place) && (filter === 'global' || !inScope(place, filter))) continue;
-      for (const rule of drafts[place.id] ?? place.rules) {
+      const current = drafts[place.id] ?? place.rules;
+      const removed = drafts[place.id]
+        ? place.rules.filter((before) => !current.some((after) => subjectId(after) === subjectId(before)))
+        : [];
+      for (const rule of [...current, ...removed]) {
         const name = recipientTitle(subjectId(rule), recipients);
         const scope = placeScope(journal, place);
         if (search && ![...place.path, name, scope].join(' / ').toLowerCase().includes(search)) continue;
-        result.push({ key: JSON.stringify([place.id, subjectId(rule)]), place, rule, name, scope });
+        const key = JSON.stringify([
+          place.companyIds,
+          place.kind === 'folder' && !place.companyIds.length,
+          subjectId(rule),
+        ]);
+        const group = result.get(key);
+        if (group) group.places.push(place);
+        else result.set(key, { key, places: [place], rule, name, scope });
       }
     }
-    return result;
+    return Array.from(result.values());
   }, [journal, filter, recipients, query, drafts]);
 
   return (
@@ -91,19 +82,6 @@ export function AccessRuleJournal({ editor, journal }: { editor: PermissionJourn
         pagination={{ hideOnSinglePage: true, pageSize: 50, showSizeChanger: false }}
         columns={[
           {
-            title: 'Папка',
-            width: '36%',
-            render: (_, { place, scope }) => (
-              <Space direction="vertical" size={0}>
-                <Typography.Text strong>{place.path.join(' / ')}</Typography.Text>
-                <Typography.Text type="secondary">
-                  {scope}
-                  {place.count != null && ' · ' + folderCount(place.count)}
-                </Typography.Text>
-              </Space>
-            ),
-          },
-          {
             title: 'Кому',
             dataIndex: 'name',
             width: '19%',
@@ -114,11 +92,17 @@ export function AccessRuleJournal({ editor, journal }: { editor: PermissionJourn
               </Space>
             ),
           },
-          { title: 'Права', render: (_, { rule }) => <RuleTags rights={rule.rights} /> },
+          { title: 'Где действует', dataIndex: 'scope', width: '25%' },
+          {
+            title: 'Папки',
+            render: (_, { places }) => (
+              <Typography.Text>{places.map((item) => item.path.join(' / ')).join(', ')}</Typography.Text>
+            ),
+          },
           {
             title: '',
             width: 130,
-            render: (_, { place, rule, name }) => (
+            render: (_, { places: [place], rule, name }) => (
               <Button
                 icon={<EditOutlined />}
                 aria-label={'Изменить правило для ' + place.path.join(' / ') + ' · ' + name}

@@ -84,9 +84,10 @@ it('меняет просмотр для всех страниц справоч�
   const [key, rules] = change.mock.calls[0];
   expect(key).toBe('id');
   expect(rules).toHaveLength(102);
-  expect(rules).toContainEqual({ kind: 'role', subject: 'role101', rights: { read: false, write: false } });
+  expect(rules).toContainEqual({ kind: 'role', subject: 'role101', rights: { read: false } });
   expect(rules.some(({ subject }) => subject === 'root' || subject === 'denied')).toBe(false);
-  expect(screen.queryByRole('checkbox', { name: /Загрузка/ })).toBeNull();
+  expect(screen.getByRole('checkbox', { name: 'Бухгалтерия · Загрузка' })).toBeEnabled();
+  expect(screen.getByRole('checkbox', { name: 'Бухгалтерия · Скачивание' })).toBeEnabled();
 });
 
 it('сохраняет выбор получателя и правки при переключении между ролями и сотрудниками', async () => {
@@ -239,7 +240,7 @@ it.each(['rename', 'delete'] as const)(
   },
 );
 
-it('показывает прежний запрет записи и снимает его при повторном включении просмотра', async () => {
+it('сохраняет запрет на загрузку при переключении просмотра до отдельного разрешения', async () => {
   const request = vi.fn(async () => ({ data: { constraints: [] } }));
   render(
     <DocumentFolderAccessDialog
@@ -252,12 +253,16 @@ it('показывает прежний запрет записи и снима�
       onClose={vi.fn()}
     />,
   );
-  const old = await screen.findByText(/Ранее запрещена загрузка/);
+  const upload = await screen.findByRole('checkbox', { name: 'Архив · Загрузка' });
+  await waitFor(() => expect(upload).toBeEnabled());
+  expect(upload).not.toBeChecked();
   const read = screen.getByRole('checkbox', { name: 'Архив · Просмотр' });
   expect(read).toBeChecked();
   fireEvent.click(read);
   fireEvent.click(read);
-  expect(old).not.toBeInTheDocument();
+  expect(upload).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'Архив · Скачивание' })).toBeChecked();
+  fireEvent.click(upload);
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить права' }));
   await waitFor(() =>
     expect(request).toHaveBeenCalledWith(
@@ -395,7 +400,7 @@ it.each(['общие', 'локальные'])(
                 section: 'company',
                 companyId: company?.id,
                 expectedRules: [],
-                rules: [{ kind: 'role', subject: 'manager', rights: { read: true, write: true } }],
+                rules: [{ kind: 'role', subject: 'manager', rights: { read: true, write: false, download: false } }],
               },
             ],
           },
@@ -452,7 +457,7 @@ it('редактирует общее правило и ограничивает
         {
           kind: 'section',
           section: 'ved',
-          rules: [{ kind: 'role', subject: 'manager', rights: { read: true, write: true, delete: true } }],
+          rules: [{ kind: 'role', subject: 'manager', rights: { read: true, delete: true } }],
           expectedRules: initial,
         },
         {
@@ -473,4 +478,78 @@ it('при чтении старых grant-списков сохраняет п�
   ]);
   const person = { kind: 'user' as const, subject: '18', title: 'Анна', roles: ['manager'] };
   expect(isChecked({ rules, defaultAllow: false }, person, 'delete')).toBe(true);
+});
+
+it('сразу открывает сохранённые правила роли и отправляет только изменённые права', async () => {
+  const rules = [{ kind: 'role', subject: 'manager', rights: { read: true, write: true } }];
+  const snapshot = {
+    companies: [{ id: '1', title: 'Нептун' }],
+    sections: [
+      ...['ved', 'contracts', 'requests'].map((section) => ({ section, companyId: null, rules })),
+      { section: 'permits', companyId: '1', rules },
+    ],
+    patterns: [],
+    folders: [],
+  };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ data: { data: snapshot } })
+    .mockResolvedValue({ data: true });
+  render(
+    <DocumentSectionAccessDialog api={new ProcessDocumentsApi({ request })} onClose={vi.fn()} onSaved={vi.fn()} />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Изменить правило для ВЭД · Менеджеры' }));
+  const tab = (label: string) => screen.getByRole('button', { name: label + ' · Менеджеры' });
+  await waitFor(() => expect(tab('Контракты')).toBeVisible());
+  expect(tab('По запросу')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Разрешительные документы · Менеджеры' })).toBeNull();
+  const check = (name: string) => screen.getByRole('checkbox', { name });
+  expect(check('ВЭД · Скачивание')).toBeChecked();
+  fireEvent.click(check('ВЭД · Скачивание'));
+  expect(check('ВЭД · Загрузка')).toBeChecked();
+  fireEvent.click(tab('Контракты'));
+  expect(check('Контракты · Скачивание')).toBeChecked();
+  fireEvent.click(check('Контракты · Загрузка'));
+  expect(check('Контракты · Скачивание')).toBeChecked();
+  await select('Кому', 'Анна');
+  expect(screen.queryByRole('button', { name: 'ВЭД · Менеджеры' })).toBeNull();
+  await select('Кому', 'Менеджеры');
+  fireEvent.click(screen.getByRole('button', { name: 'ВЭД · Менеджеры Изменено' }));
+  expect(check('ВЭД · Скачивание')).not.toBeChecked();
+  expect(tab('По запросу')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить правила' }));
+  await waitFor(() =>
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: {
+          changes: [
+            {
+              kind: 'section',
+              section: 'ved',
+              rules: [{ ...rules[0], rights: { read: true, write: true, download: false } }],
+              expectedRules: rules,
+            },
+            {
+              kind: 'section',
+              section: 'contracts',
+              rules: [{ ...rules[0], rights: { read: true, write: false } }],
+              expectedRules: rules,
+            },
+          ],
+        },
+      }),
+    ),
+  );
+});
+
+it('выдаёт новый просмотр без передачи файлов и меняет загрузку отдельно от скачивания', () => {
+  const manager = { kind: 'role' as const, subject: 'manager', roles: ['manager'], title: 'Менеджер' };
+  const values = { defaultAllow: defaultDocumentSectionRights('ved'), rules: [] as DocumentAccessRule[] };
+  values.rules = togglePermission(values, [manager], 'read', true);
+  expect(values.rules[0].rights).toEqual({ read: true, write: false, download: false });
+  values.rules = togglePermission(values, [manager], 'download', true);
+  expect(values.rules[0].rights).toEqual({ read: true, write: false, download: true });
+  values.rules = togglePermission(values, [manager], 'write', true);
+  values.rules = togglePermission(values, [manager], 'download', false);
+  expect(values.rules[0].rights).toEqual({ read: true, write: true, download: false });
 });

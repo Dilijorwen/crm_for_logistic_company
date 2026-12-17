@@ -8,7 +8,7 @@
  */
 
 import React from 'react';
-import { Alert, Button, Modal, Popconfirm, Space, Spin, Typography } from 'antd';
+import { Alert, Badge, Button, Modal, Popconfirm, Space, Spin, Typography } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type { DocumentSection } from '../../../../contracts/processDocuments';
 import type { CatalogItem, ProcessDocumentsApi } from '../../../entities/process-document';
@@ -31,7 +31,7 @@ export function DocumentSectionAccessDialog({
   onSaved(): void;
 }) {
   const editor = usePermissionJournal(api, company && String(company.id), initialSection);
-  const { journal, result, selection, saving, dirty, recipients, recent, roles, staff } = editor;
+  const { journal, result, selection, saving, dirty, recipients, tabs, roles, staff } = editor;
   const place = selection && journal?.places.get(selection.placeId);
   const editing = place?.rules.some((rule) => subjectId(rule) === selection?.who);
   const save = () =>
@@ -76,7 +76,9 @@ export function DocumentSectionAccessDialog({
           )}
           {(selection || dirty) && (
             <Button type="primary" loading={saving} disabled={!dirty} onClick={save}>
-              {recent.length > 1 || editor.selected.length > 1 ? 'Сохранить правила' : 'Сохранить правило'}
+              {Object.keys(editor.drafts).length > 1 || editor.selected.length > 1
+                ? 'Сохранить правила'
+                : 'Сохранить правило'}
             </Button>
           )}
         </Space>
@@ -125,13 +127,13 @@ export function DocumentSectionAccessDialog({
                 {selection ? 'Ещё правило' : 'Добавить правило'}
               </Button>
             </div>
-            {recent.length > 0 && (
+            {selection && tabs.length > 0 && (
               <div
                 role="group"
                 aria-label="Правила в этом окне"
-                style={{ display: 'flex', gap: 6, overflowX: 'auto', padding: 2 }}
+                style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: '20vh', overflowY: 'auto', padding: 4 }}
               >
-                {recent.map((tab) => {
+                {tabs.map((tab) => {
                   const item = journal.places.get(tab.placeId);
                   if (!item || !tab.who) return null;
                   const scope = tab.companyId ? journal.companies.get(tab.companyId) : 'Все компании';
@@ -142,10 +144,12 @@ export function DocumentSectionAccessDialog({
                       aria-pressed={selected}
                       disabled={saving}
                       type={selected ? 'primary' : 'default'}
+                      style={{ maxWidth: '100%', height: 'auto', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
                       onClick={() => editor.select(tab)}
                       title={scope + ' / ' + item.path.join(' / ')}
                     >
                       {item.path[item.path.length - 1]} · {recipientTitle(tab.who, recipients)}
+                      {tab.changed && <Badge status="warning" aria-label="Изменено" />}
                     </Button>
                   );
                 })}

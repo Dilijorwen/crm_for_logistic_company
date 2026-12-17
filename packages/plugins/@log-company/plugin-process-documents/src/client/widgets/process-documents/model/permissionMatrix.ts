@@ -10,6 +10,7 @@
 import { allowsFolderOperation, allowsSectionOperation } from '../../../../contracts/documentPermissions';
 import {
   defaultDocumentSectionRights,
+  documentRights,
   type DocumentAccessRule,
   type DocumentRight,
   type DocumentRights,
@@ -17,7 +18,14 @@ import {
   type FolderAccessConstraint,
 } from '../../../../contracts/processDocuments';
 
-export const editableDocumentRights = ['read', 'rename', 'delete'] as const;
+export const editableDocumentRights = documentRights;
+export const captions = {
+  read: 'Просмотр',
+  write: 'Загрузка',
+  download: 'Скачивание',
+  rename: 'Переименование',
+  delete: 'Удаление',
+} as const;
 export type Recipient = { kind: DocumentAccessRule['kind']; subject: string; title: string; roles: string[] };
 export type PermissionValues = {
   rules: DocumentAccessRule[];
@@ -100,28 +108,24 @@ export function togglePermission(
     const { kind, subject } = recipient;
     const key = kind + ':' + subject;
     const rights = { ...rules.get(key)?.rights };
-    // Omitting the recipient's own setting restores its effective baseline, including role-specific exceptions.
+    // Compare just this operation, keeping the recipient's own read setting in the baseline.
+    delete rights[right];
     const fallback = kind === 'role' ? [] : roleRules;
-    const set = (operation: DocumentRight, allowed: boolean) => {
-      const inherited = allowsSectionOperation(
-        values.inherited ?? [],
-        fallback,
-        operation,
-        actor(recipient),
-        values.defaultAllow,
-      );
-      if (allowed === inherited) delete rights[operation];
-      else rights[operation] = allowed;
-    };
-    if (right === 'read') {
-      set('read', allow);
-      set('write', allow);
-    } else {
-      if (allow && isChecked(values, recipient, 'write')) {
-        set('read', true);
-        set('write', true);
-      }
-      set(right, allow);
+    const baseline = allowsSectionOperation(
+      values.inherited ?? [],
+      [...fallback, { kind, subject, rights }],
+      right,
+      actor(recipient),
+      values.defaultAllow,
+    );
+    const transfer = right === 'write' || right === 'download';
+    const explicitView = rights.read === true && typeof values.defaultAllow === 'object';
+    if (allow !== baseline || (transfer && explicitView)) rights[right] = allow;
+    // Existing read grants historically include both transfers. A newly issued view-only
+    // grant must not implicitly enable either of them. Inherited folder access stays inherited.
+    if (right === 'read' && allow && !baseline && values.defaultAllow !== true && values.defaultAllow !== undefined) {
+      rights.write ??= false;
+      rights.download ??= false;
     }
     if (Object.keys(rights).length) rules.set(key, { kind, subject, rights });
     else rules.delete(key);

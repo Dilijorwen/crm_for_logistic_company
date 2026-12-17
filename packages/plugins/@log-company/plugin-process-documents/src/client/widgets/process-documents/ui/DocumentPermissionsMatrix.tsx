@@ -12,6 +12,7 @@ import { Alert, Button, Checkbox, Select, Space, Spin, Table, Tooltip, Typograph
 import { DownOutlined, FolderOutlined, LockOutlined, RightOutlined } from '@ant-design/icons';
 import type { DocumentAccessRule, DocumentRight } from '../../../../contracts/processDocuments';
 import {
+  captions,
   editableDocumentRights,
   isChecked,
   isEditable,
@@ -33,7 +34,6 @@ export type PermissionMatrixRow = {
   error?: string;
   reload?: () => void;
 };
-const captions = { read: 'Просмотр', rename: 'Переименование', delete: 'Удаление' } as const;
 
 export function DocumentPermissionsMatrix({
   rows,
@@ -99,15 +99,6 @@ export function DocumentPermissionsMatrix({
             title: 'Папка',
             dataIndex: 'title',
             render: (title: string, row) => {
-              const values = row.values;
-              const legacyWrite =
-                values &&
-                selected.some((subject) => isChecked(values, subject, 'read') && !isChecked(values, subject, 'write'));
-              const restricted =
-                values && legacyWrite
-                  ? selected.map((subject) => restriction(values, subject, 'write')).find(Boolean)
-                  : undefined;
-
               return (
                 <Space direction="vertical" size={0} style={{ paddingInlineStart: (row.depth ?? 0) * 16 }}>
                   <Space size={4}>
@@ -124,13 +115,6 @@ export function DocumentPermissionsMatrix({
                     <FolderOutlined />
                     {title}
                   </Space>
-                  {legacyWrite && (
-                    <Typography.Text type="secondary">
-                      {restricted
-                        ? 'Загрузка ограничена в «' + restricted.title + '».'
-                        : 'Ранее запрещена загрузка. Чтобы разрешить её, снимите и снова установите «Просмотр».'}
-                    </Typography.Text>
-                  )}
                   {row.note && <Typography.Text type="secondary">{row.note}</Typography.Text>}
                   {row.matches?.length ? (
                     <details>
@@ -224,7 +208,7 @@ export function DocumentPermissionsMatrix({
         ]}
       />
       <Typography.Text type="secondary">
-        Просмотр включает загрузку там, где она доступна. Замок показывает ограничение родительской папки.
+        Загрузка и скачивание настраиваются отдельно. Замок показывает ограничение родительской папки.
       </Typography.Text>
     </Space>
   );
