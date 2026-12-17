@@ -268,7 +268,9 @@ wait_for_app
 if [[ ${smb_enabled} == true ]]; then
   "${compose[@]}" exec -T app yarn nocobase pm enable @nocobase/plugin-api-keys
 fi
-deploy_plugins "${plugins[@]:0:${#plugins[@]}-1}"
+# Обновить чаты и их зависимости до включения увольнения в оргструктуре.
+deploy_plugins "${plugins[@]:0:3}"
+deploy_plugins "${plugins[@]:3:${#plugins[@]}-4}"
 # Карго требует уже обновлённые документы и их миграции.
 "${compose[@]}" restart app
 wait_for_app

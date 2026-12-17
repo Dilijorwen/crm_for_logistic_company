@@ -45,6 +45,24 @@ describe('VM deployment', () => {
     expect(listed.toSorted()).toEqual(available.map((entry) => `@log-company/${entry}`).sort());
   });
 
+  it('updates chats before enabling a new organization plugin on a mixed deployment', () => {
+    const script = readFileSync(join(deploy, 'deploy.sh'), 'utf8');
+    const plugins = script.match(/^plugins=\([\s\S]*?^\)/m)?.[0];
+    const stages = script.match(/^deploy_plugins .*$/gm);
+    if (!plugins || !stages) throw new Error('Missing plugin deployment stages');
+    const plan = execFileSync('bash', ['-ec', [plugins, 'deploy_plugins() { echo "$*"; }', ...stages].join('\n')], {
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n')
+      .map((line) => line.split(' '));
+    const stage = (plugin: string) => plan.findIndex((group) => group.includes('@log-company/plugin-' + plugin));
+    expect(stage('chats')).toBeGreaterThanOrEqual(0);
+    expect(stage('chats')).toBeLessThan(stage('organization-structure'));
+    expect(plan.at(-1)).toEqual(['@log-company/plugin-cargo']);
+    expect(plan.flat()).toEqual(plugins.match(/@(?:nocobase|log-company)\/plugin-[\w-]+/g));
+  });
+
   it('rejects a runtime archive that tries to write outside storage', () => {
     const directory = tempDirectory();
     execFileSync('python3', [
