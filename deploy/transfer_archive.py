@@ -93,7 +93,7 @@ def capture(output):
         json.dump(runtime, file, ensure_ascii=False)
 
 
-def storage_member(member, destination):
+def validate_storage_member(member):
     path = PurePosixPath(member.name)
     if path.parts[:1] != ("storage",) or ".." in path.parts:
         raise ValueError(f"Недопустимый путь в архиве: {member.name!r}")
@@ -101,6 +101,10 @@ def storage_member(member, destination):
         raise ValueError(f"Недопустимый тип файла в архиве: {member.name!r}")
     if path.parts[:2] == ("storage", "db"):
         raise ValueError("Для PostgreSQL в архиве используется только логический дамп.")
+
+
+def storage_member(member, destination):
+    validate_storage_member(member)
     safe_member = tarfile.data_filter(member, destination)
     if member.isdir():
         return safe_member.replace(mode=member.mode & 0o755)
@@ -270,7 +274,11 @@ if __name__ == "__main__":
         if command == "capture":
             capture(Path(args[0]))
         elif command == "manifest":
-            write_manifest(Path(args[0]))
+            stage = Path(args[0])
+            with tarfile.open(stage / "storage.tar.gz", "r|gz") as archive:
+                for member in archive:
+                    validate_storage_member(member)
+            write_manifest(stage)
         elif command == "unpack":
             unpack(Path(args[0]), Path(args[1]))
         elif command == "prepare":

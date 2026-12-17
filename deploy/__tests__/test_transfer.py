@@ -185,6 +185,21 @@ class TransferTest(unittest.TestCase):
             self.unpack()
         self.assertFalse((self.stage / "storage").exists())
 
+    def test_export_rejects_storage_links_before_publishing_the_manifest(self):
+        self.capture("false")
+        with tarfile.open(self.storage, "w:gz") as archive:
+            link = tarfile.TarInfo("storage/files/link")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "another.pdf"
+            archive.addfile(link)
+        result = subprocess.run(
+            [sys.executable, "-B", transfer.__file__, "manifest", self.source],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Недопустимый тип", result.stderr)
+        self.assertFalse((self.source / "manifest.json").exists())
+
     def test_stripped_manifest_is_not_legacy(self):
         self.capture("false")
         with self.assertRaisesRegex(ValueError, "контрольных сумм"):
