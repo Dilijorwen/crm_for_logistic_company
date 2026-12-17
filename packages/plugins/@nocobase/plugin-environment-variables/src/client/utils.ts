@@ -44,11 +44,8 @@ const getEnvVariablesValue = (data = []) => {
 
 export const useGetEnvironmentVariablesCtx = () => {
   const { variablesRequest } = useContext(EnvAndSecretsContext);
-  const { data, loading: variablesLoading } = variablesRequest;
-  const envVariablesValue = getEnvVariablesValue(data?.data);
-  if (!variablesLoading && data?.data?.length) {
-    return envVariablesValue;
+  if (variablesRequest?.loading || !variablesRequest?.data?.data?.length) {
+    return null;
   }
-
-  return null;
+  return getEnvVariablesValue(variablesRequest.data.data);
 };
