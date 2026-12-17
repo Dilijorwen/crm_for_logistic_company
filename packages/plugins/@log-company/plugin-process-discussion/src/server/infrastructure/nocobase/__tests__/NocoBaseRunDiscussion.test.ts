@@ -100,6 +100,19 @@ describe('Хранение обсуждения машины', () => {
     const limited = await discussion.list(String(first.id), { params: { fields: ['text'] } }, 50);
     expect(limited.data[0].attachment).toBeUndefined();
     expect(limited.data[0].createdBy).toBeUndefined();
+    const files = await discussion.list(
+      String(first.id),
+      {
+        params: { fields: ['text'], appends: ['attachment'], except: ['text'] },
+      },
+      50,
+    );
+    expect(files.data[0].text).toBeUndefined();
+    expect(files.data[0].attachment).toMatchObject([{ title: 'Документ' }]);
+    await db.getRepository('users').destroy({ filterByTk: author.id });
+    const afterDismissal = await discussion.list(String(first.id), {}, 50);
+    expect(afterDismissal.data).toMatchObject([{ text: 'В пути', attachment: [{ title: 'Документ' }] }]);
+    expect(afterDismissal.data[0].createdBy).toBeFalsy();
   });
 
   it('отказывает без прав на комментарии или доступа к конкретному машине', async () => {

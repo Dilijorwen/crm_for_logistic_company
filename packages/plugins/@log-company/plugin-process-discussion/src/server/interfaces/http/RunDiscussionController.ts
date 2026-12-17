@@ -116,7 +116,9 @@ export class RunDiscussionController {
       return;
     }
     const permission = await this.discussion.permissions(ctx, String(runId), 'create');
-    const allowed = (field: string) => !permission?.params?.fields || permission.params.fields.includes(field);
+    const { fields, whitelist, blacklist } = permission?.params ?? {};
+    const allowed = (field: string) =>
+      (!fields || fields.includes(field)) && (!whitelist || whitelist.includes(field)) && !blacklist?.includes(field);
     if (!permission || (text.trim() && !allowed('text')) || (attachmentIds.length && !allowed('attachment'))) {
       ctx.throw(403, 'Нет прав отправлять сообщения в обсуждение процесса.');
       return;

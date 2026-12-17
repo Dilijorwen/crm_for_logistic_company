@@ -26,7 +26,14 @@ interface CommentFile {
 export const RUN_COMMENTS_COLLECTION = 'transport_run_comments';
 type DiscussionOperation = 'list' | 'create' | 'destroy';
 interface Permission {
-  params?: { filter?: Record<string, unknown>; fields?: string[] };
+  params?: {
+    filter?: Record<string, unknown>;
+    fields?: string[];
+    appends?: string[];
+    except?: string[];
+    whitelist?: string[];
+    blacklist?: string[];
+  };
 }
 export type RunDiscussionContext = Context & {
   can?: (request: { resource: string; action: string }) => Permission | null;
@@ -98,7 +105,9 @@ export class NocoBaseRunDiscussion {
 
   async list(runId: string, permission: Permission, limit: number, includeProcess = false) {
     const number = includeProcess ? await this.processNumber(runId) : undefined;
-    const allowed = (field: string) => !permission.params?.fields || permission.params.fields.includes(field);
+    const { fields, appends, except } = permission.params ?? {};
+    const allowed = (field: string) =>
+      !except?.includes(field) && ((!fields && !appends) || fields?.includes(field) || appends?.includes(field));
     const repository = this.db.getRepository(RUN_COMMENTS_COLLECTION);
     const [rows, count]: [Model[], number] = await repository.findAndCount({
       filter: this.ownerFilter(runId, number),
