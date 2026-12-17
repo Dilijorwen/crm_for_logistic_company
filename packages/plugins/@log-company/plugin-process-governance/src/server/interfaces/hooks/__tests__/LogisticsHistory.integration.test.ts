@@ -26,6 +26,7 @@ import { SynchronizeShipmentChineseClients } from '../../../application/logistic
 import { NocoBaseShipmentChineseClientsRepository } from '../../../infrastructure/persistence/nocobase/NocoBaseShipmentChineseClientsRepository';
 import { ShipmentChineseClientHooks } from '../ShipmentChineseClientHooks';
 import { LogisticsHooks, type LogisticsHookActions } from '../LogisticsHooks';
+import transportRuns from '../../../collections/transportRuns';
 
 interface HistoryRow {
   event_type: string;
@@ -54,6 +55,7 @@ function reverseShipmentField(collectionName: string) {
 }
 
 function registerCollections(db: Database): void {
+  db.collection({ name: 'users', titleField: 'nickname', fields: [{ type: 'string', name: 'nickname' }] });
   db.collection({
     name: 'transport_run_shipments',
     timestamps: false,
@@ -81,6 +83,7 @@ function registerCollections(db: Database): void {
   db.collection({
     name: 'transport_runs',
     fields: [
+      ...transportRuns.fields.filter(({ name }) => name === 'managers' || name === 'declarants'),
       { type: 'integer', name: 'run_number' },
       { type: 'string', name: 'transport_type' },
       { type: 'integer', name: 'vehicle_id', isForeignKey: true },
@@ -174,7 +177,7 @@ describe('Logistics history database integration', () => {
     await db.close();
   });
 
-  it('persists complete field history for both runs and shipments', async () => {
+  async function registerHistoryHooks() {
     const plugin = { db } as Plugin;
     const repository = new NocoBaseLogisticsRepository(plugin);
     const logger = { warn: vi.fn(), error: vi.fn() };
@@ -182,11 +185,6 @@ describe('Logistics history database integration', () => {
     const history = new WriteLogisticsHistory(repository, logger);
     let nextNumber = 0;
     const vehicle = await db.getRepository('vehicles').create({ values: { registration_number: 'AB123CD' } });
-    const firstCity = await db.getRepository('departure_cities').create({ values: { name: 'Суйфэньхэ' } });
-    const secondCity = await db.getRepository('departure_cities').create({ values: { name: 'Хуньчунь' } });
-    const client = await db.getRepository('chinese_clients').create({ values: { name: 'Клиент' } });
-    const firstCompany = await db.getRepository('our_companies').create({ values: { name: 'Компания' } });
-    const secondCompany = await db.getRepository('our_companies').create({ values: { name: 'Компания' } });
     const actions = {
       assignNumber: {
         execute: vi.fn(async (input: { isNewRecord: boolean; currentNumber: unknown }) =>
@@ -210,6 +208,55 @@ describe('Logistics history database integration', () => {
       plugin,
       new SynchronizeShipmentChineseClients(new NocoBaseShipmentChineseClientsRepository(db)),
     ).register();
+  }
+
+  it('keeps declarations, surviving assignments and history when an employee leaves', async () => {
+    await registerHistoryHooks();
+    const users = db.getRepository('users');
+    const first = await users.create({ values: { nickname: 'Первый' } });
+    const second = await users.create({ values: { nickname: 'Второй' } });
+    const run = await db.getRepository('transport_runs').create({
+      values: { registration_number_input: 'AB123CD', transport_type: 'road' },
+    });
+    const shipments = db.getRepository('transport_runs.shipments', run.get('id'));
+    const client = await db.getRepository('chinese_clients').create({ values: { name: 'Клиент' } });
+    const shipment = await shipments.create({ values: { invoice_number: 'INV-1', chinese_client: client.get('id') } });
+    const managers = db.getRepository('transport_runs.managers', run.get('id'));
+    const declarants = db.getRepository('transport_runs.declarants', run.get('id'));
+    await managers.add([first.get('id'), second.get('id')]);
+    await declarants.add(first.get('id'));
+    await expect(
+      db.sequelize.transaction(async (transaction) => {
+        await users.destroy({ filterByTk: first.get('id'), transaction });
+        throw new Error('Cancel dismissal');
+      }),
+    ).rejects.toThrow('Cancel dismissal');
+    expect(await managers.count()).toBe(2);
+    expect(await declarants.count()).toBe(1);
+
+    await users.destroy({ filterByTk: first.get('id') });
+    expect((await managers.find()).map((user) => user.get('nickname'))).toEqual(['Второй']);
+    expect(await declarants.count()).toBe(0);
+    await users.destroy({ filterByTk: second.get('id') });
+    expect(await managers.count()).toBe(0);
+    await db.getRepository('shipments').update({ filterByTk: shipment.get('id'), values: { invoice_number: 'INV-2' } });
+    expect((await shipments.find()).map((row) => row.get('invoice_number'))).toEqual(['INV-2']);
+    const history = await historyRows(db, 'transport_run_history', { transport_run_id: run.get('id') });
+    const removed = history.filter((row) => row.event_type.endsWith('_removed'));
+    expect(removed.map((row) => [row.event_type, row.old_value]).sort()).toEqual([
+      ['declarant_removed', 'Первый'],
+      ['manager_removed', 'Второй'],
+      ['manager_removed', 'Первый'],
+    ]);
+  });
+
+  it('persists complete field history for both runs and shipments', async () => {
+    await registerHistoryHooks();
+    const firstCity = await db.getRepository('departure_cities').create({ values: { name: 'Суйфэньхэ' } });
+    const secondCity = await db.getRepository('departure_cities').create({ values: { name: 'Хуньчунь' } });
+    const client = await db.getRepository('chinese_clients').create({ values: { name: 'Клиент' } });
+    const firstCompany = await db.getRepository('our_companies').create({ values: { name: 'Компания' } });
+    const secondCompany = await db.getRepository('our_companies').create({ values: { name: 'Компания' } });
 
     const run = await db.getRepository('transport_runs').create({
       values: {

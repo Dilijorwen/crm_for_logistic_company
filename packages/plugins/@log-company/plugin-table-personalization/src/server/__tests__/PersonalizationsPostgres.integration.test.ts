@@ -909,8 +909,10 @@ describe.runIf(run)('personalizations PostgreSQL persistence and access', () => 
   it('cascades user, reference placement and table deletion', async () => {
     const initializations = database.getRepository(TEMPLATE_INITIALIZATIONS_COLLECTION);
     await repository.save(owner('3', 'user-deletion'), settings);
+    await repository.save(owner('1', 'user-deletion'), settings);
     await database.getRepository('users').destroy({ filterByTk: '3' });
     expect(await repository.find(owner('3', 'user-deletion'))).toBeNull();
+    expect(await repository.find(owner('1', 'user-deletion'))).toEqual(settings);
     expect(await initializations.count({ filter: { userId: '3' } })).toBe(0);
     await repository.save(owner('1', 'reference-deletion', 'ref-one'), settings);
     await database.getRepository('flowModels').destroy({ filterByTk: 'ref-one' });
