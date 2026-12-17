@@ -7,14 +7,18 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { useAPIClient, type APIClient } from '@nocobase/client';
+import { useAPIClient, useCurrentUserContext, type APIClient } from '@nocobase/client';
 import { useMemo, useSyncExternalStore } from 'react';
 import { CHAT_LIMITS } from '../../../../shared/chatLimits';
 import { getUnreadChatsCount } from '../api/chatsApi';
 import { CHAT_REFRESH_EVENT } from '../lib/chatEvents';
-import { UnreadChatsCountStore } from './unreadChatsCountStore';
+import { UnreadChatsCountStore, type UnreadChatsCountSnapshot } from './unreadChatsCountStore';
 
-const storesByApiClient = new WeakMap<APIClient, UnreadChatsCountStore>();
+const storesByApiClient = new WeakMap<APIClient, { userId: string; store: UnreadChatsCountStore }>();
+const guestSnapshot: UnreadChatsCountSnapshot = { unreadCount: 0, error: null };
+const getGuestSnapshot = () => guestSnapshot;
+const subscribeGuest = () => () => undefined;
+const skipRefresh = () => Promise.resolve(false);
 
 function attachBrowserPolling(refresh: () => void): () => void {
   const refreshWhenVisible = () => {
@@ -33,20 +37,26 @@ function attachBrowserPolling(refresh: () => void): () => void {
   };
 }
 
-function getUnreadChatsCountStore(api: APIClient): UnreadChatsCountStore {
+function getUnreadChatsCountStore(api: APIClient, userId: string): UnreadChatsCountStore {
   const existingStore = storesByApiClient.get(api);
-  if (existingStore) {
-    return existingStore;
+  if (existingStore?.userId === userId) {
+    return existingStore.store;
   }
-  const store = new UnreadChatsCountStore(() => getUnreadChatsCount(api), attachBrowserPolling);
-  storesByApiClient.set(api, store);
+  const store = new UnreadChatsCountStore(
+    () => (api.auth.token ? getUnreadChatsCount(api) : Promise.resolve(0)),
+    attachBrowserPolling,
+  );
+  storesByApiClient.set(api, { userId, store });
   return store;
 }
 
 export function useUnreadChatsCount() {
   const api = useAPIClient();
-  const store = useMemo(() => getUnreadChatsCountStore(api), [api]);
-  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const user = useCurrentUserContext()?.data?.data;
+  const userId = api.auth.token && user?.id != null ? String(user.id) : null;
+  const store = useMemo(() => (userId ? getUnreadChatsCountStore(api, userId) : null), [api, userId]);
+  const getSnapshot = store?.getSnapshot ?? getGuestSnapshot;
+  const snapshot = useSyncExternalStore(store?.subscribe ?? subscribeGuest, getSnapshot, getSnapshot);
 
-  return { ...snapshot, refresh: store.refresh };
+  return { ...snapshot, refresh: store?.refresh ?? skipRefresh };
 }

@@ -90,6 +90,7 @@ export class UnreadChatsCountStore {
 
   private stopPollingAndInvalidateRequests(): void {
     this.generation += 1;
+    this.snapshot = { unreadCount: 0, error: null };
     this.stopPolling?.();
     this.stopPolling = undefined;
     this.pendingRefresh = undefined;
