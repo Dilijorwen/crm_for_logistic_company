@@ -57,6 +57,27 @@ class SearchGatewayStub implements CollectionSearchGateway {
 }
 
 describe('SearchCurrentCollection', () => {
+  it.each(['vehicle', 'vehicle.registration_number'])(
+    'excludes the source ACL path %s before searching',
+    async (path) => {
+      const gateway = new SearchGatewayStub(descriptor);
+      const search = new SearchCurrentCollection(gateway);
+      const input = {
+        term: '762',
+        permittedFieldNames: ['run_number', 'manager_comment', 'vehicle'],
+        excludedFieldNames: ['manager_comment', path],
+      };
+      await expect(
+        search.execute({ ...input, requestedFieldNames: ['manager_comment', 'vehicle'] }),
+      ).rejects.toMatchObject({ code: 'NO_SEARCHABLE_FIELDS' });
+      expect(gateway.synchronizationCount).toBe(0);
+      await expect(search.execute(input)).resolves.toMatchObject({
+        searchableFieldNames: ['run_number'],
+        relationAccess: [],
+      });
+    },
+  );
+
   it('prepares an indexed search plan for all searchable collection fields', async () => {
     const gateway = new SearchGatewayStub(descriptor);
 

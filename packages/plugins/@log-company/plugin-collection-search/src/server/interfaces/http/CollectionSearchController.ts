@@ -65,19 +65,26 @@ function objectFilter(value: unknown): Record<string, unknown> | undefined {
   }
 }
 
-function permittedFieldNames(context: Context): string[] | undefined {
+interface FieldPermissions {
+  fields?: unknown;
+  appends?: unknown;
+  except?: unknown;
+}
+
+function fieldPermissions(context: Context) {
   const permission = (
-    context as Context & { permission?: { can?: { params?: { fields?: unknown; appends?: unknown } } } }
+    context as Context & {
+      permission?: { can?: { params?: FieldPermissions }; parsedParams?: FieldPermissions };
+    }
   ).permission;
-  const fields = permission?.can?.params?.fields;
-  const appends = permission?.can?.params?.appends;
-  if (!Array.isArray(fields) && !Array.isArray(appends)) {
-    return undefined;
-  }
-  const permittedFields = [...(Array.isArray(fields) ? fields : []), ...(Array.isArray(appends) ? appends : [])].filter(
-    (field): field is string => typeof field === 'string',
-  );
-  return permittedFields.length ? Array.from(new Set(permittedFields)) : undefined;
+  const params = permission?.parsedParams ?? permission?.can?.params;
+  const names = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : [];
+  const allowed = [...names(params?.fields), ...names(params?.appends)];
+  return {
+    permittedFieldNames: allowed.length ? allowed : undefined,
+    excludedFieldNames: names(params?.except),
+  };
 }
 
 function requestedFieldNames(value: unknown): string[] | undefined {
@@ -132,7 +139,7 @@ export class CollectionSearchController {
       const currentFilter = objectFilter(params.filter);
       const plan = await this.createSearch(context, dataSource).execute({
         term: params.searchTerm ?? params.term,
-        permittedFieldNames: permittedFieldNames(context),
+        ...fieldPermissions(context),
         requestedFieldNames: requestedFieldNames(params.searchFields),
       });
       delete context.action.params.searchTerm;

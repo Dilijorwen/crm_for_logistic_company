@@ -193,6 +193,18 @@ describe('CollectionSearchController', () => {
         expect.objectContaining({ searchableFieldNames: ['title', 'hidden_comment'] }),
         expect.any(Function),
       );
+      await handler?.(
+        {
+          ...context,
+          action: { params: { searchTerm: 'needle' } },
+          permission: { can: { params: { fields: [], except: ['hidden_comment'] } } },
+        } as unknown as Context,
+        (async () => undefined) as Next,
+      );
+      expect(withFilter).toHaveBeenLastCalledWith(
+        expect.objectContaining({ searchableFieldNames: ['title'] }),
+        expect.any(Function),
+      );
       list.mockRestore();
     } finally {
       await database.close();

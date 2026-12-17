@@ -26,6 +26,7 @@ export class SearchCurrentCollection {
   async execute(input: {
     term: unknown;
     permittedFieldNames?: string[];
+    excludedFieldNames?: string[];
     requestedFieldNames?: string[];
   }): Promise<CollectionSearchPlan> {
     const term = normalizeSearchTerm(input.term);
@@ -35,17 +36,19 @@ export class SearchCurrentCollection {
     }
 
     const permittedFields = input.permittedFieldNames ? new Set(input.permittedFieldNames) : null;
+    const excludedFields = new Set(input.excludedFieldNames);
     const requestedFields = input.requestedFieldNames ? new Set(input.requestedFieldNames) : null;
     const relations = new Map(descriptor.relations.map((relation) => [relation.fieldName, relation]));
     const searchableFieldNames: string[] = [];
     const relationAccess: SearchRelationAccess[] = [];
     for (const field of descriptor.searchableFields) {
-      if (requestedFields && !requestedFields.has(field.name)) continue;
+      if (excludedFields.has(field.name) || (requestedFields && !requestedFields.has(field.name))) continue;
       const relation = relations.get(field.name);
       if (relation) {
         const titleField = field.path?.[1];
         if (
           !titleField ||
+          excludedFields.has(`${field.name}.${titleField}`) ||
           (permittedFields && !permittedFields.has(field.name) && !permittedFields.has(`${field.name}.${titleField}`))
         ) {
           continue;
