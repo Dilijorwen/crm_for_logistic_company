@@ -162,6 +162,50 @@ describe('useOrganizationPermissions', () => {
     });
   });
 
+  it.each([
+    [{ fields: ['id'] }, false],
+    [{ fields: ['id'], appends: ['roles'] }, true],
+    [{ fields: ['roles.name'] }, true],
+    [{ appends: ['roles.title'] }, false],
+    [{ fields: [], appends: [] }, false],
+    [{ except: ['roles'] }, false],
+    [{ appends: ['roles'], except: ['roles.name'] }, false],
+    [{ appends: ['roles'], except: ['roles.title'] }, true],
+    [{ whitelist: ['nickname'] }, false],
+  ])('проверяет чтение имён ролей независимо от допуска к строке при %j', (read, allowed) => {
+    aclMocks.parseAction.mockImplementation((path: string, { ignoreScope }) => {
+      if (path === 'roles:list') return {};
+      if (path === 'users:get') return ignoreScope ? read : {};
+      if (path === 'users:update') return { whitelist: ['roles'] };
+      return null;
+    });
+    const { result } = renderHook(() => useOrganizationPermissions());
+    expect(result.current.canEditEmployeeRoles('2')).toBe(allowed);
+    expect(result.current.canRemoveEmployee('2')).toBe(false);
+  });
+
+  it('не заменяет проверку разрешённых полей записи допуском к строке', () => {
+    aclMocks.parseAction.mockImplementation((path: string, { ignoreScope }) => {
+      if (path === 'roles:list' || path === 'users:get') return {};
+      if (path === 'users:update') return ignoreScope ? { whitelist: ['departments'] } : {};
+      return null;
+    });
+    const { result } = renderHook(() => useOrganizationPermissions());
+    expect(result.current.canEditEmployeeRoles('2')).toBe(false);
+    expect(result.current.canRemoveEmployee('2')).toBe(true);
+  });
+
+  it('учитывает запрет изменения ролей и отделов при разрешённом обновлении пользователя', () => {
+    aclMocks.parseAction.mockImplementation((path: string) => {
+      if (path === 'roles:list' || path === 'users:get') return {};
+      if (path === 'users:update') return { whitelist: ['roles', 'departments'], blacklist: ['roles', 'departments'] };
+      return null;
+    });
+    const { result } = renderHook(() => useOrganizationPermissions());
+    expect(result.current.canEditEmployeeRoles('2')).toBe(false);
+    expect(result.current.canRemoveEmployee('2')).toBe(false);
+  });
+
   it('allows the standard user management grant with access to the role catalog', () => {
     aclMocks.hasAclSnippet.mockImplementation((snippet: string) => ['pm.users', 'pm.departments'].includes(snippet));
     const { result } = renderHook(() => useOrganizationPermissions());

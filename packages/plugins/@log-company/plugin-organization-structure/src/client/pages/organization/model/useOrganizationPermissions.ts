@@ -15,12 +15,21 @@ const DEPARTMENTS_ACL_SNIPPET = 'pm.departments';
 const USERS_ACL_SNIPPET = 'pm.users';
 const ROLES_ACL_SNIPPET = 'pm.acl.roles';
 
-function actionFields(actionParameters: unknown): unknown[] | null {
+function allowsField(actionParameters: unknown, field: string, readingRoles: boolean): boolean {
   if (actionParameters === null || typeof actionParameters !== 'object' || Array.isArray(actionParameters)) {
-    return null;
+    return actionParameters === true;
   }
-  const whitelist = (actionParameters as Record<string, unknown>).whitelist;
-  return Array.isArray(whitelist) ? whitelist : null;
+  const { fields, appends, except, whitelist, blacklist } = actionParameters as Record<string, unknown>;
+  if (Array.isArray(blacklist) && blacklist.includes(field)) return false;
+  if (Array.isArray(whitelist) && !whitelist.includes(field)) return false;
+  if (readingRoles) {
+    // Для сохранения полного состава ролей необходимы их имена, даже если заголовки скрыты.
+    const includesName = (paths: unknown) =>
+      Array.isArray(paths) && (paths.includes('roles') || paths.includes('roles.name'));
+    if (includesName(except)) return false;
+    if (Array.isArray(fields) || Array.isArray(appends)) return includesName(fields) || includesName(appends);
+  }
+  return !Array.isArray(fields) || fields.includes(field);
 }
 
 export function useOrganizationPermissions(): OrganizationPermissions {
@@ -43,8 +52,12 @@ export function useOrganizationPermissions(): OrganizationPermissions {
       if (!actionParameters) {
         return false;
       }
-      const fields = actionFields(actionParameters);
-      return fields === null || fields.includes(fieldName);
+      // При проверке строки NocoBase может вернуть {} из allowedActions без полевых ограничений.
+      const fieldPermissions =
+        recordId && !Object.keys(actionParameters).length
+          ? parseAction(actionPath, { ignoreScope: true, recordPkValue: recordId })
+          : actionParameters;
+      return allowsField(fieldPermissions, fieldName, actionPath === 'users:get' && fieldName === 'roles');
     },
     [allowAll, parseAction],
   );

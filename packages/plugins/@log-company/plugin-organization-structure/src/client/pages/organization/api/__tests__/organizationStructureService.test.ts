@@ -114,10 +114,13 @@ describe('organization structure DTO normalization', () => {
     });
   });
 
-  it.each([null, { id: 2 }])('rejects an unavailable employee or a missing roles field', async (data) => {
-    const service = new OrganizationStructureService(new FakeApiClient([{ data: { data } }]) as unknown as APIClient);
-    await expect(service.getEmployeeRoles('2')).rejects.toThrow('Не удалось прочитать назначенные роли');
-  });
+  it.each([null, { id: 2 }, { id: 2, roles: [{ name: 'manager' }, { title: 'Скрытая роль' }] }])(
+    'rejects an unavailable employee or missing role names',
+    async (data) => {
+      const service = new OrganizationStructureService(new FakeApiClient([{ data: { data } }]) as unknown as APIClient);
+      await expect(service.getEmployeeRoles('2')).rejects.toThrow('Не удалось прочитать назначенные роли');
+    },
+  );
 
   it.each([[['manager', 'member']], [[]]])('updates only the stock roles field with %j', async (roleNames) => {
     const api = new FakeApiClient([{ data: { data: [{ id: 2 }] } }]);

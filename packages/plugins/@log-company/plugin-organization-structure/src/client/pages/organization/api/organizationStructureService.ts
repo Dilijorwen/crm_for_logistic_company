@@ -176,7 +176,9 @@ export class OrganizationStructureService {
     if (stringValue(user.id) !== employeeId || !Array.isArray(user.roles)) {
       throw new Error('Не удалось прочитать назначенные роли сотрудника.');
     }
-    return normalizeRoles(user.roles);
+    const roles = normalizeRoles(user.roles);
+    if (roles.length !== user.roles.length) throw new Error('Не удалось прочитать назначенные роли сотрудника.');
+    return roles;
   }
 
   async getAssignableRoles(): Promise<RoleReference[]> {
