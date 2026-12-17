@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { BlockModel } from '@nocobase/client';
 import { App } from 'antd';
 import type { Identifier } from '../../../entities/cargo';
@@ -18,8 +18,16 @@ import { SavedOrder } from './SavedOrder';
 function PopupOrder({ model, initialId }: { model: CargoOrderEditorBlockModel; initialId?: Identifier }) {
   const { message } = App.useApp();
   const [id, setId] = useState(initialId);
+  const active = useRef(true);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   function onSaved(savedId: Identifier) {
     model.context.engine.markDataSourceDirty('main', 'cargo_orders');
+    if (!active.current) return;
     if (id == null) {
       setId(savedId);
       message.success('Заказ создан');

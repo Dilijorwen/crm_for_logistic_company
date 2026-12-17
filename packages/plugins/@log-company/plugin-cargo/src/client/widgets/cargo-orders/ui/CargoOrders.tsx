@@ -85,13 +85,13 @@ function OrderList({
   ];
 
   function onSaved(id: Identifier) {
+    // Повторное открытие того же заказа создаёт другой экземпляр редактора.
+    setEditor((current) => (current === editor ? (editor?.id == null ? { id } : null) : current));
     if (editor?.id == null) {
-      setEditor({ id });
       if (page !== 1) setPage(1);
       else result.refresh();
       message.success('Заказ создан');
     } else {
-      setEditor(null);
       result.refresh();
       onOrderSaved?.();
       message.success('Заказ сохранён');

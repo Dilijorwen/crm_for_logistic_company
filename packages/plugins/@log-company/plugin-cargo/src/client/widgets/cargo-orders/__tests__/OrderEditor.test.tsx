@@ -190,6 +190,33 @@ describe('карточка карго', () => {
     },
   );
 
+  it('не отправляет искажённые необязательные суммы и не меняет данные во время сохранения', async () => {
+    let failSave!: (error: Error) => void;
+    update.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        failSave = reject;
+      }),
+    );
+    render(<OrderEditor order={order} onSaved={vi.fn()} onClose={vi.fn()} />);
+    const amount = await screen.findByLabelText('Выставлено клиенту, ₽');
+    const save = screen.getByRole('button', { name: 'Сохранить заказ' });
+    fireEvent.change(amount, { target: { value: '1e3' } });
+    fireEvent.click(save);
+    expect(await screen.findByText('Введите неотрицательное число')).toBeTruthy();
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.change(amount, { target: { value: '012,34' } });
+    fireEvent.click(save);
+    await waitFor(() => expect(update).toHaveBeenCalledOnce());
+    for (const label of ['Номер УПД', 'Сумма, ₽', 'Товар', 'Клиент', 'Выставлено клиенту, ₽']) {
+      expect(screen.getByLabelText(label)).toBeDisabled();
+    }
+    expect(screen.getByRole('button', { name: 'Закрыть заказ' })).toBeDisabled();
+    failSave(new Error('Ошибка сети'));
+    expect(await screen.findByText(/Не удалось сохранить заказ/)).toBeTruthy();
+    expect(amount).toBeEnabled();
+    expect(amount).toHaveValue('012,34');
+  });
+
   it('показывает три знака курса и считает затраты по отправляемому значению', async () => {
     update.mockResolvedValue({ data: { data: [order] } });
     const existing: Order = {

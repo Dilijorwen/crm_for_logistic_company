@@ -150,6 +150,37 @@ describe('заказы карго в карточке поставки', () => {
     expect(onOrderSaved).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { next: 22, failed: false },
+    { next: 21, failed: false },
+    { next: 22, failed: true },
+  ])('не теряет новый ввод при позднем ответе после Esc ($next, ошибка $failed)', async ({ next, failed }) => {
+    readableShipmentField = null;
+    checkRole.mockImplementation(async () => roleResponse(true));
+    get.mockImplementation(async ({ filterByTk }) => ({
+      data: { data: orders.find(({ id }) => id === filterByTk), meta: { allowedActions: { update: [filterByTk] } } },
+    }));
+    let finish!: () => void;
+    update.mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        finish = () => (failed ? reject(new Error('Ошибка сети')) : resolve({ data: { data: [{ id: 21 }] } }));
+      }),
+    );
+    render(<CargoOrders />);
+    fireEvent.click(await screen.findByRole('button', { name: 'КГ-21' }));
+    fireEvent.change(await screen.findByLabelText('Товар'), { target: { value: 'Первый ввод' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));
+    await waitFor(() => expect(update).toHaveBeenCalledOnce());
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape', keyCode: 27 });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'КГ-' + next }));
+    fireEvent.change(await screen.findByLabelText('Товар'), { target: { value: 'Новый ввод' } });
+    await act(async () => finish());
+    expect(screen.getByLabelText('Товар')).toHaveValue('Новый ввод');
+    expect(screen.queryByText(/Не удалось сохранить заказ/)).toBeNull();
+    expect(list).toHaveBeenCalledTimes(failed ? 1 : 2);
+  });
+
   it('скрывает блок и не запрашивает заказы при закрытой связи с поставкой', async () => {
     readableShipmentField = null;
     const { container } = render(<CargoShipmentOrders shipmentId={shipmentId} />);

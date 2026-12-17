@@ -51,7 +51,7 @@ export function OrderEditor({
   const [form] = Form.useForm<OrderValues>();
   const {
     canRead,
-    canWrite,
+    canWrite: hasWriteAccess,
     canSave,
     loading,
     error: accessError,
@@ -61,7 +61,8 @@ export function OrderEditor({
   const pending = useRef(false);
   const [error, setError] = useState<string>();
   const Docs = app.getComponent<{ orderId: string; clientId?: Identifier }>('CargoOrderDocuments', false);
-  const show = (name: string) => (order ? canRead(name) : canWrite(name));
+  const show = (name: string) => (order ? canRead(name) : hasWriteAccess(name));
+  const canWrite = (name: string) => !saving && hasWriteAccess(name);
   const dirtyFields = useRef(new Set<string>());
   const initialValues = order ?? { goods: [{ name: '', quantity: 1 }] };
 
@@ -75,7 +76,7 @@ export function OrderEditor({
         const created = await createOrder(api, { client_id: values.client_id, goods: values.goods });
         onSaved(created.id);
       } else {
-        const patch = changedOrderValues(values, (field) => dirtyFields.current.has(field), canWrite);
+        const patch = changedOrderValues(values, (field) => dirtyFields.current.has(field), hasWriteAccess);
         if (Object.keys(patch).length) await updateOrder(api, order, patch);
         onSaved(order.id);
       }
@@ -93,7 +94,7 @@ export function OrderEditor({
 
   if (loading) return <Spin />;
   if (accessError) return <OrderLoadError retry={retry} onClose={onClose} />;
-  if (!order && (!canSave || !canWrite('client_id') || !canWrite('goods'))) {
+  if (!order && (!canSave || !hasWriteAccess('client_id') || !hasWriteAccess('goods'))) {
     return (
       <Alert
         type="info"
@@ -166,6 +167,7 @@ export function OrderEditor({
                   icon={<CloseOutlined />}
                   aria-label="Закрыть заказ"
                   title="Закрыть заказ"
+                  disabled={saving}
                   onClick={onClose}
                 />
               )}
