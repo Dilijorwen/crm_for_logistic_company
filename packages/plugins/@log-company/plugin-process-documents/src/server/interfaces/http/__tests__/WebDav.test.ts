@@ -14,6 +14,7 @@ import { createServer } from 'node:http';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'node:http';
+import { DocumentIntegrity } from '../../../application/DocumentIntegrity';
 import { ProcessDocumentsController } from '../ProcessDocumentsController';
 import type { CatalogListQuery } from '../../../application/ReadCompanyFileCatalog';
 import type { UploadProcessDocumentsInput } from '../../../application/UploadProcessDocuments';
@@ -86,6 +87,12 @@ async function setup() {
     updateSharedProperties: vi.fn(),
   };
   const actions = {
+    integrity: {
+      assertAdmin: DocumentIntegrity.prototype.assertAdmin,
+      repair: vi.fn(async (_actor: unknown, _id: string, _version: string, action: { file: { path: string } }) => {
+        expect(await readFile(action.file.path, 'utf8')).toBe('CRM');
+      }),
+    },
     companyFileCatalog,
     permitCatalog,
     uploadFiles,
@@ -96,12 +103,12 @@ async function setup() {
   };
   const args = [plugin, actions, {}, access, {}] as unknown as ConstructorParameters<typeof ProcessDocumentsController>;
   new ProcessDocumentsController(...args).register(true);
-  const session = { id: 8 };
+  const session = { id: 8, role: 'manager' };
   app.resourceManager.use(
     async (ctx, next) => {
       if (ctx.getBearerToken() !== example) ctx.throw(401);
       ctx.state.currentUser = { id: session.id };
-      ctx.state.currentRole = 'manager';
+      ctx.state.currentRole = session.role;
       await next();
     },
     { tag: 'test-authentication', before: 'auth' },
@@ -124,6 +131,28 @@ async function setup() {
   }
   return { dav, actions, contract, sections, directory, client, session };
 }
+
+it('принимает проверенную копию через форму администратора и очищает временный файл', async () => {
+  const { client, actions, session } = await setup();
+  const version = 'a'.repeat(64);
+  const send = () =>
+    client
+      .post('/api/processDocuments:restoreMissing')
+      .set('Authorization', 'Bearer ' + example)
+      .field('documentId', '42')
+      .field('version', version)
+      .field('filePaths', JSON.stringify(['Копия.txt']))
+      .attach('files', Buffer.from('CRM'), 'upload');
+  await send().expect(403);
+  expect(actions.integrity.repair).not.toHaveBeenCalled();
+  session.role = 'root';
+  await send().expect(200);
+  expect(actions.integrity.repair).toHaveBeenCalledWith(expect.objectContaining({ isRoot: true }), '42', version, {
+    kind: 'restore',
+    file: expect.objectContaining({ originalName: 'Копия.txt', size: 3, mimeType: 'text/plain' }),
+  });
+  await expect(readFile(actions.integrity.repair.mock.calls[0][3].file.path)).rejects.toMatchObject({ code: 'ENOENT' });
+});
 
 describe('WebDAV раздела «Файлы»', () => {
   it('объявляет поддерживаемые операции, требует ключ и передаёт роль в каталог', async () => {

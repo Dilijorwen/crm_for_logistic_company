@@ -9,6 +9,7 @@
 
 import type { Context, Next } from '@nocobase/actions';
 import { expect, it, vi } from 'vitest';
+import { DocumentIntegrity } from '../../../application/DocumentIntegrity';
 import { ProcessDocumentsController } from '../ProcessDocumentsController';
 
 function fixture() {
@@ -19,9 +20,20 @@ function fixture() {
   };
   const editor = { get: vi.fn(), companyRoots: vi.fn(), save: vi.fn(), journal: vi.fn() };
   const plugin = { app: { resourceManager: { define: register, use: vi.fn() }, acl: { allow: vi.fn() } } };
+  const integrity = {
+    assertAdmin: DocumentIntegrity.prototype.assertAdmin,
+    scan: vi.fn(),
+    repair: vi.fn(),
+    history: vi.fn(),
+  };
   const args = [
     plugin,
-    { folderPatterns: editor, saveAccessChanges: { execute: editor.save }, accessJournal: { execute: editor.journal } },
+    {
+      integrity,
+      folderPatterns: editor,
+      saveAccessChanges: { execute: editor.save },
+      accessJournal: { execute: editor.journal },
+    },
     {},
     {},
     {},
@@ -38,7 +50,7 @@ function fixture() {
     } as unknown as Context;
     return actions[action](context, vi.fn());
   };
-  return { call, editor };
+  return { call, editor, integrity };
 }
 
 it('закрывает подбор совпадений, список и общее изменение до проверки папки для рядовой роли', async () => {
@@ -102,4 +114,23 @@ it('проверяет все строки пакета и размер до з�
   expect(editor.save).not.toHaveBeenCalled();
   await call(action, { changes: [valid] });
   expect(editor.save).toHaveBeenCalledOnce();
+});
+
+it('проверяет администратора до приёма файла и требует подтверждение для удаления записи', async () => {
+  const { call, integrity } = fixture();
+  for (const action of ['checkIntegrity', 'documentEvents', 'restoreMissing', 'forgetMissing']) {
+    await expect(call(action, {}, '')).rejects.toMatchObject({ status: 401 });
+    await expect(call(action, {}, 'manager')).rejects.toMatchObject({ status: 403 });
+    await expect(call(action, {}, 'root', 'GET')).rejects.toMatchObject({ status: 405 });
+  }
+  await expect(call('checkIntegrity', { after: '-1' })).rejects.toMatchObject({ status: 400 });
+  await expect(call('checkIntegrity', { after: 1, documentId: 2 })).rejects.toMatchObject({ status: 400 });
+  expect(integrity.scan).not.toHaveBeenCalled();
+  const version = 'a'.repeat(64);
+  await expect(call('forgetMissing', { documentId: '2', version })).rejects.toMatchObject({ status: 400 });
+  expect(integrity.repair).not.toHaveBeenCalled();
+  await call('forgetMissing', { documentId: '2', version, confirm: true });
+  expect(integrity.repair).toHaveBeenCalledWith(expect.objectContaining({ isRoot: true }), '2', version, {
+    kind: 'forget',
+  });
 });

@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { DocumentIntegrity } from '../DocumentIntegrity';
 import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -179,8 +180,13 @@ function dependencies(
     assertCompanyAccess: assertAccess,
     assertCargoOrderAccess: assertAccess,
   });
+  const journal = {
+    record: vi.fn(),
+    history: vi.fn(),
+    sharedIds: vi.fn(async () => documents.filter((d) => d.storageKey.startsWith('smb:')).map((d) => d.id)),
+  };
   const shared = share
-    ? new SharedProcessDocuments(share, repository, scopeService, identifiers, importDocument, logger)
+    ? new SharedProcessDocuments(share, repository, scopeService, identifiers, importDocument, logger, journal)
     : undefined;
   const folderService = new DocumentFolderService(repository, scopeService, identifiers, shared);
   const upload = new UploadProcessDocuments(
@@ -194,6 +200,9 @@ function dependencies(
     shared,
   );
   return {
+    journal,
+    integrity: (storage: MountedDocumentShare) =>
+      new DocumentIntegrity(repository, scopeService, journal, storage, (value) => value, shared),
     repository,
     storedKeys,
     createDocument,
@@ -247,6 +256,137 @@ describe('document storage lifecycle', () => {
         code: 'DOCUMENT_ACCESS_CONFLICT',
       });
       expect(deps.repository.updateFileProperties).toHaveBeenCalledTimes(2);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it('сохраняет разделы компании и восстанавливает пропавшее дерево с теми же ID по подтверждённой копии', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-recovery-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), 'marker');
+      const share = new MountedDocumentShare(root);
+      const deps = dependencies(share);
+      const request = {
+        companyId: '10',
+        companyArea: 'company' as const,
+        shipmentId: null,
+        folderId: null,
+        draftToken: null,
+        actor,
+      };
+      const file = { path: join(root, 'copy'), originalName: 'Акт.txt', size: 3, mimeType: 'text/plain' };
+      await writeFile(file.path, 'CRM');
+      const {
+        files: [document],
+        folders: [folder],
+      } = await deps.upload.execute({ ...request, files: [{ ...file, originalName: 'По запросу/Акт.txt' }] });
+      const { id } = document;
+      const base = join(root, 'Компании', '10');
+      const path = join(base, 'Файлы', 'По запросу', file.originalName);
+      await rename(base, join(root, 'moved'));
+      const partial = await deps.list.execute(request, true);
+      expect(partial).toMatchObject({
+        storageIssue: 'missingFolder',
+        folders: [{ id: folder.id }],
+        permissions: { canWrite: false, canDelete: false },
+      });
+      const inside = await deps.list.execute({ ...request, folderId: folder.id }, true);
+      expect(inside.unavailableFiles).toEqual([{ id, title: file.originalName, reason: 'missingFolder' }]);
+      const integrity = deps.integrity(share);
+      const {
+        issues: [issue],
+      } = await integrity.scan(actor);
+      expect(issue).toMatchObject({ id, reason: 'missingFolder', folders: ['Файлы', 'По запросу'] });
+      if (!issue.version) throw new Error('Нет версии записи');
+      await expect(readdir(base)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(deps.deleteFile.execute({ documentId: id, draftToken: null, actor })).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_CONFLICT',
+      });
+      const user = { ...actor, isRoot: false };
+      await expect(integrity.scan(user)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
+      await expect(integrity.repair(user, id, issue.version, { kind: 'forget' })).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_DENIED',
+      });
+      await expect(
+        integrity.repair(actor, id, issue.version, { kind: 'restore', file: { ...file, size: 9 } }),
+      ).rejects.toMatchObject({ code: 'INVALID_UPLOAD' });
+      vi.mocked(deps.repository.updateDocumentMetadata).mockRejectedValueOnce(new Error('Откат'));
+      await expect(integrity.repair(actor, id, issue.version, { kind: 'restore', file })).rejects.toThrow('Откат');
+      await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+      const {
+        issues: [missing],
+      } = await integrity.scan(actor, undefined, id);
+      expect(missing.reason).toBe('missingFile');
+      if (!missing.version) throw new Error('Нет версии записи');
+      await expect(integrity.repair(actor, id, issue.version, { kind: 'forget' })).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_CONFLICT',
+      });
+      await integrity.repair(actor, id, missing.version, { kind: 'restore', file });
+      expect(await readFile(path, 'utf8')).toBe('CRM');
+      expect((await deps.list.execute({ ...request, folderId: folder.id })).files).toMatchObject([
+        { id, folderId: folder.id },
+      ]);
+      await expect(integrity.repair(actor, id, missing.version, { kind: 'forget' })).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_CONFLICT',
+      });
+      expect(await deps.repository.findDocumentById(id)).toBeTruthy();
+      expect(deps.journal.record).toHaveBeenCalledWith(
+        'company:10',
+        actor.userId,
+        [expect.objectContaining({ kind: 'restored', targetId: id })],
+        expect.anything(),
+      );
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it('различает отказ SMB, отключение ресурса и отсутствие файла, удаляет только подтверждённую запись', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-check-'));
+    try {
+      const marker = join(root, '.crm-smb-share');
+      await writeFile(marker, 'ok');
+      const share = new MountedDocumentShare(root);
+      const deps = dependencies(share);
+      const request = { shipmentId: '42', folderId: null, draftToken: null, actor };
+      const source = join(root, 'copy');
+      await writeFile(source, 'CRM');
+      const {
+        files: [{ id }],
+        folders: [folder],
+      } = await deps.upload.execute({
+        ...request,
+        files: [{ path: source, originalName: 'Акты/Копия.txt', size: 3, mimeType: 'text/plain' }],
+      });
+      const integrity = deps.integrity(share);
+      const path = join(root, 'Поставки', '42', 'Акты', 'Копия.txt');
+      await rename(path, join(root, 'moved.txt'));
+      const {
+        issues: [missing],
+      } = await integrity.scan(actor);
+      if (!missing.version) throw new Error('Нет версии записи');
+      await expect(deps.deleteFolder.execute({ folderId: folder.id, draftToken: null, actor })).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_CONFLICT',
+      });
+      vi.spyOn(share, 'inspect').mockRejectedValueOnce(
+        new ProcessDocumentsError('DOCUMENT_SHARE_ACCESS_DENIED', 'Отказано'),
+      );
+      expect((await integrity.scan(actor)).issues).toMatchObject([{ reason: 'denied' }]);
+      await rename(marker, join(root, 'marker'));
+      expect((await integrity.scan(actor)).issues).toMatchObject([{ reason: 'offline' }]);
+      await expect(integrity.repair(actor, id, missing.version, { kind: 'forget' })).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_CONFLICT',
+      });
+      expect(await deps.repository.findDocumentById(id)).toBeTruthy();
+      await writeFile(marker, 'ok');
+      await integrity.repair(actor, id, missing.version, { kind: 'forget' });
+      expect(await deps.repository.findDocumentById(id)).toBeNull();
+      expect(await deps.repository.findFolderById(folder.id)).toBeTruthy();
+      expect(await readFile(join(root, 'moved.txt'), 'utf8')).toBe('CRM');
+      await expect(integrity.repair(actor, id, missing.version, { kind: 'forget' })).rejects.toMatchObject({
+        code: 'DOCUMENT_NOT_FOUND',
+      });
     } finally {
       await rm(root, { force: true, recursive: true });
     }

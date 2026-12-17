@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { DocumentIntegrity } from '../../application/DocumentIntegrity';
 import type { GetDocumentFolderConstraints } from '../../application/GetDocumentFolderConstraints';
 import fs from 'fs/promises';
 import os from 'os';
@@ -87,6 +88,7 @@ type UploadContext = Context & { files?: UploadedFile[] };
 
 export interface ProcessDocumentsActions {
   list: ListProcessDocuments;
+  integrity: DocumentIntegrity;
   permitCatalog: ReadPermitCatalog;
   companyFileCatalog: ReadCompanyFileCatalog;
   search: SearchCatalogDocuments;
@@ -144,6 +146,10 @@ export class ProcessDocumentsController {
           webdav: (ctx: Context, next: Next) => this.handle(ctx, () => drive.serve(ctx, this.actor(ctx), next)),
         }),
         list: this.list,
+        checkIntegrity: this.checkIntegrity,
+        documentEvents: this.documentEvents,
+        forgetMissing: this.forgetMissing,
+        restoreMissing: this.restoreMissing,
         catalogList: this.catalogList,
         catalogRunFolders: this.catalogRunFolders,
         openCatalogAttachment: this.openCatalogAttachment,
@@ -174,6 +180,10 @@ export class ProcessDocumentsController {
     });
     for (const action of [
       'list',
+      'checkIntegrity',
+      'documentEvents',
+      'forgetMissing',
+      'restoreMissing',
       'catalogList',
       'catalogRunFolders',
       'openCatalogAttachment',
@@ -407,6 +417,85 @@ export class ProcessDocumentsController {
       });
       context.body = { success: true };
       await next();
+    });
+  };
+
+  private integrityActor(context: Context) {
+    if (context.method !== 'POST') context.throw(405);
+    const actor = this.actor(context);
+    this.actions.integrity.assertAdmin(actor);
+    return actor;
+  }
+
+  private readonly checkIntegrity = async (context: Context, next: Next) => {
+    await this.handle(context, async () => {
+      const actor = this.integrityActor(context);
+      const { after, documentId } = this.actionValues(context);
+      if (after != null && documentId != null) context.throw(400, 'Выберите один режим проверки.');
+      context.body = await this.actions.integrity.scan(
+        actor,
+        after == null ? undefined : this.catalogIdentifier(after),
+        documentId == null ? undefined : this.catalogIdentifier(documentId),
+      );
+      await next();
+    });
+  };
+
+  private readonly documentEvents = async (context: Context, next: Next) => {
+    await this.handle(context, async () => {
+      const actor = this.integrityActor(context);
+      const { before } = this.actionValues(context);
+      context.body = await this.actions.integrity.history(
+        actor,
+        before == null ? undefined : this.catalogIdentifier(before),
+      );
+      await next();
+    });
+  };
+
+  private repairTarget(context: Context) {
+    const { documentId, version } = this.asRecord(context.request.body);
+    if (typeof version !== 'string' || !/^[0-9a-f]{64}$/.test(version)) {
+      throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Повторите проверку файла.');
+    }
+    return { id: this.catalogIdentifier(documentId), version };
+  }
+
+  private readonly forgetMissing = async (context: Context, next: Next) => {
+    await this.handle(context, async () => {
+      const actor = this.integrityActor(context);
+      const { id, version } = this.repairTarget(context);
+      if (this.asRecord(context.request.body).confirm !== true) context.throw(400, 'Подтвердите удаление записи.');
+      await this.actions.integrity.repair(actor, id, version, { kind: 'forget' });
+      context.body = true;
+      await next();
+    });
+  };
+
+  private readonly restoreMissing = async (context: UploadContext, next: Next) => {
+    await this.handle(context, async () => {
+      const actor = this.integrityActor(context);
+      if (context.request.length == null || context.request.length > processDocumentUpload.maxFileBytes + 65536) {
+        context.throw(413, 'Превышен допустимый размер файла.');
+      }
+      try {
+        await this.upload(context, async () => undefined);
+        const { id, version } = this.repairTarget(context);
+        const files = context.files ?? [];
+        if (files.length !== 1) context.throw(400, 'Выберите один файл.');
+        validateUploadBatch(files, processDocumentUpload);
+        const { path, size } = files[0];
+        const [originalName] = resolveUploadedFilePaths(this.asRecord(context.request.body).filePaths, files);
+        const mimeType = await inspectUpload({ path, size, originalName }, processDocumentUpload);
+        await this.actions.integrity.repair(actor, id, version, {
+          kind: 'restore',
+          file: { path, size, mimeType, originalName },
+        });
+        context.body = true;
+        await next();
+      } finally {
+        await this.removeTemporaryFiles(context.files ?? []);
+      }
     });
   };
 

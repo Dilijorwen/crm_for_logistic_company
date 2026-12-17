@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { DocumentIntegrity } from '../application/DocumentIntegrity';
 import { NocoBaseDocumentJournal } from '../infrastructure/persistence/nocobase/NocoBaseDocumentJournal';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -100,6 +101,14 @@ export class ProcessDocumentsModule {
     const deleteProcessDocuments = new DeleteProcessDocumentsForProcess(repository, storage);
 
     const actions = {
+      integrity: new DocumentIntegrity(
+        repository,
+        scopeService,
+        journal,
+        share,
+        (value) => createHash('sha256').update(value).digest('hex'),
+        shared,
+      ),
       list: new ListProcessDocuments(repository, scopeService, shared),
       companyFileCatalog: new ReadCompanyFileCatalog(
         new NocoBaseCompanyFileCatalog(this.plugin.db, fileManager),
