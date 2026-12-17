@@ -257,9 +257,7 @@ if ! "${compose[@]}" pull postgres minio caddy; then
   echo 'Warning: some service images could not be pulled; continuing with locally cached images.' >&2
 fi
 
-if [[ ${smb_enabled} == true ]]; then
-  "${compose[@]}" run --rm --no-deps --pull never --entrypoint caddy caddy validate --config /etc/caddy/Caddyfile
-fi
+"${compose[@]}" run --rm --no-deps --pull never --entrypoint caddy caddy validate --config /etc/caddy/Caddyfile
 echo 'Starting database, object storage, and NocoBase...'
 "${compose[@]}" up -d --pull never postgres minio app
 wait_for_app
@@ -280,12 +278,12 @@ echo 'Restarting NocoBase to refresh plugin asset hashes...'
 wait_for_app
 
 echo 'Starting the public HTTPS reverse proxy...'
-"${compose[@]}" up -d --pull never caddy
+"${compose[@]}" up -d --no-deps --force-recreate --pull never caddy
 if [[ ${smb_enabled} == true ]]; then
   dav_probe=(curl --silent --show-error --noproxy '*' --max-time 10 --retry 5 --retry-connrefused
     --cacert /etc/log-company/webdav/localhost.crt --resolve localhost:8443:127.0.0.1
     -o /dev/null https://localhost:8443/)
-  "${dav_probe[@]}" --fail -X OPTIONS -D - | grep -iq '^dav: 1' ||
+  "${dav_probe[@]}" --fail -X OPTIONS -D - | grep -i '^dav: 1' >/dev/null ||
     fail 'WebDAV не ответил на OPTIONS. Проверьте конфигурацию Caddy и плагин документов.'
   [[ "$("${dav_probe[@]}" -X PROPFIND -H 'Depth: 0' -w '%{http_code}')" == 401 ]] ||
     fail 'Проверьте авторизацию WebDAV. Для запроса без ключа ожидается HTTP 401.'
