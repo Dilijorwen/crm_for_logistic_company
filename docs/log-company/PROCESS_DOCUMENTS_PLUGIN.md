@@ -92,6 +92,9 @@
 Файл черновика можно переименовать или удалить через ПКМ или меню «…»; это не меняет файлы в MinIO.
 В окне документов прокручивается список, а высота окна при переходе между папками не меняется.
 В разрешительных документах вложенность показывается в блоке «Документы»; штатное поле по-прежнему содержит те же вложения.
+С версии `2.0.141` открытые «Подробности» разрешительного документа автоматически обновляют список файлов
+после успешной отправки формы с вложениями или удаления сохранённого файла в редакторе.
+Пока форма не сохранена, новые файлы видны только в редакторе.
 
 Удаление из черновика поставки и привязка файлов к поставке используют общую блокировку.
 Если поставка уже сохранена, старый запрос удаления отклоняется. Удалять такой файл нужно из самой поставки.
@@ -261,7 +264,7 @@ yarn build @log-company/plugin-file-storage @log-company/plugin-process-document
 yarn tar @log-company/plugin-file-storage @log-company/plugin-process-documents
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.62.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.140.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.141.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```

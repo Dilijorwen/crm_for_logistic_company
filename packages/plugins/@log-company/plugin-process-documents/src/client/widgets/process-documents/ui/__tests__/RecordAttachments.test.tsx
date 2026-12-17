@@ -19,7 +19,12 @@ const { get, add, request, client } = vi.hoisted(() => {
   const get = vi.fn();
   const add = vi.fn();
   const request = vi.fn();
-  return { get, add, request, client: { resource: vi.fn(() => ({ get, add })), request } };
+  return {
+    get,
+    add,
+    request,
+    client: { resource: vi.fn(() => ({ get, add })), request, app: { eventBus: new EventTarget() } },
+  };
 });
 vi.mock('@nocobase/client', () => ({ useAPIClient: () => client, css: () => '' }));
 
@@ -103,7 +108,7 @@ describe('Документы в карточке разрешения', () => {
     expect(screen.getByRole('button', { name: '2026' })).toBeTruthy();
   });
 
-  it('requires confirmation before deleting the stored file', async () => {
+  it('после подтверждения удаления обновляет файлы и в открытых подробностях', async () => {
     get.mockResolvedValue({
       data: {
         data: { documents: [{ id: '12', title: 'test', extname: '.xlsx' }] },
@@ -120,11 +125,17 @@ describe('Документы в карточке разрешения', () => {
       />,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Действия: test.xlsx' }));
+    const details = render(
+      <RecordAttachments collection="permit_documents" recordId={7} dataSourceKey="main" fields={fields} readOnly />,
+    );
+    const view = within(details.container);
+    await view.findByRole('button', { name: 'test.xlsx' });
     const remove = await screen.findByRole('menuitem', { name: 'Удалить' });
     expect(screen.queryByRole('button', { name: 'Убрать' })).toBeNull();
     fireEvent.click(remove);
     const confirmation = await screen.findByRole('dialog', { name: 'Удалить файл «test.xlsx»?' });
     expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:deleteAttachment' }));
+    get.mockResolvedValue(emptyField);
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Удалить' }));
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
@@ -134,6 +145,7 @@ describe('Документы в карточке разрешения', () => {
         }),
       ),
     );
+    expect(await view.findByText('Документов пока нет')).toBeVisible();
   });
 
   it('opens unsupported files in the same dialog with a download action', async () => {

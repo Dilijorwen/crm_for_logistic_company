@@ -23,6 +23,7 @@ import {
 import type { DocumentIdentifier, DocumentFormResource } from '../../../../contracts/processDocuments';
 import { FormDocumentDraftsApi, getDocumentErrorText } from '../../../entities/process-document';
 import type { FormDocumentBatch, ProcessDocumentDto, SelectedDocument } from '../../../entities/process-document';
+import { permitAttachmentsChangedEvent } from './RecordAttachments';
 import { DocumentsList, EmptyFormDocumentList, FormDocumentListContext } from './DocumentsList';
 import {
   DocumentBrowser,
@@ -142,7 +143,7 @@ function FormFolderUploadComponent({
 
   const unbind = useRef<() => void>();
 
-  function bind(form: DocumentFormBinding) {
+  function bind(form: DocumentFormBinding, recordId: string | undefined) {
     const current = session.current;
     if (current.binding?.resource === form.resource) return;
     if (current.binding || attached.has(form.resource)) {
@@ -157,10 +158,15 @@ function FormFolderUploadComponent({
       api.discard(tokens).catch(reportCleanupError);
     };
     const saved = () => {
+      const hadDraft = current.batches.length > 0;
       current.batches = [];
       updateHeader(form);
       setBatches([]);
       setRevision((value) => value + 1);
+      // The details popup stays mounted in a separate FlowEngine while its editor is open.
+      if (hadDraft && collection === 'permit_documents' && recordId) {
+        client.app.eventBus.dispatchEvent(new Event(permitAttachmentsChangedEvent(recordId)));
+      }
     };
     attached.add(form.resource);
     current.binding = form;
@@ -200,7 +206,7 @@ function FormFolderUploadComponent({
         throw new Error('Не удалось определить сохраняемую запись.');
       }
       if (form) {
-        bind(form);
+        bind(form, form.resource.isNewRecord ? undefined : recordId);
         updateHeader(form, true);
       }
       shipmentDraft?.setTokens([FORM_DOCUMENT_DRAFT_PENDING]);

@@ -17,7 +17,7 @@ import { FormFolderUpload } from '../FormFolderUpload';
 import type { DocumentFormBinding, ShipmentDocumentDraftBinding } from '../FormFolderUpload';
 
 const { request, get } = vi.hoisted(() => ({ request: vi.fn(), get: vi.fn() }));
-const client = { request, resource: () => ({ get }) };
+const client = { request, resource: () => ({ get }), app: { eventBus: new EventTarget() } };
 vi.mock('@nocobase/client', () => ({ useAPIClient: () => client, css: () => '' }));
 vi.mock(
   '@log-company/plugin-process-governance/client',
@@ -357,6 +357,64 @@ describe('Режимы документов в компании', () => {
     render(<ProcessDocumentsBlock {...props} folderMode="view" />);
     expect(await screen.findByText(/Папка «По запросу» отсутствует или недоступна/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Файл из корня.pdf' })).toBeNull();
+  });
+
+  it('обновляет открытые подробности только нужного разрешения после успешной отправки файлов', async () => {
+    const resource = new SingleRecordResource(new FlowContext()).setResourceName('permit_documents');
+    resource.setFilterByTk(42);
+    const form = { resource, model: { emitter: { on: vi.fn(), off: vi.fn() } } };
+    const documents = [{ id: '1', title: 'Первый.pdf' }];
+    get.mockImplementation(async ({ filterByTk }) => ({
+      data: {
+        data: { documents: String(filterByTk) === '42' ? [...documents] : [] },
+        meta: { allowedActions: { update: [42] } },
+      },
+    }));
+    request.mockImplementation(async ({ url }) => ({
+      data:
+        url === 'processDocumentDrafts:stage'
+          ? { data: { token: 'batch', files: [{ id: 'draft-file', name: 'Договор.txt', size: 4 }] } }
+          : { canRead: true, canWrite: true, canDelete: true },
+    }));
+    const save = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Ошибка сохранения'))
+      .mockImplementationOnce(async () => {
+        documents.push({ id: '2', title: 'Договор.txt' });
+        return { data: { data: { id: 42 } } };
+      });
+    resource.setAPIClient({ request: save } as unknown as Parameters<typeof resource.setAPIClient>[0]);
+    const permit = { collection: 'permit_documents', filterByTk: '42' };
+    const details = render(<ProcessDocumentsBlock {...props} modelContext={permit} folderMode="view" />);
+    const other = render(<ProcessDocumentsBlock {...props} modelContext={{ ...permit, filterByTk: '43' }} />);
+    const editor = render(
+      <ProcessDocumentsBlock
+        {...props}
+        modelContext={permit}
+        folderMode="upload"
+        findForm={() => form as unknown as DocumentFormBinding}
+      />,
+    );
+    const view = within(details.container);
+    const edit = within(editor.container);
+    await view.findByRole('button', { name: 'Первый.pdf' });
+    await within(other.container).findByText('Документов пока нет');
+    fireEvent.drop(await edit.findByRole('button', { name: 'Первый.pdf' }), {
+      dataTransfer: { items: [], types: ['Files'], files: [new File(['test'], 'Договор.txt')] },
+    });
+    await edit.findByText('Договор.txt');
+    await act(async () => {
+      await expect(resource.save({}, { refresh: false })).rejects.toBeDefined();
+    });
+    expect(view.queryByText('Договор.txt')).toBeNull();
+    expect(get).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      await resource.save({}, { refresh: false });
+    });
+    editor.unmount();
+    expect(await view.findByRole('button', { name: 'Договор.txt' })).toBeVisible();
+    expect(view.getByRole('button', { name: 'Первый.pdf' })).toBeVisible();
+    expect(get.mock.calls.filter(([params]) => params.filterByTk === '43')).toHaveLength(1);
   });
 
   it('показывает основное вложение сохранённого контракта', async () => {

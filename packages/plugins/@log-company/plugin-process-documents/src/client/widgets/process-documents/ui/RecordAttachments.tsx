@@ -16,6 +16,10 @@ import { protectedPreview, openDocumentTab, DocumentPreviewDialog, downloadDocum
 import { DocumentsList } from './DocumentsList';
 import { blockClass, useDocumentsTheme } from './styles';
 
+export function permitAttachmentsChangedEvent(recordId: string | number) {
+  return `log-company:permit_documents:${recordId}:documents:changed`;
+}
+
 interface RecordAttachmentsProps {
   recordId: string | number;
   collection: string;
@@ -80,6 +84,19 @@ function AttachmentFieldDocuments({
   const [deleting, setDeleting] = useState<RecordAttachment>();
   const [folderId, setFolderId] = useState<string | null>(null);
   const busyRef = useRef(false);
+  const changeEvent =
+    dataSourceKey === 'main' && collection === 'permit_documents' && name === 'documents'
+      ? permitAttachmentsChangedEvent(recordId)
+      : undefined;
+
+  useEffect(() => {
+    if (!readOnly || !changeEvent) return;
+    const { eventBus } = client.app;
+    const refresh = () => setRevision((value) => value + 1);
+    eventBus.addEventListener(changeEvent, refresh);
+    return () => eventBus.removeEventListener(changeEvent, refresh);
+  }, [client, changeEvent, readOnly]);
+
   useEffect(() => {
     let active = true;
     setError(undefined);
@@ -118,6 +135,7 @@ function AttachmentFieldDocuments({
       await api.deleteFile(deleting.id);
       setDeleting(undefined);
       setRevision((value) => value + 1);
+      if (changeEvent) client.app.eventBus.dispatchEvent(new Event(changeEvent));
     } catch (error) {
       message.error(getDocumentErrorText(error, 'Не удалось сохранить изменение.'));
     } finally {
