@@ -1,5 +1,14 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +27,85 @@ afterEach(() => {
   for (const directory of directories.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+describe('WebDAV check', () => {
+  function fixture() {
+    const home = tempDirectory();
+    const file = join(home, '.config/log-company/files.env');
+    const calls = join(home, 'calls');
+    writeFileSync(
+      join(home, 'curl'),
+      `#!/bin/bash
+set -eu
+printf '%s\\n' "$*" >> "$HOME/calls"
+test "$1" = -q
+test "$(cat)" = 'user = "crm:test.example.signature"' || exit 22
+printf '<D:displayname>%s</D:displayname>\\n%s' "$FOLDER" "$STATUS"
+`,
+      { mode: 0o700 },
+    );
+    function run(input = '', args: string[] = [], status = 207, folder = 'Компании') {
+      const result = spawnSync('bash', ['-x', join(deploy, 'check-webdav.sh'), ...args], {
+        env: { HOME: home, PATH: home + ':' + process.env.PATH, STATUS: String(status), FOLDER: folder },
+        input,
+        encoding: 'utf8',
+      });
+      expect(result.stdout + result.stderr).not.toContain('test.example.signature');
+      return result;
+    }
+    return { file, calls, run };
+  }
+
+  it('saves a verified key privately and reuses it without passing it in curl arguments', () => {
+    const { file, calls, run } = fixture();
+    expect(run('test.example.signature\n').status).toBe(0);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(run().stdout).toContain('HTTP 207');
+    const requests = readFileSync(calls, 'utf8').trim().split('\n');
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request).not.toContain('test.example.signature');
+      expect(request).toContain('--cacert /etc/log-company/webdav/localhost.crt');
+      expect(request).toContain('--resolve localhost:8443:127.0.0.1');
+      expect(request).toContain('PROPFIND');
+      expect(request).toContain('https://localhost:8443/');
+    }
+    expect(run('', ['--forget-key']).status).toBe(0);
+    expect(existsSync(file)).toBe(false);
+    expect(readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(2);
+  });
+
+  it('rejects invalid input and preserves the previous key after a failed rotation', () => {
+    const { file, calls, run } = fixture();
+    expect(run('bad key\n').status).not.toBe(0);
+    expect(existsSync(calls)).toBe(false);
+    expect(run('test.example.signature\n', [], 401).status).not.toBe(0);
+    expect(existsSync(file)).toBe(false);
+    expect(run('test.example.signature\n').status).toBe(0);
+    writeFileSync(file, 'CRM_FILES_API_KEY=previous.test.signature\n');
+    expect(run('test.example.signature\n', ['--set-key'], 403).status).not.toBe(0);
+    expect(readFileSync(file, 'utf8')).toBe('CRM_FILES_API_KEY=previous.test.signature\n');
+  });
+
+  it('does not save a key when PROPFIND returns only the root folder', () => {
+    const { file, run } = fixture();
+    expect(run('test.example.signature\n', [], 207, 'CRM').status).not.toBe(0);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('refuses a shared or malformed key file without executing it', () => {
+    const { file, calls, run } = fixture();
+    expect(run('test.example.signature\n').status).toBe(0);
+    chmodSync(file, 0o644);
+    expect(run().status).not.toBe(0);
+    chmodSync(file, 0o600);
+    writeFileSync(file, 'CRM_FILES_API_KEY=test.example.signature\necho unsafe >> "$HOME/calls"\n');
+    expect(run().status).not.toBe(0);
+    expect(run('', ['--forget-key']).status).not.toBe(0);
+    expect(existsSync(file)).toBe(true);
+    expect(readFileSync(calls, 'utf8').trim().split('\n')).toHaveLength(1);
+  });
 });
 
 describe('VM deployment', () => {
