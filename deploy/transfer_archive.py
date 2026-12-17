@@ -28,6 +28,28 @@ STORAGE_SETTINGS = tuple(
     for suffix in ("REGION", "ACCESS_KEY", "SECRET_KEY")
 )
 REQUIRED_SETTINGS = {"APP_KEY", "DB_DATABASE", "DB_USER", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD", "TZ", *BUCKETS}
+# Fingerprints of the public development defaults in docker-compose.yml.
+LOCAL_MINIO_DEFAULTS = {
+    "ae0676a8b7cf41e794fb93b61c7173b7d8e043a79c59e91a5eba8026fc0f894a",
+    "aea2e81c75a0c609ecb9f572d05b3d58ff22ff9e21a982769586a2b51f983008",
+}
+STORAGE_CREDENTIALS = {
+    key: "MINIO_ROOT_USER" if key.endswith("_ACCESS_KEY") else "MINIO_ROOT_PASSWORD"
+    for key in STORAGE_SETTINGS if key.endswith(("_ACCESS_KEY", "_SECRET_KEY"))
+}
+
+
+def local_minio_default(value):
+    return bool(value) and hashlib.sha256(value.encode()).hexdigest() in LOCAL_MINIO_DEFAULTS
+
+
+def check_minio_credentials(storage, app):
+    for key in ("MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"):
+        if not storage.get(key) or local_minio_default(storage[key]):
+            raise ValueError(f"Задайте собственные ключи MinIO в .env.production перед переносом или запуском ({key}).")
+    for key in STORAGE_CREDENTIALS:
+        if local_minio_default(app.get(key)):
+            raise ValueError(f"Замените тестовое значение {key} в .env.production на рабочий ключ MinIO.")
 
 
 def parse_smb(value):
@@ -186,6 +208,7 @@ def prepare_config(runtime_file, output, url, legacy_smb=""):
     ):
         raise ValueError("APP_PUBLIC_URL должен быть полным адресом, например https://crm.ваш-домен.ru.")
     runtime = read_runtime(runtime_file)
+    check_minio_credentials(runtime, runtime)
     if SMB not in runtime:
         runtime[SMB] = parse_smb(legacy_smb or "false")
     elif legacy_smb and parse_smb(legacy_smb) != runtime[SMB]:
@@ -228,11 +251,16 @@ def verify_config(runtime_file):
     app = services["app"]["environment"]
     if SMB in runtime and parse_smb(app.get(SMB, "false")) != runtime[SMB]:
         raise ValueError("Режим SMB в Compose отличается от исходного.")
+    storage = services["minio"]["environment"]
+    check_minio_credentials(storage, app)
     keys = [*BUCKETS, *(key for key in STORAGE_SETTINGS if key in runtime)]
     if strong_key(runtime["APP_KEY"]):
         keys.append("APP_KEY")
     for key in keys:
-        if app.get(key) != runtime[key]:
+        expected = runtime[key]
+        if key in STORAGE_CREDENTIALS and local_minio_default(expected):
+            expected = storage[STORAGE_CREDENTIALS[key]]
+        if app.get(key) != expected:
             raise ValueError(f"{key} на VM должен совпадать с исходным значением.")
 
 
@@ -251,6 +279,9 @@ if __name__ == "__main__":
             print(smb_mode(Path(args[0]), Path(args[1])))
         elif command == "verify":
             verify_config(Path(args[0]))
+        elif command == "check-minio":
+            services = json.load(sys.stdin)["services"]
+            check_minio_credentials(services["minio"]["environment"], services["app"]["environment"])
         else:
             raise ValueError("Неизвестная команда.")
     except (OSError, EOFError, KeyError, TypeError, ValueError, tarfile.TarError) as error:

@@ -74,7 +74,7 @@ validate_environment() {
   for key in "${required_variables[@]}"; do
     value="$(read_env_value "${key}")"
     [[ -n "${value}" ]] || fail "${key} must be set in ${env_file}"
-    if printf '%s' "${value}" | grep -Eqi 'replace-with|change-me|example\.com'; then
+    if grep -Eqi 'replace-with|change-me|example\.com' <<<"${value}"; then
       fail "${key} still contains an example value in ${env_file}"
     fi
   done
@@ -190,6 +190,7 @@ deploy_plugins() {
 require_command docker
 require_command node
 require_command corepack
+require_command python3
 require_command git
 
 node_major="$(node -p "process.versions.node.split('.')[0]")"
@@ -204,7 +205,7 @@ case "${smb_enabled}" in
   false|'') ;;
   *) fail 'В PROCESS_DOCUMENTS_SMB_ENABLED укажите true или false.' ;;
 esac
-"${compose[@]}" config --quiet
+"${compose[@]}" config --format json | python3 "${project_root}/deploy/transfer_archive.py" check-minio
 
 if [[ "${check_only}" == true ]]; then
   echo 'Deployment configuration is valid.'

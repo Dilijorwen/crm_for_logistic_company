@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -14,6 +15,14 @@ import transfer_archive as transfer
 
 
 class TransferTest(unittest.TestCase):
+    @staticmethod
+    def local_credentials():
+        compose = (Path(transfer.__file__).resolve().parents[1] / "docker-compose.yml").read_text()
+        return [
+            re.search(r"PROCESS_DOCUMENTS_MINIO_" + key + r":-([^}]+)", compose)[1]
+            for key in ("ACCESS_KEY", "SECRET_KEY")
+        ]
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -54,6 +63,47 @@ class TransferTest(unittest.TestCase):
             if not legacy:
                 archive.add(self.source / "manifest.json", "manifest.json")
         transfer.unpack(backup, self.stage)
+
+    def test_local_minio_defaults_never_reach_a_generated_environment(self):
+        self.capture("false")
+        access, secret = self.local_credentials()
+        original = json.loads(self.runtime.read_text())
+        for key, value in [
+            ("MINIO_ROOT_USER", access), ("MINIO_ROOT_PASSWORD", secret),
+            ("FILE_STORAGE_SECRET_KEY", secret), ("PROCESS_DOCUMENTS_MINIO_ACCESS_KEY", access),
+            ("CHAT_MINIO_SECRET_KEY", secret),
+        ]:
+            with self.subTest(key=key):
+                self.runtime.write_text(json.dumps({**original, key: value}))
+                with self.assertRaisesRegex(ValueError, "MinIO") as error:
+                    transfer.prepare_config(self.runtime, self.env, "https://test.invalid")
+                self.assertNotIn(value, str(error.exception))
+                self.assertFalse(self.env.exists())
+
+    def test_prepared_environment_checks_minio_and_preserves_independent_keys(self):
+        self.capture("false")
+        access, secret = self.local_credentials()
+        runtime = {**json.loads(self.runtime.read_text()), "MINIO_ROOT_USER": access,
+                   "MINIO_ROOT_PASSWORD": secret, "FILE_STORAGE_ACCESS_KEY": access,
+                   "FILE_STORAGE_SECRET_KEY": secret, "CHAT_MINIO_ACCESS_KEY": "independent"}
+        self.runtime.write_text(json.dumps(runtime))
+        app = {**runtime, "FILE_STORAGE_ACCESS_KEY": "new-user", "FILE_STORAGE_SECRET_KEY": "new-key"}
+        root = {"MINIO_ROOT_USER": "new-user", "MINIO_ROOT_PASSWORD": "new-key"}
+
+        def verify(target, storage):
+            services = {"app": {"environment": target}, "minio": {"environment": storage}}
+            with patch("sys.stdin", io.StringIO(json.dumps({"services": services}))):
+                transfer.verify_config(self.runtime)
+
+        verify(app, root)
+        with self.assertRaisesRegex(ValueError, "MinIO"):
+            verify(app, {**root, "MINIO_ROOT_PASSWORD": secret})
+        with self.assertRaisesRegex(ValueError, "MinIO"):
+            verify({**app, "CHAT_MINIO_SECRET_KEY": secret}, root)
+        with self.assertRaisesRegex(ValueError, "CHAT_MINIO_ACCESS_KEY"):
+            verify({**app, "CHAT_MINIO_ACCESS_KEY": "changed"}, root)
+        with self.assertRaisesRegex(ValueError, "FILE_STORAGE_SECRET_KEY"):
+            verify({**app, "FILE_STORAGE_SECRET_KEY": "different"}, root)
 
     def test_smb_mode_is_preserved_and_checked(self):
         self.capture("true")
