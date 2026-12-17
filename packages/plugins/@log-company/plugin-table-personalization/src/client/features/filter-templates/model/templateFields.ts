@@ -11,6 +11,7 @@ import { FilterActionModel } from '@nocobase/client';
 import type { TableBlockModel } from '@nocobase/client';
 import { createCollectionContextMeta } from '@nocobase/flow-engine';
 import type { Collection, FlowModel, PropertyMeta } from '@nocobase/flow-engine';
+import { record } from '../../../../shared/contracts';
 import type { SavedFilter } from '../../../../shared/filterTemplates';
 
 export function configuredFilterFields(table: TableBlockModel): string[] | undefined {
@@ -26,14 +27,47 @@ export function isTemplateFilterAllowed(table: TableBlockModel, filter: SavedFil
   return allowed(filter);
 }
 
+type PathCheck = (path: string, branch: boolean) => boolean;
+
+function pathCheck(permission: unknown, parent?: PathCheck): PathCheck {
+  const { fields, appends, except, whitelist } = record(permission);
+  const allowed = [fields, appends].filter(Array.isArray);
+  if (!allowed.length && Array.isArray(whitelist)) allowed.push(whitelist);
+  const includes = (path: string, name: unknown) =>
+    typeof name === 'string' && (path === name || path.startsWith(name + '.'));
+  return (path, branch) => {
+    if (parent && !parent(path, branch)) return false;
+    if (Array.isArray(except) && except.some((name) => includes(path, name))) return false;
+    return (
+      !allowed.length ||
+      allowed.some((names) =>
+        names.some(
+          (name) => includes(path, name) || (branch && typeof name === 'string' && name.startsWith(path + '.')),
+        ),
+      )
+    );
+  };
+}
+
 async function accessibleProperties(
   table: TableBlockModel,
   collection: Collection,
   meta: PropertyMeta,
   configured?: string[],
+  parent?: PathCheck,
 ): Promise<Record<string, PropertyMeta>> {
   const properties = typeof meta.properties === 'function' ? await meta.properties() : meta.properties;
   if (!properties) return {};
+  const action = {
+    dataSourceKey: collection.dataSourceKey,
+    resourceName: collection.name,
+    actionName: table.getAclActionName(),
+  };
+  // Полевая проверка FlowEngine сравнивает только точные имена и пропускает except.
+  const grant = table.context.acl.getResourceActionParams(action.resourceName, action.actionName, action.dataSourceKey);
+  const permission = grant && (await table.context.aclCheck(action));
+  if (grant && !permission) return {};
+  const allowed = pathCheck(permission, parent);
   const entries = await Promise.all(
     collection.getFields().map(async (field) => {
       const property = properties[field.name];
@@ -46,21 +80,21 @@ async function accessibleProperties(
       )
         return;
       if (configured && !configured.includes(field.name)) return;
-      const readable = await table.context.aclCheck({
-        dataSourceKey: collection.dataSourceKey,
-        resourceName: collection.name,
-        actionName: table.getAclActionName(),
-        fields: [field.name],
-      });
-      if (!readable) return;
-
       // NocoBase фильтрует ignoreFieldNames только на верхнем уровне. Проверяем связанную
       // коллекцию при раскрытии поля, не обходя заранее все связи и циклы.
       const target = field.targetCollection;
       if (field.options.target && !target) return;
+      if (!allowed(field.name, Boolean(target))) return;
+      if (!grant && !(await table.context.aclCheck({ ...action, fields: [field.name] }))) return;
       const visible =
         target && property.properties
-          ? { ...property, properties: () => accessibleProperties(table, target, property) }
+          ? {
+              ...property,
+              properties: () =>
+                accessibleProperties(table, target, property, undefined, (path, branch) =>
+                  allowed(field.name + '.' + path, branch),
+                ),
+            }
           : property;
       return [field.name, visible] as const;
     }),

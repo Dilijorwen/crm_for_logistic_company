@@ -150,6 +150,77 @@ describe('TemplateFilterEditor', () => {
     expect((await original.children()).map(({ name }) => name)).toEqual(['name', 'secret', 'hidden']);
   });
 
+  it.each([
+    { source: { appends: ['department.name'] }, target: {}, expected: ['name'] },
+    {
+      source: { appends: ['department'], except: ['department.name'] },
+      target: {},
+      expected: ['code', 'manager.name', 'manager.code'],
+    },
+    { source: { except: ['department.code'] }, target: { fields: ['name', 'code'] }, expected: ['name'] },
+    { source: { appends: ['department.name'] }, target: { except: ['name'] }, expected: [] },
+    { source: { appends: ['department'], except: ['department'] }, target: {}, expected: null },
+    { source: { fields: [], appends: [] }, target: {}, expected: null },
+    { source: { appends: ['department.manager.name'] }, target: { appends: ['manager'] }, expected: ['manager.name'] },
+    {
+      source: { appends: ['department'], except: ['department.manager.code'] },
+      target: { appends: ['manager'] },
+      expected: ['manager.name'],
+    },
+  ])('сверяет весь путь связи с правами обеих коллекций: $source, $target', async ({ source, target, expected }) => {
+    const flowEngine = new FlowEngine();
+    const table = new TableBlockModel({ uid: 'table', use: 'TableBlockModel', flowEngine });
+    const fields = ['name', 'code'].map((name) => ({ name, interface: 'input', filterable: true, options: {} }));
+    const manager = {
+      name: 'manager',
+      interface: 'm2o',
+      filterable: true,
+      options: { target: 'managers' },
+      targetCollection: { name: 'managers', dataSourceKey: 'main', getFields: () => fields },
+    };
+    const department = {
+      name: 'department',
+      interface: 'm2o',
+      filterable: true,
+      options: { target: 'departments' },
+      targetCollection: { name: 'departments', dataSourceKey: 'main', getFields: () => [...fields, manager] },
+    };
+    const leaves = Object.fromEntries(fields.map(({ name }) => [name, { type: 'string', title: name }]));
+    const children = vi.fn(async () => ({
+      ...leaves,
+      manager: { type: 'object', title: 'Руководитель', properties: leaves },
+    }));
+    table.context.defineProperty('collection', {
+      value: { name: 'users', dataSourceKey: 'main', getFields: () => [department] },
+      meta: {
+        type: 'object',
+        title: 'Сотрудники',
+        properties: { department: { type: 'object', title: 'Отдел', properties: children } },
+      },
+    });
+    table.context.acl.setData({
+      resources: ['users', 'departments', 'managers'],
+      actionAlias: { list: 'view', get: 'view' },
+      actions: { 'users:view': source, 'departments:view': target, 'managers:view': {} },
+    });
+    const model = await createTemplateFilterModel(table);
+    expect(children).not.toHaveBeenCalled();
+    if (!expected) {
+      expect(model).toBeNull();
+      return;
+    }
+    const [field] = model?.context.getPropertyMetaTree('{{ ctx.collection }}') ?? [];
+    if (typeof field?.children !== 'function') throw new Error('Нет полей отдела');
+    const paths: string[] = [];
+    for (const child of await field.children()) {
+      if (child.name !== 'manager') paths.push(child.name);
+      else if (typeof child.children === 'function') {
+        paths.push(...(await child.children()).map(({ name }) => 'manager.' + name));
+      }
+    }
+    expect(paths).toEqual(expected);
+  });
+
   it('edits nested groups without a filter action, reverts to an empty filter and blocks edits when busy', async () => {
     const initial = emptyFilter();
     const { user, change, disable, apply } = fixture(initial);
