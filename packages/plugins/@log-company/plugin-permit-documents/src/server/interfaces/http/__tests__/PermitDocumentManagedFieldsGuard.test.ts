@@ -18,10 +18,11 @@ describe('permit document manual association guard', () => {
       throw(status: number, message: string): never;
     };
     const handlers = new Map<string, (context: Context, next: () => Promise<void>) => Promise<void>>();
+    const savedDocument: Record<string, unknown> = { category, workspace_section: 'active', workspace_manual: false };
     const plugin = {
       db: {
         getRepository: () => ({
-          findOne: async () => ({ get: (key: string) => (key === 'category' ? category : '100') }),
+          findOne: async () => ({ get: (key: string) => savedDocument[key] }),
           count: async ({ filter }: { filter: { id: { $in: unknown[] } } }) =>
             filter.id.$in.filter((id) => ['1', '2'].includes(String(id))).length,
         }),
@@ -96,8 +97,19 @@ describe('permit document manual association guard', () => {
     const { handler, context } = fixture(action);
     const next = vi.fn(async () => {});
     await expect(handler(context({ workspace_section: 'archived' }), next)).rejects.toMatchObject({ status: 403 });
-    await expect(handler(context({ workspace_manual: false }), next)).rejects.toMatchObject({ status: 403 });
+    await expect(handler(context({ workspace_manual: true }), next)).rejects.toMatchObject({ status: 403 });
     expect(next).not.toHaveBeenCalled();
+  });
+
+  it('lets an edit submit attachments with the unchanged workspace fields returned by the form', async () => {
+    const { handler, context } = fixture('update');
+    const values = { documents: ['2'], workspace_section: 'active', workspace_manual: false };
+    const next = vi.fn(async () => {});
+
+    await handler(context(values), next);
+
+    expect(next).toHaveBeenCalledOnce();
+    expect(values).toEqual({ documents: ['2'] });
   });
 
   it('keeps direct relation and join-table actions protected', async () => {

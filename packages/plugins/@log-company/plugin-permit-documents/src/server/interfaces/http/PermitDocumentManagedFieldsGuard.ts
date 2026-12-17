@@ -61,15 +61,20 @@ export class PermitDocumentManagedFieldsGuard {
         for (const raw of Array.isArray(payload) ? payload : [payload]) {
           if (!raw || typeof raw !== 'object') continue;
           const values = raw as Record<string, unknown>;
-          if (PERMIT_DOCUMENT_WORKSPACE_FIELDS.some((field) => field in values)) {
-            context.throw(403, 'Перемещайте документ между вкладками через действие в таблице.');
-          }
           const current =
             action === 'update' && parameters?.filterByTk != null
               ? await this.plugin.db
                   .getRepository('permit_documents')
                   .findOne({ filterByTk: parameters.filterByTk, filter: parameters.filter })
               : null;
+          for (const field of PERMIT_DOCUMENT_WORKSPACE_FIELDS) {
+            if (!(field in values)) continue;
+            if (!current || values[field] !== current.get(field)) {
+              context.throw(403, 'Перемещайте документ между вкладками через действие в таблице.');
+            }
+            // FlowEngine can submit the loaded record when saving attachments.
+            delete values[field];
+          }
           const category = values.category ?? current?.get('category') ?? 'ordinary';
           if ('technical_regulations' in values) {
             if (!Array.isArray(values.technical_regulations)) context.throw(422, 'Выберите технические регламенты.');
