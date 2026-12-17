@@ -35,14 +35,13 @@ export class PasswordPolicyPreAction {
       return;
     }
 
-    const values = asRecord(ctx.action.params.values);
-    if (!Object.prototype.hasOwnProperty.call(values, fieldName)) {
-      await next();
-      return;
-    }
-    if (!satisfiesPasswordPolicy(values[fieldName])) {
-      ctx.throw(422, ctx.t('validation.passwordPolicy', { ns: NAMESPACE }));
-      return;
+    const { values } = ctx.action.params;
+    for (const item of Array.isArray(values) ? values : [values]) {
+      const row = asRecord(item);
+      if (Object.prototype.hasOwnProperty.call(row, fieldName) && !satisfiesPasswordPolicy(row[fieldName])) {
+        ctx.throw(422, ctx.t('validation.passwordPolicy', { ns: NAMESPACE }));
+        return;
+      }
     }
 
     await next();

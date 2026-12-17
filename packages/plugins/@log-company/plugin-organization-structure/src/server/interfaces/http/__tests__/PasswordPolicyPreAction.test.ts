@@ -15,7 +15,7 @@ interface TestError extends Error {
   status: number;
 }
 
-function createContext(resourceName: string, actionName: string, values: Record<string, unknown>): Context {
+function createContext(resourceName: string, actionName: string, values: unknown): Context {
   return {
     action: { params: { resourceName, actionName, values } },
     t: vi.fn(() => 'Password policy error'),
@@ -29,6 +29,17 @@ function createContext(resourceName: string, actionName: string, values: Record<
 
 describe('PasswordPolicyPreAction', () => {
   const preAction = new PasswordPolicyPreAction();
+
+  it.each(['create', 'update'])('checks the entire batch before users:%s', async (action) => {
+    const next = vi.fn<Next>();
+    const rows = [{ nickname: 'Employee' }, { password: 'StrongPass1!' }];
+    await expect(
+      preAction.handle(createContext('users', action, [...rows, { password: '1234' }]), next),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(next).not.toHaveBeenCalled();
+    await preAction.handle(createContext('users', action, rows), next);
+    expect(next).toHaveBeenCalledOnce();
+  });
 
   it.each([
     ['auth', 'signUp', { password: '1234' }],
