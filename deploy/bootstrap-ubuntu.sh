@@ -21,7 +21,7 @@ apt-get install -y --no-install-recommends \
 if ! command -v docker >/dev/null; then
   apt-get install -y --no-install-recommends docker.io docker-compose-v2 docker-buildx
 elif ! docker compose version >/dev/null 2>&1 || ! docker buildx version >/dev/null 2>&1; then
-  if dpkg-query -W -f='${db:Status-Status}' docker-ce 2>/dev/null | grep -qx installed; then
+  if [[ "$(dpkg-query -W -f='${db:Status-Status}' docker-ce 2>/dev/null)" == installed ]]; then
     apt-get install -y --no-install-recommends docker-compose-plugin docker-buildx-plugin
   else
     apt-get install -y --no-install-recommends docker-compose-v2 docker-buildx
