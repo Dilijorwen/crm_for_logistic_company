@@ -220,7 +220,7 @@ yarn build @log-company/plugin-file-storage @log-company/plugin-process-document
 yarn tar @log-company/plugin-file-storage @log-company/plugin-process-documents
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.62.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.133.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.137.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```
