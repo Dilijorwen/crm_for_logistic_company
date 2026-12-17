@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { PreviewDocument, PreviewSource } from '../../application/PreviewDocument';
 import type { DocumentIntegrity } from '../../application/DocumentIntegrity';
 import type { GetDocumentFolderConstraints } from '../../application/GetDocumentFolderConstraints';
 import fs from 'fs/promises';
@@ -71,7 +72,7 @@ import {
   parseUploadedEmptyFolders,
   resolveUploadedFilePaths,
 } from './UploadedDocumentName';
-import { filterNativeAttachments, nativeAttachmentSection } from './filterNativeAttachments';
+import { filterNativeAttachments, nativeAttachmentSection, restrictAttachmentList } from './filterNativeAttachments';
 import { DocumentDrive } from '../../application/DocumentDrive';
 import { WebDavController } from './webdav/WebDavController';
 
@@ -95,6 +96,7 @@ export interface ProcessDocumentsActions {
   createFolder: CreateProcessDocumentFolder;
   uploadFiles: UploadProcessDocuments;
   download: DownloadProcessDocument;
+  preview: PreviewDocument;
   deleteFile: DeleteProcessDocument;
   deleteAttachment: DeleteRecordAttachment;
   folderDeleteSummary: GetProcessDocumentFolderDeleteSummary;
@@ -160,6 +162,7 @@ export class ProcessDocumentsController {
         createFolder: this.createFolder,
         uploadFiles: this.uploadFiles,
         download: this.download,
+        preview: this.preview,
         deleteFile: this.deleteFile,
         deleteAttachment: this.deleteAttachment,
         folderDeleteSummary: this.folderDeleteSummary,
@@ -194,6 +197,7 @@ export class ProcessDocumentsController {
       'createFolder',
       'uploadFiles',
       'download',
+      'preview',
       'deleteFile',
       'deleteAttachment',
       'folderDeleteSummary',
@@ -226,6 +230,7 @@ export class ProcessDocumentsController {
           context.throw(403, 'Откройте документы через файловый менеджер.');
         }
         const section = nativeAttachmentSection(resource);
+        let metadataOnly = false;
         if (section && resource?.endsWith('.documents') && action) {
           const operation = ['list', 'get'].includes(action)
             ? 'read'
@@ -235,21 +240,25 @@ export class ProcessDocumentsController {
           await this.handle(context as Context, async () => {
             const id = this.ownerId(context.action?.sourceId);
             if (!id) throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите карточку документа.');
-            if (operation === 'read') await this.access.assertAttachmentRead(section, id, actor);
-            else await this.access.assertAttachmentSection(section, id, operation, actor);
+            if (operation === 'read') {
+              await this.access.assertAttachmentRead(section, id, actor);
+              metadataOnly = !(await this.access.attachmentDownloadAllowed(section, id, actor));
+            } else await this.access.assertAttachmentSection(section, id, operation, actor);
           });
         }
         await next();
+        if (metadataOnly) context.body = restrictAttachmentList(context.body);
         if (
           section &&
           resource &&
           !resource.includes('.') &&
           !actor.isRoot &&
-          (action === 'get' || action === 'list')
+          (action === 'get' || action === 'list' || action === 'create' || action === 'update')
         ) {
           await filterNativeAttachments(context.body, async (id) => {
             if (!actor.userId) throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Войдите в систему.');
             await this.access.assertAttachmentRead(section, id, actor);
+            return this.access.attachmentDownloadAllowed(section, id, actor);
           });
         }
       },
@@ -374,7 +383,10 @@ export class ProcessDocumentsController {
           canRename: folder.canRename,
           canDelete: folder.canDelete,
         })),
-        files: result.files.map((document) => this.serializeDocument(document)),
+        files: result.files.map((document) => ({
+          ...this.serializeDocument(document),
+          canDownload: result.permissions.canDownload,
+        })),
       };
       context.body = body;
       await next();
@@ -537,6 +549,27 @@ export class ProcessDocumentsController {
       } finally {
         await this.removeTemporaryFiles(context.files || []);
       }
+    });
+  };
+
+  private readonly preview = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      const values = this.actionValues(context);
+      const { collection } = values;
+      let source: PreviewSource;
+      if (collection === undefined) {
+        source = { documentId: this.catalogIdentifier(values.documentId), draftToken: this.draftToken(values) };
+      } else if (collection === 'contracts' || collection === 'permit_documents' || collection === 'our_companies') {
+        source = {
+          collection,
+          recordId: this.catalogIdentifier(values.recordId),
+          attachmentId: this.catalogIdentifier(values.attachmentId),
+          ...(values.companyId != null && { companyId: this.catalogIdentifier(values.companyId) }),
+        };
+      } else throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Неизвестный источник документа.');
+      context.set('Cache-Control', 'private, no-store');
+      context.body = await this.actions.preview.execute(source, this.actor(context));
+      await next();
     });
   };
 

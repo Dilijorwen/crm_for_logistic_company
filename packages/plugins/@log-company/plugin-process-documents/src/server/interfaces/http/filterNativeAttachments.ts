@@ -24,9 +24,28 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>;
 }
 
+// Do not expose a signed URL, storage path or virtual URL getter to viewers.
+export function attachmentMetadata(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(attachmentMetadata);
+  const item = record(value instanceof Model ? value.dataValues : value);
+  if (!item) return null;
+  const allowed = ['id', 'title', 'extname', 'size', 'createdAt', 'createdBy'];
+  const metadata = Object.fromEntries(allowed.filter((key) => key in item).map((key) => [key, item[key]]));
+  const folders = record(item.meta)?.logCompanyDocumentFolders;
+  if (Array.isArray(folders)) metadata.meta = { logCompanyDocumentFolders: folders };
+  return metadata;
+}
+
+export function restrictAttachmentList(body: unknown) {
+  const envelope = record(body);
+  if (envelope && Array.isArray(envelope.rows)) return { ...envelope, rows: attachmentMetadata(envelope.rows) };
+  if (envelope && 'data' in envelope) return { ...envelope, data: attachmentMetadata(envelope.data) };
+  return attachmentMetadata(body);
+}
+
 export async function filterNativeAttachments(
   body: unknown,
-  assertRead: (ownerId: string) => Promise<void>,
+  assertRead: (ownerId: string) => Promise<void | boolean>,
 ): Promise<void> {
   const envelope = record(body);
   const payload = envelope?.rows ?? envelope?.data ?? body;
@@ -39,7 +58,7 @@ export async function filterNativeAttachments(
     const ownerId = documentRecordId(values.id);
     if (ownerId) {
       try {
-        await assertRead(ownerId);
+        if ((await assertRead(ownerId)) === false) values.documents = attachmentMetadata(values.documents);
         continue;
       } catch (error) {
         if (

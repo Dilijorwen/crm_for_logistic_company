@@ -31,6 +31,7 @@ import {
   openDocumentTab,
   DocumentPreviewDialog,
   downloadDocument,
+  protectedPreview,
   type DocumentPreviewTarget,
 } from './DocumentPreviewDialog';
 import { blockClass, useDocumentsTheme } from './styles';
@@ -107,11 +108,22 @@ export function CatalogFileSearchResults({
       const { collection, ownerId } = file.target;
       if (collection === 'permit_documents' && request.path[0] === `permit:${ownerId}`) {
         const attachments = new RecordAttachmentsApi(client, collection, ownerId, 'documents', true, 'main');
-        return { name: file.title, size: file.file_size, load: (signal) => attachments.open(file.id, signal) };
+        return {
+          protectedPreview: protectedPreview(client, file, { collection, recordId: ownerId, attachmentId: file.id }),
+          name: file.title,
+          size: file.file_size,
+          load: (signal) => attachments.open(file.id, signal),
+        };
       }
       const node = file.nodes.find((entry) => 'company' in entry && entry.company);
       const companyId = node && 'company' in node ? node.company?.id : undefined;
       return {
+        protectedPreview: protectedPreview(client, file, {
+          collection,
+          recordId: ownerId,
+          attachmentId: file.id,
+          companyId,
+        }),
         name: file.title,
         size: file.file_size,
         load: async (signal) => {
@@ -123,6 +135,7 @@ export function CatalogFileSearchResults({
       };
     }
     return {
+      protectedPreview: protectedPreview(client, file, { documentId: file.id }),
       name: file.title,
       size: file.file_size,
       load: async (signal) => {

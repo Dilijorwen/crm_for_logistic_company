@@ -24,6 +24,7 @@ export interface RecordAttachment {
   title: string;
   url: string | undefined;
   file_size?: number;
+  canDownload?: boolean;
   author?: string;
   createdAt?: string;
   folders?: string[];
@@ -98,7 +99,8 @@ export class RecordAttachmentsApi {
         {
           id,
           title: title.toLowerCase().endsWith(extension.toLowerCase()) ? title : title + extension,
-          url: typeof item.url === 'string' ? item.url : undefined,
+          ...(permissions && { canDownload: permissions.canDownload }),
+          url: permissions?.canDownload !== false && typeof item.url === 'string' ? item.url : undefined,
           ...(typeof item.size === 'number' && { file_size: item.size }),
           ...(typeof item.createdAt === 'string' && { createdAt: item.createdAt }),
           ...(typeof author === 'string' && { author }),
@@ -134,7 +136,12 @@ export class RecordAttachmentsApi {
     ) {
       throw new Error('Сервер не вернул права на документы.');
     }
-    return { canRead: result.canRead, canWrite: result.canWrite, canDelete: result.canDelete };
+    return {
+      canRead: result.canRead,
+      canWrite: result.canWrite,
+      canDelete: result.canDelete,
+      canDownload: result.canDownload !== false,
+    };
   }
 
   async upload(file: File): Promise<CatalogId> {

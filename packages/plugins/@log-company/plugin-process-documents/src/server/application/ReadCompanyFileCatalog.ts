@@ -54,6 +54,7 @@ interface CatalogReader {
 }
 
 interface CatalogAccess {
+  catalogDownload(section: 'contracts', companyId: string, actor: DocumentActor): Promise<boolean>;
   sectionPermissions(companyId: string, actor: DocumentActor): Promise<SectionPermissions>;
   assertAccess(shipmentId: string, operation: 'read', actor: DocumentActor): Promise<void>;
   assertRunAccess(runId: string, operation: 'read', actor: DocumentActor, companyId: string | null): Promise<void>;
@@ -102,7 +103,10 @@ export class ReadCompanyFileCatalog {
     }
     const section = query.kind === 'contracts' || query.kind === 'contractAttachments' ? 'contracts' : 'ved';
     await this.assertSection(query.companyId, section, actor);
-    return this.reader.list(query, page);
+    const result = await this.reader.list(query, page);
+    if (query.kind !== 'contractAttachments') return result;
+    const canDownload = await this.access.catalogDownload('contracts', query.companyId, actor);
+    return { ...result, rows: result.rows.map((item) => ({ ...item, canDownload })) };
   }
 
   async runFolders(companyId: string, actor: DocumentActor) {
@@ -110,8 +114,16 @@ export class ReadCompanyFileCatalog {
     return this.reader.runFolders(companyId);
   }
 
-  async open(companyId: string, contractId: string, attachmentId: string, actor: DocumentActor) {
+  async open(
+    companyId: string,
+    contractId: string,
+    attachmentId: string,
+    actor: DocumentActor,
+    operation: 'read' | 'download' = 'download',
+  ) {
     await this.assertSection(companyId, 'contracts', actor);
+    if (operation === 'download' && !(await this.access.catalogDownload('contracts', companyId, actor)))
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет права скачивать документы контракта.');
     return this.reader.open(companyId, contractId, attachmentId);
   }
 

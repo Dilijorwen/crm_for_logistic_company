@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { Model } from '@nocobase/database';
+import type { Model, Database } from '@nocobase/database';
 import type PluginFileManager from '@nocobase/plugin-file-manager/server';
 import type { AttachmentModel } from '@nocobase/plugin-file-manager/server';
 import type { CatalogItem } from '../../../contracts/documentCatalog';
@@ -38,6 +38,21 @@ export function catalogAttachment(file: Model, ownerId: string): CatalogItem {
     ...catalogMetadata(file),
     ...(typeof size === 'number' && { file_size: size }),
   };
+}
+
+export async function readRecordFile(
+  database: Database,
+  storage: Pick<PluginFileManager, 'getFileStream'>,
+  collection: 'our_companies' | 'contracts' | 'permit_documents',
+  recordId: string,
+  attachmentId: string,
+) {
+  const owner = await database
+    .getRepository(collection)
+    .findOne({ filter: { id: recordId, 'documents.id': attachmentId }, fields: ['id'] });
+  const file = owner && (await database.getRepository('attachments').findOne({ filterByTk: attachmentId }));
+  if (!file) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Вложение не найдено.');
+  return openCatalogAttachment(storage, file);
 }
 
 export async function openCatalogAttachment(storage: Pick<PluginFileManager, 'getFileStream'>, file: Model) {

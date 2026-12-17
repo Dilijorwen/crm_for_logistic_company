@@ -2,7 +2,7 @@
   "name": "@log-company/plugin-process-documents",
   "displayName": "Документы поставок",
   "description": "Папки и файлы поставок с хранением в MinIO.",
-  "version": "2.0.139",
+  "version": "2.0.140",
   "main": "dist/server/index.js",
   "devDependencies": {
     "fflate": "^0.8.2",
@@ -10,6 +10,8 @@
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "peerDependencies": {
+    "pdfjs-dist": "^5.3.31",
+    "@napi-rs/canvas": "^0.1.88",
     "@log-company/plugin-file-storage": "2.0.62",
     "@ant-design/icons": "*",
     "@formily/react": "*",

@@ -99,6 +99,7 @@ describe('Поиск файлов машины', () => {
         ],
         folders: [],
         target: { kind: 'scoped' },
+        canDownload: true,
       },
     ]);
     expect(shipmentFind).toHaveBeenCalledWith(
@@ -148,6 +149,7 @@ describe('Поиск вложений разрешительных докуме�
     const permissionFilter = vi.fn(async (resource: string) => (resource === 'permit_documents' && card ? {} : null));
     const access = {
       permissionFilter,
+      catalogDownload: vi.fn(async () => false),
       sectionPermissions: vi.fn(async () => ({ sections: { permits: company && section, company } })),
       assertAttachmentSection: vi.fn(),
     } as unknown as NocoBaseProcessDocumentAccess;
@@ -180,6 +182,7 @@ describe('Поиск вложений разрешительных докуме�
       const { search, permissionFilter } = fixture();
       const { rows } = await search(path);
       expect(rows).toHaveLength(1);
+      expect(rows[0].canDownload).toBe(false);
       expect(rows[0].target).toEqual({ kind: 'attachment', collection: 'permit_documents', ownerId: '32' });
       expect(rows[0].nodes).toMatchObject([
         { type: 'company', company: { id: '10' } },
@@ -282,6 +285,7 @@ describe('Файловые права в общем поиске', () => {
     const permissionFilter = vi.fn(async () => null);
     const access = {
       permissionFilter,
+      catalogDownload: vi.fn(async () => false),
       sectionPermissions: vi.fn(async (id: string) => ({
         sections: { company: true, contracts: id === '10' && section, ved: id === '10' && section },
       })),

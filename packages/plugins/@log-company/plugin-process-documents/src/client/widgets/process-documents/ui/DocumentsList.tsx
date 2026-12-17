@@ -266,7 +266,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
         icon: <FolderOutlined aria-hidden="true" />,
         onClick: () => fileLocations.open(file),
       });
-    if (downloadFile)
+    if (downloadFile && file.canDownload !== false)
       items.push({
         key: 'download',
         label: 'Скачать',

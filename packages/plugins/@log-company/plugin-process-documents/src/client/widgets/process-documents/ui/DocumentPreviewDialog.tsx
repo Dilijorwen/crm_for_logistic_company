@@ -7,6 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { APIClient } from '@nocobase/client';
+import type { ProtectedPreview } from '../../../../contracts/protectedPreview';
 import { Alert, Button, Empty, Modal, Select, Space, Spin } from 'antd';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -21,6 +23,26 @@ export interface DocumentPreviewTarget {
   name: string;
   size?: number;
   load(signal?: AbortSignal): Promise<Blob>;
+  protectedPreview?: (signal: AbortSignal) => Promise<ProtectedPreview>;
+}
+
+export function protectedPreview(
+  client: APIClient,
+  file: { canDownload?: boolean },
+  source:
+    | { documentId: string | number; draftToken?: string }
+    | { collection: string; recordId: string | number; attachmentId: string | number; companyId?: string | number },
+) {
+  if (file.canDownload !== false) return undefined;
+  return async (signal: AbortSignal) => {
+    const { data } = await client.request<{ data: ProtectedPreview }>({
+      url: 'processDocuments:preview',
+      method: 'post',
+      data: source,
+      signal,
+    });
+    return data.data;
+  };
 }
 
 export function downloadDocument(blob: Blob, name: string) {
@@ -60,12 +82,13 @@ export function DocumentPreviewDialog({
   inTab?: boolean;
 }) {
   const [content, setContent] = useState<PreviewContent>();
-  const [blob, setBlob] = useState<Blob>();
+  const canDownload = !file.protectedPreview;
   const [error, setError] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadFailed, setDownloadFailed] = useState(false);
   const canPreview = canPreviewDocument(file.name);
-  const previewTooLarge = canPreview && file.size !== undefined && file.size > previewSizeLimit(file.name);
+  const previewTooLarge =
+    canPreview && file.size !== undefined && file.size > (canDownload ? previewSizeLimit(file.name) : 20 * 1024 * 1024);
   useEffect(() => {
     if (previewTooLarge) return;
     if (!canPreview) {
@@ -75,9 +98,13 @@ export function DocumentPreviewDialog({
     const controller = new AbortController();
     async function load() {
       try {
+        if (file.protectedPreview) {
+          const preview = await file.protectedPreview(controller.signal);
+          if (!controller.signal.aborted) setContent(preview);
+          return;
+        }
         const data = await file.load(controller.signal);
         if (controller.signal.aborted) return;
-        setBlob(data);
         const preview = await readDocumentPreview(file.name, data);
         if (!controller.signal.aborted) setContent(preview);
       } catch {
@@ -89,10 +116,11 @@ export function DocumentPreviewDialog({
   }, [canPreview, file, previewTooLarge]);
 
   async function download() {
+    if (!canDownload) return;
     setDownloading(true);
     setDownloadFailed(false);
     try {
-      downloadDocument(blob ?? (await file.load()), file.name);
+      downloadDocument(await file.load(), file.name);
     } catch {
       setDownloadFailed(true);
     } finally {
@@ -104,11 +132,19 @@ export function DocumentPreviewDialog({
     <Space direction="vertical" style={{ width: '100%' }}>
       {downloadFailed && <Alert type="error" showIcon message="Не удалось скачать файл." />}
       {previewTooLarge ? (
-        <Alert type="info" showIcon message="Файл слишком большой для предпросмотра. Его можно скачать." />
+        <Alert
+          type="info"
+          showIcon
+          message={
+            canDownload
+              ? 'Файл слишком большой для предпросмотра. Его можно скачать.'
+              : 'Файл слишком большой для предпросмотра.'
+          }
+        />
       ) : error ? (
-        <Alert type="warning" showIcon message="Не удалось показать содержимое. Попробуйте скачать файл." />
+        <Alert type="warning" showIcon message="Не удалось показать содержимое." />
       ) : content ? (
-        <PreviewBody name={file.name} inTab={inTab} content={content} />
+        <PreviewBody canDownload={canDownload} name={file.name} inTab={inTab} content={content} />
       ) : inTab ? (
         'Загрузка предпросмотра…'
       ) : (
@@ -121,9 +157,11 @@ export function DocumentPreviewDialog({
       <>
         <header>
           <strong>{file.name}</strong>
-          <button disabled={downloading} onClick={download}>
-            Скачать
-          </button>
+          {canDownload && (
+            <button disabled={downloading} onClick={download}>
+              Скачать
+            </button>
+          )}
           <button onClick={onClose}>Закрыть</button>
         </header>
         {body}
@@ -138,9 +176,11 @@ export function DocumentPreviewDialog({
       footer={
         <Space>
           {onRename && <Button onClick={onRename}>Переименовать</Button>}
-          <Button loading={downloading} onClick={download}>
-            Скачать
-          </Button>
+          {canDownload && (
+            <Button loading={downloading} onClick={download}>
+              Скачать
+            </Button>
+          )}
           <Button onClick={onClose}>Закрыть</Button>
         </Space>
       }
@@ -150,15 +190,49 @@ export function DocumentPreviewDialog({
   );
 }
 
-function PreviewBody({ name, content, inTab }: { name: string; content: PreviewContent; inTab: boolean }) {
+function PreviewBody({
+  name,
+  content,
+  inTab,
+  canDownload,
+}: {
+  canDownload: boolean;
+  name: string;
+  content: PreviewContent;
+  inTab: boolean;
+}) {
+  if (content.kind === 'pages')
+    return (
+      <div style={{ maxHeight: inTab ? undefined : '65vh', overflow: 'auto' }}>
+        {content.pages.map((url, i) => (
+          <img
+            key={i}
+            alt={name + ' · Страница ' + (i + 1)}
+            src={url}
+            style={{ display: 'block', margin: '0 auto 10px', maxWidth: '100%' }}
+          />
+        ))}
+        {content.limited && <Alert type="info" message="Показаны первые 12 страниц." />}
+      </div>
+    );
   if (content.kind === 'media') return <MediaPreview name={name} content={content} />;
   if (content.kind === 'table') return <SpreadsheetPreview sheets={content.sheets} inTab={inTab} />;
   if (content.kind === 'unsupported') {
-    return <Alert type="info" showIcon message="Для этого формата нет предпросмотра. Файл можно скачать." />;
+    return (
+      <Alert
+        type="info"
+        showIcon
+        message={
+          canDownload
+            ? 'Для этого формата нет предпросмотра. Файл можно скачать.'
+            : 'Для этого формата нет предпросмотра.'
+        }
+      />
+    );
   }
   return (
     <>
-      {content.limited && <Alert type="info" message="Показана часть файла. Скачайте файл целиком." />}
+      {content.limited && <Alert type="info" message="Показана часть файла." />}
       {content.text ? (
         <pre
           style={{ margin: 0, maxHeight: '65vh', overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
@@ -227,7 +301,7 @@ function SpreadsheetPreview({
           options={sheets.map(({ name }, index) => ({ value: index, label: name }))}
         />
       )}
-      {sheet?.limited && <Alert type="info" message="Показана часть листа. Скачайте файл целиком." />}
+      {sheet?.limited && <Alert type="info" message="Показана часть листа." />}
       {sheet?.rows.length ? (
         <div style={{ overflow: 'auto', maxHeight: '60vh' }}>
           <table className="ant-table" aria-label={sheet.name}>

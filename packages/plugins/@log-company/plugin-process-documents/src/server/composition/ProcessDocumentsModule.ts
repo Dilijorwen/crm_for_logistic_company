@@ -28,6 +28,9 @@ import { DeleteProcessDocumentFolder } from '../application/DeleteProcessDocumen
 import { DeleteProcessDocumentsForProcess } from '../application/DeleteProcessDocumentsForProcess';
 import { DocumentFolderService } from '../application/DocumentFolderService';
 import { DocumentScopeService } from '../application/DocumentScopeService';
+import { PreviewDocument } from '../application/PreviewDocument';
+import { renderProtectedPreview } from '../infrastructure/storage/renderProtectedPreview';
+import { readRecordFile } from '../infrastructure/nocobase/catalogAttachment';
 import { DownloadProcessDocument } from '../application/DownloadProcessDocument';
 import { DocumentSectionAccess } from '../application/DocumentSectionAccess';
 import { GetProcessDocumentFolderDeleteSummary } from '../application/GetProcessDocumentFolderDeleteSummary';
@@ -114,8 +117,11 @@ export class ProcessDocumentsModule {
         new NocoBaseCompanyFileCatalog(this.plugin.db, fileManager),
         access,
       ),
-      permitCatalog: new ReadPermitCatalog(new NocoBasePermitCatalog(this.plugin.db, fileManager), (companyId, actor) =>
-        access.assertCompanyAccess({ mode: 'company', companyId, companyArea: 'permits' }, 'read', actor),
+      permitCatalog: new ReadPermitCatalog(
+        new NocoBasePermitCatalog(this.plugin.db, fileManager),
+        (companyId, actor) => access.catalogDownload('permits', companyId, actor),
+        (companyId, actor) =>
+          access.assertCompanyAccess({ mode: 'company', companyId, companyArea: 'permits' }, 'read', actor),
       ),
       search: new SearchCatalogDocuments(
         (actor, request) => new NocoBaseCatalogSearch(this.plugin.db, scopeService, access, actor, request),
@@ -177,7 +183,21 @@ export class ProcessDocumentsModule {
       attachDraftDocuments: new AttachDraftDocumentsToProcess(repository, sectionAccess, scopeService.folderPatterns),
     };
 
-    new ProcessDocumentsController(this.plugin, actions, logger, access, sectionAccess).register(smbEnabled);
+    const preview = new PreviewDocument(
+      actions.download,
+      actions.companyFileCatalog,
+      actions.permitCatalog,
+      async ({ collection, recordId, attachmentId }, actor) => {
+        const section =
+          collection === 'contracts' ? 'contracts' : collection === 'permit_documents' ? 'permits' : 'corporate';
+        await access.assertAttachmentRead(section, recordId, actor);
+        return readRecordFile(this.plugin.db, fileManager, collection, recordId, attachmentId);
+      },
+      renderProtectedPreview,
+    );
+    new ProcessDocumentsController(this.plugin, { ...actions, preview }, logger, access, sectionAccess).register(
+      smbEnabled,
+    );
     const applicationKey = createHash('sha256').update(this.plugin.app.name).digest('hex').slice(0, 16);
     const temporaryDrafts = new TemporaryDocumentDrafts(
       path.resolve('storage', 'form-document-drafts', applicationKey),
@@ -199,6 +219,12 @@ export class ProcessDocumentsModule {
       ),
       scopeService,
       new NocoBaseFormDocumentReceipts(this.plugin.db),
+      async ({ resource, recordId }, actor) => {
+        if (!recordId) return;
+        const section =
+          resource === 'permit_documents' ? 'permits' : resource === 'contracts' ? 'contracts' : 'corporate';
+        await access.assertAttachmentSection(section, recordId, 'write', actor);
+      },
     ).register();
     new ProcessDocumentsHooks(
       this.plugin,

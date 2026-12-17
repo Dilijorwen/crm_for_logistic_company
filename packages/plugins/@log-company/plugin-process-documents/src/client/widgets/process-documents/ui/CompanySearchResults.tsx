@@ -114,7 +114,7 @@ export function CompanySearchResults({
           icon: <FolderOpenOutlined aria-hidden="true" />,
           onClick: () => openFolder(file),
         },
-        ...(!folder
+        ...(!folder && file.canDownload !== false
           ? [
               {
                 key: 'download',

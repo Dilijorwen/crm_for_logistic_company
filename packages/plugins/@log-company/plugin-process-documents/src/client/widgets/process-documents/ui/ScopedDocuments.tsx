@@ -32,7 +32,7 @@ import {
 import { DocumentIntegrityDialog, issueText } from './DocumentIntegrityDialog';
 import { DocumentsList, FormDocumentListContext } from './DocumentsList';
 import { DocumentFolderAccessDialog } from './DocumentFolderAccessDialog';
-import { openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { protectedPreview, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
 import { useFolderWrites } from '../model/useFolderWrites';
 import { useShipmentCargoFolders } from '../model/useShipmentCargoFolders';
 import type { FolderGesture } from '../model/useFolderBack';
@@ -213,11 +213,15 @@ export function ScopedDocuments({
   const previewTarget = useMemo(
     () =>
       preview && {
+        protectedPreview: protectedPreview(apiClient, preview, {
+          documentId: preview.id,
+          draftToken: requestScope?.draftToken,
+        }),
         name: preview.title,
         size: preview.file_size,
         load: (signal?: AbortSignal) => loadFile(preview, signal),
       },
-    [preview, loadFile],
+    [preview, loadFile, apiClient, requestScope?.draftToken],
   );
   const downloadFile = useCallback(
     async (file: FileItem) => {
@@ -564,7 +568,17 @@ export function ScopedDocuments({
         deleteFile={canDeleteEntries ? deleteFile : undefined}
         downloadFile={downloadFile}
         previewFile={(file) => {
-          if (!openDocumentTab({ name: file.title, size: file.file_size, load: (signal) => loadFile(file, signal) }))
+          if (
+            !openDocumentTab({
+              protectedPreview: protectedPreview(apiClient, file, {
+                documentId: file.id,
+                draftToken: requestScope?.draftToken,
+              }),
+              name: file.title,
+              size: file.file_size,
+              load: (signal) => loadFile(file, signal),
+            })
+          )
             setPreview(file);
         }}
         renameFile={canRename ? (file) => renameEntry('file', file) : undefined}

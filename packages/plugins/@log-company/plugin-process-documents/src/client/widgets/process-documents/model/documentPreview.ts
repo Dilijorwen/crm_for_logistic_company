@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { ProtectedPreview } from '../../../../contracts/protectedPreview';
 import { strFromU8, unzipSync } from 'fflate';
 
 const mediaTypes: Record<string, string> = {
@@ -32,11 +33,7 @@ const maxTextBytes = 128 * 1024;
 const maxRows = 500;
 const maxColumns = 64;
 
-export type PreviewContent =
-  | { kind: 'media'; mime: string; blob: Blob }
-  | { kind: 'text'; text: string; limited?: boolean }
-  | { kind: 'table'; sheets: { name: string; rows: string[][]; limited: boolean }[] }
-  | { kind: 'unsupported' };
+export type PreviewContent = { kind: 'media'; mime: string; blob: Blob } | ProtectedPreview;
 
 function fileExtension(name: string): string {
   return /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() ?? '';

@@ -38,3 +38,12 @@ it('передаёт ошибку проверки вместо возврата
     }),
   ).rejects.toBe(reason);
 });
+
+it('оставляет название, но исключает ссылку на оригинал и ключ объекта при запрете скачивания', async () => {
+  const body = {
+    id: 1,
+    documents: [{ id: 44, title: 'Скан', url: '/private', path: 'storage', filename: 'key', extname: '.pdf' }],
+  };
+  await filterNativeAttachments(body, async () => false);
+  expect(body.documents).toEqual([{ id: 44, title: 'Скан', extname: '.pdf' }]);
+});

@@ -13,6 +13,7 @@ import type { Plugin } from '@nocobase/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReadPermitCatalog } from '../../../application/ReadPermitCatalog';
 import { DocumentSectionAccess } from '../../../application/DocumentSectionAccess';
+import { readRecordFile } from '../catalogAttachment';
 import { NocoBasePermitCatalog } from '../NocoBasePermitCatalog';
 import { NocoBaseProcessDocumentAccess } from '../NocoBaseProcessDocumentAccess';
 
@@ -20,10 +21,12 @@ describe('Файлы разрешительных документов комп�
   const can = vi.fn(() => null);
   const actor = { userId: '4', roles: ['certifier'], isRoot: false, authorizationContext: { can } };
   const stream = vi.fn(async () => ({ stream: Readable.from('PDF') }));
+  let canDownload: boolean;
   let db: Database;
   let catalog: ReadPermitCatalog;
   beforeEach(async () => {
     vi.clearAllMocks();
+    canDownload = true;
     db = new Database({ dialect: 'sqlite', storage: ':memory:', logging: false });
     db.collection({ name: 'our_companies', fields: [] });
     db.collection({ name: 'users', fields: ['nickname', 'username'].map((name) => ({ name, type: 'string' })) });
@@ -69,12 +72,15 @@ describe('Файлы разрешительных документов комп�
     }
     const sections = new DocumentSectionAccess({
       read: async (_section, company) =>
-        company ? [{ kind: 'role', subject: 'certifier', rights: { read: company === '10' } }] : [],
+        company
+          ? [{ kind: 'role', subject: 'certifier', rights: { read: company === '10', download: canDownload } }]
+          : [],
       save: vi.fn(),
     });
     const access = new NocoBaseProcessDocumentAccess({ db } as Plugin, sections);
     catalog = new ReadPermitCatalog(
       new NocoBasePermitCatalog(db, { getFileStream: stream }),
+      (companyId, currentActor) => access.catalogDownload('permits', companyId, currentActor),
       (companyId, currentActor) =>
         access.assertCompanyAccess({ mode: 'company', companyId, companyArea: 'permits' }, 'read', currentActor),
     );
@@ -99,6 +105,25 @@ describe('Файлы разрешительных документов комп�
     expect(result.filename).toBe('Скан.pdf');
     expect(stream).toHaveBeenCalledTimes(1);
     expect(can).not.toHaveBeenCalled();
+  });
+
+  it('даёт сертификатчику предпросмотр без доступа к оригиналу', async () => {
+    canDownload = false;
+    expect((await catalog.files('10', '50', actor))[0].canDownload).toBe(false);
+    await expect(catalog.open('10', '50', '60', actor)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
+    expect(stream).not.toHaveBeenCalled();
+    await expect(catalog.open('10', '50', '60', actor, 'read')).resolves.toMatchObject({ filename: 'Скан.pdf' });
+  });
+
+  it('перед предпросмотром в карточке проверяет, что файл привязан к этой записи', async () => {
+    await expect(readRecordFile(db, { getFileStream: stream }, 'permit_documents', '50', '61')).rejects.toMatchObject({
+      code: 'DOCUMENT_NOT_FOUND',
+    });
+    expect(stream).not.toHaveBeenCalled();
+    await expect(readRecordFile(db, { getFileStream: stream }, 'permit_documents', '50', '60')).resolves.toMatchObject({
+      filename: 'Скан.pdf',
+    });
+    expect(stream).toHaveBeenCalledOnce();
   });
 
   it('учитывает запрет компании и принадлежность файла именно выбранной карточке', async () => {

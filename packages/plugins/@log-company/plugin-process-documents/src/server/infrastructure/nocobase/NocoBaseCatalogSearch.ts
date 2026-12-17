@@ -283,18 +283,46 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
       return this.scopes.getBreadcrumbs(folderId ?? null, scope);
     });
 
+    const canDownload =
+      file.source !== 'folder' &&
+      (await this.memo(['download', companyId, companyArea, runId, shipmentId, folderId], async () => {
+        try {
+          const scope = await this.scopes.resolve({
+            companyId,
+            companyArea,
+            runId,
+            shipmentId: shipmentId ?? null,
+            draftToken: null,
+            operation: 'download',
+            actor: this.actor,
+          });
+          await this.scopes.assertFolderAccess(folderId ?? null, scope, 'download', this.actor);
+          return true;
+        } catch (error) {
+          if (error instanceof ProcessDocumentsError && unavailableCodes.has(error.code)) return false;
+          throw error;
+        }
+      }));
     const standalone = this.request.path[0];
     const company = sections[0][0];
     if (standalone?.startsWith('corporate:') && company?.type === 'company') {
       const requestFolder = folders[0] && isCompanyRequestFolder(folders[0].title);
       if (this.request.folderId || (requestFolder && folders[1]?.title === companyRequestFolderTypes.our_companies)) {
-        return [{ nodes: [{ type: 'corporate', company: company.company }], folders, target: { kind: 'scoped' } }];
+        return [
+          {
+            nodes: [{ type: 'corporate', company: company.company }],
+            folders,
+            canDownload,
+            target: { kind: 'scoped' },
+          },
+        ];
       }
       return [];
     }
     return sections.map((nodes) => ({
       nodes,
       folders,
+      canDownload,
       target: { kind: file.source === 'folder' ? 'folder' : 'scoped' },
     }));
   }
@@ -445,25 +473,43 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
             const company = await this.company(documentRecordId(companyRef.id));
             if (!company) continue;
             const paths = await this.contractPaths(ownerId, company);
-            for (const nodes of paths) locations.push({ nodes, folders: [], target });
+            if (paths.length) {
+              const canDownload = await this.memo(['contract-download', company.id], () =>
+                this.access.catalogDownload('contracts', String(company.id), this.actor),
+              );
+              for (const nodes of paths) locations.push({ nodes, folders: [], target, canDownload });
+            }
           }
         } else if (standalonePermit) {
           if (this.request.path[0] !== `permit:${ownerId}` || !(await this.permitCardReadable(ownerId))) continue;
           const permit = { id: ownerId, title: String(row.title ?? 'Разрешительный документ') };
-          locations.push({ nodes: [{ type: 'permit', permit }], folders: [], target });
+          locations.push({
+            nodes: [{ type: 'permit', permit }],
+            folders: [],
+            target,
+            canDownload: await this.permitCardReadable(ownerId, 'download'),
+          });
         } else {
           const nodes = await this.permitPath(ownerId, documentRecordId(row.company_id));
-          if (nodes) locations.push({ nodes, folders: [], target });
+          if (nodes) {
+            const companyId = documentRecordId(row.company_id);
+            const canDownload =
+              !!companyId &&
+              (await this.memo(['permit-download', companyId], () =>
+                this.access.catalogDownload('permits', companyId, this.actor),
+              ));
+            locations.push({ nodes, folders: [], target, canDownload });
+          }
         }
       }
     }
     return locations;
   }
 
-  private permitCardReadable(id: string) {
-    return this.memo(['permit-card', id], async () => {
+  private permitCardReadable(id: string, operation: 'read' | 'download' = 'read') {
+    return this.memo(['permit-card', id, operation], async () => {
       try {
-        await this.access.assertAttachmentSection('permits', id, 'read', this.actor);
+        await this.access.assertAttachmentSection('permits', id, operation, this.actor);
         return true;
       } catch (error) {
         if (error instanceof ProcessDocumentsError && unavailableCodes.has(error.code)) return false;

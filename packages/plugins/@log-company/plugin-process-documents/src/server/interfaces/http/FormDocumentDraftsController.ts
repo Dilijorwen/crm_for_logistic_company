@@ -69,6 +69,7 @@ export class FormDocumentDraftsController {
     private readonly publish: PublishFormDocuments,
     private readonly scopes: DocumentScopeService,
     private readonly receipts: FormDocumentReceipts,
+    private readonly checkRecordUpload: (form: FormDocumentSaveTarget, actor: DocumentActor) => Promise<void>,
   ) {}
 
   register(): void {
@@ -149,6 +150,7 @@ export class FormDocumentDraftsController {
       if (!context.can?.({ resource: form.resource, action: form.recordId === null ? 'create' : 'update' })) {
         context.throw(403, 'Нет права сохранять эту форму.');
       }
+      if (form.recordId && !supportsFolders) await this.checkRecordUpload(form, actor);
       if (form.resource === 'shipments') {
         await this.scopes.assertShipmentFormAccess(
           form.recordId,

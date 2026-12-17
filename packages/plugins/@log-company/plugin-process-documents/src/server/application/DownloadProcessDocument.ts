@@ -18,6 +18,7 @@ export interface DownloadProcessDocumentInput {
   documentId: string;
   draftToken: string | null;
   actor: DocumentActor;
+  operation?: 'read' | 'download';
 }
 
 export class DownloadProcessDocument {
@@ -29,7 +30,12 @@ export class DownloadProcessDocument {
 
   async execute(input: DownloadProcessDocumentInput) {
     let document = await this.scopeService.requireDocument(input.documentId);
-    const scope = await this.scopeService.resolveForDocument(document, input.draftToken, 'read', input.actor);
+    const scope = await this.scopeService.resolveForDocument(
+      document,
+      input.draftToken,
+      input.operation ?? 'download',
+      input.actor,
+    );
     if (this.shared?.supports(scope) && !isSharedDocumentKey(document.storageKey)) {
       const { files } = await this.shared.refresh(scope, document.folderId, input.actor);
       const current = files.find(({ id }) => id === input.documentId);

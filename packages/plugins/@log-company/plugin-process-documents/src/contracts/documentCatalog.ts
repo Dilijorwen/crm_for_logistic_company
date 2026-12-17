@@ -17,6 +17,7 @@ export function isCatalogCompanyVisible(sections: SectionPermissions['sections']
 
 export type CatalogId = string | number;
 export interface CatalogItem {
+  canDownload?: boolean;
   id: CatalogId;
   title: string;
   isActive?: boolean;
@@ -108,6 +109,7 @@ export type CatalogFileTarget =
   | { kind: 'attachment'; collection: 'contracts' | 'permit_documents'; ownerId: string };
 
 export interface CatalogFileLocation {
+  canDownload?: boolean;
   nodes: CatalogNode[];
   folders: Array<{ id: string; title: string }>;
   target: CatalogFileTarget;

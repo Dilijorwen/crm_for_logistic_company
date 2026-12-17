@@ -49,7 +49,7 @@ function isCatalogFolder(value: unknown): value is CatalogFolder {
 }
 
 function isCatalogFile(value: unknown): value is CatalogItem {
-  const { id, title, createdAt, file_size, author, isActive, visibleSections } = record(value);
+  const { id, title, createdAt, file_size, canDownload, author, isActive, visibleSections } = record(value);
   return (
     catalogIdentifier(id) !== undefined &&
     typeof title === 'string' &&
@@ -57,6 +57,7 @@ function isCatalogFile(value: unknown): value is CatalogItem {
     (visibleSections === undefined ||
       (Array.isArray(visibleSections) && visibleSections.every((key) => typeof key === 'string'))) &&
     (createdAt === undefined || typeof createdAt === 'string') &&
+    (canDownload === undefined || typeof canDownload === 'boolean') &&
     (file_size === undefined || typeof file_size === 'number') &&
     (author === undefined || typeof author === 'string')
   );
@@ -85,11 +86,12 @@ export class DocumentsCatalogApi {
     if (query.kind === 'attachments') {
       const result = await this.permitFiles(query.permitId).load({ includeAuthor: true });
       if (result.hidden) throw new Error('Нет доступа к вложениям разрешительного документа.');
-      const rows = result.files.map(({ id, title, createdAt, file_size, author }) => ({
+      const rows = result.files.map(({ id, title, createdAt, file_size, canDownload, author }) => ({
         id,
         title,
         createdAt,
         file_size,
+        canDownload,
         author,
         attachmentOwnerId: query.permitId,
       }));
@@ -136,9 +138,17 @@ export class DocumentsCatalogApi {
         if (!Array.isArray(items) || !items.every(isCatalogFile))
           throw new Error('Сервер вернул некорректный список файлов.');
         hasReadablePermit = true;
-        for (const { id, title, createdAt, file_size, author } of items) {
+        for (const { id, title, createdAt, file_size, canDownload, author } of items) {
           if (!files.has(String(id)))
-            files.set(String(id), { id, title, createdAt, file_size, author, attachmentOwnerId: permitId });
+            files.set(String(id), {
+              id,
+              title,
+              createdAt,
+              file_size,
+              canDownload,
+              author,
+              attachmentOwnerId: permitId,
+            });
         }
       } catch (error) {
         failed = true;

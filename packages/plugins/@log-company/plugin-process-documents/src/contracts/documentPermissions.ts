@@ -32,7 +32,7 @@ export function allowsSectionOperation(
         companyUser?.[right] ??
         companyRole?.[right] ??
         inherited ??
-        (typeof defaultAllow === 'boolean' ? defaultAllow : defaultAllow[right] ?? true)
+        (typeof defaultAllow === 'boolean' ? right === 'download' || defaultAllow : defaultAllow[right] ?? true)
       );
     };
     return allowed('read') && allowed(operation);
@@ -53,6 +53,6 @@ export function allowsFolderOperation(
   return grants.some(
     (grant) =>
       (grant.kind === 'user' ? grant.subject === actor.userId : actor.roles?.includes(grant.subject)) &&
-      levels[grant.level] >= levels[operation === 'rename' ? 'write' : operation],
+      levels[grant.level] >= levels[operation === 'rename' ? 'write' : operation === 'download' ? 'read' : operation],
   );
 }

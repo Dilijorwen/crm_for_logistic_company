@@ -25,7 +25,7 @@ import { CatalogRows, DocumentsCatalogList } from './DocumentsCatalogList';
 import { RunDocuments } from './RunDocuments';
 import { ScopedDocuments } from './ScopedDocuments';
 import { CompanyRequestDocuments } from './CompanyRequestDocuments';
-import { openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { protectedPreview, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
 import type { DocumentPreviewTarget } from './DocumentPreviewDialog';
 import { CompanyFileWindows, CompanyWindowContext } from './CompanyFileWindows';
 import type { ExtraDocumentFolder } from './DocumentsList';
@@ -358,6 +358,12 @@ function CatalogAttachments({
       return {
         name: file.title,
         size: file.file_size,
+        protectedPreview: protectedPreview(client, file, {
+          collection: 'contracts',
+          companyId: owner.companyId,
+          recordId: owner.contractId,
+          attachmentId: file.id,
+        }),
         load: (signal) => api.openCatalogAttachment(owner, file.id, signal),
       };
     }
@@ -367,11 +373,26 @@ function CatalogAttachments({
       return {
         name: file.title,
         size: file.file_size,
+        protectedPreview: protectedPreview(client, file, {
+          collection: 'permit_documents',
+          companyId: query.companyId,
+          recordId: owner,
+          attachmentId: file.id,
+        }),
         load: (signal) => api.openPermitCatalogFile(query.companyId, owner, file.id, signal),
       };
     }
     const files = new RecordAttachmentsApi(client, 'permit_documents', query.permitId, 'documents', true, 'main');
-    return { name: file.title, size: file.file_size, load: (signal) => files.open(file.id, signal) };
+    return {
+      protectedPreview: protectedPreview(client, file, {
+        collection: 'permit_documents',
+        recordId: query.permitId,
+        attachmentId: file.id,
+      }),
+      name: file.title,
+      size: file.file_size,
+      load: (signal) => files.open(file.id, signal),
+    };
   }
   return (
     <>

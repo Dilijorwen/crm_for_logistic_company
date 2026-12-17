@@ -79,6 +79,7 @@ describe('Сохранение записи с временными докуме
       upload as unknown as PublishFormDocuments,
       scopes as unknown as DocumentScopeService,
       receipts,
+      vi.fn(),
     ).register();
   });
 

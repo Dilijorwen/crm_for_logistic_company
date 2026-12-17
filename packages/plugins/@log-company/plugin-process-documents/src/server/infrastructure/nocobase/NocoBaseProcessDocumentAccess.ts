@@ -92,7 +92,7 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     transaction?: TransactionContext,
   ): Promise<void> {
     const resource = 'cargo_orders';
-    const action = operation === 'read' ? 'get' : 'update';
+    const action = operation === 'read' || operation === 'download' ? 'get' : 'update';
     const filter = await this.permissionFilter(resource, action, actor);
     if (filter === null || !this.plugin.db.getCollection(resource)) {
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам заказа карго.');
@@ -116,7 +116,7 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     actor: DocumentActor,
     transaction?: TransactionContext,
   ) {
-    if (scope.companyArea === 'permits' && operation !== 'read') {
+    if (scope.companyArea === 'permits' && operation !== 'read' && operation !== 'download') {
       throw new ProcessDocumentsError(
         'DOCUMENT_ACCESS_DENIED',
         'Раздел разрешительных документов доступен для просмотра.',
@@ -135,6 +135,10 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     const section =
       scope.companyArea === 'company' || scope.companyArea === 'permits' ? scope.companyArea : 'corporate';
     await this.sectionAccess.assert(section, scope.companyId, operation, actor);
+  }
+
+  async catalogDownload(section: 'contracts' | 'permits', companyId: string, actor: DocumentActor) {
+    return this.sectionAccess.allows(section, companyId, 'download', actor);
   }
 
   async sectionPermissions(companyId: string | null, actor: DocumentActor): Promise<SectionPermissions> {
@@ -256,7 +260,7 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам этой записи.');
     }
     if (!(await this.permissionFilter(resource, 'get', actor, 'documents'))) {
-      return { canRead: false, canWrite: false, canDelete: false };
+      return { canRead: false, canWrite: false, canDownload: false, canDelete: false };
     }
     const companies =
       section === 'contracts' ? await this.contractCompanies(id) : [await this.attachmentCompany(section, id)];
@@ -268,8 +272,13 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
           ),
         )
       ).every(Boolean);
-    const [canRead, canWrite, canDelete] = await Promise.all([can('read'), can('write'), can('delete')]);
-    return { canRead, canWrite, canDelete };
+    const [canRead, canWrite, canDelete, canDownload] = await Promise.all([
+      can('read'),
+      can('write'),
+      can('delete'),
+      can('download'),
+    ]);
+    return { canRead, canWrite, canDelete, canDownload };
   }
 
   async assertAttachmentRead(section: 'corporate' | 'permits' | 'contracts', id: string, actor: DocumentActor) {
@@ -279,6 +288,16 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам этой записи.');
     }
     await this.assertAttachmentSection(section, id, 'read', actor);
+  }
+
+  async attachmentDownloadAllowed(section: 'corporate' | 'permits' | 'contracts', id: string, actor: DocumentActor) {
+    try {
+      await this.assertAttachmentSection(section, id, 'download', actor);
+      return true;
+    } catch (error) {
+      if (error instanceof ProcessDocumentsError && error.code === 'DOCUMENT_ACCESS_DENIED') return false;
+      throw error;
+    }
   }
 
   private async contractCompanies(id: string, transaction?: TransactionContext): Promise<string[]> {
@@ -375,6 +394,6 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
 
   private actionFor(operation: ProcessDocumentOperation): 'get' | 'update' {
     // Удаление файла требует просмотра записи, а право удаления берётся из правил документов.
-    return operation === 'read' || operation === 'delete' ? 'get' : 'update';
+    return operation === 'read' || operation === 'download' || operation === 'delete' ? 'get' : 'update';
   }
 }

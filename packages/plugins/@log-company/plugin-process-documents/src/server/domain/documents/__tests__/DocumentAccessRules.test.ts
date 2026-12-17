@@ -86,3 +86,19 @@ it('retains the existing edit capability for a legacy folder writer', () => {
   expect(allowsFolderOperation([{ kind: 'role', subject: 'manager', level: 'write' }], 'rename', actor)).toBe(true);
   expect(allowsFolderOperation([{ kind: 'role', subject: 'manager', level: 'read' }], 'rename', actor)).toBe(false);
 });
+
+it('независимо проверяет загрузку и скачивание с учётом просмотра и ограничений компании', () => {
+  const grant = (rights: { read: boolean; write: boolean; download: boolean }) => [
+    { kind: 'role' as const, subject: 'declarant', rights },
+  ];
+  const upload = grant({ read: true, write: true, download: false });
+  const download = grant({ read: true, write: false, download: true });
+  expect(allowsSectionOperation(upload, [], 'write', actor)).toBe(true);
+  expect(allowsSectionOperation(upload, download, 'download', actor)).toBe(false);
+  expect(allowsSectionOperation(download, [], 'write', actor)).toBe(false);
+  expect(allowsSectionOperation(download, [], 'download', actor)).toBe(true);
+  expect(allowsSectionOperation(grant({ read: false, write: true, download: true }), [], 'download', actor)).toBe(
+    false,
+  );
+  expect(allowsFolderOperation([{ kind: 'role', subject: 'declarant', level: 'read' }], 'download', actor)).toBe(true);
+});

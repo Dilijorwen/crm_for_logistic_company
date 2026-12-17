@@ -458,7 +458,7 @@ describe('Доступ к открытой папке', () => {
     const { unmount } = render(<DocumentSectionAccessDialog api={api} {...handlers} />);
     await chooseArchive();
     await waitFor(() => expect(screen.getByText(/1 папка сейчас/)).toBeVisible());
-    for (const right of ['Просмотр', 'Переименование', 'Удаление']) {
+    for (const right of ['Просмотр', 'Загрузка', 'Скачивание', 'Переименование', 'Удаление']) {
       const field = screen.getByRole('checkbox', { name: 'Внутренний архив · ' + right });
       expect(field).not.toBeChecked();
       expect(field).toBeDisabled();
@@ -710,7 +710,7 @@ describe('Доступ к открытой папке', () => {
           url: 'processDocuments:setFolderAccess',
           data: {
             folderId: folder.id,
-            grants: { rules: [{ kind: 'role', subject: 'declarant', rights: { read: false, write: false } }] },
+            grants: { rules: [{ kind: 'role', subject: 'declarant', rights: { read: false } }] },
             expectedGrants: null,
           },
         }),

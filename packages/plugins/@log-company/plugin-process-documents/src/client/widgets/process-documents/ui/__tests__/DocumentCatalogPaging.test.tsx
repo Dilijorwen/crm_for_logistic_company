@@ -9,7 +9,7 @@
 
 // @vitest-environment jsdom
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { DocumentsCatalogApi } from '../../../../entities/process-document';
 import { DocumentsCatalogList } from '../DocumentsCatalogList';
@@ -51,4 +51,13 @@ it('не загружает слишком большой файл при отк
   expect(await screen.findByText('Файл слишком большой для предпросмотра. Его можно скачать.')).toBeInTheDocument();
   expect(load).not.toHaveBeenCalled();
   expect(await screen.findByRole('button', { name: 'Скачать' })).toBeEnabled();
+});
+
+it('при запрете скачивания показывает только результат серверного предпросмотра', async () => {
+  const load = vi.fn();
+  const protectedPreview = vi.fn(async () => ({ kind: 'text' as const, text: 'Текст копии' }));
+  render(<DocumentPreviewDialog file={{ name: 'Договор.docx', load, protectedPreview }} onClose={vi.fn()} />);
+  await waitFor(() => expect(screen.getByText('Текст копии')).toBeVisible());
+  expect(load).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Скачать' })).toBeNull();
 });

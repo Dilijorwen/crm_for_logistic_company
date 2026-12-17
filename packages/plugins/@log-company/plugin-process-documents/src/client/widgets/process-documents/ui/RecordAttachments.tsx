@@ -12,7 +12,7 @@ import { Alert, Button, Modal, Select, Space, Spin, message } from 'antd';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RecordAttachmentsApi, getDocumentErrorText, isDocumentAccessDenied } from '../../../entities/process-document';
 import type { CatalogId, RecordAttachment, RecordAttachmentField } from '../../../entities/process-document';
-import { openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { protectedPreview, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
 import { DocumentsList } from './DocumentsList';
 import { blockClass, useDocumentsTheme } from './styles';
 
@@ -70,6 +70,7 @@ function AttachmentFieldDocuments({
   const [result, setResult] = useState<{
     files: RecordAttachment[];
     canDelete?: boolean;
+    canUpload?: boolean;
     hidden?: boolean;
   }>();
   const [error, setError] = useState<string>();
@@ -94,6 +95,7 @@ function AttachmentFieldDocuments({
         if (active)
           setResult({
             ...files,
+            canUpload: files.canUpdate && fieldAccess,
             canDelete: (files.canDelete ?? files.canUpdate) && fieldAccess,
           });
       } catch (error) {
@@ -127,11 +129,12 @@ function AttachmentFieldDocuments({
   const previewTarget = useMemo(
     () =>
       preview && {
+        protectedPreview: protectedPreview(client, preview, { collection, recordId, attachmentId: preview.id }),
         name: preview.title,
         size: preview.file_size,
         load: (signal?: AbortSignal) => api.open(preview.id, signal),
       },
-    [api, preview],
+    [api, preview, client, collection, recordId],
   );
 
   async function downloadFile(file: RecordAttachment) {
@@ -183,11 +186,17 @@ function AttachmentFieldDocuments({
       <div className="process-documents-shell">
         <DocumentsList<RecordAttachment>
           files={files}
+          allowDraftDrop={result.canUpload}
           extraFolders={extraFolders}
           folderNavigation={folderNavigation}
           previewFile={(file) => {
             if (
-              !openDocumentTab({ name: file.title, size: file.file_size, load: (signal) => api.open(file.id, signal) })
+              !openDocumentTab({
+                protectedPreview: protectedPreview(client, file, { collection, recordId, attachmentId: file.id }),
+                name: file.title,
+                size: file.file_size,
+                load: (signal) => api.open(file.id, signal),
+              })
             )
               setPreview(file);
           }}

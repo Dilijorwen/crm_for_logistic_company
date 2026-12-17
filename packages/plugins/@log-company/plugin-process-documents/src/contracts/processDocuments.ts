@@ -87,7 +87,7 @@ export type DocumentRequestScope =
 export type FolderGrant = { kind: 'role' | 'user'; subject: string; level: 'read' | 'write' | 'delete' };
 
 export const documentSections = ['company', 'corporate', 'ved', 'permits', 'contracts', 'requests'] as const;
-export const documentRights = ['read', 'write', 'rename', 'delete'] as const;
+export const documentRights = ['read', 'write', 'download', 'rename', 'delete'] as const;
 export type DocumentSection = (typeof documentSections)[number];
 export type DocumentRight = (typeof documentRights)[number];
 export type DocumentRights = Partial<Record<DocumentRight, boolean>>;
@@ -215,6 +215,7 @@ export interface DocumentFolderDto {
   canRename?: boolean;
   canDelete?: boolean;
   canWrite?: boolean;
+  canDownload?: boolean;
 }
 
 export interface ProcessDocumentDto extends DocumentFolderDto {
@@ -232,7 +233,13 @@ export interface DocumentsListResponse {
   files: ProcessDocumentDto[];
   emptyRequestFolders?: CompanyRequestFolderName[];
   virtualFolderWrite?: Partial<Record<CompanyRequestFolderName, boolean>>;
-  permissions: { canWrite: boolean; canDelete: boolean; canRename?: boolean; canManageAccess?: boolean };
+  permissions: {
+    canDownload?: boolean;
+    canWrite: boolean;
+    canDelete: boolean;
+    canRename?: boolean;
+    canManageAccess?: boolean;
+  };
 }
 
 export interface FolderDeleteSummary {

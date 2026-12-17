@@ -81,7 +81,7 @@ export class ListProcessDocuments {
     }
 
     await this.scopeService.assertFolderAccess(folderId, scope, 'read', input.actor);
-    const can = async (operation: 'write' | 'delete' | 'rename') => {
+    const can = async (operation: 'download' | 'write' | 'delete' | 'rename') => {
       try {
         await this.scopeService.resolve({ ...input, operation });
         await this.scopeService.assertFolderAccess(folderId, scope, operation, input.actor);
@@ -95,13 +95,14 @@ export class ListProcessDocuments {
         throw error;
       }
     };
-    const [folders, listing, breadcrumbs, writeAllowed, deleteAllowed, renameAllowed] = await Promise.all([
+    const [folders, listing, breadcrumbs, writeAllowed, deleteAllowed, renameAllowed, canDownload] = await Promise.all([
       this.repository.listFolders(scope, folderId),
       this.readFiles(scope, folderId, input.actor, partial),
       this.scopeService.getBreadcrumbs(folderId, scope),
       can('write'),
       can('delete'),
       can('rename'),
+      can('download'),
     ]);
     const canWrite = writeAllowed && !listing.storageIssue;
     const canDelete = deleteAllowed && !listing.storageIssue;
@@ -198,6 +199,7 @@ export class ListProcessDocuments {
       ...(companyFolders && { virtualFolderWrite }),
       permissions: {
         canRead: true,
+        canDownload,
         canWrite,
         canDelete,
         canRename,

@@ -8,6 +8,8 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
+import { DownloadProcessDocument } from '../DownloadProcessDocument';
+import { PreviewDocument } from '../PreviewDocument';
 import { DocumentScopeService } from '../DocumentScopeService';
 import { ListProcessDocuments } from '../ListProcessDocuments';
 import { documentStorageOwnerPath } from '../documentStorageOwnerPath';
@@ -43,6 +45,13 @@ function fixture(rows: DocumentFolderRecord[] = []) {
   const assertAccess = vi.fn(async () => undefined);
   const listDocuments = vi.fn(async () => []);
   const repository = {
+    findDocumentById: vi.fn(async (id: string) => ({
+      id,
+      runId: '87',
+      folderId: '31',
+      title: 'Текст.txt',
+      storageKey: 'example',
+    })),
     findFolderById: vi.fn(async (id: string) => rows.find((row) => row.id === id) ?? null),
     shipmentExists: vi.fn(async () => true),
     listFolders: vi.fn(async (_scope, parent: string | null) => rows.filter((row) => row.parentFolderId === parent)),
@@ -209,6 +218,7 @@ describe('Company and run document scopes', () => {
     const result = await list.execute({ ...request, folderId: '30' });
     expect(result.permissions).toEqual({
       canRead: true,
+      canDownload: true,
       canWrite: false,
       canDelete: false,
       canRename: false,
@@ -216,6 +226,36 @@ describe('Company and run document scopes', () => {
     });
   });
 
+  it('разделяет загрузку и скачивание по всем уровням папки', async () => {
+    const parent = folder('30', {
+      grants: { rules: [{ kind: 'role', subject: 'manager', rights: { download: false } }] },
+    });
+    const child = folder('31', {
+      parentFolderId: '30',
+      grants: { rules: [{ kind: 'user', subject: '7', rights: { download: true } }] },
+    });
+    const { list, scopes } = fixture([parent, child]);
+    const result = await list.execute({ ...request, folderId: '31' });
+    expect(result.permissions).toMatchObject({ canRead: true, canDownload: false, canWrite: true });
+    const open = vi.fn().mockResolvedValue(Buffer.from('document'));
+    const original = new DownloadProcessDocument(scopes, {
+      open,
+      store: vi.fn(),
+      delete: vi.fn(),
+      enqueueDeletion: vi.fn(),
+      enqueuePrefixDeletion: vi.fn(),
+    });
+    const source = { documentId: '12', draftToken: null };
+    await expect(original.execute({ ...source, actor })).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
+    expect(open).not.toHaveBeenCalled();
+    const preview = new PreviewDocument(original, { open: vi.fn() }, { open: vi.fn() }, vi.fn(), async () => ({
+      kind: 'text',
+      text: 'копия',
+      limited: false,
+    }));
+    await expect(preview.execute(source, actor)).resolves.toMatchObject({ kind: 'text', text: 'копия' });
+    expect(open).toHaveBeenCalledOnce();
+  });
   it('keeps source permissions even when a folder grants access', async () => {
     const { list, assertRunAccess } = fixture([folder('30')]);
     assertRunAccess.mockRejectedValue(new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Недоступно'));
