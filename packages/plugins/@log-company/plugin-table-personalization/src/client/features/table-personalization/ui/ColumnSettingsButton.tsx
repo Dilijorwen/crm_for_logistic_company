@@ -9,7 +9,6 @@
 
 import React, { useEffect } from 'react';
 import { Button, Tooltip } from 'antd';
-import { SettingOutlined } from '@ant-design/icons';
 import { observer } from '@nocobase/flow-engine';
 import { useACLContext, useCurrentUserContext } from '@nocobase/client';
 import type { PersonalizedTableBlockModel } from '../model/PersonalizedTableBlockModel';
@@ -40,7 +39,11 @@ export const ColumnSettingsButton = observer(({ model }: { model: PersonalizedTa
         aria-haspopup="dialog"
         size="small"
         type="text"
-        icon={<SettingOutlined aria-hidden="true" />}
+        icon={
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M1 2h3v20H1zM6 2h3v8H6zM6 12h3v10H6zM11 2h3v5h-3zM11 17h3v5h-3zM16 7h3v4h4v3h-4v4h-3v-4h-4v-3h4z" />
+          </svg>
+        }
         onClick={() => model.openPersonalizationSettings()}
         disabled={state.isSaving}
       />

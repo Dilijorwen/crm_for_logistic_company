@@ -121,18 +121,19 @@ describe('registered TableBlockModel designer creation', () => {
     if (typeof selection.columnTitle !== 'function') throw new Error('Expected a selection header');
     const header = selection.columnTitle(checkbox);
     if (!React.isValidElement<{ children: React.ReactNode[] }>(header)) throw new Error('Expected header controls');
-    const gear = header.props.children[0];
-    if (!React.isValidElement<{ model: PersonalizedTableBlockModel }>(gear))
+    const settingsButton = header.props.children[0];
+    if (!React.isValidElement<{ model: PersonalizedTableBlockModel }>(settingsButton))
       throw new Error('Expected column settings');
-    expect(gear.type).toBe(ColumnSettingsButton);
-    expect(gear.props.model).toBe(table);
+    expect(settingsButton.type).toBe(ColumnSettingsButton);
+    expect(settingsButton.props.model).toBe(table);
     expect(header.props.children[1]).toBe(checkbox);
     selection.hideSelectAll = true;
-    const gearOnly = selection.columnTitle(checkbox);
-    if (!React.isValidElement<{ children: React.ReactNode[] }>(gearOnly)) throw new Error('Expected header control');
-    const withoutCheckbox = gearOnly.props.children[0];
+    const headerWithoutSelection = selection.columnTitle(checkbox);
+    if (!React.isValidElement<{ children: React.ReactNode[] }>(headerWithoutSelection))
+      throw new Error('Expected header control');
+    const withoutCheckbox = headerWithoutSelection.props.children[0];
     expect(React.isValidElement(withoutCheckbox) && withoutCheckbox.type).toBe(ColumnSettingsButton);
-    expect(gearOnly.props.children[1]).toBeFalsy();
+    expect(headerWithoutSelection.props.children[1]).toBeFalsy();
     selection.hideSelectAll = false;
     designer = true;
     expect(selection.columnTitle(checkbox)).toBe(checkbox);

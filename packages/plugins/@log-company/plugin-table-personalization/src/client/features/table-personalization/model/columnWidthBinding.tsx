@@ -17,7 +17,8 @@ import { TablePersonalizationApi } from '../api/TablePersonalizationApi';
 import { PersonalizationController } from './PersonalizationController';
 import { ColumnWidthHeader } from '../ui/ColumnWidthHeader';
 
-const tableControllers = new WeakMap<FlowModel, { controller: PersonalizationController; headers: number }>();
+export type WidthHeaderTable = Pick<FlowModel, 'uid' | 'parent' | 'context'>;
+const tableControllers = new WeakMap<WidthHeaderTable, { controller: PersonalizationController; headers: number }>();
 const logicalColumnUids = new WeakMap<object, string>();
 const widthForks = new WeakMap<FlowModel, ForkFlowModel<FlowModel>>();
 
@@ -37,7 +38,7 @@ export function getWidthController(table: FlowModel): PersonalizationController 
   return entry.controller;
 }
 
-export function retainWidthHeader(table: FlowModel): () => void {
+export function retainWidthHeader(table: WidthHeaderTable): () => void {
   const entry = tableControllers.get(table);
   if (!entry) return () => undefined;
   entry.headers++;

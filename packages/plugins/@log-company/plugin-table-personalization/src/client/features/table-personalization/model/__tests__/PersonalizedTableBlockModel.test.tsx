@@ -88,6 +88,24 @@ function fixture() {
 }
 
 describe('FlowEngine table personalization integration', () => {
+  it('resizes a projected header with the native keyboard controls and restores it in designer mode', async () => {
+    const { table, data, request, setDesigner } = fixture();
+    data.resizableColumnUids = ['workspace-vehicle'];
+    data.settings = { version: 1, hiddenColumnUids: [], columnOrder: [], columnWidths: { 'workspace-vehicle': 185 } };
+    await table.personalization.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());
+    const header = () => table.getProjectedHeader('workspace-vehicle', 'ТС', 192, 'ТС');
+    expect(header().width).toBe(185);
+    const view = renderView(<>{header().title}</>);
+    const handle = view.getByRole('separator');
+    const changed = { ...data, settings: { ...data.settings, columnWidths: { 'workspace-vehicle': 235 } } };
+    request.mockResolvedValueOnce({ data: { data: changed } });
+    fireEvent.keyDown(handle, { key: 'ArrowRight', shiftKey: true });
+    await waitFor(() => expect(header().width).toBe(235));
+    expect(request.mock.calls.at(-1)?.[0].data).toMatchObject({ columnUid: 'workspace-vehicle', width: 235 });
+    setDesigner(true);
+    expect(header()).toEqual({ title: 'ТС', width: 192 });
+  });
+
   it('captures the persisted column layout after a failed width change', async () => {
     const { table, data, request } = fixture();
     await table.personalization.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());

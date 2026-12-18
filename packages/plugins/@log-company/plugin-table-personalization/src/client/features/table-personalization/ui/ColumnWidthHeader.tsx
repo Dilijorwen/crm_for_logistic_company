@@ -10,9 +10,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { observer } from '@formily/reactive-react';
-import type { FlowModel } from '@nocobase/flow-engine';
 import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH } from '../../../../shared/contracts';
-import { retainWidthHeader } from '../model/columnWidthBinding';
+import { retainWidthHeader, type WidthHeaderTable } from '../model/columnWidthBinding';
 import { tableIdentity, tableOwner } from '../../../shared/lib';
 import type { PersonalizationController } from '../model/PersonalizationController';
 
@@ -28,7 +27,7 @@ export const ColumnWidthHeader = observer(
     title,
     children,
   }: {
-    table: FlowModel;
+    table: WidthHeaderTable;
     controller: PersonalizationController;
     columnUid: string;
     defaultWidth: number;

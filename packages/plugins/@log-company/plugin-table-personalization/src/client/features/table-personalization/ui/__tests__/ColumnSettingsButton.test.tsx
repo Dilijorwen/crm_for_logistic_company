@@ -100,6 +100,9 @@ describe('column settings dialog', () => {
     const button = screen.getByRole('button', { name: 'Колонки' });
     expect(button).toHaveTextContent(/^$/);
     expect(button).toHaveAttribute('aria-haspopup', 'dialog');
+    const icon = button.querySelector('svg[aria-hidden="true"]');
+    expect(icon).toHaveAttribute('width', '16');
+    expect(icon).toHaveAttribute('height', '16');
     fireEvent.mouseEnter(button);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Колонки');
     fireEvent.click(button);

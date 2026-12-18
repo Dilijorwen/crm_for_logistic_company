@@ -18,6 +18,7 @@ import { fixedGroup, MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH } from '../../../../shar
 import { TablePersonalizationApi } from '../api/TablePersonalizationApi';
 import { applyColumnLayout, normalizeDraft } from '../lib/columnLayout';
 import { ColumnSettingsButton } from '../ui/ColumnSettingsButton';
+import { ColumnWidthHeader } from '../ui/ColumnWidthHeader';
 import { ColumnSettingsDialog } from '../ui/ColumnSettingsDialog';
 import { PersonalizationController } from './PersonalizationController';
 import { PersonalCollectionColumns } from './PersonalCollectionColumns';
@@ -31,6 +32,12 @@ declare class PersonalizedTableBase extends TableBlockModel {
   openPersonalizationSettings(): Promise<void>;
   closePersonalizationSettings(): void;
   getPersonalizableColumns(): PersonalizableColumn[];
+  getProjectedHeader(
+    uid: string,
+    label: string,
+    defaultWidth: number,
+    title: React.ReactNode,
+  ): { title: React.ReactNode; width: number };
   captureColumnSettings(): Promise<ColumnSettings>;
   renderPersonalizationActions(): React.ReactNode;
   renderPersonalizationPanel(): React.ReactNode;
@@ -60,6 +67,7 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
           configurable: true,
           enumerable: true,
           get: () => {
+            if (this.parent?.use === 'LogisticsWorkspaceTableBlockModel') return 34;
             const {
               dragSort = this.getStepParams('tableSettings', 'dragSort')?.dragSort,
               dragSortBy = this.getStepParams('tableSettings', 'dragSortBy')?.dragSortBy,
@@ -150,6 +158,28 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
       this.personalizationView = undefined;
     }
 
+    getProjectedHeader(uid: string, label: string, defaultWidth: number, title: React.ReactNode) {
+      if (this.context.flowSettingsEnabled) return { width: defaultWidth, title };
+      const controller = this.personalization;
+      const width = controller.getWidth(uid, defaultWidth);
+      return {
+        width: controller.matches(this.getPersonalizationIdentity(), this.getPersonalizationOwner())
+          ? width
+          : defaultWidth,
+        title: (
+          <ColumnWidthHeader
+            table={this}
+            controller={controller}
+            columnUid={uid}
+            defaultWidth={defaultWidth}
+            title={label}
+          >
+            {title}
+          </ColumnWidthHeader>
+        ),
+      };
+    }
+
     getColumns(): ReturnType<TableBlockModel['getColumns']> {
       if (!this.canPersonalizeColumns() || this.context.flowSettingsEnabled) return super.getColumns();
       const controller = this.personalization;
@@ -174,7 +204,11 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
                     ...(column.hidden || column.forbidden ? { hidden: true } : {}),
                   }
                 : props,
-              canPersonalize: isFieldColumn && !column.hidden && !column.forbidden,
+              canPersonalize:
+                isFieldColumn &&
+                !column.hidden &&
+                !column.forbidden &&
+                !(this.parent?.use === 'LogisticsWorkspaceTableBlockModel' && column.fieldPath === 'shipment_number'),
             }
           : null;
       }).filter((column): column is NonNullable<typeof column> => !!column);
