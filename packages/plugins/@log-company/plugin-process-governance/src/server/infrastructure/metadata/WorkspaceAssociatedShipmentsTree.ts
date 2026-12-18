@@ -30,6 +30,8 @@ function referenceColumn(uid: string, path: string) {
   return column;
 }
 
+export const registryNumberTitle = '№ в реестре';
+
 const COLUMNS = [
   ['shipment_number', 'Карточка ДТ'],
   ['status', 'Статус'],
@@ -47,6 +49,14 @@ function columns(prefix: string, popup: boolean): WorkspaceFlowTree[] {
     const column = workspaceColumn(`${prefix}${index}`, 'shipments', field, popup && field === 'shipment_number');
     if (shipmentReferenceTitles[field]) return referenceColumn(column.uid, field);
     column.props = { title, width: field === 'declaration_number' ? 220 : 140 };
+    if (!popup && field === 'shipment_number') {
+      column.props.title = registryNumberTitle;
+      const settings = column.stepParams?.tableColumnSettings as Record<string, unknown>;
+      column.stepParams = {
+        ...column.stepParams,
+        tableColumnSettings: { ...settings, title: { title: registryNumberTitle } },
+      };
+    }
     if (popup && field === 'shipment_number') {
       const value = column.subModels?.field as WorkspaceFlowTree;
       value.stepParams = {
