@@ -30,9 +30,10 @@ import {
   openDocumentRenameDialog,
 } from './DocumentBrowser';
 import { DocumentIntegrityDialog, issueText } from './DocumentIntegrityDialog';
-import { DocumentsList, FormDocumentListContext } from './DocumentsList';
+import { DocumentsList, FormDocumentListContext, type ExtraDocumentFolder } from './DocumentsList';
 import { DocumentFolderAccessDialog } from './DocumentFolderAccessDialog';
-import { protectedPreview, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { documentActions, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { useDocumentArchive } from './DocumentArchiveDialog';
 import { useFolderWrites } from '../model/useFolderWrites';
 import { useShipmentCargoFolders } from '../model/useShipmentCargoFolders';
 import type { FolderGesture } from '../model/useFolderBack';
@@ -47,6 +48,24 @@ import type { CompanyRequestFolderName } from '../../../../contracts/processDocu
 import { isCompanyRequestFolder } from '../../../../contracts/processDocuments';
 
 type ProcessResourceKey = string | number;
+
+function virtualFolderKey(name: CompanyRequestFolderName) {
+  return name === companyRequestFolderTitle ? 'virtual:requests' : 'virtual:corporate';
+}
+
+function scopeArchivePath(scope: DocumentRequestScope | null): string[] | undefined {
+  if (!scope) return;
+  if (scope.shipmentId != null) return ['shipment:' + scope.shipmentId];
+  if ('cargoOrderId' in scope) return ['cargoOrder:' + scope.cargoOrderId];
+  if ('runId' in scope && scope.runId != null)
+    return ['run:' + scope.runId + (scope.companyId == null ? '' : ':' + scope.companyId)];
+  if (!('companyId' in scope) || scope.companyId == null) return;
+  const area = 'companyArea' in scope ? scope.companyArea : undefined;
+  if (!area) return ['corporate:' + scope.companyId];
+  if (area === 'company') return ['company:' + scope.companyId];
+  if (area === 'permits') return ['company:' + scope.companyId, 'permits:' + scope.companyId];
+  return ['agreements:' + scope.companyId + ':' + area.slice('contract:'.length)];
+}
 
 export function ScopedDocuments({
   requestScope,
@@ -77,13 +96,22 @@ export function ScopedDocuments({
   showRefresh?: boolean;
   showRequestFolders?: boolean;
   editRequestAccess?: () => void;
-  extraFolders?: Array<{ id: string; title: string; open(): void; editAccess?(): void }>;
+  extraFolders?: ExtraDocumentFolder[];
   children?: React.ReactNode;
   hasPendingDraft?: boolean;
   fixedFolderMessage?: boolean;
-  parentFolders?: { root: () => void; back: () => void; orderId: string; orderTitle: string; gesture: FolderGesture };
+  parentFolders?: {
+    root: () => void;
+    back: () => void;
+    cargoId: ProcessResourceKey;
+    shipmentId: ProcessResourceKey;
+    orderId: string;
+    orderTitle: string;
+    gesture: FolderGesture;
+  };
 }) {
   const apiClient = useAPIClient();
+  const archive = useDocumentArchive();
   const catalog = useContext(DocumentCatalogContext);
   const [modal, modalHolder] = Modal.useModal();
   const api = useMemo(() => new ProcessDocumentsApi(apiClient), [apiClient]);
@@ -111,6 +139,7 @@ export function ScopedDocuments({
     forbidden,
     folderId,
     rootTitle,
+    rootPath,
     setFolderId,
     load,
   } = useDocumentsList(
@@ -210,28 +239,25 @@ export function ScopedDocuments({
     },
     [apiClient, requestScope?.draftToken],
   );
-  const previewTarget = useMemo(
-    () =>
-      preview && {
-        protectedPreview: protectedPreview(apiClient, preview, {
-          documentId: preview.id,
-          draftToken: requestScope?.draftToken,
-        }),
-        name: preview.title,
-        size: preview.file_size,
-        load: (signal?: AbortSignal) => loadFile(preview, signal),
-      },
-    [preview, loadFile, apiClient, requestScope?.draftToken],
+  const fileTarget = useCallback(
+    (file: FileItem) => ({
+      ...documentActions(apiClient, file, { documentId: file.id, draftToken: requestScope?.draftToken }),
+      name: file.title,
+      size: file.file_size,
+      load: (signal?: AbortSignal) => loadFile(file, signal),
+    }),
+    [loadFile, apiClient, requestScope?.draftToken],
   );
+  const previewTarget = useMemo(() => preview && fileTarget(preview), [preview, fileTarget]);
   const downloadFile = useCallback(
     async (file: FileItem) => {
       try {
-        downloadDocument(await loadFile(file), file.title);
+        await downloadDocument(fileTarget(file));
       } catch (error) {
         message.error(getErrorText(error, 'Не удалось скачать документ.'));
       }
     },
-    [loadFile],
+    [fileTarget],
   );
 
   function renameEntry(kind: 'file' | 'folder', item: FolderItem | FileItem) {
@@ -294,8 +320,10 @@ export function ScopedDocuments({
 
   const orderParents = useMemo(
     () =>
-      cargo.orderId && cargo.orderTitle
+      cargo.orderId && cargo.orderTitle && currentFolder && requestScope?.shipmentId != null
         ? {
+            shipmentId: requestScope.shipmentId,
+            cargoId: currentFolder.id,
             orderId: cargo.orderId,
             orderTitle: cargo.orderTitle,
             root: () => openFolder(null),
@@ -303,7 +331,7 @@ export function ScopedDocuments({
             gesture,
           }
         : undefined,
-    [cargo.orderId, cargo.orderTitle, cargo.close, openFolder],
+    [cargo.orderId, cargo.orderTitle, cargo.close, currentFolder, openFolder, requestScope?.shipmentId],
   );
   if (orderParents && cargoScope)
     return (
@@ -347,6 +375,18 @@ export function ScopedDocuments({
     !effectiveCanWrite;
   const rootLabel = title ?? rootTitle ?? 'Документы';
   const path = [...(catalog?.path ?? [rootLabel]), ...folderBreadcrumbs.map((crumb) => crumb.title)];
+  const scopePath = parentFolders ? ['shipment:' + parentFolders.shipmentId] : scopeArchivePath(requestScope);
+  const downloadFolder =
+    catalog?.downloadFolder ?? (scopePath && ((...keys: string[]) => archive.open([...scopePath, ...keys])));
+  function download(key: string) {
+    downloadFolder?.(
+      ...(parentFolders ? ['folder:' + parentFolders.cargoId, 'order:' + parentFolders.orderId] : []),
+      ...(rootPath ?? []),
+      ...breadcrumbs.map(({ id }) => 'folder:' + id),
+      ...emptyTrail.map(virtualFolderKey),
+      key,
+    );
+  }
   function target(name?: string, id?: FolderItem['id'], virtualChild?: CompanyRequestFolderName) {
     const destination = (name ? [...path, name] : path).join(' / ');
     const reserved = !name
@@ -438,6 +478,7 @@ export function ScopedDocuments({
         <Alert type="warning" message={cargo.error} action={<Button onClick={cargo.retry}>Повторить</Button>} />
       )}
       {modalHolder}
+      {archive.dialog}
       {error ? <Alert type="warning" showIcon message={error} /> : null}
       {!error && storageIssue && (
         <Alert
@@ -528,11 +569,15 @@ export function ScopedDocuments({
         loading={loading || cargo.loading}
         files={isVirtual ? [] : files}
         extraFolders={[
-          ...cargo.folders,
+          ...cargo.folders.map((folder) => ({ ...folder, download: downloadFolder && (() => download(folder.id)) })),
           ...(!isVirtual && folderId === rootFolderId ? extraFolders : []),
           ...virtualNames.map((name) => ({
             id: `virtual-folder:${name}`,
             title: name,
+            download:
+              downloadFolder && name !== companyRequestFolderTypes.contracts
+                ? () => download(virtualFolderKey(name))
+                : undefined,
             uploadTarget:
               canDrop && !writes.busy && (!virtualFolderWrite || virtualFolderWrite[name] === true)
                 ? target(name, undefined, name)
@@ -554,6 +599,7 @@ export function ScopedDocuments({
           folderId: isVirtual || folderId === rootFolderId ? null : folderId,
           breadcrumbs,
           hideActions: (folder) => isManagedFolder(folder, breadcrumbs),
+          downloadFolder: downloadFolder && ((folder) => download('folder:' + folder.id)),
           editAccess: canManageAccess
             ? (folder) => {
                 if (atRoot && isCompanyFolder && editRequestAccess && isCompanyRequestFolder(folder.title))
@@ -568,18 +614,7 @@ export function ScopedDocuments({
         deleteFile={canDeleteEntries ? deleteFile : undefined}
         downloadFile={downloadFile}
         previewFile={(file) => {
-          if (
-            !openDocumentTab({
-              protectedPreview: protectedPreview(apiClient, file, {
-                documentId: file.id,
-                draftToken: requestScope?.draftToken,
-              }),
-              name: file.title,
-              size: file.file_size,
-              load: (signal) => loadFile(file, signal),
-            })
-          )
-            setPreview(file);
+          if (!openDocumentTab(fileTarget(file))) setPreview(file);
         }}
         renameFile={canRename ? (file) => renameEntry('file', file) : undefined}
       />

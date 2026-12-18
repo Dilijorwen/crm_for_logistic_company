@@ -29,3 +29,5 @@ export { RecordAttachmentsApi } from './api/RecordAttachmentsApi';
 export type { RecordAttachment, RecordAttachmentField } from './api/RecordAttachmentsApi';
 export { FormDocumentDraftsApi } from './api/FormDocumentDraftsApi';
 export type { FormDocumentBatch, SelectedDocument } from './api/FormDocumentDraftsApi';
+export { DocumentArchiveApi } from './api/DocumentArchiveApi';
+export type { DocumentDownloadSource } from './api/DocumentArchiveApi';

@@ -34,6 +34,15 @@ export function CatalogRows({
   extraFolders?: ExtraCatalogFolder[];
 }) {
   const style = useDocumentsTheme();
+  function folderAction(action?: (item: CatalogItem) => void) {
+    return (
+      action &&
+      ((folder: Pick<CatalogItem, 'id'>) => {
+        const item = rows.find((row) => row.id === folder.id);
+        if (item) action(item);
+      })
+    );
+  }
   return (
     <div className={blockClass} style={style}>
       <DocumentsList
@@ -47,12 +56,8 @@ export function CatalogRows({
             ? undefined
             : {
                 folders: rows,
-                editAccess:
-                  editAccess &&
-                  ((folder) => {
-                    const item = rows.find((row) => row.id === folder.id);
-                    if (item) editAccess(item);
-                  }),
+                downloadFolder: folderAction(download),
+                editAccess: folderAction(editAccess),
                 folderId: null,
                 breadcrumbs: [],
                 setFolderId: (id) => {

@@ -8,11 +8,42 @@
  */
 
 import React from 'react';
-import { EllipsisOutlined, FolderAddOutlined, FolderOpenOutlined, UploadOutlined } from '@ant-design/icons';
+import {
+  DownloadOutlined,
+  EllipsisOutlined,
+  FolderAddOutlined,
+  FolderOpenOutlined,
+  LockOutlined,
+  UploadOutlined,
+} from '@ant-design/icons';
 import { Button, Dropdown } from 'antd';
 import type { MenuProps } from 'antd';
 import type { DocumentUploadTarget } from '../model/uploadSelection';
 import type { UploadPicker } from './DocumentUploadPicker';
+
+export function downloadAction(onClick: () => void) {
+  return { key: 'download', label: 'Скачать', icon: <DownloadOutlined aria-hidden="true" />, onClick };
+}
+
+export function CompanyDownloadButton({ title, onClick }: { title: string; onClick: () => void }) {
+  return (
+    <Button
+      type="text"
+      size="small"
+      title="Скачать документы компании"
+      aria-label={'Скачать документы компании ' + title}
+      icon={<DownloadOutlined aria-hidden="true" />}
+      onClick={onClick}
+    />
+  );
+}
+
+export function companyActionsMenu(download: () => void, edit?: () => void): MenuProps {
+  const items: NonNullable<MenuProps['items']> = [downloadAction(download)];
+  if (edit)
+    items.push({ key: 'access', label: 'Права папки', icon: <LockOutlined aria-hidden="true" />, onClick: edit });
+  return { items };
+}
 
 export function uploadMenu(
   picker: React.RefObject<UploadPicker>,

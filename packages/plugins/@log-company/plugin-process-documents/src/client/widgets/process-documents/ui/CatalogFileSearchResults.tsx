@@ -25,13 +25,13 @@ import {
   ProcessDocumentsApi,
   RecordAttachmentsApi,
 } from '../../../entities/process-document';
-import { CompanySearchResults } from './CompanySearchResults';
+import { CompanySearchResults, archiveHitPath } from './CompanySearchResults';
 import { DocumentsList } from './DocumentsList';
 import {
   openDocumentTab,
   DocumentPreviewDialog,
   downloadDocument,
-  protectedPreview,
+  documentActions,
   type DocumentPreviewTarget,
 } from './DocumentPreviewDialog';
 import { blockClass, useDocumentsTheme } from './styles';
@@ -59,6 +59,7 @@ export function CatalogFileSearchResults({
   request,
   isVirtual,
   openFolder,
+  openArchive,
 }: {
   companies?: CatalogItem[];
   api: ProcessDocumentsApi;
@@ -66,6 +67,7 @@ export function CatalogFileSearchResults({
   request: CatalogSearchRequest;
   isVirtual: boolean;
   openFolder: (file: CatalogSearchHit) => void;
+  openArchive?: (path: string[]) => void;
 }) {
   const client = useAPIClient();
   const style = useDocumentsTheme();
@@ -109,7 +111,7 @@ export function CatalogFileSearchResults({
       if (collection === 'permit_documents' && request.path[0] === `permit:${ownerId}`) {
         const attachments = new RecordAttachmentsApi(client, collection, ownerId, 'documents', true, 'main');
         return {
-          protectedPreview: protectedPreview(client, file, { collection, recordId: ownerId, attachmentId: file.id }),
+          ...documentActions(client, file, { collection, recordId: ownerId, attachmentId: file.id }),
           name: file.title,
           size: file.file_size,
           load: (signal) => attachments.open(file.id, signal),
@@ -118,7 +120,7 @@ export function CatalogFileSearchResults({
       const node = file.nodes.find((entry) => 'company' in entry && entry.company);
       const companyId = node && 'company' in node ? node.company?.id : undefined;
       return {
-        protectedPreview: protectedPreview(client, file, {
+        ...documentActions(client, file, {
           collection,
           recordId: ownerId,
           attachmentId: file.id,
@@ -135,7 +137,7 @@ export function CatalogFileSearchResults({
       };
     }
     return {
-      protectedPreview: protectedPreview(client, file, { documentId: file.id }),
+      ...documentActions(client, file, { documentId: file.id }),
       name: file.title,
       size: file.file_size,
       load: async (signal) => {
@@ -159,12 +161,14 @@ export function CatalogFileSearchResults({
   async function downloadFile(file: CatalogSearchHit) {
     if (file.target.kind === 'folder') return;
     try {
-      downloadDocument(await target(file).load(), file.title);
+      await downloadDocument(target(file));
     } catch (reason) {
       message.error(getDocumentErrorText(reason, 'Не удалось скачать документ.'));
     }
   }
 
+  const folders = results.filter((file) => file.target.kind === 'folder');
+  const byId = new Map(folders.map((file) => [file.id, file]));
   return (
     <Space direction="vertical" style={{ width: '100%' }}>
       {error && (
@@ -193,6 +197,7 @@ export function CatalogFileSearchResults({
           loading={loading}
           incomplete={!!next || !!error}
           openFolder={openFolder}
+          openArchive={openArchive}
           previewFile={previewFile}
           downloadFile={downloadFile}
         />
@@ -201,13 +206,37 @@ export function CatalogFileSearchResults({
           <div className={blockClass} style={style} aria-busy={loading}>
             <DocumentsList
               allowDraftDrop={false}
-              files={results}
+              files={results.filter((file) => file.target.kind !== 'folder')}
+              folderNavigation={{
+                folders,
+                folderId: null,
+                breadcrumbs: [],
+                setFolderId: (id) => {
+                  const folder = byId.get(String(id));
+                  if (folder) openFolder(folder);
+                },
+                downloadFolder:
+                  openArchive &&
+                  (({ id }) => {
+                    const folder = byId.get(String(id));
+                    if (folder) openArchive(archiveHitPath(folder));
+                  }),
+              }}
               fileKey={(file) => `${file.target.kind}:${file.id}`}
               loading={loading}
               emptyDescription={next ? 'В этой части выдачи нет доступных файлов' : 'Файлы не найдены'}
               previewFile={previewFile}
               downloadFile={downloadFile}
               fileLocations={{
+                folderLabel: ({ id }) => {
+                  const folder = byId.get(String(id));
+                  return folder
+                    ? [
+                        ...folder.nodes.map(catalogNodeTitle),
+                        ...folder.folders.slice(0, -1).map(({ title }) => title),
+                      ].join(' / ')
+                    : '';
+                },
                 label: (file) =>
                   [...file.nodes.map(catalogNodeTitle), ...file.folders.map(({ title }) => title)].join(' / '),
                 open: openFolder,

@@ -11,7 +11,6 @@ import React, { createContext, useContext, useMemo, useRef, useState } from 'rea
 import { useAPIClient } from '@nocobase/client';
 import {
   DeleteOutlined,
-  DownloadOutlined,
   FileOutlined,
   FolderOutlined,
   FolderOpenOutlined,
@@ -32,7 +31,7 @@ import { ProcessDocumentsApi, useDocumentsList } from '../../../entities/process
 import { useFolderWrites } from '../model/useFolderWrites';
 import { formatSize, type DocumentUploadTarget } from '../model/uploadSelection';
 import { DocumentBrowser, openDocumentFolderDialog } from './DocumentBrowser';
-import { DocumentActionsButton, uploadMenu } from './DocumentActionsButton';
+import { DocumentActionsButton, downloadAction, uploadMenu } from './DocumentActionsButton';
 import { DocumentUploadPicker, type UploadPicker } from './DocumentUploadPicker';
 import { DocumentCatalogContext } from './DocumentCatalogContext';
 
@@ -61,6 +60,7 @@ export interface ExtraDocumentFolder {
   id: string;
   title: string;
   open(): void;
+  download?(): void;
   editAccess?(): void;
   uploadScope?: DocumentRequestScope;
   uploadTarget?: DocumentUploadTarget;
@@ -78,6 +78,7 @@ interface DocumentsListProps<FileItem extends ProcessDocumentDto> {
     folderId: string | number | null;
     breadcrumbs: DocumentsListResponse['breadcrumbs'];
     hideActions?: (folder: FolderItem) => boolean;
+    downloadFolder?: (folder: FolderItem) => void;
     editAccess?: (folder: FolderItem) => void;
     setFolderId: (id: string | number | null) => void;
     deleteFolder?: (folder: FolderItem) => Promise<void>;
@@ -99,6 +100,7 @@ interface DocumentsListProps<FileItem extends ProcessDocumentDto> {
   emptyDescription?: string;
   fileLocations?: {
     label: (file: FileItem) => string;
+    folderLabel?: (folder: FolderItem) => string;
     open: (file: FileItem) => void;
   };
   fileKey?: (file: FileItem) => string;
@@ -174,7 +176,8 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
   fileKey,
 }: DocumentsListProps<FileItem>) {
   const folders = folderNavigation?.folders ?? [];
-  const { folderId, breadcrumbs, editAccess, setFolderId, deleteFolder, renameFolder } = folderNavigation ?? {};
+  const { folderId, breadcrumbs, editAccess, setFolderId, downloadFolder, deleteFolder, renameFolder } =
+    folderNavigation ?? {};
   const draft = useContext(FormDocumentListContext);
   const draftFiles = draft?.files ?? [];
   const draftFolders = draft?.emptyFolders ?? [];
@@ -189,6 +192,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
   const rows: {
     folder: FolderItem;
     open(): void;
+    download?(): void;
     system: boolean;
     editAccess?(): void;
     uploadTarget?: DocumentUploadTarget;
@@ -196,6 +200,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
     ...extraFolders.map((folder) => ({
       folder,
       open: folder.open,
+      download: folder.download,
       system: true,
       editAccess: folder.editAccess,
       uploadTarget: folder.uploadTarget,
@@ -203,6 +208,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
     ...folders.map((folder) => ({
       folder,
       open: () => setFolderId?.(folder.id),
+      download: downloadFolder && (() => downloadFolder(folder)),
       system: false,
       uploadTarget:
         folder.canWrite !== false
@@ -266,13 +272,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
         icon: <FolderOutlined aria-hidden="true" />,
         onClick: () => fileLocations.open(file),
       });
-    if (downloadFile && file.canDownload !== false)
-      items.push({
-        key: 'download',
-        label: 'Скачать',
-        icon: <DownloadOutlined aria-hidden="true" />,
-        onClick: () => downloadFile(file),
-      });
+    if (downloadFile && file.canDownload !== false) items.push(downloadAction(() => downloadFile(file)));
     if (renameFile)
       items.push({
         key: 'rename',
@@ -402,10 +402,11 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
                 </button>
               </div>
             )}
-            {rows.map(({ folder, system, open, editAccess: editVirtualAccess, uploadTarget }, index) => {
+            {rows.map(({ folder, system, open, download, editAccess: editVirtualAccess, uploadTarget }, index) => {
               const canUseActions = !system && !folderNavigation?.hideActions?.(folder);
               const items: NonNullable<MenuProps['items']> = [
                 { key: 'open', label: 'Открыть', icon: <FolderOutlined aria-hidden="true" />, onClick: open },
+                ...(download ? [downloadAction(download)] : []),
                 ...(uploadTarget ? uploadMenu(picker, uploadTarget) : []),
               ];
               if (canUseActions && renameFolder && folder.canRename !== false)
@@ -448,6 +449,11 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
                       {folder.title}
                     </span>
                   </button>
+                  {fileLocations?.folderLabel && (
+                    <Button type="link" className="process-documents-file-location" onClick={open}>
+                      {fileLocations.folderLabel(folder)}
+                    </Button>
+                  )}
                   <span className="process-documents-meta">Папка</span>
                   <span className="process-documents-meta">—</span>
                   <span className="process-documents-meta">{formatDate(folder.createdAt) || '—'}</span>

@@ -48,7 +48,12 @@ export function useDocumentsList(
   });
   const folderId = location.scopeKey === scopeKey ? location.folderId : initialFolderId;
   const requestKey = JSON.stringify([scopeKey, folderId]);
-  const [result, setResult] = useState<{ key: string; data: DocumentsListResponse; rootTitle?: string }>({
+  const [result, setResult] = useState<{
+    key: string;
+    data: DocumentsListResponse;
+    rootTitle?: string;
+    rootPath?: string[];
+  }>({
     key: '',
     data: empty,
   });
@@ -72,14 +77,16 @@ export function useDocumentsList(
     try {
       const data = await api.list(scope, folderId);
       let rootTitle: string | undefined;
+      let rootPath: string[] | undefined;
       if (rootFolderId !== null) {
         const rootIndex = data.breadcrumbs.findIndex((folder) => String(folder.id) === String(rootFolderId));
         if (rootIndex < 0) throw new Error('Настроенная папка отсутствует или недоступна.');
         rootTitle = data.breadcrumbs[rootIndex].title;
+        rootPath = data.breadcrumbs.slice(0, rootIndex + 1).map(({ id }) => 'folder:' + id);
         data.breadcrumbs = data.breadcrumbs.slice(rootIndex + 1);
       }
       if (current !== generation.current) return;
-      setResult({ key: requestKey, data, rootTitle });
+      setResult({ key: requestKey, data, rootTitle, rootPath });
       setStatus({ key: requestKey, loading: false, error: null });
     } catch (error) {
       if (current !== generation.current) return;
@@ -110,6 +117,7 @@ export function useDocumentsList(
     ...currentStatus,
     folderId,
     rootTitle: result.key === requestKey ? result.rootTitle : undefined,
+    rootPath: result.key === requestKey ? result.rootPath : undefined,
     setFolderId,
     load,
   };

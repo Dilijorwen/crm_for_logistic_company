@@ -10,15 +10,7 @@
 import { DocumentIntegrityDialog } from './DocumentIntegrityDialog';
 import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Dropdown, Empty, Input, Spin, Typography, message } from 'antd';
-import {
-  ArrowLeftOutlined,
-  DownOutlined,
-  FullscreenExitOutlined,
-  FullscreenOutlined,
-  LockOutlined,
-  RightOutlined,
-  SearchOutlined,
-} from '@ant-design/icons';
+import { ArrowLeftOutlined, DownOutlined, LockOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
 import { useAPIClient } from '@nocobase/client';
 import {
   catalogPageSize,
@@ -28,6 +20,7 @@ import {
   type CatalogItem,
 } from '../../../entities/process-document';
 import {
+  catalogNodeKey,
   catalogSearchMaxLength,
   catalogSearchMinLength,
   type CatalogNode,
@@ -36,6 +29,8 @@ import {
 import { DocumentSectionAccessDialog } from './DocumentSectionAccessDialog';
 import { CatalogFileSearchResults, searchLocation } from './CatalogFileSearchResults';
 import { CompanyStatus } from './CompanySearchResults';
+import { CompanyDownloadButton, companyActionsMenu } from './DocumentActionsButton';
+import { useDocumentArchive } from './DocumentArchiveDialog';
 import { companyWindowsClass } from './companyWindowsStyles';
 import { useDocumentsTheme } from './styles';
 
@@ -49,21 +44,21 @@ export const CompanyWindowContext = createContext<{
   location?: WindowLocation;
   toolbar: HTMLElement | null;
   canManage: boolean;
+  openArchive: (path: string[]) => void;
   onAccessChanged: () => void;
   onDocumentsChanged: () => void;
 } | null>(null);
 
 function CompanyWindow({
   company,
-  wide,
-  toggle,
+  fromSearch,
   edit,
   children,
   ...context
 }: {
   company: CatalogItem;
-  wide: boolean;
-  toggle: () => void;
+  fromSearch: boolean;
+  openArchive: (path: string[]) => void;
   edit?: () => void;
   location?: WindowLocation;
   onAccessChanged: () => void;
@@ -72,19 +67,14 @@ function CompanyWindow({
 }) {
   const [folded, setFolded] = useState(false);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
-  const collapsed = !wide && folded;
-  const expandLabel = wide ? 'Все компании' : 'Развернуть ' + company.title;
+  const collapsed = !fromSearch && folded;
+  const download = () => context.openArchive([catalogNodeKey({ type: 'company', company })]);
+  const menu = companyActionsMenu(download, edit);
   return (
     <section className="company-window" aria-label={company.title}>
-      <Dropdown
-        disabled={!edit}
-        trigger={['contextMenu']}
-        menu={{
-          items: [{ key: 'access', label: 'Права папки', icon: <LockOutlined aria-hidden="true" />, onClick: edit }],
-        }}
-      >
+      <Dropdown trigger={['contextMenu']} menu={menu}>
         <div className="company-title">
-          {wide ? (
+          {fromSearch ? (
             <>
               <Typography.Text strong>{company.title}</Typography.Text>
               <CompanyStatus company={company} />
@@ -112,14 +102,7 @@ function CompanyWindow({
                 onClick={edit}
               />
             )}
-            <Button
-              type="text"
-              size="small"
-              aria-label={expandLabel}
-              title={expandLabel}
-              icon={wide ? <FullscreenExitOutlined aria-hidden="true" /> : <FullscreenOutlined aria-hidden="true" />}
-              onClick={toggle}
-            />
+            <CompanyDownloadButton title={company.title} onClick={download} />
           </div>
           <div hidden={collapsed} className="company-upload-tools" ref={setToolbar} />
         </div>
@@ -144,6 +127,7 @@ export function CompanyFileWindows({
   const catalog = useMemo(() => new DocumentsCatalogApi(client), [client]);
   const documents = useMemo(() => new ProcessDocumentsApi(client), [client]);
   const style = useDocumentsTheme();
+  const archive = useDocumentArchive();
   const [companies, setCompanies] = useState<CatalogItem[]>();
   const [checking, setChecking] = useState(false);
   const [canManage, setCanManage] = useState(false);
@@ -153,7 +137,6 @@ export function CompanyFileWindows({
   const [filesRevision, setFilesRevision] = useState(0);
   const [opened, setOpened] = useState({ active: true, inactive: false });
   const [visitedInactive, setVisitedInactive] = useState(false);
-  const [wide, setWide] = useState<string>();
   const [locations, setLocations] = useState<Record<string, WindowLocation>>({});
   const [text, setText] = useState('');
   const [visitedCompany, setVisitedCompany] = useState<string>();
@@ -185,7 +168,6 @@ export function CompanyFileWindows({
         const next = Array.from(rows.values());
         setCompanies((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
         setError(undefined);
-        setWide((id) => (id && rows.has(id) ? id : undefined));
       } catch (reason) {
         if (current) setError(getDocumentErrorText(reason, 'Не удалось получить список компаний.'));
       } finally {
@@ -232,7 +214,7 @@ export function CompanyFileWindows({
     }
   }
 
-  const focused = companies?.find((company) => String(company.id) === (visitedCompany ?? wide));
+  const focused = companies?.find((company) => String(company.id) === visitedCompany);
   function group(key: 'active' | 'inactive', title: string) {
     const rows = companies?.filter((company) => (company.isActive !== false) === (key === 'active')) ?? [];
     const hidden = focused ? !rows.includes(focused) : !opened[key];
@@ -252,7 +234,7 @@ export function CompanyFileWindows({
             {title} <Typography.Text type="secondary">{rows.length}</Typography.Text>
           </Button>
         )}
-        <div className={'companies-grid' + (focused ? ' is-wide' : '')} hidden={hidden}>
+        <div className={'companies-grid' + (focused ? ' is-search-location' : '')} hidden={hidden}>
           {!rows.length && <Typography.Text type="secondary">Компаний нет</Typography.Text>}
           {rows.map((company) => {
             const id = String(company.id);
@@ -262,15 +244,8 @@ export function CompanyFileWindows({
               <div key={id} hidden={!!focused && focused !== company}>
                 <CompanyWindow
                   company={company}
-                  wide={focused === company}
-                  toggle={() => {
-                    if (focused) {
-                      setOpened((previous) => ({ ...previous, [key]: true }));
-                      if (key === 'inactive') setVisitedInactive(true);
-                    }
-                    setWide(focused ? undefined : id);
-                    if (visiting) changeQuery('');
-                  }}
+                  fromSearch={focused === company}
+                  openArchive={archive.open}
                   edit={canManage ? () => setEditing({ company }) : undefined}
                   location={location}
                   onAccessChanged={onAccessChanged}
@@ -322,6 +297,7 @@ export function CompanyFileWindows({
           </Button>
         )}
       </div>
+      {archive.dialog}
       {checking && canManage && (
         <DocumentIntegrityDialog
           api={documents}
@@ -364,6 +340,7 @@ export function CompanyFileWindows({
                   api={documents}
                   catalog={catalog}
                   isVirtual={false}
+                  openArchive={archive.open}
                   openFolder={openLocation}
                 />
               )}

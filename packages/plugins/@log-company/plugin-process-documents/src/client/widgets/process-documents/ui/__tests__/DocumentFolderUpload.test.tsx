@@ -24,10 +24,10 @@ const permissions = { canWrite: true, canDelete: true, canRename: true };
 const list = { breadcrumbs: [], folders: [folder], files: [], permissions };
 const request = client.request;
 
-function renderCompany() {
+function renderCompany(downloadFolder?: (...keys: string[]) => void) {
   render(
     <DocumentCatalogContext.Provider
-      value={{ path: ['Компания'], manageAccess: false, onCompanyFolderLocationChange: vi.fn() }}
+      value={{ path: ['Компания'], manageAccess: false, onCompanyFolderLocationChange: vi.fn(), downloadFolder }}
     >
       <ScopedDocuments requestScope={scope} showRequestFolders />
     </DocumentCatalogContext.Provider>,
@@ -61,6 +61,87 @@ describe('Загрузка в папки файлового менеджера',
     request.mockReset().mockResolvedValue({ data: list });
   });
   afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    [{ shipmentId: '51' }, ['shipment:51']],
+    [{ runId: '17', companyId: '25' }, ['run:17:25']],
+    [{ cargoOrderId: '47' }, ['cargoOrder:47']],
+    [{ companyId: '20', companyArea: 'permits' }, ['company:20', 'permits:20']],
+    [{ companyId: '20', companyArea: 'contract:8' }, ['agreements:20:8']],
+    [{ companyId: '20' }, ['corporate:20']],
+  ] as const)('скачивает папку из самостоятельного блока %j', async (requestScope, base) => {
+    request.mockImplementation(async ({ url }) => ({
+      data:
+        url === 'processDocuments:archiveContents'
+          ? {
+              filename: 'Отчёты.zip',
+              root: { id: 'r', kind: 'folder', children: [], empty: true, canDownload: false, title: folder.title },
+            }
+          : list,
+    }));
+    render(<ScopedDocuments requestScope={requestScope} readOnly />);
+    fireEvent.contextMenu(await screen.findByText(folder.title));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Скачать' }));
+    await screen.findByText('Отчёты.zip');
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'processDocuments:archiveContents',
+        data: { path: [...base, 'folder:35'] },
+      }),
+    );
+  });
+
+  it('восстанавливает скрытых родителей блока, который начинается внутри компании', async () => {
+    const parents = [
+      { id: '18', title: 'По запросу' },
+      { id: '37', title: 'Учредительные документы' },
+    ];
+    request.mockImplementation(async ({ url }) => ({
+      data:
+        url === 'processDocuments:archiveContents'
+          ? {
+              filename: 'Отчёты.zip',
+              root: { id: 'r', kind: 'folder', children: [], empty: true, canDownload: false, title: folder.title },
+            }
+          : { ...list, currentFolder: parents[1], breadcrumbs: parents },
+    }));
+    render(<ScopedDocuments requestScope={scope} rootFolderId="37" readOnly />);
+    fireEvent.contextMenu(await screen.findByText(folder.title));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Скачать' }));
+    await screen.findByText('Отчёты.zip');
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'processDocuments:archiveContents',
+        data: { path: ['company:17', 'folder:18', 'folder:37', 'folder:35'] },
+      }),
+    );
+  });
+
+  it('передаёт в скачивание идентификаторы всех родителей вложенной папки', async () => {
+    const download = vi.fn();
+    request.mockImplementation(async ({ data }) => ({
+      data:
+        data.folderId === folder.id
+          ? { ...list, breadcrumbs: [folder], currentFolder: folder, folders: [{ id: '95', title: 'Февраль' }] }
+          : list,
+    }));
+    renderCompany(download);
+    fireEvent.click(await screen.findByText(folder.title));
+    fireEvent.contextMenu(await screen.findByText('Февраль'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Скачать' }));
+    expect(download).toHaveBeenCalledWith('folder:35', 'folder:95');
+  });
+
+  it('передаёт полный путь виртуальной папки без создания папок на диске', async () => {
+    const download = vi.fn();
+    request.mockResolvedValue({ data: { ...list, emptyRequestFolders: ['По запросу'] } });
+    renderCompany(download);
+    fireEvent.click(await screen.findByText('По запросу'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Действия: Учредительные документы' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Скачать' }));
+    expect(download).toHaveBeenCalledWith('virtual:requests', 'virtual:corporate');
+    expect(request.mock.calls.every(([config]) => config.url === 'processDocuments:list')).toBe(true);
+  });
 
   it.each(['ПКМ', '⋯'])(
     'отправляет папку с вложениями только в выбранную строку после подтверждения через %s',

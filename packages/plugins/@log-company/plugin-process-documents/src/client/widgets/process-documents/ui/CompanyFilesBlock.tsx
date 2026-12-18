@@ -25,7 +25,8 @@ import { CatalogRows, DocumentsCatalogList } from './DocumentsCatalogList';
 import { RunDocuments } from './RunDocuments';
 import { ScopedDocuments } from './ScopedDocuments';
 import { CompanyRequestDocuments } from './CompanyRequestDocuments';
-import { protectedPreview, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { documentActions, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { useDocumentArchive } from './DocumentArchiveDialog';
 import type { DocumentPreviewTarget } from './DocumentPreviewDialog';
 import { CompanyFileWindows, CompanyWindowContext } from './CompanyFileWindows';
 import type { ExtraDocumentFolder } from './DocumentsList';
@@ -44,6 +45,31 @@ import type { CatalogFolderLocation } from './DocumentCatalogContext';
 
 export type { CatalogNode } from '../../../../contracts/documentCatalog';
 
+function useCatalogFolderActions(open: (node: CatalogNode) => void) {
+  const downloadFolder = React.useContext(DocumentCatalogContext)?.downloadFolder;
+  function folder(node: CatalogNode) {
+    return {
+      open: () => open(node),
+      download: downloadFolder && (() => downloadFolder(catalogNodeKey(node))),
+    };
+  }
+  function rows(getNode: (item: CatalogItem) => CatalogNode | undefined) {
+    return {
+      open: (item: CatalogItem) => {
+        const node = getNode(item);
+        if (node) open(node);
+      },
+      download:
+        downloadFolder &&
+        ((item: CatalogItem) => {
+          const node = getNode(item);
+          if (node) downloadFolder(catalogNodeKey(node));
+        }),
+    };
+  }
+  return { folder, rows };
+}
+
 function Contents({
   node,
   api,
@@ -61,6 +87,7 @@ function Contents({
   editOwner?: (scope: DocumentRequestScope, title: string) => void;
   editSections?: (company: CatalogItem, section?: DocumentSection) => void;
 }) {
+  const actions = useCatalogFolderActions(open);
   switch (node.type) {
     case 'catalog':
       return null;
@@ -83,7 +110,7 @@ function Contents({
             { id: 'active', title: 'Действующий', author: 'Система' },
             { id: 'inactive', title: 'Недействующий', author: 'Система' },
           ]}
-          open={({ id }) => open({ type: 'contractStatus', company: node.company, active: id === 'active' })}
+          {...actions.rows(({ id }) => ({ type: 'contractStatus', company: node.company, active: id === 'active' }))}
         />
       );
     case 'contractStatus':
@@ -91,7 +118,7 @@ function Contents({
         <DocumentsCatalogList
           api={api}
           query={{ kind: 'contracts', companyId: node.company.id, active: node.active }}
-          open={(contract) => open({ type: 'contract', company: node.company, contract })}
+          {...actions.rows((contract) => ({ type: 'contract', company: node.company, contract }))}
         />
       );
     case 'contract':
@@ -106,7 +133,7 @@ function Contents({
               uploadScope: !readOnly
                 ? { companyId: node.company.id, companyArea: ('contract:' + node.contract.id) as `contract:${string}` }
                 : undefined,
-              open: () => open({ ...node, type: 'agreements' }),
+              ...actions.folder({ ...node, type: 'agreements' }),
             },
           ]}
         />
@@ -121,7 +148,7 @@ function Contents({
           api={api}
           query={{ kind: 'shipments', companyId: node.company.id }}
           editAccess={editOwner && ((shipment) => editOwner({ shipmentId: shipment.id }, shipment.title))}
-          open={(shipment) => open({ type: 'shipment', shipment })}
+          {...actions.rows((shipment) => ({ type: 'shipment', shipment }))}
         />
       );
     case 'run':
@@ -132,7 +159,7 @@ function Contents({
             api={api}
             query={{ kind: 'shipments', companyId: node.company?.id, runId: node.run.id }}
             editAccess={editOwner && ((shipment) => editOwner({ shipmentId: shipment.id }, shipment.title))}
-            open={(shipment) => open({ type: 'shipment', shipment })}
+            {...actions.rows((shipment) => ({ type: 'shipment', shipment }))}
           />
         </RunDocuments>
       );
@@ -164,17 +191,17 @@ function Contents({
           <CatalogRows
             rows={node.folder.items}
             editAccess={editOwner && ((run) => editOwner({ runId: run.id, companyId: node.company.id }, run.title))}
-            open={(run) => open({ type: 'run', company: node.company, run })}
+            {...actions.rows((run) => ({ type: 'run', company: node.company, run }))}
           />
         );
       }
       return (
         <CatalogRows
           rows={(node.folder.children ?? []).map(({ id, title }) => ({ id, title, author: 'Система' }))}
-          open={({ id }) => {
+          {...actions.rows(({ id }) => {
             const folder = node.folder.children?.find((item) => item.id === id);
-            if (folder) open({ ...node, folder });
-          }}
+            return folder && { ...node, folder };
+          })}
         />
       );
     case 'permit':
@@ -196,6 +223,7 @@ function CompanyHome({
   open: (node: CatalogNode) => void;
 }) {
   const scope = useMemo(() => ({ companyId: company.id, companyArea: 'company' as const }), [company.id]);
+  const actions = useCatalogFolderActions(open);
   const links = (['customs', 'permits', 'contracts'] as const).filter(
     (type) => permissions.sections[type === 'customs' ? 'ved' : type],
   );
@@ -203,8 +231,9 @@ function CompanyHome({
     const node: CatalogNode = { type, company };
     return {
       id: `section:${type}`,
+      node,
       title: title(node),
-      open: () => open(node),
+      ...actions.folder(node),
       editAccess: editSections && (() => editSections(company, type === 'customs' ? 'ved' : type)),
     };
   });
@@ -221,7 +250,7 @@ function CompanyHome({
     <CatalogRows
       rows={extraFolders.map((folder) => ({ ...folder, author: 'Система' }))}
       editAccess={editSections && ((row) => extraFolders.find(({ id }) => id === row.id)?.editAccess?.())}
-      open={(row) => extraFolders.find(({ id }) => id === row.id)?.open()}
+      {...actions.rows((row) => extraFolders.find(({ id }) => id === row.id)?.node)}
     />
   );
 }
@@ -238,6 +267,7 @@ function StandardFolders({
   open: (node: CatalogNode) => void;
 }) {
   const [folders, setFolders] = useState<CatalogFolder[]>();
+  const actions = useCatalogFolderActions(open);
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const permitsScope = useMemo(() => ({ companyId: company.id, companyArea: 'permits' as const }), [company.id]);
@@ -266,7 +296,7 @@ function StandardFolders({
       id: folder.id,
       title: folder.title,
       author: 'Система',
-      open: () => open({ type: 'permitGroup', company, folder }),
+      ...actions.folder({ type: 'permitGroup', company, folder }),
     }));
     return (
       <ScopedDocuments
@@ -285,11 +315,11 @@ function StandardFolders({
   return (
     <CatalogRows
       rows={rows}
-      open={({ id }) => {
-        if (id === 'unassigned') return open({ type: 'unassigned', company });
+      {...actions.rows(({ id }) => {
+        if (id === 'unassigned') return { type: 'unassigned', company };
         const folder = folders?.find((item) => item.id === id);
-        if (folder) open({ type: 'runGroup', company, folder });
-      }}
+        return folder && { type: 'runGroup', company, folder };
+      })}
     />
   );
 }
@@ -358,7 +388,7 @@ function CatalogAttachments({
       return {
         name: file.title,
         size: file.file_size,
-        protectedPreview: protectedPreview(client, file, {
+        ...documentActions(client, file, {
           collection: 'contracts',
           companyId: owner.companyId,
           recordId: owner.contractId,
@@ -373,7 +403,7 @@ function CatalogAttachments({
       return {
         name: file.title,
         size: file.file_size,
-        protectedPreview: protectedPreview(client, file, {
+        ...documentActions(client, file, {
           collection: 'permit_documents',
           companyId: query.companyId,
           recordId: owner,
@@ -384,7 +414,7 @@ function CatalogAttachments({
     }
     const files = new RecordAttachmentsApi(client, 'permit_documents', query.permitId, 'documents', true, 'main');
     return {
-      protectedPreview: protectedPreview(client, file, {
+      ...documentActions(client, file, {
         collection: 'permit_documents',
         recordId: query.permitId,
         attachmentId: file.id,
@@ -408,7 +438,7 @@ function CatalogAttachments({
         download={async (file) => {
           try {
             const source = target(file);
-            if (source) downloadDocument(await source.load(), source.name);
+            if (source) await downloadDocument(source);
           } catch (reason) {
             message.error(getDocumentErrorText(reason, 'Не удалось скачать документ.'));
           }
@@ -465,6 +495,8 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
   const api = useMemo(() => new DocumentsCatalogApi(apiClient), [apiClient]);
   const documentsApi = useMemo(() => new ProcessDocumentsApi(apiClient), [apiClient]);
   const panel = React.useContext(CompanyWindowContext);
+  const archive = useDocumentArchive();
+  const openArchive = panel?.openArchive ?? archive.open;
   const [path, setPath] = useState<CatalogNode[]>(panel?.location?.path ?? [root]);
   const [editing, setEditing] = useState<{ company?: CatalogItem; section?: DocumentSection }>();
   const [ownerEditor, setOwnerEditor] = useState<{ scope: DocumentRequestScope; title: string }>();
@@ -547,11 +579,15 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
 
   const searchRequest = {
     query: searchText.trim(),
+    includeFolders: true,
     path: path.filter((entry) => entry.type !== 'catalog').map(catalogNodeKey),
     folderId: folder
       ? folder.id
       : initialFolderId ?? (node.type === 'corporate' && node.folderId != null ? String(node.folderId) : undefined),
   };
+  const archivePath = [...searchRequest.path];
+  if (root.type === 'permits') archivePath.unshift('company:' + root.company.id);
+  if (root.type === 'run' && root.company) archivePath[0] += ':' + root.company.id;
   const breadcrumbs = [
     ...path.map((entry, index) => ({ title: title(entry), open: () => navigate(path.slice(0, index + 1)) })),
     ...(folder?.breadcrumbs ?? []),
@@ -560,6 +596,7 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
   const backRef = useFolderBack(showSearch ? () => setSearchText('') : breadcrumbs.at(-2)?.open);
   return (
     <div ref={backRef} className={panel ? 'company-browser' : undefined}>
+      {archive.dialog}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%', height: '100%' }}>
         <div
           style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
@@ -678,6 +715,8 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
                 onAccessChanged: refreshAccess,
                 onFolderLocationChange: setFolder,
                 path: path.map(title),
+                downloadFolder:
+                  root.type === 'corporate' ? undefined : (...keys) => openArchive([...archivePath, ...keys]),
                 manageAccess: !readOnly,
                 toolbarTarget: panel?.toolbar ?? toolbarTarget,
                 onCompanyFolderLocationChange: setCompanyAtRoot,
@@ -714,6 +753,7 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
               catalog={api}
               request={searchRequest}
               isVirtual={folder?.isVirtual === true}
+              openArchive={openArchive}
               openFolder={openSearchFolder}
             />
           ))}

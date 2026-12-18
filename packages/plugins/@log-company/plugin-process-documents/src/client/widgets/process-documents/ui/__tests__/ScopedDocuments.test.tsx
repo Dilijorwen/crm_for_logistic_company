@@ -76,7 +76,7 @@ describe('Доступ к открытой папке', () => {
     });
   }
 
-  function loadShipmentWithOrder() {
+  function loadShipmentWithOrder(orderFolders: Array<{ id: string; title: string }> = []) {
     list.mockResolvedValue({
       data: {
         data: [
@@ -97,13 +97,33 @@ describe('Доступ к открытой папке', () => {
         data: {
           currentFolder: inside ? cargo : null,
           breadcrumbs: inside ? [cargo] : [],
-          folders: inside || order ? [] : [cargo],
+          folders: order ? orderFolders : inside ? [] : [cargo],
           files: order ? [{ id: '36', title: 'Счёт.pdf' }] : [],
           permissions: { canWrite: false, canDelete: false },
         },
       };
     });
   }
+
+  it('открывает скачивание заказа карго и его вложенной папки с полным путём', async () => {
+    loadShipmentWithOrder([{ id: '43', title: 'Счета' }]);
+    const downloadFolder = vi.fn();
+    render(
+      <DocumentCatalogContext.Provider
+        value={{ path: ['Поставка'], manageAccess: false, onCompanyFolderLocationChange: vi.fn(), downloadFolder }}
+      >
+        <ScopedDocuments requestScope={{ shipmentId: '10' }} readOnly />
+      </DocumentCatalogContext.Provider>,
+    );
+    fireEvent.click(await screen.findByText('Карго'));
+    fireEvent.contextMenu(await screen.findByText('КГ-25 — Иванов'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Скачать' }));
+    expect(downloadFolder).toHaveBeenLastCalledWith('folder:8', 'order:25');
+    fireEvent.click(screen.getByText('КГ-25 — Иванов'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Действия: Счета' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Скачать' }));
+    expect(downloadFolder).toHaveBeenLastCalledWith('folder:8', 'order:25', 'folder:43');
+  });
 
   it('показывает в Карго только папки связанной поставки и возвращается на один уровень свайпом', async () => {
     loadShipmentWithOrder();
@@ -439,11 +459,12 @@ describe('Доступ к открытой папке', () => {
     const title = 'Внутренний архив';
     request.mockResolvedValue({
       data: {
-        companies: [company],
+        companies: [company, { id: '11', title: 'Нептун' }],
         sections: [],
-        patterns: [{ key, owner: 'company', folderId: '60', path: [title], matchCount: 1, rules: [] }],
+        patterns: [{ key, owner: 'company', folderId: '60', path: [title], matchCount: 2, rules: [] }],
         folders: [
           { id: '60', parentId: null, title, key, companyIds: ['10'], ownerId: '10', ownerTitle: '', grants: null },
+          { id: '61', parentId: null, title, key, companyIds: ['11'], ownerId: '11', ownerTitle: '', grants: null },
         ],
       },
     });
@@ -457,14 +478,15 @@ describe('Доступ к открытой папке', () => {
     }
     const { unmount } = render(<DocumentSectionAccessDialog api={api} {...handlers} />);
     await chooseArchive();
-    await waitFor(() => expect(screen.getByText(/1 папка сейчас/)).toBeVisible());
+    expect(screen.getByText(/Для существующих и новых папок по этому пути/)).toBeVisible();
+    expect(screen.queryByRole('combobox', { name: 'Компания' })).toBeNull();
     for (const right of ['Просмотр', 'Загрузка', 'Скачивание', 'Переименование', 'Удаление']) {
       const field = screen.getByRole('checkbox', { name: 'Внутренний архив · ' + right });
       expect(field).not.toBeChecked();
       expect(field).toBeDisabled();
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Файлы в корне компании' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Файлы в корне компании · Просмотр' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Все файлы всех компаний' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Все файлы всех компаний · Просмотр' }));
     fireEvent.click(screen.getByRole('button', { name: title }));
     expect(screen.getByRole('checkbox', { name: 'Внутренний архив · Просмотр' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Внутренний архив · Просмотр' })).toBeEnabled();

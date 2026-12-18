@@ -106,6 +106,21 @@ describe('Документы в карточке разрешения', () => {
     expect(screen.getByRole('button', { name: 'Сертификат.pdf' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '..' }));
     expect(screen.getByRole('button', { name: '2026' })).toBeTruthy();
+    request.mockResolvedValueOnce({
+      data: {
+        filename: '2026.zip',
+        root: { kind: 'folder', title: '2026', id: 'r', empty: true, children: [], canDownload: false },
+      },
+    });
+    fireEvent.contextMenu(screen.getByRole('button', { name: '2026' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Скачать' }));
+    await screen.findByText('2026.zip');
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        url: 'processDocuments:archiveContents',
+        data: { path: ['permit:7', 'name:Сертификаты', 'name:2026'] },
+      }),
+    );
   });
 
   it('после подтверждения удаления обновляет файлы и в открытых подробностях', async () => {

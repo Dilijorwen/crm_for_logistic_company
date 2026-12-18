@@ -9,9 +9,10 @@
 
 import type { APIClient } from '@nocobase/client';
 import type { ProtectedPreview } from '../../../../contracts/protectedPreview';
-import { Alert, Button, Empty, Modal, Select, Space, Spin } from 'antd';
+import { Alert, Button, Empty, Modal, Select, Space, Spin, message } from 'antd';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { DocumentArchiveApi, type DocumentDownloadSource } from '../../../entities/process-document';
 import {
   canPreviewDocument,
   previewSizeLimit,
@@ -23,33 +24,61 @@ export interface DocumentPreviewTarget {
   name: string;
   size?: number;
   load(signal?: AbortSignal): Promise<Blob>;
+  download?: (failed: (text: string) => void) => Promise<void>;
   protectedPreview?: (signal: AbortSignal) => Promise<ProtectedPreview>;
 }
 
-export function protectedPreview(
-  client: APIClient,
-  file: { canDownload?: boolean },
-  source:
-    | { documentId: string | number; draftToken?: string }
-    | { collection: string; recordId: string | number; attachmentId: string | number; companyId?: string | number },
-) {
-  if (file.canDownload !== false) return undefined;
-  return async (signal: AbortSignal) => {
-    const { data } = await client.request<{ data: ProtectedPreview }>({
-      url: 'processDocuments:preview',
-      method: 'post',
-      data: source,
-      signal,
-    });
-    return data.data;
-  };
+type PreviewSource =
+  | { documentId: string | number; draftToken?: string }
+  | { collection: string; recordId: string | number; attachmentId: string | number; companyId?: string | number };
+
+function downloadSource(source: PreviewSource): DocumentDownloadSource | undefined {
+  if ('documentId' in source) return { source: 'document', ...source };
+  const { collection, recordId, attachmentId, companyId } = source;
+  if (companyId != null && collection === 'permit_documents')
+    return { source: 'permit', companyId, permitId: recordId, attachmentId };
+  if (companyId != null && collection === 'contracts')
+    return { source: 'contract', companyId, contractId: recordId, attachmentId };
+  if (['permit_documents', 'contracts', 'our_companies'].includes(collection))
+    return { source: 'attachment', collection, recordId, attachmentId };
 }
 
-export function downloadDocument(blob: Blob, name: string) {
+export function documentActions(
+  client: APIClient,
+  file: { canDownload?: boolean },
+  source: PreviewSource,
+  native = true,
+): Pick<DocumentPreviewTarget, 'download' | 'protectedPreview'> {
+  if (file.canDownload === false)
+    return {
+      protectedPreview: async (signal: AbortSignal) => {
+        const { data } = await client.request<{ data: ProtectedPreview }>({
+          url: 'processDocuments:preview',
+          method: 'post',
+          data: source,
+          signal,
+        });
+        return data.data;
+      },
+    };
+  const request = native && downloadSource(source);
+  return request ? { download: (failed) => new DocumentArchiveApi(client).downloadFile(request, failed) } : {};
+}
+
+export async function downloadDocument(
+  file: DocumentPreviewTarget,
+  failed = (text: string) => {
+    message.error(text);
+  },
+) {
+  if (file.protectedPreview) return;
+  if (file.download) return file.download(failed);
+  // Custom attachment fields use their own NocoBase reader.
+  const blob = await file.load();
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = name;
+  link.download = file.name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
@@ -120,7 +149,7 @@ export function DocumentPreviewDialog({
     setDownloading(true);
     setDownloadFailed(false);
     try {
-      downloadDocument(await file.load(), file.name);
+      await downloadDocument(file, () => setDownloadFailed(true));
     } catch {
       setDownloadFailed(true);
     } finally {

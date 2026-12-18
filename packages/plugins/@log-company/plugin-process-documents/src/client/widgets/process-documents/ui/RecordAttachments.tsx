@@ -12,7 +12,8 @@ import { Alert, Button, Modal, Select, Space, Spin, message } from 'antd';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RecordAttachmentsApi, getDocumentErrorText, isDocumentAccessDenied } from '../../../entities/process-document';
 import type { CatalogId, RecordAttachment, RecordAttachmentField } from '../../../entities/process-document';
-import { protectedPreview, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { documentActions, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { useDocumentArchive } from './DocumentArchiveDialog';
 import { DocumentsList } from './DocumentsList';
 import { blockClass, useDocumentsTheme } from './styles';
 
@@ -65,6 +66,7 @@ function AttachmentFieldDocuments({
   readOnly = false,
 }: Omit<RecordAttachmentsProps, 'fields'> & { field: RecordAttachmentField }) {
   const client = useAPIClient();
+  const archive = useDocumentArchive();
   const themeStyle = useDocumentsTheme();
   const { name, multiple } = field;
   const api = useMemo(
@@ -144,20 +146,25 @@ function AttachmentFieldDocuments({
     }
   }
 
-  const previewTarget = useMemo(
-    () =>
-      preview && {
-        protectedPreview: protectedPreview(client, preview, { collection, recordId, attachmentId: preview.id }),
-        name: preview.title,
-        size: preview.file_size,
-        load: (signal?: AbortSignal) => api.open(preview.id, signal),
-      },
-    [api, preview, client, collection, recordId],
+  const target = React.useCallback(
+    (file: RecordAttachment) => ({
+      ...documentActions(
+        client,
+        file,
+        { collection, recordId, attachmentId: file.id },
+        dataSourceKey === 'main' && name === 'documents',
+      ),
+      name: file.title,
+      size: file.file_size,
+      load: (signal?: AbortSignal) => api.open(file.id, signal),
+    }),
+    [client, collection, recordId, name, dataSourceKey, api],
   );
+  const previewTarget = useMemo(() => preview && target(preview), [preview, target]);
 
   async function downloadFile(file: RecordAttachment) {
     try {
-      downloadDocument(await api.open(file.id), file.title);
+      await downloadDocument(target(file));
     } catch (error) {
       message.error(getDocumentErrorText(error, 'Не удалось скачать документ.'));
     }
@@ -195,6 +202,13 @@ function AttachmentFieldDocuments({
               title,
             })),
           breadcrumbs: directory.map((title, index) => ({ id: directory.slice(0, index + 1).join('/'), title })),
+          downloadFolder: (folder: { id: CatalogId }) =>
+            archive.open([
+              'permit:' + recordId,
+              ...String(folder.id)
+                .split('/')
+                .map((part) => 'name:' + part),
+            ]),
           setFolderId: (id: CatalogId | null) => setFolderId(id === null ? null : String(id)),
         }
       : undefined;
@@ -202,21 +216,14 @@ function AttachmentFieldDocuments({
   return (
     <div className={blockClass} style={themeStyle}>
       <div className="process-documents-shell">
+        {archive.dialog}
         <DocumentsList<RecordAttachment>
           files={files}
           allowDraftDrop={result.canUpload}
           extraFolders={extraFolders}
           folderNavigation={folderNavigation}
           previewFile={(file) => {
-            if (
-              !openDocumentTab({
-                protectedPreview: protectedPreview(client, file, { collection, recordId, attachmentId: file.id }),
-                name: file.title,
-                size: file.file_size,
-                load: (signal) => api.open(file.id, signal),
-              })
-            )
-              setPreview(file);
+            if (!openDocumentTab(target(file))) setPreview(file);
           }}
           showParentRow
           emptyDescription="Документов пока нет"

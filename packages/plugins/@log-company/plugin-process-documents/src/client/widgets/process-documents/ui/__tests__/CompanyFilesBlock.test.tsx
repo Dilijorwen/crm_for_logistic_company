@@ -17,6 +17,30 @@ import { DocumentsCatalogApi } from '../../../../entities/process-document';
 import { CompanyFilesBlock } from '../CompanyFilesBlock';
 
 const client = vi.hoisted(() => ({ request: vi.fn() }));
+const archiveResponse = {
+  data: {
+    data: {
+      root: { id: '1', title: 'Архив', kind: 'folder', children: [], canDownload: false },
+      filename: 'Архив.zip',
+    },
+  },
+};
+
+async function checkArchive(path: string[]) {
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Скачать' }));
+  await checkArchiveDialog(path);
+}
+
+async function checkArchiveDialog(path: string[]) {
+  const dialog = within(await screen.findByRole('dialog', { name: 'Скачать' }));
+  await dialog.findByText('Архив.zip');
+  expect(client.request).toHaveBeenLastCalledWith(
+    expect.objectContaining({ url: 'processDocuments:archiveContents', data: { path } }),
+  );
+  expect(dialog.getByRole('button', { name: /Скачать/ })).toBeDisabled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Отмена' }));
+}
+
 vi.mock('@nocobase/client', () => ({ useAPIClient: () => client, css: () => '' }));
 vi.mock('../DocumentsCatalogList', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../DocumentsCatalogList')>()),
@@ -123,14 +147,73 @@ describe('Действия с документами из общего файл�
     expect(screen.getByText('Действующий')).toBeVisible();
     fireEvent.click(group);
     expect(screen.getByText('Север')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Развернуть Восток' }));
-    expect(screen.getByText('Север')).not.toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Все компании' }));
-    expect(screen.getByText('Север')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Развернуть Восток' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Скачать документы компании Восток' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Действия компании:/ })).toBeNull();
     added = true;
     fireEvent.focus(window);
     expect(await screen.findByText('Юг')).toBeVisible();
     expect(screen.getByText('Действующий')).toBeVisible();
+  });
+
+  it.each(['ПКМ', 'кнопки'])(
+    'открывает скачивание компании и системной подпапки через %s без права управления',
+    async (trigger) => {
+      const company = { id: '17', title: 'Восток', visibleSections: ['contracts'] };
+      client.request.mockImplementation(async ({ url }) => {
+        if (url === 'processDocuments:sectionPermissions') return { data: { sections: {} } };
+        if (url === 'processDocuments:catalogList') return { data: { data: [company], meta: { total: 1 } } };
+        if (url === 'processDocuments:archiveContents') return archiveResponse;
+        throw new Error(url);
+      });
+      render(<CompanyFilesBlock root={{ type: 'catalog' }} readOnly />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Контракты' }));
+      if (trigger === 'ПКМ') fireEvent.contextMenu(screen.getByText('Действующий'));
+      else fireEvent.click(screen.getByRole('button', { name: 'Действия: Действующий' }));
+      await checkArchive(['company:17', 'contracts:17', 'contractStatus:true']);
+      if (trigger === 'ПКМ') {
+        fireEvent.contextMenu(screen.getByText('Восток'));
+        await checkArchive(['company:17']);
+      } else {
+        fireEvent.click(screen.getByRole('button', { name: 'Скачать документы компании Восток' }));
+        await checkArchiveDialog(['company:17']);
+      }
+      expect(screen.getByText('Действующий')).toBeVisible();
+    },
+  );
+
+  it('скачивает найденную папку по пути выбранной компании, сохраняя запрет скачивания файла', async () => {
+    const company = { id: '19', title: 'Восток', visibleSections: ['contracts'] };
+    const nodes = [{ type: 'company', company }];
+    const folders = [
+      { id: '8', title: 'Отчёты' },
+      { id: '9', title: 'Акты' },
+    ];
+    client.request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: {} } };
+      if (url === 'processDocuments:catalogList') return { data: { data: [company], meta: { total: 1 } } };
+      if (url === 'processDocuments:archiveContents') return archiveResponse;
+      if (url === 'processDocuments:search')
+        return {
+          data: {
+            data: [
+              { id: '9', title: 'Акты', nodes, folders, canDownload: false, target: { kind: 'folder' } },
+              { id: '10', title: 'Акт.pdf', nodes, folders, canDownload: false, target: { kind: 'scoped' } },
+            ],
+          },
+        };
+      throw new Error(url);
+    });
+    render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по файлам' }), { target: { value: 'акт' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Действия: Акты' }));
+    await checkArchive(['company:19', 'folder:8', 'folder:9']);
+    fireEvent.click(screen.getByRole('button', { name: 'Окна компаний' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Скачать документы компании Восток' }));
+    await checkArchiveDialog(['company:19']);
+    fireEvent.contextMenu(screen.getByText('Акт.pdf'));
+    await screen.findByRole('menuitem', { name: 'Открыть папку' });
+    expect(screen.queryByRole('menuitem', { name: 'Скачать' })).toBeNull();
   });
 
   it('находит документы свёрнутых компаний, меняет вид и возвращается к отфильтрованной выдаче', async () => {
@@ -171,6 +254,39 @@ describe('Действия с документами из общего файл�
     expect(input).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Восток' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Север' })).toBeNull();
+  });
+
+  it('открывает скачивание найденной подпапки в отдельном блоке компании', async () => {
+    const company = { id: '18', title: 'Восток' };
+    const folder = { id: '14', title: 'Отчёты' };
+    client.request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:archiveContents') return archiveResponse;
+      if (url === 'processDocuments:search')
+        return {
+          data: {
+            data: [
+              {
+                ...folder,
+                nodes: [{ type: 'company', company }],
+                folders: [folder],
+                target: { kind: 'folder' },
+                canDownload: false,
+              },
+            ],
+          },
+        };
+      return { data: { data: { sections: { company: true } } } };
+    });
+    render(<CompanyFilesBlock root={{ type: 'company', company }} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по файлам' }), { target: { value: 'отч' } });
+    fireEvent.contextMenu(await screen.findByText('Отчёты'));
+    expect(client.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'processDocuments:search',
+        data: expect.objectContaining({ includeFolders: true, path: ['company:18'] }),
+      }),
+    );
+    await checkArchive(['company:18', 'folder:14']);
   });
 
   it('ищет в текущей компании и открывает папку результата', async () => {

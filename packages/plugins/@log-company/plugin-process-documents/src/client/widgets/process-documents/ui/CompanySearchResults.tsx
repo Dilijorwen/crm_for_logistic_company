@@ -11,7 +11,6 @@ import React, { useMemo, useState } from 'react';
 import {
   AppstoreOutlined,
   BankOutlined,
-  DownloadOutlined,
   FileOutlined,
   FolderOpenOutlined,
   FolderOutlined,
@@ -19,16 +18,29 @@ import {
 } from '@ant-design/icons';
 import { Button, Dropdown, Empty, Spin, Tag, Typography, type MenuProps } from 'antd';
 import {
+  catalogNodeKey,
   catalogNodeTitle,
   type CatalogItem,
   type CatalogNode,
   type CatalogSearchHit,
 } from '../../../../contracts/documentCatalog';
 import { formatSize } from '../model/uploadSelection';
-import { DocumentActionsButton } from './DocumentActionsButton';
+import {
+  CompanyDownloadButton,
+  DocumentActionsButton,
+  companyActionsMenu,
+  downloadAction,
+} from './DocumentActionsButton';
 
 export function CompanyStatus({ company }: { company: CatalogItem }) {
   return company.isActive === false ? <Tag>Неактивная</Tag> : <Tag color="success">Активная</Tag>;
+}
+
+export function archiveHitPath(file: CatalogSearchHit) {
+  const keys = file.nodes.map(catalogNodeKey);
+  const root = file.nodes[0];
+  if (root?.type === 'corporate' && root.companyArea === 'company') keys[0] = 'company:' + root.company.id;
+  return [...keys, ...file.folders.map(({ id }) => 'folder:' + id)];
 }
 
 function groupMatches(companies: CatalogItem[], results: CatalogSearchHit[], query: string) {
@@ -81,6 +93,7 @@ export function CompanySearchResults({
   loading,
   incomplete,
   openFolder,
+  openArchive,
   previewFile,
   downloadFile,
 }: {
@@ -90,6 +103,7 @@ export function CompanySearchResults({
   loading: boolean;
   incomplete: boolean;
   openFolder: (file: CatalogSearchHit) => void;
+  openArchive?: (path: string[]) => void;
   previewFile: (file: CatalogSearchHit) => void;
   downloadFile: (file: CatalogSearchHit) => void;
 }) {
@@ -106,6 +120,9 @@ export function CompanySearchResults({
     const home = folder && file.id === 'company';
     const path = [...file.nodes.slice(1).map(catalogNodeTitle), ...file.folders.map((item) => item.title)];
     if (folder) path.pop();
+    const download = folder
+      ? openArchive && (() => openArchive(archiveHitPath(file)))
+      : file.canDownload !== false && (() => downloadFile(file));
     const menu: MenuProps = {
       items: [
         {
@@ -114,16 +131,7 @@ export function CompanySearchResults({
           icon: <FolderOpenOutlined aria-hidden="true" />,
           onClick: () => openFolder(file),
         },
-        ...(!folder && file.canDownload !== false
-          ? [
-              {
-                key: 'download',
-                label: 'Скачать',
-                icon: <DownloadOutlined aria-hidden="true" />,
-                onClick: () => downloadFile(file),
-              },
-            ]
-          : []),
+        ...(download ? [downloadAction(download)] : []),
       ],
     };
     return (
@@ -217,15 +225,26 @@ export function CompanySearchResults({
         )
       ) : grid ? (
         <div className="companies-grid">
-          {groups.map(({ company, hits }) => (
-            <section key={company.id} className="company-window">
-              <div className="company-title">
-                <Typography.Text strong>{company.title}</Typography.Text>
-                <CompanyStatus company={company} />
-              </div>
-              <div className="company-hit-list">{hits.map((file) => row(file, company))}</div>
-            </section>
-          ))}
+          {groups.map(({ company, hits }) => {
+            const download = openArchive && (() => openArchive([catalogNodeKey({ type: 'company', company })]));
+            const menu = download && companyActionsMenu(download);
+            return (
+              <section key={company.id} className="company-window">
+                <Dropdown disabled={!menu} menu={menu} trigger={['contextMenu']}>
+                  <div className="company-title">
+                    <Typography.Text strong>{company.title}</Typography.Text>
+                    <CompanyStatus company={company} />
+                    {download && (
+                      <div className="company-tools">
+                        <CompanyDownloadButton title={company.title} onClick={download} />
+                      </div>
+                    )}
+                  </div>
+                </Dropdown>
+                <div className="company-hit-list">{hits.map((file) => row(file, company))}</div>
+              </section>
+            );
+          })}
         </div>
       ) : (
         <div className="company-hit-list">

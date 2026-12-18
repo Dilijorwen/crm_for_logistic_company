@@ -73,7 +73,7 @@ export const companyWindowsClass = css`
       grid-template-columns: minmax(0, 1fr);
     }
   }
-  .companies-grid.is-wide {
+  .companies-grid.is-search-location {
     grid-template-columns: minmax(0, 1fr);
   }
   .company-window {
@@ -104,9 +104,6 @@ export const companyWindowsClass = css`
   .company-window .company-hit-list {
     border-top: 1px solid var(--process-documents-border-secondary);
     height: clamp(280px, 42dvh, 410px);
-  }
-  .is-wide .company-body {
-    height: clamp(360px, 68dvh, 900px);
   }
   .company-browser {
     height: 100%;
