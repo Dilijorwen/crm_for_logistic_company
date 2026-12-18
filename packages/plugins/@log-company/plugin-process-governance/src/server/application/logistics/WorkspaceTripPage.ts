@@ -51,12 +51,14 @@ export function workspaceTripPage(
     if (query.tripFilter === 'multi' && runIds.length < 2) return [];
     if (query.tripFilter === 'single' && (!hasTrip || runIds.length !== 1)) return [];
     runIds.sort((a, b) => rank(a) - rank(b));
+    const newest = rank(runIds[0]);
+    if (query.tripOrder === 'oldest') runIds.reverse();
     const visible = runIds.filter((id) => matches.has(id) && (query.tripFilter !== 'latest' || id === latest));
     if (!visible.length) return [];
     for (const runId of visible) for (const id of matches.get(runId) ?? []) visibleShipments.add(id);
     vehicleCount += visible.length;
     if (hasTrip) tripCount++;
-    return [{ runIds, visible, shipmentCount: shipmentIds.size, newest: rank(runIds[0]) }];
+    return [{ runIds, visible, shipmentCount: shipmentIds.size, newest }];
   });
   groups.sort((a, b) => (query.tripOrder === 'oldest' ? b.newest - a.newest : a.newest - b.newest));
   const count = groups.length;

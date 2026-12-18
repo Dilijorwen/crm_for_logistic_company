@@ -17,12 +17,15 @@ import ProcessMigration, { processLabels } from '../20261216010000-workspace-pro
 import { creatingProcess, processAnchor } from '../../interfaces/processAnchor';
 import Migration, { vehicleLabelPatch } from '../20261215020000-transport-trips';
 import { registerTransportTripHooks } from '../../interfaces/hooks/TransportTripHooks';
+import ProcessCardMigration from '../20261218010000-process-card-numbers';
 import {
   joinProcess,
+  readProcessCardNumbers,
   readTripNumbers,
   synchronizeTripNumbers,
 } from '../../infrastructure/persistence/nocobase/TransportTripNumbers';
 import { NocoBaseWorkspaceReadModel } from '../../infrastructure/read-model/NocoBaseWorkspaceReadModel';
+import { WORKSPACE_PROCESS_CARD_JOIN_SQL } from '../../infrastructure/read-model/LogisticsWorkspaceViewSql';
 import logisticsWorkItems from '../../collections/logisticsWorkItems';
 
 it('updates standard labels without changing custom captions or field data', () => {
@@ -105,6 +108,24 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     const migration = new Migration({ db } as MigrationContext);
     await migration.up();
     await migration.up();
+    const cards = new ProcessCardMigration({ db } as MigrationContext);
+    await cards.up();
+    await cards.up();
+    await db.sequelize.query(`
+      CREATE OR REPLACE VIEW logistics_work_items AS
+      SELECT run.id::text || ':' || COALESCE(link.shipment_id::text,'0') AS id, run.id AS run_id, run.run_number,
+        run."createdAt" AS run_created_at, link.shipment_id, link.shipment_id::int AS shipment_number,
+        card.card_number AS process_card_number
+      FROM transport_runs run LEFT JOIN transport_run_shipments link ON run.id=link.transport_run_id
+      ${WORKSPACE_PROCESS_CARD_JOIN_SQL}
+    `);
+    const localNumbers = (...ids: string[]) => db.sequelize.transaction((tx) => readProcessCardNumbers(db, tx, ids));
+    expect(await localNumbers('101', '102', '103')).toEqual(
+      new Map([
+        ['20', 1],
+        ['30', 1],
+      ]),
+    );
     const numbers = () => db.sequelize.transaction((tx) => readTripNumbers(db, tx));
     const initial = new Map([
       ['101', 1],
@@ -122,23 +143,31 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     expect((await numbers()).has('104')).toBe(false);
     await shipments.add(20);
     expect((await numbers()).get('104')).toBe(1);
-    const page = () =>
+    const page = (overrides: Partial<Parameters<NocoBaseWorkspaceReadModel['findPage']>[0]> = {}) =>
       new NocoBaseWorkspaceReadModel(db).findPage({
         filter: {},
         scopeFilter: {},
-        hasUserFilter: false,
         fields: ['id', 'run_number', 'shipment_number', 'run_created_at'],
         sort: [],
         page: 1,
         pageSize: 1,
         tripOrder: 'recent',
         tripFilter: 'all',
+        ...overrides,
       });
     const result = await page();
     expect(result.rows.map((row) => row.id)).toEqual(['104:20', '102:20', '101:20']);
+    expect(result.rows.map((row) => row.process_card_number)).toEqual([1, 1, 1]);
+    const second = await page({ tripOrder: 'oldest', page: 2 });
+    expect(second.rows.map((row) => row.id)).toEqual(['101:20', '102:20', '104:20']);
+    expect(second.workspace.trips?.[0].runIds).toEqual(['101', '102', '104']);
+    const restricted = await page({ fields: ['id'] });
+    expect(restricted.workspace.trips?.[0].cardNumbers).toEqual({});
+    expect(restricted.rows[0]).not.toHaveProperty('process_card_number');
     expect(result.workspace.trips).toEqual([
       {
         number: 1,
+        cardNumbers: { '20': 1 },
         runIds: ['104', '102', '101'],
         shipmentCount: 1,
         vehicles: [4, 2, 1].map((n) => ({ id: String(100 + n), run_number: n, sourceIds: [], shipmentIds: ['20'] })),
@@ -193,7 +222,25 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     expect((await numbers()).get('103')).toBe(afterDetach);
     await attach(102, 30);
     expect((await numbers()).get('103')).toBe(1);
+    expect(await localNumbers('102', '103')).toEqual(
+      new Map([
+        ['20', 1],
+        ['30', 2],
+      ]),
+    );
+    const filtered = await page({ filter: { $or: [{ shipment_number: { $eq: 2 } }, { run_number: 999 }] } });
+    expect(filtered.rows.map((row) => row.process_card_number)).toEqual([2, 2]);
+    expect((await page({ filter: { shipment_number: 30 } })).rows).toEqual([]);
+    const scoped = await page({ filter: { shipment_number: 2 }, scopeFilter: { shipment_number: 30 } });
+    expect(scoped.workspace.trips?.[0].cardNumbers).toEqual({ '30': 2 });
+    expect((await page({ filter: { shipment_number: 2 }, scopeFilter: { shipment_number: 20 } })).rows).toEqual([]);
+    const descending = await page({ sort: ['-shipment_number'] });
+    expect(
+      descending.rows.filter((row) => String(row.id).startsWith('102:')).map((row) => row.process_card_number),
+    ).toEqual([2, 1]);
     await links.destroy({ filter: { transport_run_id: 102, shipment_id: 30 } });
+    expect(await localNumbers('103')).toEqual(new Map([['30', 1]]));
+    expect(await localNumbers('102')).toEqual(new Map([['20', 1]]));
     const split = await numbers();
     expect(split.get('103')).toBeGreaterThan(2);
     expect(split.get('101')).toBe(1);
@@ -214,6 +261,7 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
 
   async function createProcess(size: number) {
     await new Migration({ db } as MigrationContext).up();
+    await new ProcessCardMigration({ db } as MigrationContext).up();
     await new ProcessMigration({ db } as MigrationContext).up();
     const card = await db.getRepository('shipments').create({ values: { shipment_number: 50 } });
     const shipmentId = String(card.get('id'));
@@ -265,6 +313,8 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     expect(String(cards[0].get('id'))).not.toBe(shipmentId);
     const numbers = await db.sequelize.transaction((transaction) => readTripNumbers(db, transaction));
     expect(numbers.get(runId)).toBe(number);
+    const assigned = await db.sequelize.transaction((transaction) => readProcessCardNumbers(db, transaction, [runId]));
+    expect(assigned).toEqual(new Map([[String(cards[0].get('id')), 2]]));
     expect(transfers).toEqual([]);
   });
 

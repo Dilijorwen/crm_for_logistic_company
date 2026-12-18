@@ -10,9 +10,9 @@
 import type { WorkspaceTableMeta, WorkspaceTripFilter, WorkspaceTripOrder } from '../../../../shared/workspace';
 
 export interface WorkspacePageQuery {
+  /** User conditions use the visible card number. Access scopes always retain the original fields. */
   filter: Record<string, unknown>;
   scopeFilter: Record<string, unknown>;
-  hasUserFilter: boolean;
   fields: string[];
   sort: string[];
   page: number;

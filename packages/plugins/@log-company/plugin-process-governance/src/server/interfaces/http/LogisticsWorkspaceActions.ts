@@ -34,9 +34,8 @@ interface WorkspacePermission {
 
 type WorkspaceContext = Context & {
   can?: (input: { resource: string; action: string }) => WorkspacePermission | null;
-  permission?: { can?: WorkspacePermission };
+  permission?: { can?: WorkspacePermission; rawParams?: { filter?: unknown } };
   workspaceReadScope?: Filter;
-  hasWorkspaceFilter?: boolean;
   canReadReexport?: boolean;
   workspaceReadableFields?: ReadonlySet<string>;
 };
@@ -153,8 +152,12 @@ export class LogisticsWorkspaceActions {
     }
     const params = context.action.params;
     const requested = Array.isArray(params.fields) ? [...params.fields] : Array.from(allowed);
-    if (params.workspaceGroupByRun === true || params.workspaceGroupByRun === 'true') {
+    const grouped =
+      (params.workspaceGroupByRun === true || params.workspaceGroupByRun === 'true') &&
+      ['list', 'searchCurrentCollection'].includes(context.action.actionName);
+    if (grouped) {
       requested.push(
+        'shipment_number',
         ...LOGISTICS_WORKSPACE_FIELD_SOURCES.filter((field) => field.resource === 'transport_runs').map(
           (field) => field.name,
         ),
@@ -171,7 +174,9 @@ export class LogisticsWorkspaceActions {
 
     let filter: Record<string, unknown> | undefined;
     try {
-      filter = objectFilter(params.filter);
+      // NocoBase merges role filters into the request. The grouped read model applies those scopes separately.
+      const raw = grouped && workspaceReadPermission?.params?.filter ? context.permission?.rawParams : undefined;
+      filter = objectFilter(raw ? raw.filter : params.filter);
       this.validateQueryFields(context, filter, allowed);
     } catch (error) {
       if (error instanceof Error && 'status' in error && error.status === 403) throw error;
@@ -190,8 +195,9 @@ export class LogisticsWorkspaceActions {
       }
     }
     params.sort = normalizedSort;
-    context.hasWorkspaceFilter = !!filter && Object.keys(filter).length > 0;
-    params.filter = { $and: [...(filter ? [clientNameFilters(filter)] : []), ...sourceFilters] };
+    const conditions = filter && Object.keys(filter).length ? [clientNameFilters(filter)] : [];
+    if (!grouped) conditions.push(...sourceFilters);
+    params.filter = conditions.length ? { $and: conditions } : {};
     await next();
   };
 
@@ -339,7 +345,6 @@ export class LogisticsWorkspaceActions {
       readReexport: context.canReadReexport,
       filter: objectFilter(params.filter) || {},
       scopeFilter: context.workspaceReadScope || {},
-      hasUserFilter: Boolean(context.hasWorkspaceFilter),
       fields: params.fields || ['id'],
       sort: params.sort || [],
       page,

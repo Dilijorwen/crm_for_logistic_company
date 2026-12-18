@@ -16,6 +16,8 @@ import {
   type TransportLink,
   type VehicleConnection,
 } from '../../../domain/logistics/TransportTrips';
+import { synchronizeProcessCardNumbers } from './ProcessCardNumbers';
+export { readProcessCardNumbers } from './ProcessCardNumbers';
 
 export async function readTripNumbers(db: Database, transaction: Transaction, ids?: string[]) {
   const numbers = new Map<string, number>();
@@ -57,16 +59,20 @@ export async function joinProcess(db: Database, transaction: Transaction, runId:
   );
 }
 
+export async function lockTripNumbers(db: Database, transaction: Transaction) {
+  await db.sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:key))', {
+    replacements: { key: 'log-company-transport-trip-numbers' },
+    transaction,
+  });
+}
+
 export async function synchronizeTripNumbers(
   db: Database,
   transaction: Transaction,
   changes: ChangedRelation[] = [],
   deleting?: ReadonlySet<string>,
 ) {
-  await db.sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:key))', {
-    replacements: { key: 'log-company-transport-trip-numbers' },
-    transaction,
-  });
+  await lockTripNumbers(db, transaction);
   const links = await db.sequelize.query<TransportLink>(
     `SELECT r.id::text AS "runId", link.shipment_id::text AS "shipmentId"
      FROM transport_runs r LEFT JOIN transport_run_shipments link ON r.id=link.transport_run_id
@@ -97,5 +103,6 @@ export async function synchronizeTripNumbers(
       { transaction, replacements: { updates: JSON.stringify(updates) } },
     );
   }
+  await synchronizeProcessCardNumbers(db, transaction);
   if (transfers.length) await db.emitAsync('logistics.processNumbersTransferred', { transfers, transaction });
 }

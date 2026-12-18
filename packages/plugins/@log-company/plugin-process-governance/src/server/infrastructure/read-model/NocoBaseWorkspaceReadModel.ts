@@ -16,12 +16,27 @@ import type {
 import { workspaceTripPage, type WorkspaceLink } from '../../application/logistics/WorkspaceTripPage';
 import type { WorkspaceRunLink, WorkspaceProcessVehicle } from '../../../shared/workspace';
 import { LOGISTICS_WORKSPACE_FIELD_SOURCES } from './LogisticsWorkspaceFields';
-import { readTripNumbers, readVehicleConnections } from '../persistence/nocobase/TransportTripNumbers';
+import {
+  readProcessCardNumbers,
+  readTripNumbers,
+  readVehicleConnections,
+} from '../persistence/nocobase/TransportTripNumbers';
 
 const RUN_FIELDS = LOGISTICS_WORKSPACE_FIELD_SOURCES.filter((field) => field.resource === 'transport_runs').map(
   (field) => field.name,
 );
 const LINK_FIELDS = ['run_number', 'registration_number', 'transport_type', 'departure_city_name'] as const;
+
+function visibleCardFilter(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(visibleCardFilter);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([field, condition]) => [
+      field === 'shipment_number' ? 'process_card_number' : field,
+      ['$and', '$or', '$not'].includes(field) ? visibleCardFilter(condition) : condition,
+    ]),
+  );
+}
 
 function json(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object') return {};
@@ -63,8 +78,10 @@ export class NocoBaseWorkspaceReadModel implements WorkspaceReadModel {
         transaction,
       })
     ).map(workspaceLink);
-    const matching = query.hasUserFilter
-      ? (await this.groupRows(repository, { filter: query.filter, fields: keyFields, transaction })).map(workspaceLink)
+    const hasUserFilter = Object.keys(query.filter).length > 0;
+    const filter = hasUserFilter ? { $and: [query.scopeFilter, visibleCardFilter(query.filter)] } : query.scopeFilter;
+    const matching = hasUserFilter
+      ? (await this.groupRows(repository, { filter, fields: keyFields, transaction })).map(workspaceLink)
       : accessible;
     const allowed = new Set(accessible.map((link) => link.runId));
     const connections = (await readVehicleConnections(this.db, transaction, query.readReexport === true)).filter(
@@ -86,11 +103,16 @@ export class NocoBaseWorkspaceReadModel implements WorkspaceReadModel {
       workspace: { shipmentCount, vehicleCount, tripCount, trips: [], runTotals: {}, shipmentRuns: {} },
     };
     if (!runIds.length) return output;
+    const sort = query.sort
+      .filter((field) => !RUN_FIELDS.includes(field.replace(/^-/, '')))
+      .map((field) => field.replace(/^(-?)shipment_number$/, '$1process_card_number'));
+    if (!sort.includes('process_card_number') && !sort.includes('-process_card_number'))
+      sort.push('process_card_number');
     const rows: unknown[] = await repository.find({
       transaction,
-      filter: { $and: [query.filter, { run_id: { $in: runIds } }] } as Filter,
+      filter: { $and: [filter, { run_id: { $in: runIds } }] } as Filter,
       fields: query.fields,
-      sort: query.sort.filter((field) => !RUN_FIELDS.includes(field.replace(/^-/, ''))).concat('shipment_number'),
+      sort,
     });
     const order = new Map(runIds.map((id, index) => [id, index]));
     output.rows = rows.map(json).sort((left, right) => {
@@ -132,10 +154,25 @@ export class NocoBaseWorkspaceReadModel implements WorkspaceReadModel {
     }
     for (const vehicle of vehicles.values()) vehicle.shipmentIds = [...(totals.get(vehicle.id) ?? [])];
     const numbers = await readTripNumbers(this.db, transaction, scopeRunIds);
+    const cardNumbers = query.fields.includes('shipment_number')
+      ? await readProcessCardNumbers(this.db, transaction, scopeRunIds)
+      : new Map<string, number>();
+    for (const row of output.rows) {
+      const number = cardNumbers.get(String(row.id).split(':')[1]);
+      if (number !== undefined) row.process_card_number = number;
+    }
     output.workspace.trips = groups
       .filter((group) => group.shipmentCount > 0 || group.runIds.length > 1 || query.processRunId)
       .map(({ runIds, shipmentCount }) => ({
         number: numbers.get(runIds[0]),
+        cardNumbers: Object.fromEntries(
+          runIds
+            .flatMap((id) => vehicles.get(id)?.shipmentIds ?? [])
+            .flatMap((id) => {
+              const number = cardNumbers.get(id);
+              return number === undefined ? [] : [[id, number] as const];
+            }),
+        ),
         vehicles: runIds.flatMap((id) => vehicles.get(id) ?? []),
         runIds,
         shipmentCount,

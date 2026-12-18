@@ -76,12 +76,14 @@ describe('logistics workspace authorization and live search', () => {
           run_number: 30,
           transport_type: 'road',
           shipment_number: 100,
+          process_card_number: 2,
           registration_number: 'AB123',
           manager_comment: 'Скрытая заметка',
           status: 'queue',
         },
         {
           id: '10:101',
+          process_card_number: 1,
           run_id: 10,
           run_created_at: new Date('2026-11-18T02:00:00Z'),
           shipment_id: 101,
@@ -91,6 +93,7 @@ describe('logistics workspace authorization and live search', () => {
         },
         {
           id: '11:100',
+          process_card_number: 2,
           run_id: 11,
           run_created_at: new Date('2026-11-17T02:00:00Z'),
           shipment_id: 100,
@@ -462,6 +465,72 @@ describe('logistics workspace authorization and live search', () => {
     expect(grouped.length).toBeGreaterThan(0);
     for (const sql of grouped) expect(sql).not.toMatch(/ORDER BY[^;]*["`]id["`]/i);
     queries.mockRestore();
+  });
+
+  it('отбирает процессы по поиску до разбивки на страницы без дополнительных фильтров', async () => {
+    await db.getRepository('logistics_work_items').create({
+      values: {
+        id: '12:0',
+        run_id: 12,
+        run_created_at: new Date('2026-11-20T02:00:00Z'),
+        registration_number: 'NEW123',
+      },
+    });
+    for (const [searchTerm, count] of [
+      ['CD456', 1],
+      ['UNKNOWN', 0],
+    ] as const) {
+      const ctx = context({
+        workspaceGroupByRun: true,
+        pageSize: 1,
+        searchTerm,
+        searchFields: ['registration_number'],
+      });
+      ctx.action.actionName = 'searchCurrentCollection';
+      await authorize(ctx, () => search(ctx, async () => undefined));
+      expect(ctx.body).toMatchObject({
+        count,
+        totalPage: count,
+        workspace: { vehicleCount: count, shipmentCount: count },
+      });
+      expect((ctx.body as { rows: { id: string }[] }).rows.map((row) => row.id)).toEqual(count ? ['11:100'] : []);
+    }
+  });
+
+  it('фильтрует и сортирует по номеру в процессе, сохраняя исходное ограничение роли', async () => {
+    const filter = { shipment_number: { $eq: 2 } };
+    const scope = { shipment_number: 100 };
+    const ctx = context({ workspaceGroupByRun: true, filter: { $and: [scope, filter] } });
+    ctx.permission = { can: { params: { filter: scope } }, rawParams: { filter } };
+    await authorize(ctx, () => groupedList(ctx, async () => undefined));
+    expect(ctx.body).toMatchObject({ rows: [{ id: '10:100' }], workspace: { shipmentCount: 1, vehicleCount: 1 } });
+
+    for (const [field, ids] of [
+      ['shipment_number', ['10:101', '10:100']],
+      ['-shipment_number', ['10:100', '10:101']],
+    ] as const) {
+      const sorted = context({ workspaceGroupByRun: true, sort: [field], filter: { registration_number: 'AB123' } });
+      await authorize(sorted, () => groupedList(sorted, async () => undefined));
+      expect((sorted.body as { rows: { id: string }[] }).rows.map((row) => row.id)).toEqual(ids);
+    }
+  });
+
+  it('ищет по локальному номеру карточки и не открывает скрытое поле в обход прав', async () => {
+    const ctx = context({ workspaceGroupByRun: true, searchTerm: '№ 2', searchFields: ['shipment_number'] });
+    ctx.action.actionName = 'searchCurrentCollection';
+    await authorize(ctx, () => search(ctx, async () => undefined));
+    expect(ctx.body).toMatchObject({ rows: [{ id: '10:100' }, { id: '11:100' }] });
+    for (const field of ['shipment_number', 'process_card_number']) {
+      const restricted = context(
+        { workspaceGroupByRun: true, filter: { [field]: 2 } },
+        {
+          shipments: { params: { fields: ['status'] } },
+        },
+      );
+      await expect(authorize(restricted, () => groupedList(restricted, async () => undefined))).rejects.toMatchObject({
+        status: 403,
+      });
+    }
   });
 
   it('supports both latest filters and rejects invalid workspace options', async () => {

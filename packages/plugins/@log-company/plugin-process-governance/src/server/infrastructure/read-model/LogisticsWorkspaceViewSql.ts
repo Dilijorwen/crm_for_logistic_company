@@ -115,3 +115,16 @@ const WORKSPACE_FROM_MULTIPLE_CLIENTS = `${WORKSPACE_BEFORE_CLIENT_JOIN}${MULTIP
 export const LOGISTICS_WORKSPACE_VIEW_NEWEST_RUNS_SQL = `${WORKSPACE_SELECT_NEWEST_RUNS}${WORKSPACE_FROM_MULTIPLE_CLIENTS}`;
 export const LOGISTICS_WORKSPACE_VIEW_WITH_SHIPMENT_CREATION_DATE_SQL = `${WORKSPACE_SELECT_NEWEST_RUNS},
     shipment."createdAt" AS shipment_created_at${WORKSPACE_FROM_MULTIPLE_CLIENTS}`;
+
+const WORKSPACE_SELECT_WITH_COMMENTS = `${WORKSPACE_SELECT_NEWEST_RUNS},
+    shipment."createdAt" AS shipment_created_at,
+    shipment.declarant_comment`;
+
+export const LOGISTICS_WORKSPACE_VIEW_WITH_COMMENTS_SQL = `${WORKSPACE_SELECT_WITH_COMMENTS}${WORKSPACE_FROM_MULTIPLE_CLIENTS}`;
+
+export const WORKSPACE_PROCESS_CARD_JOIN_SQL = `
+  LEFT JOIN logistics_trip_memberships membership ON membership.transport_run_id = run.id
+  LEFT JOIN logistics_process_cards card ON card.trip_number = membership.trip_number AND card.shipment_id = link.shipment_id`;
+
+export const LOGISTICS_WORKSPACE_VIEW_WITH_CARD_NUMBERS_SQL = `${WORKSPACE_SELECT_WITH_COMMENTS},
+    COALESCE(card.card_number, shipment.shipment_number) AS process_card_number${WORKSPACE_FROM_MULTIPLE_CLIENTS}${WORKSPACE_PROCESS_CARD_JOIN_SQL}`;

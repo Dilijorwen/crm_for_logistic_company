@@ -9,6 +9,7 @@
 
 export interface WorkspaceRow extends Record<string, unknown> {
   id: string;
+  process_card_number?: number;
   workspaceHeader?: boolean;
 }
 
@@ -66,6 +67,7 @@ export interface WorkspaceProcessVehicle extends WorkspaceRunLink {
 
 export interface WorkspaceTrip {
   vehicles?: WorkspaceProcessVehicle[];
+  cardNumbers?: Record<string, number>;
   number?: number;
   runIds: string[];
   shipmentCount: number;

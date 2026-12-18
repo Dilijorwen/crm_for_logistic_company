@@ -18,6 +18,20 @@ const link = (run: number, shipment: number | null, createdAt = run): WorkspaceL
 const firstPage = { page: 1, pageSize: 1, tripOrder: 'recent', tripFilter: 'all' } as const;
 
 describe('Состав и порядок рейсов', () => {
+  it('меняет порядок ТС внутри процесса, сохраняя сортировку процессов по последнему добавленному ТС', () => {
+    const links = [link(80, 5, 1), link(10, 5, 4), link(30, 7, 3), link(20, 5, 2), link(10, 6, 4)];
+    const oldest = { ...firstPage, tripOrder: 'oldest' } as const;
+    expect(workspaceTripPage(links, links, firstPage).groups[0].visible).toEqual(['10', '20', '80']);
+    expect(workspaceTripPage(links, links, oldest).groups[0].visible).toEqual(['30']);
+    const second = { ...oldest, page: 2 };
+    expect(workspaceTripPage(links, links, second).groups[0]).toMatchObject({
+      visible: ['80', '20', '10'],
+      runIds: ['80', '20', '10'],
+    });
+    const filtered = links.filter(({ runId }) => runId !== '10');
+    expect(workspaceTripPage(links, filtered, second).groups[0].visible).toEqual(['80', '20']);
+  });
+
   it('поднимает рейс ТС №1 и №2 при добавлении ТС №4 и сохраняет вторую страницу', () => {
     const initial = [link(1, 2), link(2, 2), link(3, 3)];
     expect(workspaceTripPage(initial, initial, firstPage).groups[0].visible).toEqual(['3']);
