@@ -48,15 +48,22 @@ export class SharedShipmentEdits {
     return () => {
       emitter.off('formValuesChange', changed);
       this.forms.delete(form);
-      for (const id of this.pending.keys()) {
-        if (![...this.forms].some((peer) => shipments(peer).some((row) => String(row?.id) === id))) {
-          this.pending.delete(id);
-        }
-      }
+      this.forgetUnlinked();
     };
   }
 
+  private forgetUnlinked() {
+    if (!this.pending.size) return;
+    const linked = new Set<string>();
+    for (const form of this.forms) {
+      for (const row of shipments(form)) if (row?.id != null) linked.add(String(row.id));
+    }
+    for (const id of this.pending.keys()) if (!linked.has(id)) this.pending.delete(id);
+  }
+
   restore(form: FormInstance) {
+    // Removing the last card can leave its vehicle form mounted.
+    this.forgetUnlinked();
     for (const [id, patch] of this.pending) this.apply(form, id, patch);
   }
 

@@ -69,6 +69,7 @@ async function mountUnifiedForm({
   vehicles = false,
   sharedCard = false,
   beforeVehicleRead = undefined as ((id: string) => Promise<void>) | undefined,
+  beforeVehicleUpdate = undefined as (() => Promise<void>) | undefined,
   withFold = false,
   editing = false,
   withContract = false,
@@ -355,6 +356,7 @@ async function mountUnifiedForm({
   });
   const request = vi.spyOn(engine.context.api, 'request').mockImplementation(async (config) => {
     const url = String(config.url);
+    if (url.includes('transport_runs:update')) await beforeVehicleUpdate?.();
     if (sharedCard && url.includes('transport_runs:update')) {
       const patch = config.data?.shipments?.find((row: { id?: string }) => row.id === '101');
       if (patch?.invoice_number !== undefined) sharedInvoice = patch.invoice_number;
@@ -994,5 +996,74 @@ describe('FlowEngine permissions and shared native detach action', () => {
     expect(update?.params).toMatchObject({ workspaceUnified: true });
     expect(update?.data).toMatchObject({ shipments: [{ id: '102' }], _workspaceDetachedShipmentIds: ['101'] });
     expect(model.form.getFieldValue('_workspaceDetachedShipmentIds')).toBeUndefined();
+  });
+
+  it('не возвращает старые правки ДТ после отвязки от последнего ТС и повторного выбора', async () => {
+    const { request } = await mountUnifiedForm({ vehicles: true });
+    async function attach() {
+      await selectShipmentAction('Привязать существующую');
+      const dialog = await screen.findByRole('dialog');
+      const row = await within(dialog).findByRole('row', { name: /INV-EXISTING/ });
+      fireEvent.click(within(row).getByRole('checkbox'));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await screen.findByRole('textbox');
+    }
+    await attach();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Старая правка' } });
+    fireEvent.click(screen.getByRole('button', { name: /Отвязать$/ }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Отвязать' }));
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить ТС' }));
+    await screen.findByRole('tab', { name: 'Новое ТС 2' });
+    await attach();
+    expect(screen.getByRole('textbox')).toHaveValue('INV-EXISTING');
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    const create = () => request.mock.calls.find(([config]) => String(config.url).includes('transport_runs:create'));
+    await waitFor(() => expect(create()?.[0].data[1].shipments).toEqual([{ id: '101' }]));
+  });
+
+  it('блокирует ввод в карточке, пока сервер сохраняет данные ТС', async () => {
+    let resume: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const beforeVehicleUpdate = vi.fn(() => pending);
+    await mountUnifiedForm({ vehicles: true, editing: true, beforeVehicleUpdate });
+    const field = await screen.findByDisplayValue('INV-10');
+    fireEvent.change(field, { target: { value: 'INV-UPDATED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    try {
+      await waitFor(() => expect(beforeVehicleUpdate).toHaveBeenCalledOnce());
+      await waitFor(() => expect(field.closest<HTMLElement>('[aria-busy="true"]')?.inert).toBe(true));
+    } finally {
+      resume?.();
+    }
+    await waitFor(() => expect(screen.getByRole('textbox').closest('[aria-busy="true"]')).toBeNull());
+  });
+
+  it('после успешной записи и сбоя чтения повторяет только загрузку ТС без дублирования новой ДТ', async () => {
+    let offline = false;
+    const { request } = await mountUnifiedForm({
+      vehicles: true,
+      editing: true,
+      beforeVehicleRead: async (id) => {
+        if (offline && id === '10') throw new Error('Временно недоступно');
+      },
+    });
+    const updates = () => request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:update'));
+    await screen.findByDisplayValue('INV-10');
+    await selectShipmentAction('Создать новую карточку ДТ');
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'INV-NEW' } });
+    offline = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    const retry = await screen.findByRole('button', { name: 'Повторить загрузку' });
+    expect(screen.queryByRole('button', { name: 'Сохранить ТС' })).toBeNull();
+    expect(updates()[0][0].data.shipments[1]).toMatchObject({ invoice_number: 'INV-NEW' });
+    offline = false;
+    fireEvent.click(retry);
+    await screen.findByRole('button', { name: 'Сохранить ТС' });
+    expect(screen.getByRole('textbox')).toHaveValue('INV-10');
+    expect(updates()).toHaveLength(1);
   });
 });

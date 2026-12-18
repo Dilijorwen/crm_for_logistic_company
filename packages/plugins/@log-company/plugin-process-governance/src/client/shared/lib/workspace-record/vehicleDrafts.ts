@@ -22,6 +22,7 @@ export interface VehicleDraftGroup {
   forms: Map<string, VehicleDraft>;
   select(key: string): void;
   saving: boolean;
+  onSavingChange?(saving: boolean): void;
 }
 
 export function vehicleDocumentTokens(resource: SingleRecordResource) {

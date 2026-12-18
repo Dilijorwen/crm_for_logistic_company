@@ -53,6 +53,7 @@ interface ProcessState extends ProcessProps {
   panels: string[];
   detached: WorkspaceProcessVehicle[];
   group: VehicleDraftGroup;
+  saving: boolean;
   allowed: boolean;
   select(key: string): void;
   add(): void;
@@ -112,11 +113,13 @@ function VehicleEditor({ host, runId, data, children }: React.PropsWithChildren<
     setPanels((current) => (current.includes(key) ? current : [...current, key]));
     request(key);
   }, []);
+  const [saving, setSaving] = useState(false);
   const [group] = useState<VehicleDraftGroup>(() => ({
     keys: [],
     forms: new Map(),
     select,
     saving: false,
+    onSavingChange: setSaving,
     edits: new SharedShipmentEdits(),
   }));
   useLayoutEffect(() => {
@@ -212,6 +215,7 @@ function VehicleEditor({ host, runId, data, children }: React.PropsWithChildren<
         panels,
         detached,
         group,
+        saving,
         allowed,
         select,
         add,
@@ -242,7 +246,10 @@ export function ProcessForm({ children }: React.PropsWithChildren) {
       <NativeBlockTemplates>
         {[...keys].map((key) => (
           <VehicleKeyContext.Provider key={key} value={key}>
-            <VehiclePanel active={editor.active === key} saving={editor.active === key && !editor.panels.includes(key)}>
+            <VehiclePanel
+              active={editor.active === key}
+              saving={editor.saving || (editor.active === key && !editor.panels.includes(key))}
+            >
               {key === (editor.runId ?? firstDraft) ? (
                 children
               ) : isDraft(key) ? (

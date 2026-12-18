@@ -8,6 +8,7 @@
  */
 
 import { EditFormModel, type ResourceSettingsInitParams } from '@nocobase/client';
+import { createElement } from 'react';
 import {
   type FlowEngine,
   type FlowModelContext,
@@ -17,6 +18,7 @@ import {
 import { LOGISTICS_COLLECTIONS } from '../../../../shared/logistics';
 import { WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD } from '../../../../shared/workspace';
 import { configureUnifiedShipmentSave } from './unifiedShipmentSave';
+import { VehicleSaveResult } from '../ui/VehicleSaveResult';
 import { LOGISTICS_RECORDS_CHANGED, vehicleDocumentTokens, vehicleFormGroups } from '../../../shared/lib';
 
 interface DirtyFormModel {
@@ -119,13 +121,18 @@ export function bindShipmentSaveLifecycle(
   resource: SingleRecordResource,
   formModel: DirtyFormModel,
   sourceEngine: FlowEngine,
+  onReloadRequired?: (required: boolean) => void,
 ): void {
   const save = resource.save.bind(resource);
   const refresh = resource.refresh.bind(resource);
   let synchronizationPending = false;
+  let reloadRequired = false;
 
   resource.save = async (data, options): Promise<void> => {
-    await save(data, options);
+    if (reloadRequired) throw new Error('Изменения уже сохранены. Повторите загрузку ТС.');
+    // EditFormModel refreshes after clearing its dirty fields. A failed implicit
+    // refresh inside save would make a committed write look safe to repeat.
+    await save(data, onReloadRequired ? { ...options, refresh: false } : options);
     synchronizationPending = true;
   };
 
@@ -140,6 +147,11 @@ export function bindShipmentSaveLifecycle(
     } catch (error) {
       if (shouldSynchronize) {
         synchronizationPending = true;
+        if (onReloadRequired) {
+          reloadRequired = true;
+          onReloadRequired(true);
+          return;
+        }
       }
       throw error;
     }
@@ -148,7 +160,15 @@ export function bindShipmentSaveLifecycle(
       return;
     }
 
-    const refreshResult = await synchronizeSavedShipment(formModel, sourceEngine, resource);
+    if (reloadRequired) {
+      reloadRequired = false;
+      onReloadRequired?.(false);
+    }
+    // The unified form has already reset the submitted fields before refresh.
+    // A second reset here would discard the dirty state of edits made while reading.
+    const refreshResult = onReloadRequired
+      ? await refreshShipmentConsumers(sourceEngine, resource)
+      : await synchronizeSavedShipment(formModel, sourceEngine, resource);
     if (refreshResult.errors.length > 0) {
       console.warn('Не удалось обновить связанные блоки ТС после сохранения карточки ДТ.', refreshResult.errors);
     }
@@ -156,6 +176,16 @@ export function bindShipmentSaveLifecycle(
 }
 
 export class ShipmentSynchronizedEditFormModel extends EditFormModel {
+  renderComponent() {
+    const form = super.renderComponent();
+    if (!this.props.workspaceUnified) return form;
+    return createElement(
+      VehicleSaveResult,
+      { reloadRequired: this.props.workspaceReloadRequired, retry: () => this.resource.refresh() },
+      form,
+    );
+  }
+
   createResource(
     context: FlowModelContext,
     params: ResourceSettingsInitParams,
@@ -173,7 +203,12 @@ export class ShipmentSynchronizedEditFormModel extends EditFormModel {
       configureUnifiedShipmentSave(resource);
       resource.on('saved', () => this.form?.setFieldValue(WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD, undefined));
     }
-    bindShipmentSaveLifecycle(resource, this as unknown as DirtyFormModel, this.flowEngine);
+    bindShipmentSaveLifecycle(
+      resource,
+      this,
+      this.flowEngine,
+      this.props.workspaceUnified ? (required) => this.setProps('workspaceReloadRequired', required) : undefined,
+    );
 
     return resource;
   }

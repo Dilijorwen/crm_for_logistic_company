@@ -123,6 +123,7 @@ export function configureUnifiedShipmentSave(resource: SingleRecordResource, joi
     if (group.saving) throw new Error('Дождитесь завершения сохранения ТС.');
     group.saving = true;
     try {
+      group.onSavingChange?.(true);
       if (!resource.isNewRecord || group.keys.length < 2) return await save(prepareVehicle(resource, data), options);
       const rows: Record<string, unknown>[] = [];
       const drafts = [...group.keys];
@@ -158,6 +159,7 @@ export function configureUnifiedShipmentSave(resource: SingleRecordResource, joi
       return result;
     } finally {
       group.saving = false;
+      group.onSavingChange?.(false);
     }
   };
   resource.on('saved', (data: VehicleRow | VehicleRow[]) => {

@@ -232,6 +232,24 @@ describe('refreshShipmentConsumers', () => {
 });
 
 describe('bindShipmentSaveLifecycle', () => {
+  it('сохраняет отметку о новых правках во время загрузки ТС после записи', async () => {
+    const engine = new FlowEngine();
+    const resource = engine.createResource(SingleRecordResource);
+    const changes = new Set(['invoice_number']);
+    resource.save = vi.fn(async () => undefined);
+    resource.refresh = vi.fn(async () => {
+      changes.add('declaration_number');
+    });
+    bindShipmentSaveLifecycle(resource, { resetUserModifiedFields: () => changes.clear() }, engine, vi.fn());
+
+    await resource.save({ id: 1 });
+    // The native edit form clears the submitted fields before it requests the saved record.
+    changes.clear();
+    await resource.refresh();
+
+    expect(changes).toEqual(new Set(['declaration_number']));
+  });
+
   function createScenario() {
     const events: string[] = [];
     const dirtyFields = new Set<string>();
