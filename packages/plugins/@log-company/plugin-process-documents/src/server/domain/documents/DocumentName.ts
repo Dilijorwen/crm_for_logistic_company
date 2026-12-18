@@ -100,3 +100,55 @@ export function createUniqueDocumentName(requested: string, existingNames: Itera
   }
   return isFile ? `${base} (${index})${extension}` : `${base} (${index})`;
 }
+
+export function windowsName(title: string): string {
+  let opening = true;
+  const name = title
+    .normalize('NFC')
+    .replace(/"/g, () => {
+      opening = !opening;
+      return opening ? '»' : '«';
+    })
+    .replace(/[<>:/\\|?*]|\p{Cc}|\p{Cs}/gu, '_')
+    .trim()
+    .replace(/[. ]+$/, '');
+  if (!name) return '_';
+  return /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(name) ? '_' + name : name;
+}
+
+function utf8Length(character: string): number {
+  const code = character.codePointAt(0) ?? 0;
+  return code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+}
+
+// Keep the CRM limit and allow extraction on filesystems with a 255-byte component limit.
+function fitDocumentName(base: string, suffix: string): string {
+  let bytes = 255;
+  for (const character of suffix) bytes -= utf8Length(character);
+  let end = 0;
+  for (const character of base) {
+    bytes -= utf8Length(character);
+    if (bytes < 0 || end + character.length + suffix.length > 200) break;
+    end += character.length;
+  }
+  const stem = base.slice(0, end).replace(/[. ]+$/, '');
+  return windowsName((stem || '_') + suffix);
+}
+
+export function uniqueWindowsName(title: string, file: boolean, names: Map<string, number>) {
+  const clean = windowsName(title);
+  const dot = file ? clean.lastIndexOf('.') : -1;
+  const extension = dot > 0 && clean.length - dot < 20 ? clean.slice(dot) : '';
+  const base = clean.slice(0, clean.length - extension.length);
+  const candidate = (index: number) => {
+    const suffix = (index === 1 ? '' : ' (' + index + ')') + extension;
+    return fitDocumentName(base, suffix);
+  };
+  let name = candidate(1);
+  const key = name.toLowerCase();
+  let index = names.get(key) ?? 1;
+  while (names.has(name.toLowerCase())) name = candidate(++index);
+  names.set(key, index);
+  names.set(name.toLowerCase(), 1);
+  return name;
+}

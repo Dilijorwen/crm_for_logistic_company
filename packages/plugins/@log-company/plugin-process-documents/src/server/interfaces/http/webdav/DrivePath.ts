@@ -8,27 +8,12 @@
  */
 
 import type { DriveEntry, DriveFolder } from '../../../application/DocumentDrive';
-import { isDocumentNameSegment } from '../../../domain/documents/DocumentName';
+import { isDocumentNameSegment, windowsName, uniqueWindowsName } from '../../../domain/documents/DocumentName';
 
 export class DavError extends Error {
   constructor(readonly status: number) {
     super('Ошибка доступа к сетевому диску');
   }
-}
-
-function windowsName(title: string): string {
-  let opening = true;
-  const name = title
-    .normalize('NFC')
-    .replace(/"/g, () => {
-      opening = !opening;
-      return opening ? '»' : '«';
-    })
-    .replace(/[<>:/\\|?*]|\p{Cc}/gu, '_')
-    .trim()
-    .replace(/[. ]+$/, '');
-  if (!name) return '_';
-  return /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name) ? '_' + name : name;
 }
 
 export function drivePath(uri: string): string[] {
@@ -49,24 +34,9 @@ export function drivePath(uri: string): string[] {
 }
 
 export function driveNames(entries: DriveEntry[]) {
-  const names = new Set<string>();
+  const names = new Map<string, number>();
   return entries.map((entry) => {
-    const title = windowsName(entry.title);
-    const dot = entry.kind === 'file' ? title.lastIndexOf('.') : -1;
-    const extension = dot > 0 && title.length - dot < 20 ? title.slice(dot) : '';
-    const base = title.slice(0, title.length - extension.length);
-    let name: string;
-    let index = 1;
-    do {
-      const suffix = (index === 1 ? '' : ' (' + index + ')') + extension;
-      name =
-        base
-          .slice(0, 200 - suffix.length)
-          .replace(/[\uD800-\uDBFF]$/, '')
-          .replace(/[. ]+$/, '') + suffix;
-      index++;
-    } while (names.has(name.toLowerCase()));
-    names.add(name.toLowerCase());
+    const name = uniqueWindowsName(entry.title, entry.kind === 'file', names);
     if (entry.kind === 'file' && entry.replace && entry.replace.title !== name) {
       return { name, entry: { ...entry, replace: undefined } };
     }
