@@ -474,7 +474,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Удалить ТС и карточки ДТ' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Удалить процессы, ТС и карточки ДТ' }));
     expect(await screen.findByRole('heading', { name: 'Удаление ТС и карточек ДТ' })).toBeVisible();
   });
 
@@ -489,7 +489,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await model.dispatchEvent('beforeRender');
     render(<MemoryRouter>{model.render()}</MemoryRouter>);
 
-    expect(screen.queryByRole('button', { name: 'Удалить ТС и карточки ДТ' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Удалить процессы, ТС и карточки ДТ' })).not.toBeInTheDocument();
   });
 
   it('allows the native administrator without the legacy ACL React provider', async () => {

@@ -15,16 +15,24 @@ import { QueryTypes } from 'sequelize';
 import type { WorkspaceDeletionRecord } from '../../../../shared/workspaceDeletion';
 import {
   WorkspaceDeletionError,
+  type ProcessDeletionMembers,
   type WorkspaceDeletionLink,
   type WorkspaceDeletionSession,
   type WorkspaceDeletionSelection,
   type WorkspaceDeletionUnitOfWork,
 } from '../../../application/logistics/DeleteWorkspaceShipments';
 
+import { lockTripNumbers, readProcessCardNumbers, readTripNumbers } from './TransportTripNumbers';
+
 interface Permission {
-  params?: { filter?: Filter; fields?: string[] };
+  params?: { filter?: Filter; fields?: string[]; whitelist?: string[]; blacklist?: string[] };
 }
 type AuthorizedContext = Context & { can?: (request: { resource: string; action: string }) => Permission | null };
+
+function permitsField(permission: Permission, name: string) {
+  const { fields, whitelist, blacklist } = permission.params ?? {};
+  return (!fields || fields.includes(name)) && (!whitelist || whitelist.includes(name)) && !blacklist?.includes(name);
+}
 
 class DeletionSession implements WorkspaceDeletionSession {
   constructor(
@@ -32,6 +40,54 @@ class DeletionSession implements WorkspaceDeletionSession {
     private readonly context: AuthorizedContext,
     private readonly transaction: Transaction,
   ) {}
+
+  private async visibleWorkspaceRows(permission: Permission, runIds: string[]) {
+    const scope = await this.permissionFilter(permission);
+    if (!scope || !runIds.length) return;
+    const rows: Model[] = await this.db.getRepository('logistics_work_items').find({
+      fields: ['id'],
+      filter: { $and: [{ run_id: { $in: [...new Set(runIds)] } }, scope] },
+      transaction: this.transaction,
+    });
+    return new Set(rows.map((row) => String(row.get('id'))));
+  }
+
+  async processMembers(numbers: string[], lock: boolean): Promise<ProcessDeletionMembers[]> {
+    const permission = this.context.can?.({ resource: 'logistics_work_items', action: 'list' });
+    if (!permission || !numbers.length || this.db.sequelize.getDialect() !== 'postgres') return [];
+    if (lock) await lockTripNumbers(this.db, this.transaction);
+    const rows = await this.db.sequelize.query<{ number: string; run: string; card: string | null }>(
+      `SELECT p.trip_number::text AS number, p.transport_run_id::text AS run, s.shipment_id::text AS card
+       FROM logistics_trip_memberships p
+       LEFT JOIN transport_run_shipments s ON p.transport_run_id = s.transport_run_id
+       WHERE p.trip_number IN (:numbers)
+       ORDER BY p.trip_number, p.transport_run_id, s.shipment_id`,
+      { replacements: { numbers }, transaction: this.transaction, type: QueryTypes.SELECT },
+    );
+    const ids = await this.visibleWorkspaceRows(
+      permission,
+      rows.map(({ run }) => run),
+    );
+    const hidden = new Set<string>();
+    if (ids) {
+      for (const { number, run, card } of rows) {
+        if (!ids.has(`${run}:${card ?? 0}`)) hidden.add(number);
+      }
+    }
+    const groups = new Map<string, { runs: Set<string>; cards: Set<string> }>();
+    for (const { number, run, card } of rows) {
+      if (hidden.has(number)) continue;
+      const group = groups.get(number) ?? { runs: new Set<string>(), cards: new Set<string>() };
+      group.runs.add(run);
+      if (card) group.cards.add(card);
+      groups.set(number, group);
+    }
+    return [...groups].map(([number, group]) => ({
+      number,
+      runIds: [...group.runs],
+      shipmentIds: [...group.cards],
+    }));
+  }
 
   async select(rowIds: string[]): Promise<WorkspaceDeletionSelection> {
     const rows = await this.db.getRepository('logistics_work_items').find({
@@ -113,25 +169,50 @@ class DeletionSession implements WorkspaceDeletionSession {
     kind: 'run' | 'shipment',
     action: 'list' | 'destroy',
     ids: string[],
+    links: WorkspaceDeletionLink[] = [],
   ): Promise<Map<string, WorkspaceDeletionRecord>> {
     if (!ids.length) return new Map();
     const [resource, numberField] =
-      kind === 'run' ? ['transport_runs', 'run_number'] : ['shipments', 'shipment_number'];
+      kind === 'run' ? ['transport_runs', 'registration_number_input'] : ['shipments', 'shipment_number'];
     const permission = this.context.can?.({ resource, action });
     if (!permission) return new Map();
     const scope = await this.permissionFilter(permission);
     const selection = { id: { $in: ids } };
-    const canReadNumber =
-      action === 'list' && (!permission.params?.fields || permission.params.fields.includes(numberField));
+    const canReadNumber = action === 'list' && permitsField(permission, numberField);
     const rows: Model[] = await this.db.getRepository(resource).find({
       filter: scope ? { $and: [selection, scope] } : selection,
-      fields: canReadNumber ? ['id', numberField] : ['id'],
+      fields: canReadNumber && this.db.getCollection(resource).hasField(numberField) ? ['id', numberField] : ['id'],
       transaction: this.transaction,
     });
-    return new Map(
+    const workspace =
+      canReadNumber && kind === 'shipment' && links.length && this.db.sequelize.getDialect() === 'postgres'
+        ? this.context.can?.({ resource: 'logistics_work_items', action: 'list' })
+        : null;
+    const linked = new Set(links.map((link) => link.shipmentId));
+    const owner = new Map<string, string>();
+    if (workspace && permitsField(workspace, numberField)) {
+      const visible = await this.visibleWorkspaceRows(
+        workspace,
+        links.map((link) => link.runId),
+      );
+      for (const { runId, shipmentId } of links) {
+        if (!visible || visible.has(`${runId}:${shipmentId}`)) owner.set(shipmentId, runId);
+      }
+    }
+    const owners = [...new Set(rows.flatMap((row) => owner.get(String(row.get('id'))) ?? []))];
+    const tripNumbers = owners.length
+      ? await readTripNumbers(this.db, this.transaction, owners)
+      : new Map<string, number>();
+    const cardNumbers = owners.length
+      ? await readProcessCardNumbers(this.db, this.transaction, owners)
+      : new Map<string, number>();
+    return new Map<string, WorkspaceDeletionRecord>(
       rows.map((row) => {
         const id = String(row.get('id'));
-        const number = canReadNumber ? row.get(numberField) : null;
+        const localNumber = cardNumbers.get(id);
+        const process = tripNumbers.get(owner.get(id) ?? '');
+        if (process && localNumber) return [id, { id, number: String(localNumber), processNumber: String(process) }];
+        const number = canReadNumber && !(workspace && linked.has(id)) ? row.get(numberField) : null;
         return [id, { id, number: number == null ? '—' : String(number) }];
       }),
     );

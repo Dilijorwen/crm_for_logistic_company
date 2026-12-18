@@ -13,34 +13,36 @@ import React, { useCallback, useId, useState } from 'react';
 import {
   deletionPageSize,
   type DeletionRun,
+  type DeletionProcess,
   type DeletionShipment,
   type WorkspaceDeletionApi,
 } from '../api/WorkspaceDeletionApi';
-import type { WorkspaceDeletionBlockReason, WorkspaceDeletionRecord } from '../../../../shared/workspaceDeletion';
+import {
+  WORKSPACE_DELETION_LIMIT,
+  type WorkspaceDeletionBlockReason,
+  type WorkspaceDeletionRecord,
+} from '../../../../shared/workspaceDeletion';
 import { useDeletionPage } from '../model/useDeletionPage';
+import type { RecordSelection } from '../model/useDeletionSelection';
 
 const deletionBlockMessage: Record<WorkspaceDeletionBlockReason, string> = {
+  processForbidden: 'Для удаления процесса нужны права на все его ТС и карточки ДТ.',
+  partialProcess: 'На странице показана только часть процесса. Отметьте нужные ТС и карточки ДТ отдельно.',
+  tooLarge: `В процессе больше ${WORKSPACE_DELETION_LIMIT} записей. Удалите часть отдельно.`,
   notFound: 'Запись больше недоступна. Обновите список.',
   forbidden: 'Нет права на удаление.',
   linkedRunForbidden: 'Для удаления нужен доступ ко всем ТС этой карточки ДТ.',
 };
 
-export interface RecordSelection {
-  selected: ReadonlyMap<string, WorkspaceDeletionRecord>;
-  isBusy: boolean;
-  isAtLimit: boolean;
-  toggle: (record: WorkspaceDeletionRecord, checked: boolean) => void;
-}
-
-function DeletionCheckbox({
+function DeletionCheckbox<T extends WorkspaceDeletionRecord>({
   title,
   record,
   selection,
   children,
 }: {
   title: string;
-  record: WorkspaceDeletionRecord & { blockReason: WorkspaceDeletionBlockReason | null };
-  selection: RecordSelection;
+  record: T & { blockReason: WorkspaceDeletionBlockReason | null };
+  selection: RecordSelection<T>;
   children: React.ReactNode;
 }) {
   const descriptionId = useId();
@@ -51,7 +53,11 @@ function DeletionCheckbox({
       className="workspace-deletion__choice"
       aria-label={title}
       aria-describedby={reason ? descriptionId : undefined}
-      disabled={selection.isBusy || (!checked && (Boolean(reason) || selection.isAtLimit))}
+      disabled={
+        selection.isBusy ||
+        selection.inherited?.has(record.id) ||
+        (!checked && (Boolean(reason) || selection.isAtLimit))
+      }
       checked={checked}
       onChange={(event) => selection.toggle(record, event.target.checked)}
     >
@@ -67,13 +73,32 @@ function DeletionCheckbox({
   );
 }
 
+export function ProcessChoice({
+  process,
+  selection,
+}: {
+  process: DeletionProcess;
+  selection: RecordSelection<DeletionProcess>;
+}) {
+  return (
+    <DeletionCheckbox record={process} selection={selection} title={`Отметить процесс №${process.number} целиком`}>
+      <Typography.Text strong>Процесс №{process.number} целиком</Typography.Text>
+      {!process.blockReason && (
+        <Typography.Text type="secondary">
+          Удалить все ТС ({process.runs.length}) и карточки ДТ ({process.shipments.length}) этого процесса.
+        </Typography.Text>
+      )}
+    </DeletionCheckbox>
+  );
+}
+
 export function ShipmentChoice({ row, selection }: { row: DeletionShipment; selection: RecordSelection }) {
   return (
     <DeletionCheckbox record={row} selection={selection} title={`Отметить карточку ДТ №${row.number}`}>
       <Typography.Text strong>Карточка ДТ №{row.number}</Typography.Text>
       {row.client !== '—' && <Typography.Text>{row.client}</Typography.Text>}
       <Typography.Text type="secondary">
-        Инвойс {row.invoice} · ДТ {row.declaration} · ЗВ {row.application}
+        Инвойс {row.invoice} · {row.declaration === '—' ? 'ЗВ ' + row.application : 'ДТ ' + row.declaration}
       </Typography.Text>
     </DeletionCheckbox>
   );
@@ -131,12 +156,12 @@ function RunShipments({
   run: DeletionRun;
   selection: RecordSelection;
 }) {
-  const load = useCallback((page: number) => api.linkedShipments(run.id, page), [api, run.id]);
+  const load = useCallback((page: number) => api.linkedShipments(run, page), [api, run]);
   const state = useDeletionPage(load);
   return (
     <DeletionList
       state={state}
-      paginationLabel={`Страницы карточек ДТ ТС №${run.number}`}
+      paginationLabel={`Страницы карточек ДТ ТС ${run.number}`}
       empty="У ТС нет доступных карточек ДТ."
       error="Не удалось загрузить карточки ДТ ТС."
     >
@@ -175,11 +200,9 @@ export function RunChoice({
       className={selected ? 'workspace-deletion__run workspace-deletion__run--selected' : 'workspace-deletion__run'}
     >
       <div className="workspace-deletion__run-heading">
-        <DeletionCheckbox record={run} selection={runSelection} title={`Отметить ТС №${run.number}`}>
-          <Typography.Text strong>ТС №{run.number}</Typography.Text>
-          <Typography.Text type="secondary">
-            {run.transport} · {run.registration}
-          </Typography.Text>
+        <DeletionCheckbox record={run} selection={runSelection} title={`Отметить ТС ${run.number}`}>
+          <Typography.Text strong>ТС {run.number}</Typography.Text>
+          <Typography.Text type="secondary">{run.transport}</Typography.Text>
           {(run.managers !== '—' || run.declarants !== '—') && (
             <Typography.Text type="secondary">
               Менеджеры {run.managers} · Декларанты {run.declarants}
@@ -190,7 +213,7 @@ export function RunChoice({
           <Button
             type="text"
             className="workspace-deletion__run-toggle"
-            aria-label={`Карточки ДТ ТС №${run.number}`}
+            aria-label={`Карточки ДТ ТС ${run.number}`}
             aria-controls={shipmentsId}
             aria-expanded={isExpanded}
             icon={isExpanded ? <DownOutlined /> : <RightOutlined />}

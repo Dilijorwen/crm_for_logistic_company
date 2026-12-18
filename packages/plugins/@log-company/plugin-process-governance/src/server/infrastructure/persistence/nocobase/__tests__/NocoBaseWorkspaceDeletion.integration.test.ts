@@ -23,6 +23,7 @@ describe('workspace deletion transaction with real repositories', () => {
       name: 'transport_runs',
       fields: [
         { name: 'run_number', type: 'integer' },
+        { name: 'registration_number_input', type: 'string' },
         {
           name: 'shipments',
           type: 'belongsToMany',
@@ -63,8 +64,8 @@ describe('workspace deletion transaction with real repositories', () => {
     });
     await db.getRepository('transport_runs').create({
       values: [
-        { id: 10, run_number: 46, shipments: [100, 101] },
-        { id: 11, run_number: 47, shipments: [100] },
+        { id: 10, run_number: 46, registration_number_input: 'А123', shipments: [100, 101] },
+        { id: 11, run_number: 47, registration_number_input: 'С789', shipments: [100] },
       ],
     });
     await db
@@ -90,11 +91,11 @@ describe('workspace deletion transaction with real repositories', () => {
     const preview = await deletion().previewSelection(selection);
 
     expect(preview).toMatchObject({
-      runs: [{ id: '10', number: '46' }],
+      runs: [{ id: '10', number: 'А123' }],
       shipments: [{ id: '100', number: '48' }],
       standaloneShipments: [{ id: '101', number: '49' }],
-      affectedRuns: [{ id: '11', number: '47' }],
-      emptiedRuns: [{ id: '11', number: '47' }],
+      affectedRuns: [{ id: '11', number: 'С789' }],
+      emptiedRuns: [{ id: '11', number: 'С789' }],
     });
     expect(await db.getRepository('transport_run_shipments').count()).toBe(3);
     await expect(deletion().executeSelection({ ...selection, expectedRevision: preview.revision })).resolves.toEqual(
@@ -117,6 +118,23 @@ describe('workspace deletion transaction with real repositories', () => {
     expect(await db.getRepository('transport_runs').count()).toBe(2);
     expect(await db.getRepository('shipments').count()).toBe(2);
     expect(await db.getRepository('transport_run_shipments').count()).toBe(4);
+  });
+
+  it('останавливает удаление одного ТС, если к нему привязали ещё одну общую карточку', async () => {
+    const selection = { runIds: ['11'], shipmentIds: [] };
+    const preview = await deletion().previewSelection(selection);
+    await db.getRepository('transport_runs.shipments', 11).add(101);
+    const current = await deletion().previewSelection(selection);
+    expect(preview.standaloneShipments).toEqual([]);
+    expect(current.standaloneShipments).toEqual([]);
+    await expect(
+      deletion().executeSelection({ ...selection, expectedRevision: preview.revision }),
+    ).rejects.toMatchObject({ code: 'SELECTION_CHANGED' });
+    expect(await db.getRepository('transport_runs').findById(11)).toBeTruthy();
+    expect(await db.getRepository('transport_run_shipments').count()).toBe(4);
+    await deletion().executeSelection({ ...selection, expectedRevision: current.revision });
+    expect(await db.getRepository('transport_runs').count()).toBe(1);
+    expect(await db.getRepository('shipments').count()).toBe(2);
   });
 
   it('не раскрывает скрытую поставку и скрытый номер в результатах предпросмотра', async () => {

@@ -16,6 +16,7 @@ import {
 
 function setup(emptyRuns: string[] = []) {
   const session: WorkspaceDeletionSession = {
+    processMembers: vi.fn(async () => []),
     select: vi.fn(async () => ({ shipmentIds: ['100'], runIds: ['10', '11'] })),
     lockSelection: vi.fn(async ({ shipmentIds }) => ({ shipmentIds, runIds: shipmentIds.length ? ['10', '11'] : [] })),
     findLinks: vi.fn(async () => []),
@@ -132,5 +133,92 @@ describe('Удаление отмеченных записей', () => {
     });
     expect(session.detachShipments).not.toHaveBeenCalled();
     expect(session.destroyShipments).not.toHaveBeenCalled();
+  });
+});
+
+describe('Удаление процесса целиком', () => {
+  const members = { number: '7', runIds: ['10', '11'], shipmentIds: ['100'] };
+  const selection = { processNumbers: ['7'], runIds: [], shipmentIds: [] };
+
+  function prepare() {
+    const { useCase, session } = setup();
+    vi.mocked(session.processMembers).mockResolvedValue([members]);
+    vi.mocked(session.findLinks).mockImplementation(async ({ runIds, shipmentIds }) =>
+      members.runIds
+        .filter((runId) => runIds.includes(runId) || shipmentIds.includes('100'))
+        .map((runId) => ({ runId, shipmentId: '100' })),
+    );
+    vi.mocked(session.permittedRecords).mockImplementation(
+      async (_, __, ids) => new Map(ids.map((id) => [id, { id, number: id }])),
+    );
+    vi.mocked(session.revision).mockReturnValue('a'.repeat(64));
+    return { useCase, session };
+  }
+
+  it('проверяет состав под блокировкой и удаляет общую карточку один раз при смешанном выборе', async () => {
+    const { useCase, session } = prepare();
+    const mixed = { ...selection, runIds: ['10', '12'], shipmentIds: ['100', '101'] };
+    const preview = await useCase.previewSelection(mixed);
+    expect(preview.processNumbers).toEqual(['7']);
+    expect(preview.runs.map(({ id }) => id)).toEqual(['10', '11', '12']);
+    expect(preview.shipments.map(({ id }) => id)).toEqual(['100', '101']);
+    await useCase.executeSelection({ ...mixed, expectedRevision: preview.revision });
+    expect(session.processMembers).toHaveBeenLastCalledWith(['7'], true);
+    expect(session.destroyShipments).toHaveBeenCalledWith(['100', '101']);
+    expect(session.destroyRuns).toHaveBeenCalledWith(['10', '12', '11']);
+  });
+
+  it('подтверждает число уникальных ТС и карточек доступного процесса', async () => {
+    const { useCase } = prepare();
+    expect(await useCase.selectionAvailability(selection)).toEqual({
+      processes: { '7': null },
+      processSizes: { '7': { runs: 2, shipments: 1 } },
+      runs: {},
+      shipments: {},
+    });
+  });
+
+  it('не раскрывает состав при отказе в удалении одного из ТС и останавливает всю операцию', async () => {
+    const { useCase, session } = prepare();
+    const preview = await useCase.previewSelection(selection);
+    vi.mocked(session.permittedRecords).mockImplementation(
+      async (_, action, ids) =>
+        new Map(ids.filter((id) => action !== 'destroy' || id !== '11').map((id) => [id, { id, number: id }])),
+    );
+    expect(await useCase.selectionAvailability(selection)).toEqual({
+      processes: { '7': 'processForbidden' },
+      runs: {},
+      shipments: {},
+    });
+    await expect(useCase.executeSelection({ ...selection, expectedRevision: preview.revision })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(session.detachShipments).not.toHaveBeenCalled();
+    expect(session.destroyRuns).not.toHaveBeenCalled();
+  });
+
+  it('не удаляет устаревший набор, если за время получения блокировок добавилась карточка', async () => {
+    const { useCase, session } = prepare();
+    const preview = await useCase.previewSelection(selection);
+    vi.mocked(session.processMembers).mockImplementation(async (_, lock) =>
+      lock ? [{ ...members, shipmentIds: ['100', '101'] }] : [members],
+    );
+    await expect(useCase.executeSelection({ ...selection, expectedRevision: preview.revision })).rejects.toMatchObject({
+      code: 'SELECTION_CHANGED',
+    });
+    expect(session.detachShipments).not.toHaveBeenCalled();
+    expect(session.destroyRuns).not.toHaveBeenCalled();
+  });
+
+  it('требует проверку перед удалением и отклоняет несуществующий или неверный номер', async () => {
+    const { useCase, session } = setup();
+    await expect(useCase.executeSelection(selection)).rejects.toMatchObject({ code: 'INVALID_SELECTION' });
+    for (const processNumbers of [null, ['0'], [5], ['2147483648'], '5']) {
+      await expect(useCase.previewSelection({ ...selection, processNumbers })).rejects.toMatchObject({
+        code: 'INVALID_SELECTION',
+      });
+    }
+    await expect(useCase.previewSelection(selection)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(session.lockSelection).not.toHaveBeenCalled();
   });
 });

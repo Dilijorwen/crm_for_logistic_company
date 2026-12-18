@@ -297,6 +297,25 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     expect(runIds.some((id) => numbers.has(id))).toBe(false);
   });
 
+  it('согласует номера карточек в подтверждении удаления с доступом к рабочему списку', async () => {
+    const { shipmentId, number } = await createProcess(1);
+    const selection = { runIds: [], shipmentIds: [shipmentId] };
+    async function preview(workspace: object | null) {
+      const context = {
+        state: {},
+        get: () => '+00:00',
+        can: ({ resource }: { resource: string }) => (resource === 'logistics_work_items' ? workspace : {}),
+      } as unknown as Context;
+      const deletion = new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(db, context));
+      return (await deletion.previewSelection(selection)).shipments;
+    }
+
+    expect(await preview({})).toEqual([{ id: shipmentId, number: '1', processNumber: String(number) }]);
+    expect(await preview(null)).toEqual([{ id: shipmentId, number: '50' }]);
+    expect(await preview({ params: { fields: ['id'] } })).toEqual([{ id: shipmentId, number: '—' }]);
+    expect(await preview({ params: { filter: { run_id: -1 } } })).toEqual([{ id: shipmentId, number: '—' }]);
+  });
+
   it('сохраняет номер и общую переписку при замене последней ДТ новой в одной форме', async () => {
     const {
       runIds: [runId],
@@ -338,6 +357,30 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     expect(cards.map((card) => String(card.get('id')))).toEqual([child.shipmentId]);
     expect(await db.sequelize.transaction((transaction) => readTripNumbers(db, transaction))).toEqual(before);
     expect(transfers).toEqual(earlierTransfers);
+  });
+
+  it('проверяет полный состав процесса при подтверждении и удаляет все его ТС и карточки', async () => {
+    const { runIds, shipmentId, number } = await createProcess(2);
+    const deletion = new DeleteWorkspaceShipments(
+      new NocoBaseWorkspaceDeletion(db, { can: () => ({}) } as unknown as Context),
+    );
+    const selection = { processNumbers: [String(number)], runIds: [], shipmentIds: [] };
+    const first = await deletion.previewSelection(selection);
+    expect(first.runs).toHaveLength(2);
+    expect(first.shipments).toEqual([{ id: shipmentId, number: '1', processNumber: String(number) }]);
+    const added = await db.getRepository('shipments').create({ values: { shipment_number: 52 } });
+    const newCard = String(added.get('id'));
+    await db.getRepository('transport_runs.shipments', runIds[1]).add(newCard);
+    await expect(deletion.executeSelection({ ...selection, expectedRevision: first.revision })).rejects.toMatchObject({
+      code: 'SELECTION_CHANGED',
+    });
+    const updated = await deletion.previewSelection(selection);
+    expect(updated.runs).toHaveLength(2);
+    expect(updated.shipments).toHaveLength(2);
+    await deletion.executeSelection({ ...selection, expectedRevision: updated.revision });
+    expect(await db.getRepository('transport_runs').count({ filter: { id: { $in: runIds } } })).toBe(0);
+    expect(await db.getRepository('shipments').count({ filter: { id: { $in: [shipmentId, newCard] } } })).toBe(0);
+    await expect(deletion.previewSelection(selection)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });
 

@@ -15,13 +15,22 @@ export const SHARED_DOCUMENTS_CONFLICT = {
 } as const;
 
 export interface WorkspaceDeletionInput {
+  processNumbers?: string[];
   runIds: string[];
   shipmentIds: string[];
 }
 
-export type WorkspaceDeletionBlockReason = 'notFound' | 'forbidden' | 'linkedRunForbidden';
+export type WorkspaceDeletionBlockReason =
+  | 'notFound'
+  | 'forbidden'
+  | 'linkedRunForbidden'
+  | 'processForbidden'
+  | 'partialProcess'
+  | 'tooLarge';
 
 export interface WorkspaceDeletionAvailability {
+  processes?: Record<string, WorkspaceDeletionBlockReason | null>;
+  processSizes?: Record<string, { runs: number; shipments: number }>;
   runs: Record<string, WorkspaceDeletionBlockReason | null>;
   shipments: Record<string, WorkspaceDeletionBlockReason | null>;
 }
@@ -29,9 +38,11 @@ export interface WorkspaceDeletionAvailability {
 export interface WorkspaceDeletionRecord {
   id: string;
   number: string;
+  processNumber?: string;
 }
 
 export interface WorkspaceDeletionPreview {
+  processNumbers?: string[];
   runs: WorkspaceDeletionRecord[];
   shipments: WorkspaceDeletionRecord[];
   standaloneShipments: WorkspaceDeletionRecord[];

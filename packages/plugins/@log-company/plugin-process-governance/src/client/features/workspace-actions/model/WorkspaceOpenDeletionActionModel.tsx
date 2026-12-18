@@ -19,6 +19,7 @@ export function useWorkspaceDeletionPermissions() {
   const { allowAll, parseAction } = useACLRoleContext();
   const can = (path: string) => Boolean(allowAll || parseAction(path, { ignoreScope: true }));
   return {
+    canReadProcesses: can('logistics_work_items:list'),
     canReadRuns: can('transport_runs:list'),
     canReadShipments: can('shipments:list'),
     canOpen: can('transport_runs:destroy') || can('shipments:destroy'),
@@ -34,7 +35,7 @@ function WorkspaceOpenDeletionButton({ permitted, disabled }: { permitted?: bool
         danger
         disabled={disabled}
         icon={<DeleteOutlined aria-hidden />}
-        aria-label="Удалить ТС и карточки ДТ"
+        aria-label="Удалить процессы, ТС и карточки ДТ"
         onClick={() => navigate(WORKSPACE_DELETION_PATH)}
       />
     </Tooltip>
@@ -51,7 +52,7 @@ export class LogisticsWorkspaceOpenDeletionActionModel extends ActionModel {
 }
 
 LogisticsWorkspaceOpenDeletionActionModel.define({
-  label: 'Удалить ТС и карточки ДТ',
+  label: 'Удалить процессы, ТС и карточки ДТ',
   hide: (context) => !isWorkspaceContext(context),
 });
 

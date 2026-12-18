@@ -28,23 +28,26 @@ import { useWorkspaceDeletionPermissions } from '../../../features/workspace-act
 import { notifyWorkspaceChanged } from '../../../shared/lib';
 import { WorkspaceDeletionApi } from '../api/WorkspaceDeletionApi';
 import { useDeletionPage } from '../model/useDeletionPage';
-import { DeletionList, type RecordSelection, RunChoice, ShipmentChoice } from './WorkspaceDeletionRecords';
+import { useDeletionSelection } from '../model/useDeletionSelection';
+import { DeletionList, ProcessChoice, RunChoice, ShipmentChoice } from './WorkspaceDeletionRecords';
 import './workspaceDeletion.less';
 
-type Selection = Record<'runs' | 'shipments', Map<string, WorkspaceDeletionRecord>>;
-
-function emptySelection(): Selection {
-  return { runs: new Map(), shipments: new Map() };
-}
-
-function SelectionSummary({ records, label }: { records: readonly WorkspaceDeletionRecord[]; label: string }) {
+function SelectionSummary({
+  records,
+  label,
+  vehicles,
+}: {
+  records: readonly WorkspaceDeletionRecord[];
+  label: string;
+  vehicles?: boolean;
+}) {
   if (!records.length) return null;
   return (
     <Flex vertical gap={2}>
       <Typography.Text strong>
         {label} ({records.length})
       </Typography.Text>
-      <Typography.Text type="secondary">{deletionRecordNumbers(records)}</Typography.Text>
+      <Typography.Text type="secondary">{deletionRecordNumbers(records, vehicles)}</Typography.Text>
     </Flex>
   );
 }
@@ -64,40 +67,27 @@ function WorkspaceDeletionContent() {
   const { message } = App.useApp();
   const navigate = useNavigate();
   const { token } = theme.useToken();
-  const { canReadRuns, canReadShipments, canOpen } = useWorkspaceDeletionPermissions();
-  const [selected, setSelected] = useState<Selection>(emptySelection);
+  const { canReadProcesses, canReadRuns, canReadShipments, canOpen } = useWorkspaceDeletionPermissions();
+  const canGroup = canReadProcesses && canReadRuns && canReadShipments;
   const [review, setReview] = useState<{ selection: WorkspaceDeletionInput; preview: WorkspaceDeletionPreview }>();
   const [isReviewing, setReviewing] = useState(false);
   const [isDeleting, setDeleting] = useState(false);
   const [error, setError] = useState<string>();
   const operation = useRef(false);
-  const loadRuns = useCallback((page: number) => api.runs(page), [api]);
+  const loadRuns = useCallback((page: number) => api.groups(page, canGroup), [api, canGroup]);
   const loadShipments = useCallback((page: number) => api.standaloneShipments(page), [api]);
   const runs = useDeletionPage(canOpen && canReadRuns ? loadRuns : undefined);
   const standalone = useDeletionPage(canOpen && canReadShipments ? loadShipments : undefined);
-  const total = selected.runs.size + selected.shipments.size;
   const isBusy = isReviewing || Boolean(review) || isDeleting;
+
+  const { input, selected, processes, reset, processSelection, runSelection, shipmentSelection } = useDeletionSelection(
+    isBusy,
+    setError,
+  );
+  const { total } = selected;
 
   function goBack() {
     navigate(WORKSPACE_PATH);
-  }
-
-  function recordSelection(key: keyof Selection): RecordSelection {
-    return {
-      selected: selected[key],
-      isBusy,
-      isAtLimit: total >= WORKSPACE_DELETION_LIMIT,
-      toggle(record, checked) {
-        setError(undefined);
-        setSelected((previous) => {
-          if (checked && previous.runs.size + previous.shipments.size >= WORKSPACE_DELETION_LIMIT) return previous;
-          const next = new Map(previous[key]);
-          if (checked) next.set(record.id, record);
-          else next.delete(record.id);
-          return { ...previous, [key]: next };
-        });
-      },
-    };
   }
 
   async function openReview() {
@@ -105,9 +95,20 @@ function WorkspaceDeletionContent() {
     operation.current = true;
     setReviewing(true);
     setError(undefined);
-    const selection = { runIds: [...selected.runs.keys()], shipmentIds: [...selected.shipments.keys()] };
     try {
-      setReview({ selection, preview: await api.preview(selection) });
+      const preview = await api.preview(input);
+      if (
+        processes.size &&
+        (preview.processNumbers?.length !== processes.size ||
+          preview.runs.length !== selected.runs.size ||
+          preview.shipments.length !== selected.shipments.size ||
+          preview.runs.some(({ id }) => !selected.runs.has(id)) ||
+          preview.shipments.some(({ id }) => !selected.shipments.has(id)))
+      ) {
+        setError('Состав процесса изменился. Обновите список и отметьте процессы заново.');
+        return;
+      }
+      setReview({ selection: input, preview });
     } catch (reason) {
       setError(workspaceDeletionError(reason, 'Не удалось проверить удаление. Повторите попытку.'));
     } finally {
@@ -134,9 +135,6 @@ function WorkspaceDeletionContent() {
     }
   }
 
-  const runSelection = recordSelection('runs');
-  const shipmentSelection = recordSelection('shipments');
-  const numberOfRuns = runs.current?.data?.total;
   const numberOfStandalone = standalone.current?.data?.total;
 
   return (
@@ -155,7 +153,7 @@ function WorkspaceDeletionContent() {
           <Button type="text" icon={<ArrowLeftOutlined />} disabled={isBusy} onClick={goBack}>
             К рабочему списку
           </Button>
-          <Typography.Title level={1}>Удаление ТС и карточек ДТ</Typography.Title>
+          <Typography.Title level={1}>Удаление процессов, ТС и карточек ДТ</Typography.Title>
           <Typography.Text type="secondary">Отметьте записи и проверьте последствия перед удалением.</Typography.Text>
         </header>
         {error && <Alert className="workspace-deletion__error" type="error" showIcon message={error} />}
@@ -170,27 +168,38 @@ function WorkspaceDeletionContent() {
                 <section aria-labelledby="workspace-deletion-runs">
                   <div className="workspace-deletion__section-heading">
                     <Typography.Title id="workspace-deletion-runs" level={4}>
-                      Транспортные средства
+                      {canGroup ? 'Процессы и транспортные средства' : 'Транспортные средства'}
                     </Typography.Title>
-                    {numberOfRuns !== undefined && <Typography.Text type="secondary">{numberOfRuns}</Typography.Text>}
                   </div>
                   <DeletionList
                     state={runs}
-                    paginationLabel="Страницы ТС"
+                    paginationLabel={canGroup ? 'Страницы процессов и ТС' : 'Страницы ТС'}
                     empty="Нет ТС."
-                    error="Не удалось загрузить ТС."
+                    error={canGroup ? 'Не удалось загрузить процессы и ТС.' : 'Не удалось загрузить ТС.'}
                   >
                     {(rows) =>
-                      rows.map((run) => (
-                        <RunChoice
-                          key={run.id}
-                          run={run}
-                          api={api}
-                          canReadShipments={canReadShipments}
-                          runSelection={runSelection}
-                          shipmentSelection={shipmentSelection}
-                        />
-                      ))
+                      rows.map(({ process, runs: vehicles }) => {
+                        const choices = vehicles.map((run) => (
+                          <RunChoice
+                            key={run.id}
+                            run={run}
+                            api={api}
+                            canReadShipments={canReadShipments}
+                            runSelection={runSelection}
+                            shipmentSelection={shipmentSelection}
+                          />
+                        ));
+                        return process ? (
+                          <Card key={process.id} size="small">
+                            <Flex vertical gap="small">
+                              <ProcessChoice process={process} selection={processSelection} />
+                              {choices}
+                            </Flex>
+                          </Card>
+                        ) : (
+                          choices
+                        );
+                      })
                     }
                   </DeletionList>
                 </section>
@@ -227,11 +236,12 @@ function WorkspaceDeletionContent() {
                 <Flex vertical gap="middle" aria-live="polite" className="workspace-deletion__selected">
                   {total ? (
                     <>
-                      <SelectionSummary records={[...selected.runs.values()]} label="Транспортные средства" />
+                      <SelectionSummary records={[...processes.values()]} label="Процессы целиком" />
+                      <SelectionSummary records={[...selected.runs.values()]} label="Транспортные средства" vehicles />
                       <SelectionSummary records={[...selected.shipments.values()]} label="Карточки ДТ" />
                     </>
                   ) : (
-                    <Typography.Text type="secondary">Отметьте ТС или карточку ДТ в списке.</Typography.Text>
+                    <Typography.Text type="secondary">Отметьте процесс, ТС или карточку ДТ в списке.</Typography.Text>
                   )}
                   {total >= WORKSPACE_DELETION_LIMIT && (
                     <Typography.Text type="secondary">
@@ -241,17 +251,10 @@ function WorkspaceDeletionContent() {
                 </Flex>
                 <Flex vertical gap="small">
                   <Button type="primary" disabled={!total || isDeleting} loading={isReviewing} onClick={openReview}>
-                    Проверить удаление
+                    Удалить
                   </Button>
                   {total > 0 && (
-                    <Button
-                      type="text"
-                      disabled={isBusy}
-                      onClick={() => {
-                        setSelected(emptySelection());
-                        setError(undefined);
-                      }}
-                    >
+                    <Button type="text" disabled={isBusy} onClick={reset}>
                       Снять выбор
                     </Button>
                   )}

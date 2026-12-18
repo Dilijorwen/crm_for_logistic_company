@@ -11,16 +11,27 @@ import { Alert, Flex, Typography } from 'antd';
 import React from 'react';
 import type { WorkspaceDeletionPreview, WorkspaceDeletionRecord } from '../../../../shared/workspaceDeletion';
 
-export function deletionRecordNumbers(records: readonly WorkspaceDeletionRecord[]): string {
-  return records.map(({ number }) => (number === '—' ? 'без номера' : `№${number}`)).join(', ');
+export function deletionRecordNumbers(records: readonly WorkspaceDeletionRecord[], vehicles = false): string {
+  return records
+    .map(({ number, processNumber }) => {
+      const label = number === '—' ? 'без номера' : vehicles ? number : `№${number}`;
+      return processNumber ? `${label} (процесс №${processNumber})` : label;
+    })
+    .join(', ');
 }
 
 export function WorkspaceDeletionEffects({ preview }: { preview: WorkspaceDeletionPreview }) {
   return (
     <Flex vertical gap="middle" style={{ overflowWrap: 'anywhere' }}>
+      {preview.processNumbers && preview.processNumbers.length > 0 && (
+        <Typography.Text strong>
+          Процессы целиком ({preview.processNumbers.length}) ·{' '}
+          {preview.processNumbers.map((number) => '№' + number).join(', ')}
+        </Typography.Text>
+      )}
       {preview.runs.length > 0 && (
         <Typography.Text>
-          ТС к удалению ({preview.runs.length}) · {deletionRecordNumbers(preview.runs)}
+          ТС к удалению ({preview.runs.length}) · {deletionRecordNumbers(preview.runs, true)}
         </Typography.Text>
       )}
       {preview.shipments.length > 0 && (
@@ -36,11 +47,11 @@ export function WorkspaceDeletionEffects({ preview }: { preview: WorkspaceDeleti
       )}
       {preview.affectedRuns.length > 0 && (
         <Typography.Text>
-          ТС, из которых исчезнут выбранные карточки ДТ · {deletionRecordNumbers(preview.affectedRuns)}
+          ТС, из которых исчезнут выбранные карточки ДТ · {deletionRecordNumbers(preview.affectedRuns, true)}
         </Typography.Text>
       )}
       {preview.emptiedRuns.length > 0 && (
-        <Typography.Text>ТС, которые опустеют · {deletionRecordNumbers(preview.emptiedRuns)}</Typography.Text>
+        <Typography.Text>ТС, которые опустеют · {deletionRecordNumbers(preview.emptiedRuns, true)}</Typography.Text>
       )}
       <Alert type="warning" showIcon message="Удаление нельзя отменить." />
     </Flex>
