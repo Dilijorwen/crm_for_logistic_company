@@ -9,6 +9,10 @@
 
 import {
   CopyObjectCommand,
+  CreateMultipartUploadCommand,
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  UploadPartCommand,
   CreateBucketCommand,
   DeleteObjectCommand,
   GetObjectCommand,
@@ -60,6 +64,7 @@ export class MinioObjectClient {
     contentType?: string;
     createOnly?: boolean;
   }): Promise<void> {
+    if (input.size > 64 * 1024 ** 2) return this.putParts(input);
     const stream = fs.createReadStream(input.filePath);
     try {
       await this.client.send(
@@ -74,6 +79,57 @@ export class MinioObjectClient {
       );
     } finally {
       stream.destroy();
+    }
+  }
+
+  // Keep a single file range open at a time and stay within the S3 part count.
+  private async putParts(input: {
+    key: string;
+    filePath: string;
+    size: number;
+    contentType?: string;
+    createOnly?: boolean;
+  }) {
+    const target = { Bucket: this.config.bucket, Key: validateStorageKey(input.key) };
+    const partSize = Math.max(64 * 1024 ** 2, Math.ceil(input.size / 10000));
+    const { UploadId } = await this.client.send(
+      new CreateMultipartUploadCommand({
+        ...target,
+        ContentType: input.contentType || 'application/octet-stream',
+      }),
+    );
+    if (!UploadId) throw new Error('Хранилище не подтвердило начало загрузки.');
+    const parts: Array<{ PartNumber: number; ETag: string }> = [];
+    try {
+      for (let start = 0; start < input.size; start += partSize) {
+        const end = Math.min(start + partSize, input.size) - 1;
+        const PartNumber = parts.length + 1;
+        const stream = fs.createReadStream(input.filePath, { start, end });
+        try {
+          const { ETag } = await this.client.send(
+            new UploadPartCommand({ ...target, UploadId, PartNumber, ContentLength: end - start + 1, Body: stream }),
+          );
+          if (!ETag) throw new Error('Хранилище не подтвердило загрузку части файла.');
+          parts.push({ PartNumber, ETag });
+        } finally {
+          stream.destroy();
+        }
+      }
+      await this.client.send(
+        new CompleteMultipartUploadCommand({
+          ...target,
+          UploadId,
+          MultipartUpload: { Parts: parts },
+          IfNoneMatch: input.createOnly ? '*' : undefined,
+        }),
+      );
+    } catch (error) {
+      try {
+        await this.client.send(new AbortMultipartUploadCommand({ ...target, UploadId }));
+      } catch (rollback) {
+        throw new AggregateError([error, rollback], 'Не удалось отменить незавершённую загрузку.');
+      }
+      throw error;
     }
   }
 
