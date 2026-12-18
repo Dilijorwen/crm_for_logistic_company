@@ -28,7 +28,11 @@ export class PreviewDocument {
     private readonly files: Pick<DownloadProcessDocument, 'execute'>,
     private readonly contracts: Pick<ReadCompanyFileCatalog, 'open'>,
     private readonly permits: Pick<ReadPermitCatalog, 'open'>,
-    private readonly readRecord: (source: RecordSource, actor: DocumentActor) => Promise<FileContent>,
+    private readonly readRecord: (
+      source: RecordSource,
+      actor: DocumentActor,
+      operation?: 'read' | 'download',
+    ) => Promise<FileContent>,
     private readonly render: (file: FileContent) => Promise<ProtectedPreview>,
   ) {}
 
@@ -36,13 +40,13 @@ export class PreviewDocument {
     return this.render(await this.open(source, actor));
   }
 
-  private open(source: PreviewSource, actor: DocumentActor) {
-    if ('documentId' in source) return this.files.execute({ ...source, actor, operation: 'read' });
+  async open(source: PreviewSource, actor: DocumentActor, operation: 'read' | 'download' = 'read') {
+    if ('documentId' in source) return this.files.execute({ ...source, actor, operation });
     const { companyId, recordId, attachmentId, collection } = source;
     if (companyId && collection === 'contracts')
-      return this.contracts.open(companyId, recordId, attachmentId, actor, 'read');
+      return this.contracts.open(companyId, recordId, attachmentId, actor, operation);
     if (companyId && collection === 'permit_documents')
-      return this.permits.open(companyId, recordId, attachmentId, actor, 'read');
-    return this.readRecord(source, actor);
+      return this.permits.open(companyId, recordId, attachmentId, actor, operation);
+    return operation === 'read' ? this.readRecord(source, actor) : this.readRecord(source, actor, operation);
   }
 }

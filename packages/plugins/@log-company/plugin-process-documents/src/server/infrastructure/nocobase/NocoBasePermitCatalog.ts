@@ -45,7 +45,7 @@ export class NocoBasePermitCatalog implements PermitCatalogReader {
   files(companyId: string, permitId: string): Promise<CatalogItem[]> {
     return this.withPermit(companyId, permitId, async (relation, transaction) => {
       const files: Model[] = await relation.find({
-        fields: ['id', 'title', 'extname', 'filename', 'size', 'createdAt'],
+        fields: ['id', 'title', 'extname', 'filename', 'size', 'createdAt', 'updatedAt'],
         appends: ['createdBy.nickname', 'createdBy.username'],
         sort: ['title', 'id'],
         transaction,

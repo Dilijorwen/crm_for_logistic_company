@@ -55,7 +55,7 @@ export class NocoBaseCompanyFileCatalog {
     if (query.kind === 'contractAttachments') {
       return this.withContract(query.companyId, query.contractId, async (relation, transaction) => {
         const [files, total] = await relation.findAndCount({
-          fields: ['id', 'title', 'extname', 'filename', 'size', 'createdAt'],
+          fields: ['id', 'title', 'extname', 'filename', 'size', 'createdAt', 'updatedAt'],
           appends: authorFields,
           sort: ['title', 'id'],
           limit,

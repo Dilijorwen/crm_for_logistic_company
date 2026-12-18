@@ -15,6 +15,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'node:http';
 import { DocumentIntegrity } from '../../../application/DocumentIntegrity';
+import { DocumentArchiveTickets } from '../DocumentArchiveTickets';
 import { ProcessDocumentsController } from '../ProcessDocumentsController';
 import type { CatalogListQuery } from '../../../application/ReadCompanyFileCatalog';
 import type { UploadProcessDocumentsInput } from '../../../application/UploadProcessDocuments';
@@ -96,12 +97,19 @@ async function setup() {
     companyFileCatalog,
     permitCatalog,
     uploadFiles,
+    preview: {
+      open: vi.fn(async () => ({ filename: 'Акт.txt', size: 4, content: Readable.from([Buffer.from('test')]) })),
+    },
     list: { execute: vi.fn(async () => directory) },
     download: { execute: vi.fn(async () => ({ content: Readable.from([Buffer.from('test')]), size: 4 })) },
     deleteFile: { execute: vi.fn() },
     renameEntry: { execute: vi.fn() },
   };
-  const args = [plugin, actions, {}, access, {}] as unknown as ConstructorParameters<typeof ProcessDocumentsController>;
+  const tickets = new DocumentArchiveTickets();
+  tickets.register(plugin as unknown as Parameters<typeof tickets.register>[0]);
+  const args = [plugin, actions, {}, access, {}, tickets] as unknown as ConstructorParameters<
+    typeof ProcessDocumentsController
+  >;
   new ProcessDocumentsController(...args).register(true);
   const session = { id: 8, role: 'manager' };
   app.resourceManager.use(
@@ -567,4 +575,56 @@ describe('Блокировки WebDAV в Проводнике', () => {
       now.mockRestore();
     }
   });
+});
+
+it('принимает разовый POST браузера через авторизацию CRM и заново проверяет права пользователя', async () => {
+  const { client, directory, sections, session } = await setup();
+  Object.assign(sections, { permits: false, ved: false, contracts: false });
+  Object.assign(directory.permissions, { canDownload: true });
+  const path = ['company:10'];
+  const post = (name: string) => client.post('/api/processDocuments:' + name).set('Authorization', 'Bearer ' + example);
+  const preview = await post('archiveContents').send({ path }).expect(200);
+  const rootId = preview.body.data.root.id;
+  const prepare = async () => {
+    const { body } = await post('prepareArchive')
+      .send({ path, selected: [rootId], rootId })
+      .expect(200);
+    expect(JSON.stringify(body)).not.toContain(example);
+    expect(body.data.ticket).toHaveLength(43);
+    return body.data.ticket;
+  };
+  const submit = (ticket: string) => client.post('/api/processDocuments:downloadArchive').type('form').send({ ticket });
+  const ticket = await prepare();
+  await post('prepareDownload')
+    .send({ source: 'attachment', collection: 'users', recordId: '1', attachmentId: '2' })
+    .expect(400);
+  const single = await post('prepareDownload').send({ source: 'document', documentId: '7' }).expect(200);
+  const key = single.body.data.ticket;
+  await post('downloadStatus')
+    .send({ ticket: key })
+    .expect(200)
+    .expect(({ body }) => expect(body.data.status).toBe('pending'));
+  await submit(key)
+    .expect(200)
+    .expect('Content-Type', /application\/octet-stream/)
+    .expect(({ body }) => expect(Buffer.from(body).toString()).toBe('test'));
+  await submit(key).expect(403);
+  await post('downloadStatus')
+    .send({ ticket: key })
+    .expect(200)
+    .expect(({ body }) => expect(body.data.status).toBe('done'));
+  session.id = 9;
+  await post('downloadStatus').send({ ticket: key }).expect(404);
+  session.id = 8;
+  await submit(ticket)
+    .expect(200)
+    .expect('Content-Type', /application\/zip/)
+    .expect('X-Accel-Buffering', 'no');
+  await submit(ticket).expect(403);
+  const switched = await prepare();
+  session.role = 'other';
+  await submit(switched).expect(403);
+  const revoked = await prepare();
+  Object.assign(directory.permissions, { canDownload: false });
+  await submit(revoked).expect(403);
 });

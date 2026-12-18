@@ -29,6 +29,23 @@ const folder: DocumentFolderRecord = {
   createdById: '4',
 };
 describe('Документы заказа карго', () => {
+  it('в архиве показывает только доступные заказы выбранной поставки без раскрытия имени клиента', async () => {
+    const find = vi.fn().mockResolvedValue([{ get: () => '19' }]);
+    const plugin = { db: { getCollection: () => ({}), getRepository: () => ({ find }) } } as unknown as Plugin;
+    const access = new NocoBaseProcessDocumentAccess(
+      plugin,
+      new DocumentSectionAccess({ read: async () => [], save: vi.fn() }),
+    );
+    const permission = vi.spyOn(access, 'permissionFilter').mockResolvedValue(null);
+    await expect(access.cargoOrders('20', actor)).resolves.toEqual([]);
+    expect(find).not.toHaveBeenCalled();
+    permission.mockResolvedValue({ client_id: '14' });
+    await expect(access.cargoOrders('20', actor)).resolves.toEqual([{ id: '19', title: 'КГ-19' }]);
+    expect(find).toHaveBeenCalledWith(
+      expect.objectContaining({ fields: ['id'], filter: { $and: [{ shipment_id: '20' }, { client_id: '14' }] } }),
+    );
+  });
+
   it('проверяет владельца при прямом обращении к файлу и изолирует папки заказов', async () => {
     const assertCargoOrderAccess = vi.fn(async () => undefined);
     const repository = { findFolderById: async () => folder } as unknown as ProcessDocumentsRepository;

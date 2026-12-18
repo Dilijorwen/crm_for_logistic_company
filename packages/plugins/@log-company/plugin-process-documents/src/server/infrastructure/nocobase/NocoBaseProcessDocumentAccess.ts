@@ -86,6 +86,26 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     return companies.size ? [...companies] : [null];
   }
 
+  async cargoOrders(shipmentId: string, actor: DocumentActor) {
+    const resource = 'cargo_orders';
+    if (!this.plugin.db.getCollection(resource)) return [];
+    const filter = await this.permissionFilter(resource, 'list', actor, 'id');
+    if (filter === null) return [];
+    const shipment =
+      (await this.permissionFilter(resource, 'list', actor, 'shipment_id')) ??
+      (await this.permissionFilter(resource, 'list', actor, 'shipment.id'));
+    if (shipment === null) return [];
+    const rows: Model[] = await this.plugin.db.getRepository(resource).find({
+      filter: { $and: [{ shipment_id: shipmentId }, filter] },
+      fields: ['id'],
+      sort: ['-id'],
+    });
+    return rows.flatMap((row) => {
+      const id = documentRecordId(row.get('id'));
+      return id ? [{ id, title: 'КГ-' + id }] : [];
+    });
+  }
+
   async assertCargoOrderAccess(
     cargoOrderId: string,
     operation: ProcessDocumentOperation,

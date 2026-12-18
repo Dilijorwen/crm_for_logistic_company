@@ -9,6 +9,7 @@
 
 import type {
   DocumentActor,
+  ProcessDocumentRecord,
   DocumentFolderRecord,
   ProcessDocumentsRepository,
 } from './ports/ProcessDocumentsRepository';
@@ -49,7 +50,30 @@ export class ListProcessDocuments {
     folderId: string | null,
     actor: DocumentActor,
     partial: boolean,
+    archive = false,
   ): Promise<SharedListing> {
+    if (archive) {
+      const docs = await this.repository.listDocuments(scope, folderId);
+      if (this.shared?.supports(scope)) {
+        try {
+          return await this.shared.archive(scope, folderId, docs);
+        } catch (error) {
+          if (
+            !(error instanceof ProcessDocumentsError) ||
+            !['DOCUMENT_SHARE_UNAVAILABLE', 'DOCUMENT_SHARE_ACCESS_DENIED'].includes(error.code)
+          )
+            throw error;
+        }
+      }
+      const unavailableFiles = docs
+        .filter((doc) => isSharedDocumentKey(doc.storageKey))
+        .map(({ id, title }) => ({ id, title, reason: 'missingFolder' as const }));
+      return {
+        files: docs.filter((doc) => !isSharedDocumentKey(doc.storageKey)),
+        unavailableFiles,
+        ...(this.shared?.supports(scope) && { storageIssue: 'offline' as const }),
+      };
+    }
     if (!this.shared?.supports(scope)) {
       const files = await this.repository.listDocuments(scope, folderId);
       if (partial && files.some((file) => isSharedDocumentKey(file.storageKey))) {
@@ -67,7 +91,15 @@ export class ListProcessDocuments {
     }
   }
 
-  async execute(input: ListProcessDocumentsInput, partial = false) {
+  async assertCargoParent(shipmentId: string, folderId: string, actor: DocumentActor) {
+    const scope = await this.scopeService.resolve({ shipmentId, draftToken: null, actor, operation: 'download' });
+    const folder = await this.scopeService.requireFolder(folderId, scope);
+    if (folder?.title !== 'Карго' || folder.parentFolderId)
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Изменилась папка «Карго».');
+    await this.scopeService.assertFolderAccess(folderId, scope, 'download', actor);
+  }
+
+  async execute(input: ListProcessDocumentsInput, partial = false, purpose: 'browse' | 'archive' = 'browse') {
     const scope = await this.scopeService.resolve({ ...input, operation: 'read' });
     let folderId = input.folderId;
     let currentFolder: DocumentFolderRecord | null = null;
@@ -98,11 +130,11 @@ export class ListProcessDocuments {
     };
     const [folders, listing, breadcrumbs, write, remove, rename, download] = await Promise.all([
       this.repository.listFolders(scope, folderId),
-      this.readFiles(scope, folderId, input.actor, partial),
+      this.readFiles(scope, folderId, input.actor, partial, purpose === 'archive'),
       this.scopeService.getBreadcrumbs(folderId, scope),
-      can('write'),
-      can('delete'),
-      can('rename'),
+      purpose === 'browse' ? can('write') : [],
+      purpose === 'browse' ? can('delete') : [],
+      purpose === 'browse' ? can('rename') : [],
       can('download'),
     ]);
     const actors = { read, write, delete: remove, rename, download };
@@ -209,6 +241,15 @@ export class ListProcessDocuments {
       breadcrumbs,
       folders: visibleFolders.flat(),
       files: listing.files,
+      ...(purpose === 'archive' && {
+        archive: scope,
+        openShared: async (file: ProcessDocumentRecord, actor: DocumentActor) => {
+          const fresh = await this.scopeService.resolve({ ...input, actor, operation: 'download' });
+          await this.scopeService.assertFolderAccess(folderId, fresh, 'download', actor);
+          if (!this.shared) throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Сетевая папка недоступна.');
+          return this.shared.openArchive(fresh, file);
+        },
+      }),
       ...(listing.storageIssue && { storageIssue: listing.storageIssue }),
       ...(listing.unavailableFiles?.length && { unavailableFiles: listing.unavailableFiles }),
       ...(emptyRequestFolders.length && { emptyRequestFolders }),

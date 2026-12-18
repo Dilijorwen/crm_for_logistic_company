@@ -8,6 +8,7 @@
  */
 
 import { DocumentScopeService } from './DocumentScopeService';
+import { recordMatchesScope, type DocumentScope } from '../domain/documents/DocumentScope';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { isSharedDocumentKey } from './ports/DocumentShare';
 import type { SharedProcessDocuments } from './SharedProcessDocuments';
@@ -19,6 +20,14 @@ export interface DownloadProcessDocumentInput {
   draftToken: string | null;
   actor: DocumentActor;
   operation?: 'read' | 'download';
+  archive?: {
+    scope: DocumentScope;
+    folderId: string | null;
+    title: string;
+    modified?: Date | string | null;
+    size: number;
+    storageKey: string;
+  };
 }
 
 export class DownloadProcessDocument {
@@ -36,7 +45,20 @@ export class DownloadProcessDocument {
       input.operation ?? 'download',
       input.actor,
     );
-    if (this.shared?.supports(scope) && !isSharedDocumentKey(document.storageKey)) {
+    const expected = input.archive;
+    if (
+      expected &&
+      (!recordMatchesScope(document, expected.scope) ||
+        document.folderId !== expected.folderId ||
+        document.title !== expected.title ||
+        document.fileSize !== expected.size ||
+        document.storageKey !== expected.storageKey ||
+        new Date(document.updatedAt ?? document.createdAt ?? 0).getTime() !==
+          new Date(expected.modified ?? 0).getTime())
+    ) {
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Документ изменился. Обновите список.');
+    }
+    if (!expected && this.shared?.supports(scope) && !isSharedDocumentKey(document.storageKey)) {
       const { files } = await this.shared.refresh(scope, document.folderId, input.actor);
       const current = files.find(({ id }) => id === input.documentId);
       if (!current) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ в сетевой папке не найден.');

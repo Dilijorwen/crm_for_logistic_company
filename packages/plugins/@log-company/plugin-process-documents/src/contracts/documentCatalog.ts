@@ -23,6 +23,7 @@ export interface CatalogItem {
   isActive?: boolean;
   visibleSections?: DocumentSection[];
   attachmentOwnerId?: CatalogId;
+  updatedAt?: string;
   createdAt?: string;
   author?: string;
   file_size?: number;

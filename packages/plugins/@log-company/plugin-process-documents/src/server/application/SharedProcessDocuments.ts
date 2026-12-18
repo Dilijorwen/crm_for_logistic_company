@@ -84,6 +84,55 @@ export class SharedProcessDocuments {
     return this.share.open([...folders, document.title]);
   }
 
+  // Browsing an archive must not synchronise MinIO, create remote directories,
+  // register a new file, or update the document journal.
+  async archive(
+    scope: DocumentScope,
+    folderId: string | null,
+    documents: ProcessDocumentRecord[],
+  ): Promise<SharedListing> {
+    const directory = await this.path(scope, folderId);
+    const listing = await this.share.list(directory);
+    const stored = new Map(documents.map((doc) => [doc.title.toLowerCase(), doc]));
+    const files = documents.filter((doc) => !isSharedDocumentKey(doc.storageKey));
+    const found = new Set<string>();
+    for (const entry of listing.files) {
+      const key = entry.title.toLowerCase();
+      if (found.has(key))
+        throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке есть одинаковые имена файлов.');
+      found.add(key);
+      const existing = stored.get(key);
+      if (existing && !isSharedDocumentKey(existing.storageKey)) continue;
+      const id = existing?.id ?? 'share:' + entry.title;
+      files.push({
+        id,
+        folderId,
+        createdById: null,
+        shipmentId: null,
+        draftToken: null,
+        originalFilename: entry.title,
+        ...existing,
+        title: entry.title,
+        storageKey: sharedDocumentKey(id),
+        fileSize: entry.size,
+        mimeType: entry.mimeType,
+        updatedAt: entry.updatedAt,
+      });
+    }
+    const unavailableFiles = documents
+      .filter((doc) => isSharedDocumentKey(doc.storageKey) && !found.has(doc.title.toLowerCase()))
+      .map(({ id, title }) => ({ id, title, reason: 'missingFile' as const }));
+    return { files, unavailableFiles };
+  }
+
+  async openArchive(scope: DocumentScope, file: ProcessDocumentRecord) {
+    const folders = await this.path(scope, file.folderId);
+    return this.share.open([...folders, file.title], {
+      size: file.fileSize,
+      modified: new Date(file.updatedAt ?? 0).getTime(),
+    });
+  }
+
   async edit(
     work: (transaction: TransactionContext, record: (change: SharedEntryChange | null) => void) => Promise<void>,
   ): Promise<void> {

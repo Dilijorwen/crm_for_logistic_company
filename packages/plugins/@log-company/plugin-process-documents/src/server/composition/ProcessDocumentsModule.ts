@@ -8,6 +8,7 @@
  */
 
 import { DocumentIntegrity } from '../application/DocumentIntegrity';
+import { DocumentArchiveTickets } from '../interfaces/http/DocumentArchiveTickets';
 import { NocoBaseDocumentJournal } from '../infrastructure/persistence/nocobase/NocoBaseDocumentJournal';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -31,6 +32,7 @@ import { DocumentScopeService } from '../application/DocumentScopeService';
 import { PreviewDocument } from '../application/PreviewDocument';
 import { renderProtectedPreview } from '../infrastructure/storage/renderProtectedPreview';
 import { readRecordFile } from '../infrastructure/nocobase/catalogAttachment';
+import { permitArchive } from '../infrastructure/nocobase/permitArchive';
 import { DownloadProcessDocument } from '../application/DownloadProcessDocument';
 import { DocumentSectionAccess } from '../application/DocumentSectionAccess';
 import { GetProcessDocumentFolderDeleteSummary } from '../application/GetProcessDocumentFolderDeleteSummary';
@@ -187,17 +189,25 @@ export class ProcessDocumentsModule {
       actions.download,
       actions.companyFileCatalog,
       actions.permitCatalog,
-      async ({ collection, recordId, attachmentId }, actor) => {
+      async ({ collection, recordId, attachmentId }, actor, operation) => {
         const section =
           collection === 'contracts' ? 'contracts' : collection === 'permit_documents' ? 'permits' : 'corporate';
         await access.assertAttachmentRead(section, recordId, actor);
+        if (operation === 'download') await access.assertAttachmentSection(section, recordId, 'download', actor);
         return readRecordFile(this.plugin.db, fileManager, collection, recordId, attachmentId);
       },
       renderProtectedPreview,
     );
-    new ProcessDocumentsController(this.plugin, { ...actions, preview }, logger, access, sectionAccess).register(
-      smbEnabled,
-    );
+    const archiveTickets = new DocumentArchiveTickets();
+    archiveTickets.register(this.plugin);
+    new ProcessDocumentsController(
+      this.plugin,
+      { ...actions, preview, permitRecord: permitArchive(this.plugin.db, fileManager, access) },
+      logger,
+      access,
+      sectionAccess,
+      archiveTickets,
+    ).register(smbEnabled);
     const applicationKey = createHash('sha256').update(this.plugin.app.name).digest('hex').slice(0, 16);
     const temporaryDrafts = new TemporaryDocumentDrafts(
       path.resolve('storage', 'form-document-drafts', applicationKey),

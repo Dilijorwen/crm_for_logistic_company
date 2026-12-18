@@ -220,6 +220,23 @@ function dependencies(
 }
 
 describe('document storage lifecycle', () => {
+  it('для архива проверяет просмотр и скачивание без запроса прав на изменение', async () => {
+    const deps = dependencies();
+    const result = await deps.list.execute(
+      { shipmentId: '10', folderId: null, draftToken: null, actor },
+      false,
+      'archive',
+    );
+    expect(deps.assertAccess.mock.calls.map((args: readonly unknown[]) => args[1])).toEqual(['read', 'download']);
+    expect(result.permissions).toMatchObject({
+      canRead: true,
+      canDownload: true,
+      canDelete: false,
+      canWrite: false,
+      canRename: false,
+    });
+  });
+
   it('обновляет свойства диска без изменения байтов и времени версии на SMB, отклоняет устаревшие правки', async () => {
     const root = await mkdtemp(join(tmpdir(), 'crm-file-properties-'));
     try {

@@ -31,11 +31,15 @@ export function catalogMetadata(record: Model): Pick<CatalogItem, 'author' | 'cr
 
 export function catalogAttachment(file: Model, ownerId: string): CatalogItem {
   const size: unknown = file.get('size');
+  const updated: unknown = file.get('updatedAt');
   return {
     id: String(file.get('id')),
     title: fileTitle(file),
     attachmentOwnerId: ownerId,
     ...catalogMetadata(file),
+    ...(updated instanceof Date
+      ? { updatedAt: updated.toISOString() }
+      : typeof updated === 'string' && { updatedAt: updated }),
     ...(typeof size === 'number' && { file_size: size }),
   };
 }
@@ -59,7 +63,8 @@ export async function openCatalogAttachment(storage: Pick<PluginFileManager, 'ge
   try {
     const record = file.get({ plain: true }) as AttachmentModel;
     const { stream } = await storage.getFileStream(record);
-    return { filename: fileTitle(file), content: stream };
+    const meta = catalogAttachment(file, '');
+    return { filename: meta.title, content: stream, size: meta.file_size, modified: meta.updatedAt ?? meta.createdAt };
   } catch (error) {
     if (error instanceof Error && 'code' in error && ['ENOENT', 'not-found'].includes(String(error.code))) {
       throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Файл не найден в хранилище.');

@@ -71,6 +71,13 @@ import type { DocumentsListResponse } from '../../../contracts/processDocuments'
 import { documentUploadFieldBytes, parseUploadedEmptyFolders, resolveUploadedFilePaths } from './UploadedDocumentName';
 import { filterNativeAttachments, nativeAttachmentSection, restrictAttachmentList } from './filterNativeAttachments';
 import { DocumentDrive } from '../../application/DocumentDrive';
+import { ReadDocumentArchive } from '../../application/ReadDocumentArchive';
+import { documentZip } from '../../infrastructure/storage/documentZip';
+import { archivePlan, archiveSelection, archiveTarget } from './documentArchive';
+import { DocumentArchiveTickets } from './DocumentArchiveTickets';
+import { ArchiveReviews } from './ArchiveReviews';
+import { Readable } from 'node:stream';
+import type { ArchiveTarget } from '../../../contracts/documentArchive';
 import { WebDavController } from './webdav/WebDavController';
 
 const RESOURCE = 'processDocuments';
@@ -85,6 +92,7 @@ interface UploadedFile {
 type UploadContext = Context & { files?: UploadedFile[] };
 
 export interface ProcessDocumentsActions {
+  permitRecord?: import('../../application/DocumentDrive').RecordListing;
   list: ListProcessDocuments;
   integrity: DocumentIntegrity;
   permitCatalog: ReadPermitCatalog;
@@ -108,6 +116,7 @@ export interface ProcessDocumentsActions {
 }
 
 export class ProcessDocumentsController {
+  private readonly reviews = new ArchiveReviews();
   private readonly upload = multer({
     dest: path.join(os.tmpdir(), 'process-documents-upload'),
     preservePath: true,
@@ -125,6 +134,7 @@ export class ProcessDocumentsController {
     private readonly logger: ApplicationLogger,
     private readonly access: NocoBaseProcessDocumentAccess,
     private readonly sectionAccess: DocumentSectionAccess,
+    private readonly archiveTickets = new DocumentArchiveTickets(),
   ) {}
 
   register(enableWebDav = false): void {
@@ -156,6 +166,11 @@ export class ProcessDocumentsController {
         permitCatalogFiles: this.permitCatalogFiles,
         openPermitCatalogFile: this.openPermitCatalogFile,
         search: this.search,
+        archiveContents: this.archiveContents,
+        prepareArchive: this.prepareArchive,
+        prepareDownload: this.prepareDownload,
+        downloadStatus: this.downloadStatus,
+        downloadArchive: this.downloadArchive,
         createFolder: this.createFolder,
         uploadFiles: this.uploadFiles,
         download: this.download,
@@ -191,6 +206,11 @@ export class ProcessDocumentsController {
       'permitCatalogFiles',
       'openPermitCatalogFile',
       'search',
+      'archiveContents',
+      'prepareArchive',
+      'prepareDownload',
+      'downloadStatus',
+      'downloadArchive',
       'createFolder',
       'uploadFiles',
       'download',
@@ -571,6 +591,155 @@ export class ProcessDocumentsController {
     });
   };
 
+  private async readArchive(context: Context, target: ArchiveTarget) {
+    const drive = new DocumentDrive(
+      {
+        ...this.actions,
+        list: {
+          execute: (input, partial) => this.actions.list.execute(input, partial, 'archive'),
+          assertCargoParent: this.actions.list.assertCargoParent?.bind(this.actions.list),
+        },
+      },
+      (id, actor) => this.access.sectionPermissions(id, actor),
+      this.actor(context),
+      (id, actor) => this.access.cargoOrders(id, actor),
+    );
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    context.res?.once('close', abort);
+    try {
+      return await new ReadDocumentArchive(drive, controller.signal).execute(target);
+    } finally {
+      context.res?.off('close', abort);
+    }
+  }
+
+  private readonly archiveContents = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      if (context.method !== 'POST') context.throw(405);
+      const target = archiveTarget(this.actionValues(context));
+      const actor = this.actor(context);
+      const cached = this.reviews.find(actor, target);
+      const root = cached ?? archivePlan.snapshot(await this.readArchive(context, target));
+      const page = archivePlan.page(root, target.offset);
+      const snapshot = cached
+        ? target.snapshot
+        : (page.root.totals?.available ?? 0) > 0 && !target.snapshot
+          ? this.reviews.save(actor, target.path, root)
+          : undefined;
+      context.set('Cache-Control', 'private, no-store');
+      context.body = { ...page, snapshot };
+      await next();
+    });
+  };
+
+  private readonly prepareArchive = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      if (context.method !== 'POST') context.throw(405);
+      const selection = archiveSelection(this.actionValues(context));
+      context.set('Cache-Control', 'private, no-store');
+      context.body = this.archiveTickets.issue(context, this.actor(context), selection);
+      await next();
+    });
+  };
+
+  private readonly prepareDownload = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      if (context.method !== 'POST') context.throw(405);
+      const values = this.actionValues(context);
+      const { source, collection } = values;
+      let selection: PreviewSource;
+      if (source === 'document') {
+        selection = { documentId: this.catalogIdentifier(values.documentId), draftToken: this.draftToken(values) };
+      } else if (source === 'permit' || source === 'contract') {
+        selection = {
+          collection: source === 'contract' ? 'contracts' : 'permit_documents',
+          companyId: this.catalogIdentifier(values.companyId),
+          recordId: this.catalogIdentifier(source === 'contract' ? values.contractId : values.permitId),
+          attachmentId: this.catalogIdentifier(values.attachmentId),
+        };
+      } else if (
+        source === 'attachment' &&
+        (!values.field || values.field === 'documents') &&
+        (collection === 'our_companies' || collection === 'contracts' || collection === 'permit_documents')
+      ) {
+        selection = {
+          collection,
+          recordId: this.catalogIdentifier(values.recordId),
+          attachmentId: this.catalogIdentifier(values.attachmentId),
+        };
+      } else throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите источник файла.');
+      context.set('Cache-Control', 'private, no-store');
+      context.body = this.archiveTickets.issue(context, this.actor(context), selection);
+      await next();
+    });
+  };
+
+  private readonly downloadStatus = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      if (context.method !== 'POST') context.throw(405);
+      context.set('Cache-Control', 'private, no-store');
+      context.body = this.archiveTickets.status(context, this.actor(context), this.actionValues(context).ticket);
+      await next();
+    });
+  };
+
+  private readonly downloadArchive = async (context: Context, next: Next): Promise<void> => {
+    await this.handle(context, async () => {
+      if (context.method !== 'POST') context.throw(405);
+      const actor = this.actor(context);
+      const transfer = this.archiveTickets.take(context, actor);
+      const values = transfer?.selection ?? archiveSelection(this.actionValues(context));
+      context.withoutDataWrapping = true;
+      context.set('X-Accel-Buffering', 'no');
+      const progress = transfer?.progress;
+      if ('path' in values) {
+        const review = this.reviews.find(actor, values, true);
+        const root = await this.readArchive(context, values);
+        const plan = review
+          ? archivePlan.reconcile(root, review, values.selected, values.excluded ?? [], values.rootId)
+          : { ...archivePlan.select(root, values.selected, values.excluded, values.rootId), skipped: 0 };
+        if (progress) progress.skipped = plan.skipped;
+        const headers = fileResponseHeaders({ fileName: plan.filename, mimeType: 'application/zip' });
+        for (const [name, value] of Object.entries(headers)) context.set(name, value);
+        const request = new AbortController();
+        const archive = documentZip(
+          plan.entries,
+          request.signal,
+          progress
+            ? () => {
+                progress.skipped++;
+              }
+            : undefined,
+        );
+        const cancel = () => request.abort();
+        context.res?.once('close', cancel);
+        archive.once('close', () => context.res?.off('close', cancel));
+        context.body = archive;
+      } else {
+        const file = await this.actions.preview.open(values, actor, 'download');
+        const headers = fileResponseHeaders({
+          fileName: file.filename,
+          mimeType: 'application/octet-stream',
+          size: 'size' in file && typeof file.size === 'number' ? file.size : undefined,
+        });
+        for (const [name, value] of Object.entries(headers)) context.set(name, value);
+        context.body = file.content;
+      }
+      if (context.body instanceof Readable) {
+        context.body.once('error', () => {
+          if (progress) {
+            progress.status = 'failed';
+            progress.message = 'Передача файла прервана. Повторите скачивание.';
+          }
+          if (context.res?.headersSent && !context.res.writableEnded) context.res.destroy();
+        });
+        if (context.res?.destroyed) context.body.destroy();
+      }
+      await next();
+    });
+  };
+
   private readonly download = async (context: Context, next: Next): Promise<void> => {
     await this.handle(context, async () => {
       const values = this.actionValues(context);
@@ -703,6 +872,7 @@ export class ProcessDocumentsController {
           this.parseAccessChange({ ...this.asRecord(values.local), kind: 'folder', folderId: values.folderId }),
         );
       await this.actions.saveAccessChanges.execute(changes, this.actor(context));
+      this.reviews.clear();
       context.body = true;
       await next();
     });
@@ -720,6 +890,7 @@ export class ProcessDocumentsController {
         changes.map((item) => this.parseAccessChange(item)),
         this.actor(context),
       );
+      this.reviews.clear();
       context.body = true;
       await next();
     });
@@ -779,6 +950,7 @@ export class ProcessDocumentsController {
         this.actor(context),
         expectedGrants,
       );
+      this.reviews.clear();
       context.body = true;
       await next();
     });
@@ -826,6 +998,7 @@ export class ProcessDocumentsController {
       const expectedRules =
         values.expectedRules === undefined ? undefined : this.parseSectionRules(values.expectedRules);
       await this.sectionAccess.save(section, companyId, this.parseSectionRules(values.rules), expectedRules);
+      this.reviews.clear();
       context.body = true;
       await next();
     });
