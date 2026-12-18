@@ -17,19 +17,32 @@ import type {
 } from '../../../infrastructure/nocobase/NocoBaseRunDiscussion';
 import { RunDiscussionController } from '../RunDiscussionController';
 
-type Create = (ctx: RunDiscussionContext, next: Next) => Promise<void>;
+type Action = (ctx: RunDiscussionContext, next: Next) => Promise<void>;
 
 function setup(params: Record<string, string[]>) {
-  const define = vi.fn<(resource: { actions: { create: Create } }) => void>();
+  const define = vi.fn<(resource: { actions: { create: Action; list: Action } }) => void>();
   const plugin = { app: { resourceManager: { use: vi.fn(), define }, acl: { allow: vi.fn() } } };
   const write = { execute: vi.fn() };
-  const discussion = { permissions: vi.fn(async () => ({ params })) };
+  const discussion = {
+    permissions: vi.fn(async () => ({ params })),
+    list: vi.fn(async () => ({ data: [], meta: {} })),
+  };
   new RunDiscussionController(
     plugin as unknown as Plugin,
     discussion as unknown as NocoBaseRunDiscussion,
     write as unknown as WriteRunDiscussionComment,
   ).register();
-  const { create } = define.mock.calls[0][0].actions;
+  const { create, list } = define.mock.calls[0][0].actions;
+  const read = (runIds: unknown) =>
+    list(
+      {
+        action: { params: { runId: '4', runIds, includeProcess: true } },
+        throw(status: number) {
+          throw Object.assign(new Error(), { status });
+        },
+      } as unknown as RunDiscussionContext,
+      vi.fn<Next>(),
+    );
   const submit = (text: string, attachmentIds: string[]) =>
     create(
       {
@@ -41,10 +54,27 @@ function setup(params: Record<string, string[]>) {
       } as unknown as RunDiscussionContext,
       vi.fn<Next>(),
     );
-  return { submit, write };
+  return { submit, write, read, discussion };
 }
 
 describe('RunDiscussionController', () => {
+  it('проверяет доступ ко всем запрошенным ТС и читает обсуждение одним запросом', async () => {
+    const { read, discussion } = setup({});
+    await read('4,7');
+    expect(discussion.permissions).toHaveBeenCalledWith(expect.anything(), ['4', '7'], 'list');
+    expect(discussion.list).toHaveBeenCalledOnce();
+    expect(discussion.list).toHaveBeenCalledWith(['4', '7'], expect.anything(), 50, true);
+  });
+
+  it('отклоняет повторы, неверный первый номер, неверные и слишком длинные списки ТС', async () => {
+    const { read, discussion } = setup({});
+    for (const ids of ['4,4', '5,4', '4,0', '4,', ['4', '7'], Array.from({ length: 61 }, (_, i) => i + 4).join(',')]) {
+      await expect(read(ids)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(discussion.permissions).not.toHaveBeenCalled();
+    expect(discussion.list).not.toHaveBeenCalled();
+  });
+
   it('проверяет независимые права на текст и вложения после нормализации ACL', async () => {
     const { submit, write } = setup({ whitelist: ['text'] });
     await expect(submit('Документ', ['2'])).rejects.toMatchObject({ status: 403 });

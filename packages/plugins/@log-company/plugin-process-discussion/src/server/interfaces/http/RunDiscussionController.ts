@@ -48,25 +48,31 @@ export class RunDiscussionController {
   }
 
   private readonly list = async (ctx: RunDiscussionContext, next: Next): Promise<void> => {
-    const { runId, limit: rawLimit } = ctx.action.params;
+    const { runId, runIds, limit: rawLimit } = ctx.action.params;
     const limit = Number(rawLimit ?? 50);
     if (!isId(runId) || !Number.isInteger(limit) || limit < 1 || limit > 5000) {
       ctx.throw(400, 'Неверные параметры обсуждения.');
       return;
     }
-    const permission = await this.discussion.permissions(ctx, String(runId), 'list');
+    const ids = runIds === undefined ? [String(runId)] : typeof runIds === 'string' ? runIds.split(',') : [];
+    if (ids[0] !== String(runId) || ids.length > 60 || !ids.every(isId) || new Set(ids).size !== ids.length) {
+      ctx.throw(400, 'Неверный список ТС обсуждения.');
+      return;
+    }
+    const source = ids.length === 1 ? ids[0] : ids;
+    const permission = await this.discussion.permissions(ctx, source, 'list');
     if (!permission) {
       ctx.throw(403, 'Нет доступа к обсуждению процесса.');
       return;
     }
     const { includeProcess } = ctx.action.params;
     const result = await this.discussion.list(
-      String(runId),
+      source,
       permission,
       limit,
       includeProcess === true || includeProcess === 'true',
     );
-    const canDestroy = Boolean(await this.discussion.permissions(ctx, String(runId), 'destroy'));
+    const canDestroy = Boolean(await this.discussion.permissions(ctx, source, 'destroy'));
     ctx.body = { rows: result.data.map((row) => ({ ...row, canDestroy })), ...result.meta };
     await next();
   };

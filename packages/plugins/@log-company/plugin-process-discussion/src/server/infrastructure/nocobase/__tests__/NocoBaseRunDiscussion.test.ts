@@ -93,6 +93,14 @@ describe('Хранение обсуждения машины', () => {
     });
 
     const current = await discussion.list(String(first.id), {}, 50);
+    const ids = [String(first.id), String(second.id)];
+    expect(await discussion.permissions(withPermissions({}, {}), ids, 'list')).toEqual({});
+    expect(
+      await discussion.permissions(withPermissions({ params: { filter: { status: 'open' } } }, {}), ids, 'list'),
+    ).toBeUndefined();
+    const together = await discussion.list(ids, {}, 50);
+    expect(together.meta.count).toBe(2);
+    expect(new Set(together.data.map((message) => message.runId))).toEqual(new Set(ids));
     expect(current).toMatchObject({
       data: [{ text: 'В пути', createdBy: { nickname: 'Автор' }, attachment: [{ title: 'Документ' }] }],
       meta: { count: 1 },

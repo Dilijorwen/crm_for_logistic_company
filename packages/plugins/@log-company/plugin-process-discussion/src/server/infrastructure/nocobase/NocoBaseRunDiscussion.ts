@@ -42,7 +42,7 @@ export type RunDiscussionContext = Context & {
 export class NocoBaseRunDiscussion {
   constructor(private readonly db: Database) {}
 
-  async permissions(context: RunDiscussionContext, runId: string, operation: DiscussionOperation) {
+  async permissions(context: RunDiscussionContext, runId: string | string[], operation: DiscussionOperation) {
     const runPermission = context.can?.({ resource: 'transport_runs', action: 'list' });
     const discussion = context.can?.({ resource: 'shipment_comments', action: operation });
     // Shipment-specific scopes cannot be evaluated against messages belonging to a run.
@@ -56,8 +56,14 @@ export class NocoBaseRunDiscussion {
           userProvider: createUserProvider({ db: this.db, currentUser: context.state.currentUser }),
         })
       : undefined;
-    const run = await this.db.getRepository('transport_runs').findOne({ filterByTk: runId, filter, fields: ['id'] });
-    if (run) return discussion;
+    const ids = Array.isArray(runId) ? runId : [runId];
+    if (!ids.length) return;
+    const rows: Model[] = await this.db.getRepository('transport_runs').find({
+      filter: { $and: [filter ?? {}, { id: { $in: ids } }] },
+      fields: ['id'],
+    });
+    const visible = new Set(rows.map((row) => String(row.get('id'))));
+    if (ids.every((id) => visible.has(id))) return discussion;
   }
 
   // Resolve only through a vehicle already checked against the NocoBase row scope.
@@ -88,8 +94,8 @@ export class NocoBaseRunDiscussion {
     }
   }
 
-  private ownerFilter(runId: string, number?: number) {
-    const vehicle = { transport_run_id: runId };
+  private ownerFilter(runId: string | string[], number?: number) {
+    const vehicle = { transport_run_id: Array.isArray(runId) ? { $in: runId } : runId };
     return number ? { $or: [vehicle, { process_number: number }] } : vehicle;
   }
 
@@ -103,8 +109,9 @@ export class NocoBaseRunDiscussion {
     });
   }
 
-  async list(runId: string, permission: Permission, limit: number, includeProcess = false) {
-    const number = includeProcess ? await this.processNumber(runId) : undefined;
+  async list(runId: string | string[], permission: Permission, limit: number, includeProcess = false) {
+    const anchor = Array.isArray(runId) ? runId[0] : runId;
+    const number = includeProcess ? await this.processNumber(anchor) : undefined;
     const { fields, appends, except } = permission.params ?? {};
     const allowed = (field: string) =>
       !except?.includes(field) && ((!fields && !appends) || fields?.includes(field) || appends?.includes(field));
@@ -113,7 +120,7 @@ export class NocoBaseRunDiscussion {
       filter: this.ownerFilter(runId, number),
       sort: ['-createdAt', '-id'],
       limit,
-      fields: ['id', 'createdAt', 'process_number', ...(allowed('text') ? ['text'] : [])],
+      fields: ['id', 'createdAt', 'process_number', 'transport_run_id', ...(allowed('text') ? ['text'] : [])],
       appends: [...(allowed('attachment') ? ['attachment'] : []), ...(allowed('createdBy') ? ['createdBy'] : [])],
     });
     return {
@@ -121,6 +128,7 @@ export class NocoBaseRunDiscussion {
         const record = row.toJSON();
         return {
           id: record.id,
+          runId: record.transport_run_id == null ? undefined : String(record.transport_run_id),
           processNumber: record.process_number ?? undefined,
           text: record.text,
           createdAt: record.createdAt,

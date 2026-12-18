@@ -7,14 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import {
-  DeleteOutlined,
-  CloseOutlined,
-  LoadingOutlined,
-  PaperClipOutlined,
-  SendOutlined,
-  UploadOutlined,
-} from '@ant-design/icons';
+import { DeleteOutlined, CloseOutlined, LoadingOutlined, PaperClipOutlined, SendOutlined } from '@ant-design/icons';
 import { css, useACLRoleContext, useAPIClient, useCurrentUserContext } from '@nocobase/client';
 import {
   useShipmentTarget as useProcessTarget,
@@ -123,6 +116,7 @@ const blockClass = css`
   flex-direction: column;
   min-height: 360px;
   max-height: 680px;
+  min-width: 0;
 
   .process-discussion-list {
     flex: 1 1 auto;
@@ -198,7 +192,7 @@ const blockClass = css`
   }
 
   .process-discussion-file {
-    max-width: 260px;
+    max-width: min(260px, 100%);
   }
 
   .process-discussion-file span:last-child {
@@ -209,6 +203,7 @@ const blockClass = css`
   }
 
   .process-discussion-composer {
+    container-type: inline-size;
     flex: 0 0 auto;
     border-top: 1px solid var(--process-discussion-border-secondary);
     padding-top: 12px;
@@ -221,8 +216,30 @@ const blockClass = css`
     align-items: end;
   }
 
+  @container (max-width: 520px) {
+    .process-discussion-composer-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+
+    .process-discussion-composer-row textarea {
+      order: -1;
+      flex: 0 0 100%;
+    }
+  }
+
+  @container (max-width: 310px) {
+    .process-discussion-attach-label {
+      display: none;
+    }
+  }
+
   .process-discussion-upload {
+    display: flex;
+    flex-wrap: wrap;
     max-width: 100%;
+    gap: 6px;
     margin-top: 8px;
   }
 
@@ -230,6 +247,10 @@ const blockClass = css`
     display: inline-flex;
     align-items: center;
     max-width: min(360px, 100%);
+  }
+
+  .process-discussion-upload-item > button:first-child {
+    min-width: 0;
   }
 
   .process-discussion-upload-name {
@@ -746,11 +767,14 @@ function DiscussionThread({
             showUploadList={false}
             onChange={({ fileList: nextFileList }) => setFileList(nextFileList)}
           >
-            <Button icon={<UploadOutlined />}>Прикрепить файл</Button>
+            <Button aria-label="Прикрепить файл" icon={<PaperClipOutlined />}>
+              <span className="process-discussion-attach-label">Прикрепить файл</span>
+            </Button>
           </Upload>
           <Input.TextArea
             autoSize={{ minRows: 1, maxRows: 5 }}
             value={text}
+            aria-label="Сообщение"
             placeholder="Написать сообщение..."
             onChange={(event) => {
               editVersion.current += 1;
@@ -769,28 +793,26 @@ function DiscussionThread({
         </div>
         {fileList.length ? (
           <div className="process-discussion-upload">
-            <Space size={6} wrap>
-              {fileList.map((file) => (
-                <Tooltip key={file.uid} title={file.name}>
-                  <Space.Compact className="process-discussion-upload-item">
-                    <Button
-                      size="small"
-                      icon={file.status === 'uploading' ? <LoadingOutlined /> : <PaperClipOutlined />}
-                      danger={file.status === 'error'}
-                    >
-                      <span className="process-discussion-upload-name">{file.name}</span>
-                    </Button>
-                    <Button
-                      size="small"
-                      icon={removingFileUid === file.uid ? <LoadingOutlined /> : <CloseOutlined />}
-                      aria-label={`Убрать файл ${file.name}`}
-                      disabled={submitting || file.status === 'uploading' || removingFileUid !== null}
-                      onClick={() => removeFile(file)}
-                    />
-                  </Space.Compact>
-                </Tooltip>
-              ))}
-            </Space>
+            {fileList.map((file) => (
+              <Tooltip key={file.uid} title={file.name}>
+                <Space.Compact className="process-discussion-upload-item">
+                  <Button
+                    size="small"
+                    icon={file.status === 'uploading' ? <LoadingOutlined /> : <PaperClipOutlined />}
+                    danger={file.status === 'error'}
+                  >
+                    <span className="process-discussion-upload-name">{file.name}</span>
+                  </Button>
+                  <Button
+                    size="small"
+                    icon={removingFileUid === file.uid ? <LoadingOutlined /> : <CloseOutlined />}
+                    aria-label={`Убрать файл ${file.name}`}
+                    disabled={submitting || file.status === 'uploading' || removingFileUid !== null}
+                    onClick={() => removeFile(file)}
+                  />
+                </Space.Compact>
+              </Tooltip>
+            ))}
           </div>
         ) : null}
       </div>
