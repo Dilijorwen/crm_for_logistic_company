@@ -21,6 +21,7 @@ export class TableViewResource extends MultiRecordResource {
       this.getRequestParameter('filterByTk'),
       this.getRequestParameter('searchTerm'),
       this.getRequestParameter('searchFields'),
+      this.getRequestParameter('workspaceTripOrder'),
     ]);
   }
 
@@ -47,6 +48,7 @@ export class TableViewResource extends MultiRecordResource {
       count: this.getMeta('count'),
       totalPage: this.getMeta('totalPage'),
       hasNext: this.getMeta('hasNext'),
+      workspace: this.getMeta('workspace'),
     };
     return {
       page,
@@ -74,7 +76,7 @@ export class TableViewResource extends MultiRecordResource {
     this.setSelectedRows([]);
     this.displayedQuery = undefined;
     this.clearError();
-    this.setData([]).setMeta({ count: 0, totalPage: 0, hasNext: false });
+    this.setData([]).setMeta({ count: 0, totalPage: 0, hasNext: false, workspace: undefined });
     this.loading = false;
   }
 

@@ -393,9 +393,14 @@ describe('table templates and column personalization integration', () => {
   it.each([false, true])('discards preview rows even when the next request fails (cancelling=%s)', async (cancel) => {
     const { table, resource, refresh } = fixture();
     refresh.mockRestore();
+    const workspace = {
+      trips: [{ number: 7, runIds: ['10', '11'] }],
+      runTotals: { '10': 1, '11': 1 },
+      shipmentRuns: { '100': [{ id: '10' }, { id: '11' }] },
+    };
     vi.spyOn(resource, 'runAction')
-      .mockResolvedValueOnce({ data: [{ id: 'original' }], meta: { page: 3, count: 40 } })
-      .mockResolvedValueOnce({ data: [{ id: 'preview' }], meta: { page: 1, count: 1 } })
+      .mockResolvedValueOnce({ data: [{ id: '10:100' }, { id: '11:100' }], meta: { page: 3, count: 40, workspace } })
+      .mockResolvedValueOnce({ data: [{ id: 'preview' }], meta: { page: 1, count: 1, workspace: { trips: [] } } })
       .mockRejectedValueOnce(new Error('offline'));
     await resource.refresh();
     await table.previewTemplateFilter(template.filter);
@@ -403,24 +408,29 @@ describe('table templates and column personalization integration', () => {
     await expect(table.previewTemplateFilter(cancel ? undefined : emptyFilter())).rejects.toThrow('offline');
     expect(table.getAppliedFilter()).toEqual(emptyFilter());
     expect(resource.getFilter()).toBeUndefined();
-    expect(resource.getData()).toEqual([{ id: 'original' }]);
+    expect(resource.getData()).toEqual([{ id: '10:100' }, { id: '11:100' }]);
+    expect(resource.getMeta('workspace')).toEqual(workspace);
     expect(resource.getPage()).toBe(3);
     expect(resource.getMeta('count')).toBe(40);
   });
 
-  it('does not reintroduce rows from a different search when cancelling a preview offline', async () => {
+  it.each([
+    ['searchTerm', 'Новый поиск'],
+    ['workspaceTripOrder', 'oldest'],
+  ])('does not restore stale rows after changing %s when cancelling a preview offline', async (key, value) => {
     const { table, resource, refresh } = fixture();
     refresh.mockRestore();
     vi.spyOn(resource, 'runAction')
       .mockResolvedValueOnce({ data: [{ id: 'first' }] })
-      .mockResolvedValueOnce({ data: [{ id: 'preview' }] })
+      .mockResolvedValueOnce({ data: [{ id: 'preview' }], meta: { workspace: { trips: [] } } })
       .mockRejectedValueOnce(new Error('offline'));
     await resource.refresh();
     await table.previewTemplateFilter(template.filter);
-    resource.addRequestParameter('searchTerm', 'Новый поиск');
+    resource.addRequestParameter(key, value);
     await expect(table.previewTemplateFilter()).rejects.toThrow('offline');
     expect(resource.getData()).toEqual([]);
     expect(resource.getMeta('count')).toBe(0);
+    expect(resource.getMeta('workspace')).toBeUndefined();
   });
 
   it('never restores rows from a previous user if preview cancellation fails', async () => {
