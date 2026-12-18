@@ -44,6 +44,7 @@ interface NocoBaseModel {
 
 interface HookOptions {
   transaction?: LogisticsTransaction;
+  originalAttributes?: unknown[];
   context?: unknown;
   inputValues?: unknown;
   values?: unknown;
@@ -325,8 +326,12 @@ export class LogisticsHooks {
   }
 
   private registerRunReadProjection(): void {
-    this.plugin.db.on('afterFind', async (instances: unknown) => {
-      if (!instances) {
+    this.plugin.db.on('afterFind', async (instances: unknown, options: HookOptions = {}) => {
+      // Sequelize removes virtual fields from the SQL projection after applying the requested field list.
+      if (
+        !instances ||
+        (Array.isArray(options.originalAttributes) && !options.originalAttributes.includes('registration_number_input'))
+      ) {
         return;
       }
       const records = (Array.isArray(instances) ? instances : [instances]).filter((record): record is NocoBaseModel =>
@@ -335,7 +340,8 @@ export class LogisticsHooks {
       const runIds = records
         .map((record) => extractIdentifier(record.get('id')))
         .filter((id): id is EntityId => id !== null);
-      const registrationNumbers = await this.repository.getRunRegistrationNumbers(runIds);
+      if (!runIds.length) return;
+      const registrationNumbers = await this.repository.getRunRegistrationNumbers(runIds, options.transaction);
       for (const record of records) {
         const runId = extractIdentifier(record.get('id'));
         if (runId === null) {

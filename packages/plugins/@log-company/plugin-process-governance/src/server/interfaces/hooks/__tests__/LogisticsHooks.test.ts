@@ -228,9 +228,28 @@ describe('LogisticsHooks', () => {
     Object.defineProperty(model, 'constructor', { value: { name: 'transport_runs' } });
     vi.mocked(repository.getRunRegistrationNumbers).mockResolvedValue(new Map([['run-1', 'AB123CD']]));
 
-    await handler(model, {});
+    const transaction = {};
+    await handler(model, { transaction });
 
     expect(model.values.registration_number_input).toBe('AB123CD');
-    expect(repository.getRunRegistrationNumbers).toHaveBeenCalledWith(['run-1']);
+    expect(repository.getRunRegistrationNumbers).toHaveBeenCalledWith(['run-1'], transaction);
+  });
+
+  it('показывает виртуальный госномер только при наличии поля в выборке после проверки прав', async () => {
+    const { handlers, repository } = setup();
+    const handler = handlers.get('afterFind');
+    if (!handler) throw new Error('afterFind hook was not registered');
+    const model = createModel({ id: 'run-1' });
+    model.dataValues = model.values;
+    Object.defineProperty(model, 'constructor', { value: { name: 'transport_runs' } });
+    vi.mocked(repository.getRunRegistrationNumbers).mockResolvedValue(new Map([['run-1', 'AB123CD']]));
+
+    await handler(model, { attributes: ['id'], originalAttributes: ['id'] });
+    expect(model.dataValues).not.toHaveProperty('registration_number_input');
+    expect(repository.getRunRegistrationNumbers).not.toHaveBeenCalled();
+
+    // Sequelize keeps virtual fields in originalAttributes only.
+    await handler(model, { attributes: ['id'], originalAttributes: ['id', 'registration_number_input'] });
+    expect(model.dataValues.registration_number_input).toBe('AB123CD');
   });
 });
