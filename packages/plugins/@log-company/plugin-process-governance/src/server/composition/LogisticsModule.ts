@@ -32,7 +32,11 @@ import { LogisticsWorkspaceActions } from '../interfaces/http/LogisticsWorkspace
 import { NocoBaseWorkspaceReadModel } from '../infrastructure/read-model/NocoBaseWorkspaceReadModel';
 import { WorkspaceDeletionController } from '../interfaces/http/WorkspaceDeletionController';
 import { registerTransportTripHooks } from '../interfaces/hooks/TransportTripHooks';
-import { joinProcess, synchronizeTripNumbers } from '../infrastructure/persistence/nocobase/TransportTripNumbers';
+import {
+  joinProcess,
+  synchronizeTripNumbers,
+  transferDepartingProcesses,
+} from '../infrastructure/persistence/nocobase/TransportTripNumbers';
 
 export class LogisticsModule {
   constructor(private readonly plugin: Plugin) {}
@@ -45,6 +49,7 @@ export class LogisticsModule {
       this.plugin.db,
       (transaction, changes, deleting) => synchronizeTripNumbers(this.plugin.db, transaction, changes, deleting),
       (transaction, id, anchor) => joinProcess(this.plugin.db, transaction, id, anchor),
+      (transaction, where) => transferDepartingProcesses(this.plugin.db, transaction, where),
     );
     const repository = new NocoBaseLogisticsRepository(this.plugin);
     const logger = new NocoBaseGovernanceLogger(this.plugin);

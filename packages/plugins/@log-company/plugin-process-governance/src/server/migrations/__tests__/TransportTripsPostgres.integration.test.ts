@@ -23,6 +23,7 @@ import {
   readProcessCardNumbers,
   readTripNumbers,
   synchronizeTripNumbers,
+  transferDepartingProcesses,
 } from '../../infrastructure/persistence/nocobase/TransportTripNumbers';
 import { NocoBaseWorkspaceReadModel } from '../../infrastructure/read-model/NocoBaseWorkspaceReadModel';
 import { WORKSPACE_PROCESS_CARD_JOIN_SQL } from '../../infrastructure/read-model/LogisticsWorkspaceViewSql';
@@ -95,6 +96,7 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
       db,
       (tx, changes, deleting) => synchronizeTripNumbers(db, tx, changes, deleting),
       (tx, id, anchor) => joinProcess(db, tx, id, anchor),
+      (tx, where) => transferDepartingProcesses(db, tx, where),
     );
     db.on('logistics.processNumbersTransferred', (event: { transfers: Transfers; transaction: Transaction }) => {
       expect(event.transaction).toBeDefined();
@@ -357,6 +359,41 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     expect(cards.map((card) => String(card.get('id')))).toEqual([child.shipmentId]);
     expect(await db.sequelize.transaction((transaction) => readTripNumbers(db, transaction))).toEqual(before);
     expect(transfers).toEqual(earlierTransfers);
+  });
+
+  it('передаёт общее обсуждение на удаляемое ТС только при удалении всего процесса без ДТ', async () => {
+    const runs = db.getRepository('transport_runs');
+    const ids = await db.sequelize.transaction(async (transaction) => {
+      const created = await creatingProcess.run({}, () =>
+        runs.create({ values: [{ run_number: 201 }, { run_number: 202 }, { run_number: 203 }], transaction }),
+      );
+      return created.map((row) => String(row.get('id')));
+    });
+    const number = await db.sequelize.transaction(async (tx) => (await readTripNumbers(db, tx)).get(ids[0]));
+    expect(number).toBeGreaterThan(0);
+    await runs.destroy({ filterByTk: ids.pop() });
+    expect(transfers).toEqual([]);
+    await expect(
+      db.sequelize.transaction(async (transaction) => {
+        await runs.destroy({ filterByTk: ids, transaction });
+        expect(transfers).toHaveLength(1);
+        expect(transfers[0]).toMatchObject({ from: number });
+        expect(ids).toContain('runId' in transfers[0] && transfers[0].runId);
+        throw new Error('rollback deletion');
+      }),
+    ).rejects.toThrow('rollback deletion');
+    expect(await runs.count({ filter: { id: { $in: ids } } })).toBe(2);
+    transfers.length = 0;
+    const deletion = new DeleteWorkspaceShipments(
+      new NocoBaseWorkspaceDeletion(db, { can: () => ({}) } as unknown as Context),
+    );
+    const selection = { processNumbers: [String(number)], runIds: [], shipmentIds: [] };
+    const preview = await deletion.previewSelection(selection);
+    await deletion.executeSelection({ ...selection, expectedRevision: preview.revision });
+    expect(transfers).toHaveLength(1);
+    expect(transfers[0]).toMatchObject({ from: number });
+    expect(ids).toContain('runId' in transfers[0] && transfers[0].runId);
+    expect(await runs.count({ filter: { id: { $in: ids } } })).toBe(0);
   });
 
   it('проверяет полный состав процесса при подтверждении и удаляет все его ТС и карточки', async () => {

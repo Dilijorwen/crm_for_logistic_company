@@ -8,7 +8,7 @@
  */
 
 import ProcessDiscussionMigration from '../../../migrations/20261216021000-process-discussion';
-import { createMockDatabase } from '@nocobase/database';
+import { createMockDatabase, type Transaction } from '@nocobase/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import runComments from '../../../collections/transportRunComments';
 import { NocoBaseRunDiscussion, type RunDiscussionContext } from '../NocoBaseRunDiscussion';
@@ -167,6 +167,32 @@ it('сохраняет сообщение процесса при удалени
   );
   expect((await discussion.list(String(foreign.id), {}, 50)).data).toMatchObject([{ text: 'Для всех ТС' }]);
   expect(await discussion.remove(String(foreign.id), id)).toBeTruthy();
+});
+
+it('удаляет общее сообщение вместе с последним ТС и восстанавливает его при откате', async () => {
+  const discussion = new NocoBaseRunDiscussion(db);
+  const runs = db.getRepository('transport_runs');
+  const run = await runs.create({ values: { status: 'open' } });
+  const messages = db.getRepository('transport_run_comments');
+  const message = await messages.create({ values: { process_number: 71, text: 'Общее сообщение' } });
+  const other = await messages.create({ values: { process_number: 72, text: 'Другой процесс' } });
+  async function remove(transaction: Transaction) {
+    await discussion.transfer({ transfers: [{ from: 71, runId: String(run.id) }], transaction });
+    await runs.destroy({ filterByTk: run.id, transaction });
+    expect(await messages.findOne({ filterByTk: message.id, transaction })).toBeFalsy();
+    expect(await messages.findOne({ filterByTk: other.id, transaction })).toBeTruthy();
+  }
+  await expect(
+    db.sequelize.transaction(async (transaction) => {
+      await remove(transaction);
+      throw new Error('rollback deletion');
+    }),
+  ).rejects.toThrow('rollback deletion');
+  expect(await messages.count({ filter: { process_number: 71 } })).toBe(1);
+  await db.sequelize.transaction(remove);
+  expect(await messages.findOne({ filterByTk: message.id })).toBeFalsy();
+  expect(await messages.count({ filter: { process_number: 72 } })).toBe(1);
+  await messages.destroy({ filterByTk: other.id });
 });
 
 it.runIf(usePostgres)(

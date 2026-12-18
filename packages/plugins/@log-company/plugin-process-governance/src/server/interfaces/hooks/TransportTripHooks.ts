@@ -8,6 +8,7 @@
  */
 
 import type { Database, Transaction } from '@nocobase/database';
+import type { WhereOptions } from 'sequelize';
 import { LOGISTICS_COLLECTIONS } from '../../../shared/logistics';
 
 import { type ChangedRelation } from '../../domain/logistics/TransportTrips';
@@ -31,6 +32,7 @@ export function registerTransportTripHooks(
   db: Database,
   synchronize: (transaction: Transaction, changes?: ChangedRelation[], deleting?: ReadonlySet<string>) => Promise<void>,
   join?: (transaction: Transaction, runId: string, anchorId: string) => Promise<void>,
+  prepareDeletion?: (transaction: Transaction, where: WhereOptions) => Promise<void>,
 ) {
   if (db.sequelize.getDialect() !== 'postgres') return;
   const { runShipments, runParents, runs, shipments } = LOGISTICS_COLLECTIONS;
@@ -59,11 +61,14 @@ export function registerTransportTripHooks(
       removing.set(transaction, new Set(runIds));
     },
   );
-  db.on(runs + '.beforeDestroy', (row: LinkModel, { transaction }: Options) => {
+  db.on(runs + '.beforeDestroy', async (row: LinkModel, options: Options) => {
+    const { transaction } = options;
     if (!transaction) return;
     const ids = removing.get(transaction) ?? new Set<string>();
-    ids.add(String(row.get('id')));
+    const id = String(row.get('id'));
+    ids.add(id);
     removing.set(transaction, ids);
+    if (!bulkDeletes.has(options)) await prepareDeletion?.(transaction, { id });
   });
 
   // Repository.update calls set() before creating new children. Only the completed
@@ -111,8 +116,11 @@ export function registerTransportTripHooks(
   }
   for (const collection of [runShipments, runParents, runs, shipments]) {
     // Sequelize sends both the individual events and a final bulk event.
-    db.on(collection + '.beforeBulkDestroy', (options: Options) => {
+    db.on(collection + '.beforeBulkDestroy', async (options: Options & { where?: WhereOptions }) => {
       bulkDeletes.add(options);
+      if (collection === runs && options.transaction && options.where) {
+        await prepareDeletion?.(options.transaction, options.where);
+      }
     });
     db.on(collection + '.afterDestroy', (_row: unknown, options: Options) => {
       if (!bulkDeletes.has(options)) return sync(options);

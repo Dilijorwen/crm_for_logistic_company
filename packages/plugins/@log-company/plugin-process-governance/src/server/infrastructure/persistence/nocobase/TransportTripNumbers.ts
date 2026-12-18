@@ -8,7 +8,7 @@
  */
 
 import type { Database, Transaction } from '@nocobase/database';
-import { QueryTypes } from 'sequelize';
+import { QueryTypes, type WhereOptions } from 'sequelize';
 import {
   assertSeparateReexportCards,
   type ChangedRelation,
@@ -64,6 +64,34 @@ export async function lockTripNumbers(db: Database, transaction: Transaction) {
     replacements: { key: 'log-company-transport-trip-numbers' },
     transaction,
   });
+}
+
+// Memberships disappear by cascade before the normal post-delete synchronization.
+// Only an entire departing process should follow the deleted vehicle's comment cascade.
+export async function transferDepartingProcesses(db: Database, transaction: Transaction, where: WhereOptions) {
+  const runs = await db.getCollection('transport_runs').model.findAll({
+    where,
+    attributes: ['id'],
+    order: [['id', 'ASC']],
+    transaction,
+    lock: transaction.LOCK.UPDATE,
+  });
+  if (!runs.length) return;
+  await lockTripNumbers(db, transaction);
+  const departing = await db.sequelize.query<{ number: number; id: string }>(
+    `SELECT m.trip_number AS number, m.transport_run_id::text AS id
+     FROM logistics_trip_memberships m
+     WHERE m.transport_run_id IN (:ids)
+       AND NOT EXISTS (
+         SELECT 1 FROM logistics_trip_memberships survivor
+         WHERE survivor.trip_number = m.trip_number AND survivor.transport_run_id NOT IN (:ids)
+       )
+     ORDER BY m.transport_run_id FOR UPDATE`,
+    { transaction, type: QueryTypes.SELECT, replacements: { ids: runs.map((run) => run.get('id')) } },
+  );
+  const owners = new Map(departing.map(({ number, id }) => [number, id]));
+  const transfers = Array.from(owners, ([from, runId]) => ({ from, runId }));
+  if (transfers.length) await db.emitAsync('logistics.processNumbersTransferred', { transfers, transaction });
 }
 
 export async function synchronizeTripNumbers(
