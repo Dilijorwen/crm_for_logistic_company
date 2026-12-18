@@ -58,7 +58,7 @@ export class TableFilterTemplates {
     const table = await this.configuration.authorize(identity);
     const resizable = table.resizableColumnUids || table.columns.map((column) => column.uid);
     if (operation === 'list' && table.statusOptions?.length) {
-      const templates = statusTemplateDrafts(table.statusOptions, table.columns);
+      const templates = statusTemplateDrafts(table.statusOptions, table.columns, table.defaultSettings);
       if (templates.length) {
         const { instanceKey, instanceRootUid, tableUid } = table;
         await this.repository.initialize({ userId: this.userId, instanceKey, instanceRootUid, tableUid }, templates);

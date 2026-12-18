@@ -1,6 +1,6 @@
 # Личные шаблоны таблиц
 
-`@log-company/plugin-table-personalization` версии **2.0.85**, NocoBase **2.0.60**.
+`@log-company/plugin-table-personalization` версии **2.0.88**, NocoBase **2.0.60**.
 
 ## Пользовательское поведение
 
@@ -178,7 +178,7 @@ corepack yarn tar @log-company/plugin-collection-search
 PLUGIN_PACKAGE_PREFIX=@nocobase/plugin-,@nocobase/preset-,@nocobase/plugin-pro-,@log-company/plugin- corepack yarn build @log-company/plugin-table-personalization
 corepack yarn tar @log-company/plugin-table-personalization
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-collection-search-2.0.64.tgz
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-table-personalization-2.0.85.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-table-personalization-2.0.88.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```

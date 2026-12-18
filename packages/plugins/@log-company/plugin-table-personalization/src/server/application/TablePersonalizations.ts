@@ -57,7 +57,7 @@ export class TablePersonalizations {
     };
     if (operation === 'reset') {
       await this.repository.reset(owner);
-      return { ...metadata, settings: null };
+      return { ...metadata, settings: table.defaultSettings ?? null };
     }
     const previous = await this.repository.find(owner);
     let settings = previous;
@@ -76,13 +76,14 @@ export class TablePersonalizations {
         }
         if (submitted)
           return mergeSettings(submitted, current, table.columns, table.existingColumnUids, resizableColumnUids);
-        const baseline = current || {
-          version: 1 as const,
-          columnOrder: table.columns.map((column) => column.uid),
-          hiddenColumnUids: table.columns
-            .filter((column) => column.source === 'collection')
-            .map((column) => column.uid),
-        };
+        const baseline = current ||
+          table.defaultSettings || {
+            version: 1 as const,
+            columnOrder: table.columns.map((column) => column.uid),
+            hiddenColumnUids: table.columns
+              .filter((column) => column.source === 'collection')
+              .map((column) => column.uid),
+          };
         const widths = Object.fromEntries(
           Object.entries(baseline.columnWidths || {}).filter(([uid]) => table.existingColumnUids.includes(uid)),
         );
@@ -93,7 +94,7 @@ export class TablePersonalizations {
     }
     return {
       ...metadata,
-      settings: effectiveSettings(settings, table.columns, resizableColumnUids),
+      settings: effectiveSettings(settings ?? table.defaultSettings ?? null, table.columns, resizableColumnUids),
     };
   }
 }

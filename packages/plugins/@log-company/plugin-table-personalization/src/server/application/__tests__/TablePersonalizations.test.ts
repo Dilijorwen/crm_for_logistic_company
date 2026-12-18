@@ -83,6 +83,29 @@ describe('table personalization use cases', () => {
     expect(repository.rows.size).toBe(0);
   });
 
+  it('keeps projected widths separate from column order and restores defaults on reset', async () => {
+    const { useCase, configuration } = fixture();
+    const uids = [...table.existingColumnUids, 'workspace-trip', 'workspace-vehicle'];
+    vi.mocked(configuration.authorize).mockResolvedValue({
+      ...table,
+      existingColumnUids: uids,
+      resizableColumnUids: uids,
+      defaultSettings: settings,
+    });
+    expect((await useCase.execute('get', { identity })).settings).toEqual(settings);
+    const resize = (columnUid: string, width: number) =>
+      useCase.execute('width', { identity, columnUid, width, schemaSignature: signature });
+    await resize('workspace-trip', 140);
+    expect((await resize('workspace-vehicle', 201)).settings).toEqual({
+      ...settings,
+      columnWidths: { 'workspace-trip': 140, 'workspace-vehicle': 201 },
+    });
+    const personal = { ...settings, hiddenColumnUids: ['second'] };
+    await useCase.execute('save', { identity, settings: personal, schemaSignature: signature });
+    expect((await useCase.execute('get', { identity })).settings?.hiddenColumnUids).toEqual(['second']);
+    expect((await useCase.execute('reset', { identity })).settings).toEqual(settings);
+  });
+
   it('supports action column widths without exposing them as selectable fields', async () => {
     const { useCase, configuration } = fixture();
     vi.mocked(configuration.authorize).mockResolvedValue({

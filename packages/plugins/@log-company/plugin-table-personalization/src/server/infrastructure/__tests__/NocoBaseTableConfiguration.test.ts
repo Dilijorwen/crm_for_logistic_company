@@ -134,6 +134,49 @@ describe('personal column catalog identifiers', () => {
     );
   });
 
+  it('offers only accessible data fields in the process table and allows resizing projected headers', async () => {
+    const business = ['application_number', 'status', 'declaration_number', 'declarant_comment'];
+    const reserved = ['run_number', 'registration_number', 'manager_names', 'process_card_number', 'shipment_number'];
+    db.collection({
+      name: 'logistics_work_items',
+      autoGenId: false,
+      timestamps: false,
+      fields: [...business, ...reserved, 'secret'].map((name) => ({ name, type: 'string', interface: 'input' })),
+    });
+    can.mockReturnValue({ params: { fields: [...business, ...reserved] } });
+    await db.getRepository('flowModels').create({
+      values: {
+        uid: 'group',
+        options: { use: 'LogisticsWorkspaceTableBlockModel' },
+      },
+    });
+    await db.getRepository('flowModels').create({
+      values: {
+        uid: 'group-table',
+        options: {
+          parentId: 'group',
+          subKey: 'table',
+          use: 'TableBlockModel',
+          stepParams: { resourceSettings: { init: { collectionName: 'logistics_work_items' } } },
+        },
+      },
+    });
+    await db.getRepository('flowModelTreePath').create({
+      values: { ancestor: 'page', descendant: 'group-table', depth: 2 },
+    });
+    const result = await configuration.authorize({ tableUid: 'group-table', referencePath: [] });
+    expect(result.columns.map((column) => column.fieldPath).sort()).toEqual([...business].sort());
+    expect(result.resizableColumnUids).toEqual(expect.arrayContaining(['workspace-trip', 'workspace-vehicle']));
+    const fields = new Map(result.columns.map((column) => [column.uid, column.fieldPath]));
+    expect(result.defaultSettings?.columnOrder.map((uid) => fields.get(uid))).toEqual([
+      'status',
+      'declaration_number',
+      'application_number',
+      'declarant_comment',
+    ]);
+    expect(result.defaultSettings?.hiddenColumnUids.map((uid) => fields.get(uid))).toEqual(['declarant_comment']);
+  });
+
   it('continues to reject inaccessible history collections', async () => {
     can.mockReturnValue(null);
     await expect(configuration.authorize({ tableUid: 'history-table', referencePath: [] })).rejects.toThrow(

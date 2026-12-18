@@ -19,6 +19,23 @@ import { PersonalizationError } from '../domain/PersonalizationError';
 import { MAX_COLUMNS } from '../domain/ColumnPreferences';
 import { filterPaths } from '../domain/FilterTemplate';
 
+const PROCESS_DETAILS = new Set([
+  'id',
+  'run_number',
+  'registration_number',
+  'departure_city_name',
+  'manager_names',
+  'declarant_names',
+  'process_card_number',
+]);
+const PROCESS_DEFAULTS = [
+  'status',
+  'chinese_client_name',
+  'invoice_number',
+  'declaration_number',
+  'application_number',
+];
+
 interface SavedModel {
   uid: string;
   options: Record<string, unknown>;
@@ -106,6 +123,16 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
     const columns: PersonalizableColumn[] = [];
     const existingColumnUids: string[] = [];
     const resizableColumnUids: string[] = [];
+    const grouped =
+      table.options.use === 'TableBlockModel' &&
+      collectionName === 'logistics_work_items' &&
+      typeof table.options.parentId === 'string' &&
+      (await this.findModel(table.options.parentId)).options.use === 'LogisticsWorkspaceTableBlockModel';
+    if (grouped) {
+      // The process and vehicle cells are projected by the wrapper, outside the list of configurable fields.
+      existingColumnUids.push('workspace-trip', 'workspace-vehicle');
+      resizableColumnUids.push('workspace-trip', 'workspace-vehicle');
+    }
     const structuralColumns: unknown[] = [];
     const configuredPaths = new Set<string>();
     for (const child of children) {
@@ -123,8 +150,10 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
       if (isCollectionTable && binding.collectionName !== collectionName) continue;
       if (typeof binding.fieldPath !== 'string') continue;
       configuredPaths.add(binding.fieldPath);
+      if (grouped && PROCESS_DETAILS.has(binding.fieldPath)) continue;
       if (!this.canReadPath(dataSourceKey, binding.collectionName, binding.fieldPath, model)) continue;
       resizableColumnUids.push(model.uid);
+      if (grouped && binding.fieldPath === 'shipment_number') continue;
       const field = dataSource.collectionManager
         .getCollection(binding.collectionName)
         ?.getField(binding.fieldPath.split('.')[0]);
@@ -151,6 +180,7 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
       // NocoBase adds identifiers for record binding even when they are absent from the role's visible fields.
       // Keep previously saved UIDs opaque, but do not offer raw IDs or foreign keys as additional UI columns.
       if ((name === 'id' && field.options.primaryKey) || field.options.isForeignKey) continue;
+      if (grouped && (PROCESS_DETAILS.has(name) || name === 'shipment_number')) continue;
       if (!this.canReadPath(dataSourceKey, collectionName, name)) continue;
       resizableColumnUids.push(uid);
       const title = record(field.options.uiSchema).title || name;
@@ -165,6 +195,10 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
     if (existingColumnUids.length > MAX_COLUMNS) throw new PersonalizationError('INVALID_SETTINGS');
     collectionFields.sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
     structuralColumns.sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+    const defaults = grouped
+      ? PROCESS_DEFAULTS.flatMap((name) => columns.filter((column) => column.fieldPath === name))
+      : [];
+    const other = columns.filter((column) => !defaults.includes(column));
     const statusField = collection.getField('status');
     const statusEnum = record(statusField?.options.uiSchema).enum;
     const statusOptions =
@@ -176,6 +210,15 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
       instanceRootUid,
       instanceKey: hash(path),
       schemaSignature: hash([path, resource, structuralColumns, collectionFields, columns]),
+      ...(grouped
+        ? {
+            defaultSettings: {
+              version: 1 as const,
+              columnOrder: [...defaults, ...other].map((column) => column.uid),
+              hiddenColumnUids: other.map((column) => column.uid),
+            },
+          }
+        : {}),
       columns,
       existingColumnUids,
       resizableColumnUids,

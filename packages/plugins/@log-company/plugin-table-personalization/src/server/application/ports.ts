@@ -23,6 +23,7 @@ export interface AuthorizedTable {
   schemaSignature: string;
   columns: PersonalizableColumn[];
   existingColumnUids: string[];
+  defaultSettings?: ColumnSettings;
   resizableColumnUids?: string[];
   statusOptions?: { value: string | number; label: string }[];
 }

@@ -108,6 +108,44 @@ describe('personal table templates', () => {
     expect(repository.initialize).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { grouped: true, order: ['second', 'first'], hidden: ['first'] },
+    { grouped: false, order: ['first', 'second'], hidden: ['second'] },
+  ])(
+    'initializes status templates with the original layout (grouped: $grouped)',
+    async ({ grouped, order, hidden }) => {
+      configuration.authorize.mockResolvedValueOnce({
+        tableUid: 'table',
+        instanceRootUid: 'table',
+        instanceKey: 'instance',
+        schemaSignature: signature,
+        columns: [
+          { uid: 'first', title: 'Схема', fieldPath: 'scheme', fixed: 'normal' },
+          { uid: 'second', title: 'Статус', fieldPath: 'status', fixed: 'normal', source: 'collection' },
+        ],
+        existingColumnUids: ['first', 'second'],
+        statusOptions: [{ label: 'В очереди', value: 'queue' }],
+        ...(grouped && {
+          defaultSettings: { version: 1, columnOrder: ['second', 'first'], hiddenColumnUids: ['first'] },
+        }),
+        canUseFilter,
+      });
+      repository.list.mockResolvedValueOnce([]);
+
+      await useCase().execute('list', { identity });
+
+      expect(repository.initialize).toHaveBeenCalledWith(
+        { userId: '1', instanceKey: 'instance', instanceRootUid: 'table', tableUid: 'table' },
+        [
+          expect.objectContaining({
+            name: 'В очереди',
+            columnSettings: { version: 1, columnOrder: order, hiddenColumnUids: hidden },
+          }),
+        ],
+      );
+    },
+  );
+
   it.each(['rename', 'update', 'delete'] as const)('rejects another author for %s', async (operation) => {
     const input = {
       identity,

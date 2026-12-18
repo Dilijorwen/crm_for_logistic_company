@@ -14,12 +14,12 @@ import { MAX_FILTER_LENGTH, MAX_TEMPLATE_NAME } from './FilterTemplate';
 export function statusTemplateDrafts(
   options: { value: string | number; label: string }[],
   columns: PersonalizableColumn[],
-): { name: string; filter: SavedFilter; columnSettings: ColumnSettings }[] {
-  const columnSettings: ColumnSettings = {
+  columnSettings: ColumnSettings = {
     version: 1,
     columnOrder: columns.map(({ uid }) => uid),
     hiddenColumnUids: columns.filter(({ source }) => source === 'collection').map(({ uid }) => uid),
-  };
+  },
+): { name: string; filter: SavedFilter; columnSettings: ColumnSettings }[] {
   const names = new Set<string>();
   const values = new Set<string | number>();
   return options.flatMap(({ value, label }) => {
