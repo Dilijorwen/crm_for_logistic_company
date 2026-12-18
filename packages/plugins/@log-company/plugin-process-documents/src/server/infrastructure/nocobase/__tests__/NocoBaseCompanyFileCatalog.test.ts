@@ -110,6 +110,37 @@ describe('Каталог компаний по правам файлового �
   });
   afterEach(async () => database.close());
 
+  it('показывает новые компании и применяет исключения для всей компании и её разделов', async () => {
+    await setRule('allFiles', 'all', true);
+    await setRule('allFiles', '11', false);
+    await setRule('contracts', '11', true);
+    await setRule('ved', 'all', false);
+    await setRule('ved', '12', true);
+    await database.getRepository('our_companies').create({ values: { id: 13, name: '13' } });
+    expect(await catalog.list({ kind: 'companies' }, 1, actor)).toMatchObject({
+      total: 3,
+      rows: ['10', '12', '13'].map((id) => ({ id, visibleSections: ['company', 'permits', 'contracts'] })),
+    });
+    await expect(catalog.list({ kind: 'contracts', companyId: '11', active: true }, 1, actor)).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_DENIED',
+    });
+  });
+
+  it('не распространяет прежнее правило company на другие разделы', async () => {
+    await setRule('company', '10', true);
+    await setRule('allFiles', '11', true);
+    await setRule('contracts', '11', false);
+    await setRule('contracts', '12', true);
+    expect(await catalog.list({ kind: 'companies' }, 1, actor)).toMatchObject({
+      total: 3,
+      rows: [
+        { id: '10', visibleSections: ['company'] },
+        { id: '11', visibleSections: ['company', 'ved', 'permits'] },
+        { id: '12', visibleSections: ['contracts'] },
+      ],
+    });
+  });
+
   it('для окон возвращает статус и только видимые разделы с учётом исключений', async () => {
     await setRule('ved', 'all', true);
     await setRule('ved', '11', false);

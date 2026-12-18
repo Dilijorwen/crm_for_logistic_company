@@ -127,7 +127,7 @@ export class ReadCompanyFileCatalog {
     return this.reader.open(companyId, contractId, attachmentId);
   }
 
-  private async assertSection(companyId: string, section: DocumentSection, actor: DocumentActor) {
+  private async assertSection(companyId: string, section: keyof SectionPermissions['sections'], actor: DocumentActor) {
     const { sections } = await this.access.sectionPermissions(companyId, actor);
     if (!sections[section])
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к разделу компании.');
@@ -140,7 +140,7 @@ export class ReadCompanyFileCatalog {
         visibleSections: () => [...sections],
       };
     const byCompany = new Map<string | null, Map<DocumentSection, DocumentAccessRule[]>>();
-    for (const { companyId, section, rules } of await this.reader.sectionRules(sections)) {
+    for (const { companyId, section, rules } of await this.reader.sectionRules([...sections, 'allFiles'])) {
       const entries = byCompany.get(companyId) ?? new Map<DocumentSection, DocumentAccessRule[]>();
       entries.set(section, rules);
       byCompany.set(companyId, entries);
@@ -154,6 +154,10 @@ export class ReadCompanyFileCatalog {
           'read',
           actor,
           defaultDocumentSectionRights(section),
+          {
+            common: common?.get('allFiles') ?? [],
+            local: companyId ? byCompany.get(companyId)?.get('allFiles') ?? [] : [],
+          },
         ),
       );
     const visible = (companyId: string | null) => visibleSections(companyId).length > 0;

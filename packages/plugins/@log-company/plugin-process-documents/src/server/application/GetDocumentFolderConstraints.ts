@@ -25,6 +25,7 @@ import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 type CustomsScope = Extract<DocumentScope, { mode: 'shipment' | 'run' }>;
 
 const titles: Record<DocumentSection, string> = {
+  allFiles: 'Все файлы',
   ved: 'ВЭД',
   company: 'Компания',
   corporate: 'Учредительные документы',

@@ -16,10 +16,11 @@ import {
   contractAreaId,
   defaultDocumentSectionRights,
   documentRecordId,
-  documentSections,
+  documentFileSections,
 } from '../../../contracts/processDocuments';
 import type { SectionPermissions } from '../../../contracts/processDocuments';
 import type { DocumentSectionAccess } from '../../application/DocumentSectionAccess';
+import { actorsByRole, allowedActors } from '../../application/documentRoleAccess';
 import type { CompanyDocumentScope, DocumentScope } from '../../domain/documents/DocumentScope';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import type { ProcessDocumentAccess, ProcessDocumentOperation } from '../../application/ports/ProcessDocumentAccess';
@@ -144,7 +145,7 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
   async sectionPermissions(companyId: string | null, actor: DocumentActor): Promise<SectionPermissions> {
     if (companyId) await this.assertCompanyExists(companyId);
     const sections = await Promise.all(
-      documentSections.map(
+      documentFileSections.map(
         async (section) => [section, await this.sectionAccess.allows(section, companyId, 'read', actor)] as const,
       ),
     );
@@ -215,7 +216,9 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
       }
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам ТС.');
     }
-    for (const company of companies) await this.sectionAccess.assert('ved', company, operation, actor);
+    await allowedActors(actorsByRole(actor), async (candidate) => {
+      for (const company of companies) await this.sectionAccess.assert('ved', company, operation, candidate);
+    });
   }
 
   async assertAttachmentSection(
@@ -228,9 +231,11 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     if (actor.isRoot) return;
     if (section === 'contracts') {
       const companies = await this.contractCompanies(id, transaction);
-      for (const company of companies.length ? companies : [null]) {
-        await this.sectionAccess.assert(section, company, operation, actor);
-      }
+      await allowedActors(actorsByRole(actor), async (candidate) => {
+        for (const company of companies.length ? companies : [null]) {
+          await this.sectionAccess.assert(section, company, operation, candidate);
+        }
+      });
       return;
     }
     await this.sectionAccess.assert(section, await this.attachmentCompany(section, id, transaction), operation, actor);
@@ -264,14 +269,17 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     }
     const companies =
       section === 'contracts' ? await this.contractCompanies(id) : [await this.attachmentCompany(section, id)];
-    const can = async (operation: ProcessDocumentOperation) =>
-      (
-        await Promise.all(
+    const can = async (operation: ProcessDocumentOperation) => {
+      for (const candidate of actorsByRole(actor)) {
+        const granted = await Promise.all(
           (companies.length ? companies : [null]).map((company) =>
-            this.sectionAccess.allows(section, company, operation, actor),
+            this.sectionAccess.allows(section, company, operation, candidate),
           ),
-        )
-      ).every(Boolean);
+        );
+        if (granted.every(Boolean)) return true;
+      }
+      return false;
+    };
     const [canRead, canWrite, canDelete, canDownload] = await Promise.all([
       can('read'),
       can('write'),

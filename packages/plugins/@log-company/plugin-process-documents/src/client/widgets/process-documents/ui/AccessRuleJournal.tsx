@@ -124,8 +124,3 @@ export function AccessRuleJournal({ editor, journal }: { editor: PermissionJourn
     </Space>
   );
 }
-const numbers = new Intl.PluralRules('ru');
-export function folderCount(count: number) {
-  const form = numbers.select(count);
-  return count + ' ' + (form === 'one' ? 'папка' : form === 'few' ? 'папки' : 'папок');
-}

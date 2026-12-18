@@ -18,6 +18,7 @@ import type { CompanyDocumentTarget, DocumentScope, ScopedRecord } from '../doma
 import { FolderPatternAccess } from './FolderPatternAccess';
 import type { FolderPatternReader } from './ports/FolderPatternReader';
 import { allowsFolderOperation } from '../domain/documents/FolderAccess';
+import { actorsByRole, allowedActors } from './documentRoleAccess';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { ProcessDocumentAccess, ProcessDocumentOperation } from './ports/ProcessDocumentAccess';
 import type {
@@ -195,24 +196,54 @@ export class DocumentScopeService {
     actor: DocumentActor,
     transaction?: TransactionContext,
   ): Promise<void> {
-    if (actor.isRoot || !folderId) return;
-    const chain = await this.folderChain(folderId, scope, transaction);
-    if (chain.some((folder) => !allowsFolderOperation(folder.grants, operation, actor))) {
-      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к папке.');
-    }
-    if (isCompanyRequestFolder(chain[0].title)) {
-      await this.assertCompanyFolderSection(scope, 'requests', operation, actor);
-      if (chain[1]?.title === companyRequestFolderTypes.our_companies) {
-        await this.assertCompanyFolderSection(scope, 'corporate', operation, actor);
+    if (!folderId || actor.isRoot) return;
+    await this.folderActors(folderId, scope, operation, actor, transaction);
+  }
+
+  // The caller already checked the owner. For a union we also need to know WHICH
+  // role passed that check, so a different role cannot open a restricted child.
+  async folderActors(
+    folderId: string | null,
+    scope: DocumentScope,
+    operation: ProcessDocumentOperation,
+    actor: DocumentActor,
+    transaction?: TransactionContext,
+    runCompanyId?: string | null,
+    newTitle?: string,
+  ): Promise<DocumentActor[]> {
+    if (actor.isRoot) return [actor];
+    const chain = folderId ? await this.folderChain(folderId, scope, transaction) : [];
+    const path = chain.map(({ title }) => title);
+    if (newTitle) path.push(newTitle);
+    const patterns = await this.folderPatterns.constraints(scope, path, transaction);
+    const candidates = actorsByRole(actor);
+    return allowedActors(candidates, async (candidate) => {
+      if (candidates.length > 1) {
+        await this.resolve(
+          {
+            ...scope,
+            shipmentId: scope.mode === 'shipment' ? scope.shipmentId : null,
+            draftToken: scope.mode === 'draft' ? scope.draftToken : null,
+            ...(scope.mode === 'run' && { companyId: runCompanyId }),
+            operation,
+            actor: candidate,
+          },
+          transaction,
+        );
       }
-    }
-    await this.folderPatterns.assertPath(
-      scope,
-      chain.map(({ title }) => title),
-      operation,
-      actor,
-      transaction,
-    );
+      if (
+        chain.some(({ grants }) => !allowsFolderOperation(grants, operation, candidate)) ||
+        patterns.some(({ grants }) => !allowsFolderOperation(grants, operation, candidate))
+      ) {
+        throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к папке.');
+      }
+      if (path.length && isCompanyRequestFolder(path[0])) {
+        await this.assertCompanyFolderSection(scope, 'requests', operation, candidate);
+        if (path[1] === companyRequestFolderTypes.our_companies) {
+          await this.assertCompanyFolderSection(scope, 'corporate', operation, candidate);
+        }
+      }
+    });
   }
 
   folderPatternConstraints(scope: DocumentScope, titles: readonly string[], transaction?: TransactionContext) {
@@ -226,15 +257,8 @@ export class DocumentScopeService {
     actor: DocumentActor,
     transaction?: TransactionContext,
   ) {
-    if (!this.patterns || actor.isRoot) return;
-    const parent = await this.getBreadcrumbs(parentFolderId, scope, transaction);
-    await this.folderPatterns.assertPath(
-      scope,
-      [...parent.map((item) => item.title), title],
-      'write',
-      actor,
-      transaction,
-    );
+    if (actor.isRoot || (!this.patterns && (actor.roles?.length ?? 0) <= 1)) return;
+    await this.folderActors(parentFolderId, scope, 'write', actor, transaction, undefined, title);
   }
 
   async assertFolderPatternRename(

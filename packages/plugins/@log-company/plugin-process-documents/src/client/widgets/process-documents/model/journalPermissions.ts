@@ -24,11 +24,23 @@ export function journalPermissions(journal: Journal, place: JournalPlace, drafts
   const rules = (key: string) => drafts[key] ?? journal.places.get(key)?.rules ?? [];
   const common = (section: DocumentSection) => rules(sectionId(section));
   const companies = place.companyIds;
+  const allFilesPolicy = (companyId?: string) => ({
+    common: common('allFiles'),
+    local: companyId ? rules(sectionId('allFiles', companyId)) : [],
+  });
   function parentSection(section: DocumentSection) {
     const policies = companies.length
-      ? companies.map((id) => ({ inherited: common(section), rules: rules(sectionId(section, id)) }))
-      : [{ rules: common(section), inherited: [] }];
-    constraints.push({ type: 'section', section, title: sectionTitles[section], policies });
+      ? companies.map((id) => ({
+          inherited: common(section),
+          rules: rules(sectionId(section, id)),
+          allFiles: allFilesPolicy(id),
+        }))
+      : [{ rules: common(section), inherited: [], allFiles: allFilesPolicy() }];
+    const title =
+      section === 'company' && !policies.some(({ inherited, rules }) => inherited.length || rules.length)
+        ? journal.companies.get(companies[0]) ?? sectionTitles.allFiles
+        : sectionTitles[section];
+    constraints.push({ type: 'section', section, title, policies });
   }
   function parentFolder(key: string) {
     const item = journal.places.get(key);
@@ -39,11 +51,12 @@ export function journalPermissions(journal: Journal, place: JournalPlace, drafts
   const own = rules(place.id);
   if (place.kind === 'section') {
     const { section } = place;
+    const allFiles = section === 'allFiles' ? undefined : allFilesPolicy(companies[0]);
     const inherited = companies.length ? common(section) : [];
     if (inherited.length)
       constraints.push({
         type: 'folder',
-        title: 'Все компании / ' + sectionTitles[section],
+        title: section === 'allFiles' ? sectionTitles.allFiles : 'Все компании / ' + sectionTitles[section],
         grants: { rules: inherited },
       });
     documentSectionPath(section).slice(0, -1).forEach(parentSection);
@@ -51,7 +64,7 @@ export function journalPermissions(journal: Journal, place: JournalPlace, drafts
       parentFolder('pattern:' + documentPatternKey('company', [sectionTitles.requests]));
       for (const id of companies) (journal.requestFolders.get(id) ?? []).forEach(parentFolder);
     }
-    return { rules: own, inherited, constraints, defaultAllow: defaultDocumentSectionRights(section) };
+    return { rules: own, inherited, allFiles, constraints, defaultAllow: defaultDocumentSectionRights(section) };
   }
   const { owner, path } = place.pattern;
   documentPatternSections(owner, path).forEach(parentSection);

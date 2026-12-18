@@ -127,6 +127,21 @@ describe('ProcessDocumentsApi contract', () => {
     await expect(api.accessJournal()).rejects.toThrow('некорректный журнал правил');
   });
 
+  it('загружает вместе с разделом действующие права всех файлов', async () => {
+    const data = {
+      rules: [],
+      inherited: [],
+      allFiles: { common: [{ kind: 'role', subject: 'manager', rights: { read: true } }], local: [] },
+    };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ data })
+      .mockResolvedValueOnce({ data: { ...data, allFiles: {} } });
+    const api = new ProcessDocumentsApi({ request });
+    await expect(api.sectionAccess('contracts', '5')).resolves.toEqual(data);
+    await expect(api.sectionAccess('contracts', '5')).rejects.toThrow('правила всех файлов');
+  });
+
   it('uploads the folder hierarchy to the draft scope', async () => {
     const request = vi.fn().mockResolvedValue({});
     const api = new ProcessDocumentsApi({ request });

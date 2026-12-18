@@ -11,6 +11,7 @@ import { allowsFolderOperation, allowsSectionOperation } from '../../../../contr
 import {
   defaultDocumentSectionRights,
   documentRights,
+  type AllFilesPolicy,
   type DocumentAccessRule,
   type DocumentRight,
   type DocumentRights,
@@ -30,6 +31,7 @@ export type Recipient = { kind: DocumentAccessRule['kind']; subject: string; tit
 export type PermissionValues = {
   rules: DocumentAccessRule[];
   inherited?: DocumentAccessRule[];
+  allFiles?: AllFilesPolicy;
   constraints?: FolderAccessConstraint[];
   defaultAllow?: boolean | DocumentRights;
 };
@@ -66,12 +68,29 @@ function actor(recipient: Recipient) {
   };
 }
 
-export function restriction(values: PermissionValues, recipient: Recipient, right: DocumentRight) {
-  const subject = actor(recipient);
+function parentRestriction(values: PermissionValues, subject: ReturnType<typeof actor>, right: DocumentRight) {
+  if (values.allFiles) {
+    const { common, local } = values.allFiles;
+    if (!allowsSectionOperation(common, local, right, subject)) {
+      const companyOnly = allowsSectionOperation(common, [], right, subject);
+      return {
+        type: 'folder' as const,
+        title: companyOnly ? 'Все файлы компании' : 'Все файлы всех компаний',
+        grants: { rules: companyOnly ? local : common },
+      };
+    }
+  }
   function denied(constraint: FolderAccessConstraint, operation: DocumentRight) {
     if (constraint.type === 'folder') return !allowsFolderOperation(constraint.grants, operation, subject);
-    const allowed = ({ inherited, rules }: (typeof constraint.policies)[number]) =>
-      allowsSectionOperation(inherited, rules, operation, subject, defaultDocumentSectionRights(constraint.section));
+    const allowed = ({ inherited, rules, allFiles }: (typeof constraint.policies)[number]) =>
+      allowsSectionOperation(
+        inherited,
+        rules,
+        operation,
+        subject,
+        defaultDocumentSectionRights(constraint.section),
+        allFiles,
+      );
     return operation === 'read'
       ? !(constraint.readPolicies ?? constraint.policies).some(allowed)
       : !constraint.policies.every(allowed);
@@ -79,20 +98,45 @@ export function restriction(values: PermissionValues, recipient: Recipient, righ
   return values.constraints?.find((constraint) => denied(constraint, 'read') || denied(constraint, right));
 }
 
+function permission(values: PermissionValues, recipient: Recipient, right: DocumentRight) {
+  const subject = actor(recipient);
+  if (subject.isRoot) return { checked: true, editable: false };
+  // The same role must pass every parent and the current rule. Personal overrides apply to each role.
+  const candidates =
+    subject.roles.length > 1 ? subject.roles.map((role) => ({ ...subject, roles: [role] })) : [subject];
+  let blocked: FolderAccessConstraint | undefined;
+  let editable = false;
+  for (const candidate of candidates) {
+    const parent = parentRestriction(values, candidate, right);
+    if (parent) {
+      blocked = parent;
+      continue;
+    }
+    const allowed = (operation: DocumentRight) =>
+      allowsSectionOperation(
+        values.inherited ?? [],
+        values.rules,
+        operation,
+        candidate,
+        values.defaultAllow,
+        values.allFiles,
+      );
+    if (allowed(right)) return { checked: true, editable: true };
+    if (right === 'read' || allowed('read')) editable = true;
+  }
+  return { checked: false, editable, blocked: editable ? undefined : blocked };
+}
+
+export function restriction(values: PermissionValues, recipient: Recipient, right: DocumentRight) {
+  return permission(values, recipient, right).blocked;
+}
+
 export function isEditable(values: PermissionValues, recipient: Recipient, right: DocumentRight) {
-  return (
-    !actor(recipient).isRoot &&
-    !restriction(values, recipient, right) &&
-    (right === 'read' ||
-      allowsSectionOperation(values.inherited ?? [], values.rules, 'read', actor(recipient), values.defaultAllow))
-  );
+  return permission(values, recipient, right).editable;
 }
 
 export function isChecked(values: PermissionValues, recipient: Recipient, right: DocumentRight) {
-  return (
-    !restriction(values, recipient, right) &&
-    allowsSectionOperation(values.inherited ?? [], values.rules, right, actor(recipient), values.defaultAllow)
-  );
+  return permission(values, recipient, right).checked;
 }
 
 export function togglePermission(
@@ -111,13 +155,7 @@ export function togglePermission(
     // Compare just this operation, keeping the recipient's own read setting in the baseline.
     delete rights[right];
     const fallback = kind === 'role' ? [] : roleRules;
-    const baseline = allowsSectionOperation(
-      values.inherited ?? [],
-      [...fallback, { kind, subject, rights }],
-      right,
-      actor(recipient),
-      values.defaultAllow,
-    );
+    const baseline = isChecked({ ...values, rules: [...fallback, { kind, subject, rights }] }, recipient, right);
     const transfer = right === 'write' || right === 'download';
     const explicitView = rights.read === true && typeof values.defaultAllow === 'object';
     if (allow !== baseline || (transfer && explicitView)) rights[right] = allow;

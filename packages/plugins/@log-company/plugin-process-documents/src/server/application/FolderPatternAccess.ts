@@ -7,18 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import {
-  documentRights,
-  type DocumentAccessRule,
-  type DocumentRight,
-  type FolderAccessConstraint,
-} from '../../contracts/processDocuments';
+import { documentRights, type DocumentAccessRule, type FolderAccessConstraint } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { DocumentScope } from '../domain/documents/DocumentScope';
-import { allowsFolderOperation } from '../domain/documents/FolderAccess';
 import { folderPatternKey } from '../domain/documents/FolderPattern';
 import type { FolderPatternReader } from './ports/FolderPatternReader';
-import type { DocumentActor, DocumentFolderRecord, TransactionContext } from './ports/ProcessDocumentsRepository';
+import type { DocumentFolderRecord, TransactionContext } from './ports/ProcessDocumentsRepository';
 
 export class FolderPatternAccess {
   constructor(private readonly reader?: FolderPatternReader) {}
@@ -43,19 +37,6 @@ export class FolderPatternAccess {
         ? [{ type: 'folder', title: `Однотипные папки · ${path.join(' / ')}`, patternKey, grants: { rules } }]
         : [];
     });
-  }
-
-  async assertPath(
-    scope: DocumentScope,
-    path: readonly string[],
-    operation: DocumentRight,
-    actor: DocumentActor,
-    transaction?: TransactionContext,
-  ) {
-    const constraints = await this.constraints(scope, path, transaction);
-    if (constraints.some(({ grants }) => !allowsFolderOperation(grants, operation, actor))) {
-      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к папке.');
-    }
   }
 
   async assertRename(

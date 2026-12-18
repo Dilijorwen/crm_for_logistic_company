@@ -20,7 +20,6 @@ import {
   type JournalPlace,
 } from '../model/permissionJournal';
 import { type RuleSelection } from '../model/usePermissionJournal';
-import { folderCount } from './AccessRuleJournal';
 
 type Props = {
   journal: Journal;
@@ -40,6 +39,7 @@ export function AccessRuleTree({ journal, active, selection, onSelect, disabled 
     if (companyId) setLastCompany(companyId);
     setExpanded((old) => {
       const open = { ...old };
+      open[sectionId('allFiles', companyId)] = true;
       active.path.slice(0, -1).forEach((_, index) => {
         open[branchKey(active.path.slice(0, index + 1))] = true;
       });
@@ -49,8 +49,9 @@ export function AccessRuleTree({ journal, active, selection, onSelect, disabled 
 
   function changeScope(next?: string) {
     const section = active.kind === 'section' ? active.section : undefined;
-    let placeId = sectionId(section ?? 'ved', next);
-    if (!section && active.kind === 'folder' && !next) placeId = 'pattern:' + active.pattern.key;
+    let placeId = sectionId(section === 'company' ? 'allFiles' : section ?? 'allFiles', next);
+    if (active.kind === 'folder' && !next && !journal.singleFolders.has(active.pattern.key))
+      placeId = 'pattern:' + active.pattern.key;
     if (active.kind !== 'section' && next) {
       const pattern = active.pattern;
       const matching = Array.from(journal.places.values()).filter(
@@ -59,7 +60,12 @@ export function AccessRuleTree({ journal, active, selection, onSelect, disabled 
       if (matching.length === 1) placeId = matching[0].id;
       else {
         const sections = documentPatternSections(pattern.owner, pattern.path);
-        onSelect({ companyId: next, placeId: sectionId(sections[sections.length - 1] ?? 'ved', next) });
+        const parent = sections[sections.length - 1];
+        onSelect({
+          ...selection,
+          companyId: next,
+          placeId: sectionId(parent === 'company' ? 'allFiles' : parent ?? 'allFiles', next),
+        });
         return;
       }
     }
@@ -68,7 +74,8 @@ export function AccessRuleTree({ journal, active, selection, onSelect, disabled 
 
   function branch(rows: JournalBranch[]): React.ReactNode {
     return rows.map(({ name, key, place, children }) => {
-      const isOpen = expanded[key];
+      const isOpen = expanded[key] ?? key === sectionId('allFiles', companyId);
+      const local = place?.kind === 'pattern' ? journal.singleFolders.get(place.pattern.key) : undefined;
       const isSelected = active.id === place?.id;
       const toggle = () => setExpanded((old) => ({ ...old, [key]: !isOpen }));
       return (
@@ -109,13 +116,13 @@ export function AccessRuleTree({ journal, active, selection, onSelect, disabled 
                 minWidth: 0,
               }}
               icon={isOpen ? <FolderOpenOutlined /> : <FolderOutlined />}
-              onClick={() => (place ? onSelect({ ...selection, placeId: place.id }) : toggle())}
+              onClick={() => (place ? onSelect({ ...selection, placeId: place.id, ...local }) : toggle())}
             >
               <span style={{ overflowWrap: 'anywhere' }}>
                 {name}
-                {place?.count != null && (
+                {local && (
                   <Typography.Text type="secondary" style={{ display: 'block', fontSize: token.fontSizeSM }}>
-                    {folderCount(place.count)}
+                    {journal.companies.get(local.companyId)}
                   </Typography.Text>
                 )}
               </span>

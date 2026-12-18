@@ -10,12 +10,14 @@
 import {
   defaultDocumentSectionRights,
   documentSectionPath,
+  type AllFilesPolicy,
   type DocumentAccessRule,
   type DocumentRight,
   type DocumentRights,
   type DocumentSection,
 } from '../../contracts/processDocuments';
 import { allowsSectionOperation } from '../domain/documents/DocumentAccessRules';
+import { actorsByRole } from './documentRoleAccess';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { DocumentActor } from './ports/ProcessDocumentsRepository';
 
@@ -33,11 +35,20 @@ export class DocumentSectionAccess {
   constructor(private readonly rules: DocumentSectionRulesRepository) {}
 
   async get(section: DocumentSection, companyId: string | null) {
-    const [rules, inherited] = await Promise.all([
+    const [rules, inherited, allFiles] = await Promise.all([
       this.rules.read(section, companyId),
       companyId ? this.rules.read(section, null) : [],
+      section === 'allFiles' ? undefined : this.allFilesPolicy(companyId),
     ]);
-    return { rules, inherited };
+    return { rules, inherited, allFiles };
+  }
+
+  private async allFilesPolicy(companyId: string | null): Promise<AllFilesPolicy | undefined> {
+    const [common, local] = await Promise.all([
+      this.rules.read('allFiles', null),
+      companyId ? this.rules.read('allFiles', companyId) : [],
+    ]);
+    return common.length || local.length ? { common, local } : undefined;
   }
 
   async save(
@@ -57,18 +68,20 @@ export class DocumentSectionAccess {
     defaults?: DocumentRights,
   ) {
     if (actor.isRoot) return true;
+    let candidates = actorsByRole(actor);
     for (const part of documentSectionPath(section)) {
-      const { rules, inherited } = await this.get(part, companyId);
-      if (
-        !allowsSectionOperation(
+      const { rules, inherited, allFiles } = await this.get(part, companyId);
+      candidates = candidates.filter((candidate) =>
+        allowsSectionOperation(
           companyId ? inherited : rules,
           companyId ? rules : [],
           operation,
-          actor,
+          candidate,
           part === section && defaults ? defaults : defaultDocumentSectionRights(part),
-        )
-      )
-        return false;
+          allFiles,
+        ),
+      );
+      if (!candidates.length) return false;
     }
     return true;
   }

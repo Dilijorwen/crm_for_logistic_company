@@ -8,6 +8,7 @@
  */
 
 import type { Plugin } from '@nocobase/server';
+import { documentRoles } from '../documentRoles';
 import { AttachDraftDocumentsToProcess } from '../../application/AttachDraftDocumentsToProcess';
 import type {
   DeleteProcessDocumentsForProcess,
@@ -86,17 +87,14 @@ export class ProcessDocumentsHooks {
         const draftToken = this.draftTokenFromOptions(options);
         if (!shipmentId || !draftToken) return;
         const actorId = this.actorIdFromOptions(options);
-        const state = options.context?.state;
+        const roles = documentRoles(options.context?.state);
         await this.attachDraftDocuments.execute({
           draftToken,
           shipmentId,
           actorId,
-          isRoot: this.isRootFromOptions(options),
+          isRoot: roles.includes('root'),
           companyId: parseIdentifier(model.get('company_id')),
-          roles:
-            state?.currentRole && state.currentRole !== 'union'
-              ? [String(state.currentRole)]
-              : (state?.currentRoles || []).map(String),
+          roles,
           transaction: options.transaction,
         });
         await this.folderService.ensureShipmentDepartmentFolders(shipmentId, actorId, options.transaction);
@@ -238,13 +236,6 @@ export class ProcessDocumentsHooks {
       options.context?.state?.currentUser?.id ??
         options.context?.state?.currentUserId ??
         options.context?.state?.user?.id,
-    );
-  }
-
-  private isRootFromOptions(options: HookOptions): boolean {
-    return (
-      options.context?.state?.currentRole === 'root' ||
-      (options.context?.state?.currentRoles || []).map(String).includes('root')
     );
   }
 

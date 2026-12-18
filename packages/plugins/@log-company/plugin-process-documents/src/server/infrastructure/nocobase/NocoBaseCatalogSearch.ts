@@ -263,9 +263,25 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
 
   private async scopedLocations(file: Candidate): Promise<CatalogFileLocation[]> {
     const { companyId, companyArea, runId, shipmentId, folderId } = file;
-    const sections = await this.memo(['scoped', companyId, companyArea, runId, shipmentId], () =>
-      this.scopedPaths(file),
-    );
+    let sections = await this.memo(['scoped', companyId, companyArea, runId, shipmentId], () => this.scopedPaths(file));
+    if (runId && folderId && !this.actor.isRoot && (this.actor.roles?.length ?? 0) > 1) {
+      // The same run may be visible through different roles in different companies.
+      const visible: CatalogNode[][] = [];
+      for (const nodes of sections) {
+        const owner = nodes[0]?.type === 'company' ? String(nodes[0].company.id) : null;
+        const allowed = await this.memo(['runFolder', runId, folderId, owner], async () => {
+          try {
+            await this.scopes.folderActors(folderId, { mode: 'run', runId }, 'read', this.actor, undefined, owner);
+            return true;
+          } catch (error) {
+            if (error instanceof ProcessDocumentsError && unavailableCodes.has(error.code)) return false;
+            throw error;
+          }
+        });
+        if (allowed) visible.push(nodes);
+      }
+      sections = visible;
+    }
     if (!sections.length) return [];
 
     const folders = await this.memo(['folders', companyId, companyArea, runId, shipmentId, folderId], async () => {
@@ -310,10 +326,16 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
       if (this.request.folderId || (requestFolder && folders[1]?.title === companyRequestFolderTypes.our_companies)) {
         return [
           {
-            nodes: [{ type: 'corporate', company: company.company }],
+            nodes: [
+              {
+                type: 'corporate',
+                company: company.company,
+                ...(companyArea === 'company' && { companyArea: 'company' as const }),
+              },
+            ],
             folders,
             canDownload,
-            target: { kind: 'scoped' },
+            target: { kind: file.source === 'folder' ? 'folder' : 'scoped' },
           },
         ];
       }

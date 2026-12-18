@@ -157,11 +157,12 @@ export function usePermissionJournal(api: ProcessDocumentsApi, companyId?: strin
           ? Array.from(journal.places.values()).find(
               (place) =>
                 place.kind === 'section' &&
+                place.section !== 'company' &&
                 inScope(place, companyId) &&
                 !(drafts[place.id] ?? place.rules).some((rule) => subjectId(rule) === who),
             )
           : undefined;
-      select({ ...atSection(next?.kind === 'section' ? next.section : 'ved', companyId), who });
+      select({ ...atSection(next?.kind === 'section' ? next.section : 'allFiles', companyId), who });
     },
   };
 }

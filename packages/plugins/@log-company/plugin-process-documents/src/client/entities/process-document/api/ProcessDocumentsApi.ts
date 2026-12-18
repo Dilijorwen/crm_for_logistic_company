@@ -365,7 +365,13 @@ export class ProcessDocumentsApi {
     const data = responseData(await this.request('getSectionAccess', { section, companyId }));
     if (!Array.isArray(data.rules) || !Array.isArray(data.inherited))
       throw new Error('Сервер не вернул правила доступа.');
-    return { rules: data.rules, inherited: data.inherited };
+    const result: SectionAccessResponse = { rules: data.rules, inherited: data.inherited };
+    if (data.allFiles != null) {
+      const { common, local } = record(data.allFiles);
+      if (!Array.isArray(common) || !Array.isArray(local)) throw new Error('Сервер не вернул правила всех файлов.');
+      result.allFiles = { common, local };
+    }
+    return result;
   }
 
   async setSectionAccess(

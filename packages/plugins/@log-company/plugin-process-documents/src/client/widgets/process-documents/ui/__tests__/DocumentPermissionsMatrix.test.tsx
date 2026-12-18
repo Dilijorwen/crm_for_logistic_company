@@ -17,7 +17,13 @@ import { ProcessDocumentsApi } from '../../../../entities/process-document';
 import { DocumentPermissionsMatrix } from '../DocumentPermissionsMatrix';
 import { DocumentFolderAccessDialog, DocumentOwnerFoldersAccessDialog } from '../DocumentFolderAccessDialog';
 import { DocumentSectionAccessDialog } from '../DocumentSectionAccessDialog';
-import { folderAccessRules, isChecked, togglePermission } from '../../model/permissionMatrix';
+import {
+  folderAccessRules,
+  isChecked,
+  isEditable,
+  togglePermission,
+  type PermissionValues,
+} from '../../model/permissionMatrix';
 
 const client = vi.hoisted(() => ({ list: vi.fn(), resource: vi.fn() }));
 vi.mock('@nocobase/client', () => ({ useAPIClient: () => client }));
@@ -379,15 +385,21 @@ it.each(['общие', 'локальные'])(
     await select('Кому', 'Менеджеры');
     fireEvent.click(screen.getByRole('button', { name: 'По запросу' }));
     expect(screen.getByRole('checkbox', { name: 'По запросу · Просмотр' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Файлы в корне компании' }));
-    const parent = screen.getByRole('checkbox', { name: 'Файлы в корне компании · Просмотр' });
+    expect(screen.queryByText('Файлы в корне компании')).toBeNull();
+    expect(screen.queryByText(/\d+ пап(ка|ки|ок)/)).toBeNull();
+    const root = company?.title ?? 'Все файлы всех компаний';
+    fireEvent.click(screen.getByRole('button', { name: root }));
+    const parent = screen.getByRole('checkbox', { name: root + ' · Просмотр' });
     expect(parent).not.toBeChecked();
     expect(parent).toBeEnabled();
     fireEvent.click(parent);
     fireEvent.click(screen.getByRole('button', { name: 'По запросу' }));
     const child = screen.getByRole('checkbox', { name: 'По запросу · Просмотр' });
     expect(child).toBeEnabled();
-    expect(child).not.toBeChecked();
+    expect(child).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'По запросу · Скачивание' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'ВЭД' }));
+    expect(screen.getByRole('checkbox', { name: 'ВЭД · Просмотр' })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить правило' }));
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
@@ -397,7 +409,7 @@ it.each(['общие', 'локальные'])(
             changes: [
               {
                 kind: 'section',
-                section: 'company',
+                section: 'allFiles',
                 companyId: company?.id,
                 expectedRules: [],
                 rules: [{ kind: 'role', subject: 'manager', rights: { read: true, write: false, download: false } }],
@@ -409,6 +421,52 @@ it.each(['общие', 'локальные'])(
     );
   },
 );
+
+it('переходит к единственной компании папки и сохраняет ограничение с общим правилом одной операцией', async () => {
+  const key = '["company","тест"]';
+  const snapshot = {
+    companies: [
+      { id: '1', title: 'Нептун' },
+      { id: '2', title: 'Альфа' },
+    ],
+    sections: [],
+    patterns: [{ key, owner: 'company', path: ['Тест'], folderId: '4', matchCount: 1, rules: [] }],
+    folders: [
+      { id: '4', key, title: 'Тест', parentId: null, ownerId: '2', ownerTitle: '', companyIds: ['2'], grants: null },
+    ],
+  };
+  const request = vi.fn().mockResolvedValueOnce({ data: snapshot }).mockResolvedValue({ data: true });
+  render(
+    <DocumentSectionAccessDialog api={new ProcessDocumentsApi({ request })} onSaved={vi.fn()} onClose={vi.fn()} />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: /Добавить правило/ }));
+  await select('Кому', 'Менеджеры');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Все файлы всех компаний · Просмотр' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Тест' }));
+  expect(screen.getByRole('combobox', { name: 'Компания' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Альфа' })).toBeVisible();
+  const read = screen.getByRole('checkbox', { name: 'Тест · Просмотр' });
+  expect(read).toBeChecked();
+  fireEvent.click(read);
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить правила' }));
+  await waitFor(() =>
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: {
+          changes: [
+            expect.objectContaining({ kind: 'section', section: 'allFiles' }),
+            {
+              kind: 'folder',
+              folderId: '4',
+              grants: { rules: [{ kind: 'role', subject: 'manager', rights: { read: false } }] },
+              expectedGrants: null,
+            },
+          ],
+        },
+      }),
+    ),
+  );
+});
 
 it('редактирует общее правило и ограничивает вложенные папки поставок одним сохранением, учитывая черновики и повтор после сбоя', async () => {
   const key = '["shipment","бухгалтерия"]';
@@ -478,6 +536,44 @@ it('при чтении старых grant-списков сохраняет п�
   ]);
   const person = { kind: 'user' as const, subject: '18', title: 'Анна', roles: ['manager'] };
   expect(isChecked({ rules, defaultAllow: false }, person, 'delete')).toBe(true);
+});
+
+it('проверяет раздел и вложенную папку по одной роли и учитывает личное разрешение', () => {
+  const person = { kind: 'user' as const, subject: '18', title: 'Анна', roles: ['manager', 'observer'] };
+  const manager: DocumentAccessRule = { kind: 'role', subject: 'manager', rights: { read: true, download: true } };
+  const values: PermissionValues = {
+    constraints: [{ type: 'section', section: 'ved', title: 'ВЭД', policies: [{ rules: [manager], inherited: [] }] }],
+    rules: [{ ...manager, rights: { download: false } }],
+  };
+  expect(isChecked(values, person, 'read')).toBe(true);
+  expect(isChecked(values, person, 'download')).toBe(false);
+  expect(isEditable(values, person, 'download')).toBe(true);
+  const rules = togglePermission(values, [person], 'download', true);
+  expect(rules).toContainEqual({ kind: 'user', subject: '18', rights: { download: true } });
+  expect(isChecked({ ...values, rules }, person, 'download')).toBe(true);
+  expect(togglePermission({ ...values, rules }, [person], 'download', false)).toEqual(values.rules);
+});
+
+it('для скачивания из общей папки рейса требует одну роль с доступом ко всем компаниям', () => {
+  const person = { kind: 'user' as const, subject: '18', title: 'Анна', roles: ['manager', 'observer'] };
+  const values: PermissionValues = {
+    constraints: [
+      {
+        type: 'section',
+        section: 'ved',
+        title: 'ВЭД',
+        policies: person.roles.map((subject) => ({
+          inherited: [],
+          rules: [{ kind: 'role', subject, rights: { read: true, download: true } }],
+        })),
+      },
+    ],
+    rules: [],
+  };
+  expect(isChecked(values, person, 'read')).toBe(true);
+  expect(isChecked(values, person, 'download')).toBe(false);
+  expect(isEditable(values, person, 'download')).toBe(false);
+  expect(togglePermission(values, [person], 'download', true)).toEqual([]);
 });
 
 it('сразу открывает сохранённые правила роли и отправляет только изменённые права', async () => {

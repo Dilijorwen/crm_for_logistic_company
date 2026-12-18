@@ -12,6 +12,26 @@ import { GetDocumentFolderConstraints } from '../GetDocumentFolderConstraints';
 import type { DocumentScopeService } from '../DocumentScopeService';
 import { DocumentSectionAccess } from '../DocumentSectionAccess';
 
+it('проверяет все уровни папки и не смешивает доступ разных ролей внутри раздела', async () => {
+  const global = { kind: 'role' as const, subject: 'manager', rights: { read: true, download: true, write: false } };
+  const local = { kind: 'role' as const, subject: 'assistant', rights: { read: false } };
+  const sections = new DocumentSectionAccess({
+    read: async (section, company) => {
+      if (section === 'allFiles') return company === null ? [global] : [local];
+      if (section === 'requests' && company === '10') return [{ ...global, rights: { download: false, write: true } }];
+      return [];
+    },
+    save: vi.fn(),
+  });
+  const actor = { userId: '1', isRoot: false, roles: ['manager', 'assistant'], authorizationContext: {} };
+  await expect(sections.allows('corporate', '10', 'read', actor)).resolves.toBe(true);
+  await expect(sections.allows('corporate', '10', 'download', actor)).resolves.toBe(false);
+  await expect(sections.allows('corporate', '11', 'download', actor)).resolves.toBe(true);
+  await expect(sections.allows('requests', '10', 'write', actor)).resolves.toBe(false);
+  await expect(sections.allows('permits', '10', 'delete', actor)).resolves.toBe(false);
+  await expect(sections.get('ved', '10')).resolves.toMatchObject({ allFiles: { common: [global], local: [local] } });
+});
+
 it('возвращает правила ВЭД компании поставки и ограничения родителей без собственных правил папки', async () => {
   const localRule = { kind: 'role' as const, subject: 'certificate', rights: { read: false } };
   const sections = new DocumentSectionAccess({

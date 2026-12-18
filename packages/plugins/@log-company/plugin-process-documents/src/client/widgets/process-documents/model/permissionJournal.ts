@@ -21,12 +21,13 @@ import {
 import { folderAccessRules } from './permissionMatrix';
 
 export const sectionTitles = {
+  allFiles: 'Все файлы всех компаний',
   ved: 'ВЭД',
   permits: 'Разрешительные документы',
   contracts: 'Контракты',
   requests: companyRequestFolderTitle,
   corporate: companyRequestFolderTypes.our_companies,
-  company: 'Файлы в корне компании',
+  company: 'Документы компании (прежнее правило)',
 } satisfies Record<DocumentSection, string>;
 
 type Pattern = DocumentAccessJournal['patterns'][number];
@@ -35,7 +36,6 @@ export type JournalPlace = {
   id: string;
   path: string[];
   companyIds: string[];
-  count?: number;
   rules: DocumentAccessRule[];
 } & (
   | { kind: 'section'; section: DocumentSection }
@@ -83,6 +83,7 @@ export function buildJournal(snapshot: DocumentAccessJournal) {
   const sections = new Map(snapshot.sections.map((entry) => [sectionId(entry.section, entry.companyId), entry.rules]));
   const places = new Map<string, JournalPlace>();
   const requestFolders = new Map<string, string[]>();
+  const singleFolders = new Map<string, { companyId: string; placeId: string }>();
   for (const companyId of [undefined, ...companies.keys()]) {
     for (const section of Object.keys(sectionTitles) as DocumentSection[]) {
       const id = sectionId(section, companyId);
@@ -90,9 +91,11 @@ export function buildJournal(snapshot: DocumentAccessJournal) {
         id,
         kind: 'section',
         section,
-        path: sectionPath(section),
+        path:
+          section === 'allFiles' && companyId
+            ? [companies.get(companyId) ?? 'Все файлы компании']
+            : sectionPath(section),
         companyIds: companyId ? [companyId] : [],
-        count: companyId ? undefined : companies.size,
         rules: sections.get(id) ?? [],
       });
     }
@@ -106,7 +109,6 @@ export function buildJournal(snapshot: DocumentAccessJournal) {
       pattern,
       path: patternPath(pattern),
       companyIds: [],
-      count: pattern.matchCount,
       rules: pattern.rules,
     });
   }
@@ -114,6 +116,9 @@ export function buildJournal(snapshot: DocumentAccessJournal) {
     const pattern = patterns.get(folder.key);
     if (!pattern) continue;
     const id = 'folder:' + folder.id;
+    if (pattern.matchCount === 1 && folder.companyIds.length === 1 && companies.has(folder.companyIds[0])) {
+      singleFolders.set(pattern.key, { companyId: folder.companyIds[0], placeId: id });
+    }
     places.set(id, {
       id,
       kind: 'folder',
@@ -129,7 +134,7 @@ export function buildJournal(snapshot: DocumentAccessJournal) {
       }
     }
   }
-  return { places, companies, requestFolders };
+  return { places, companies, requestFolders, singleFolders };
 }
 export type Journal = ReturnType<typeof buildJournal>;
 
@@ -148,6 +153,7 @@ export function journalTree(journal: Journal, companyId?: string) {
   const nodes = new Map<string, JournalBranch>();
   for (const place of journal.places.values()) {
     if (!inScope(place, companyId)) continue;
+    if (place.kind === 'section' && (place.section === 'company' || place.section === 'allFiles')) continue;
     const { path } = place;
     if (
       place.kind !== 'section' &&
@@ -182,7 +188,8 @@ export function journalTree(journal: Journal, companyId?: string) {
       branch = node.children;
     }
   }
-  return roots;
+  const root = journal.places.get(sectionId('allFiles', companyId));
+  return root ? [{ name: root.path[0], key: root.id, place: root, children: roots }] : roots;
 }
 
 export function placeScope(journal: Journal, place: JournalPlace) {

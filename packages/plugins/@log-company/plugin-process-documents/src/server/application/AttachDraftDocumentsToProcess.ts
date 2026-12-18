@@ -12,7 +12,9 @@ import type { DocumentSectionAccess } from './DocumentSectionAccess';
 import type { FolderPatternAccess } from './FolderPatternAccess';
 import { allowsFolderOperation } from '../domain/documents/FolderAccess';
 import { folderPatternKey } from '../domain/documents/FolderPattern';
+import { actorsByRole } from './documentRoleAccess';
 import type {
+  DocumentActor,
   DocumentFolderRecord,
   ProcessDocumentsRepository,
   TransactionContext,
@@ -57,7 +59,16 @@ export class AttachDraftDocumentsToProcess {
         }
         const actor = { userId: input.actorId, isRoot: false, roles: input.roles, authorizationContext: null };
         const folders = await this.repository.listDraftFolders(draftToken, transaction);
-        if (this.sectionAccess && !(await this.sectionAccess.allows('ved', input.companyId ?? null, 'write', actor))) {
+        const writers: DocumentActor[] = [];
+        for (const candidate of actorsByRole(actor)) {
+          if (
+            !this.sectionAccess ||
+            (await this.sectionAccess.allows('ved', input.companyId ?? null, 'write', candidate))
+          ) {
+            writers.push(candidate);
+          }
+        }
+        if (!writers.length) {
           if (!folders.length && !(await this.repository.listDocuments(draft, null, transaction)).length) return;
           throw new ProcessDocumentsError(
             'DOCUMENT_ACCESS_DENIED',
@@ -65,19 +76,29 @@ export class AttachDraftDocumentsToProcess {
           );
         }
         if (this.folderPatterns && folders.length) {
-          const paths = this.draftFolderPaths(folders);
-          const policies = await this.folderPatterns.read(destination, paths, transaction);
-          if (
-            folders.some(({ grants }) => !allowsFolderOperation(grants, 'write', actor)) ||
-            paths.some((path) => {
-              const rules = policies.get(folderPatternKey(destination, path));
-              return rules && !allowsFolderOperation({ rules }, 'write', actor);
-            })
-          ) {
-            throw new ProcessDocumentsError(
-              'DOCUMENT_ACCESS_DENIED',
-              'Нет права на загрузку в одну из папок поставки.',
-            );
+          const branches = this.draftFolderPaths(folders);
+          const policies = await this.folderPatterns.read(
+            destination,
+            branches.map(({ path }) => path),
+            transaction,
+          );
+          const allowed = new Map<string | null, DocumentActor[]>([[null, writers]]);
+          for (const { folder, path } of branches) {
+            const rules = policies.get(folderPatternKey(destination, path));
+            const candidates = allowed
+              .get(folder.parentFolderId)
+              ?.filter(
+                (candidate) =>
+                  allowsFolderOperation(folder.grants, 'write', candidate) &&
+                  (!rules || allowsFolderOperation({ rules }, 'write', candidate)),
+              );
+            if (!candidates?.length) {
+              throw new ProcessDocumentsError(
+                'DOCUMENT_ACCESS_DENIED',
+                'Нет права на загрузку в одну из папок поставки.',
+              );
+            }
+            allowed.set(folder.id, candidates);
           }
         }
       }
@@ -95,11 +116,11 @@ export class AttachDraftDocumentsToProcess {
       else children.set(folder.parentFolderId, [folder]);
     }
     const stack = (children.get(null) ?? []).map((folder) => ({ folder, path: [folder.title] }));
-    const paths: string[][] = [];
+    const paths: typeof stack = [];
     while (stack.length) {
       const entry = stack.pop();
       if (!entry) break;
-      paths.push(entry.path);
+      paths.push(entry);
       for (const child of children.get(entry.folder.id) ?? []) {
         stack.push({ folder: child, path: [...entry.path, child.title] });
       }

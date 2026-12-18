@@ -80,22 +80,23 @@ export class ListProcessDocuments {
       }
     }
 
-    await this.scopeService.assertFolderAccess(folderId, scope, 'read', input.actor);
+    const candidates = (operation: DocumentRight) =>
+      this.scopeService.folderActors(folderId, scope, operation, input.actor, undefined, input.companyId);
+    const read = await candidates('read');
     const can = async (operation: 'download' | 'write' | 'delete' | 'rename') => {
       try {
         await this.scopeService.resolve({ ...input, operation });
-        await this.scopeService.assertFolderAccess(folderId, scope, operation, input.actor);
-        return true;
+        return await candidates(operation);
       } catch (error) {
         if (
           error instanceof ProcessDocumentsError &&
           ['SHIPMENT_ACCESS_DENIED', 'DOCUMENT_ACCESS_DENIED', 'DRAFT_ACCESS_DENIED'].includes(error.code)
         )
-          return false;
+          return [];
         throw error;
       }
     };
-    const [folders, listing, breadcrumbs, writeAllowed, deleteAllowed, renameAllowed, canDownload] = await Promise.all([
+    const [folders, listing, breadcrumbs, write, remove, rename, download] = await Promise.all([
       this.repository.listFolders(scope, folderId),
       this.readFiles(scope, folderId, input.actor, partial),
       this.scopeService.getBreadcrumbs(folderId, scope),
@@ -104,19 +105,21 @@ export class ListProcessDocuments {
       can('rename'),
       can('download'),
     ]);
-    const canWrite = writeAllowed && !listing.storageIssue;
-    const canDelete = deleteAllowed && !listing.storageIssue;
-    const canRename = renameAllowed && !listing.storageIssue;
+    const actors = { read, write, delete: remove, rename, download };
+    const canWrite = write.length > 0 && !listing.storageIssue;
+    const canDelete = remove.length > 0 && !listing.storageIssue;
+    const canRename = rename.length > 0 && !listing.storageIssue;
+    const canDownload = download.length > 0;
     let emptyRequestFolders: CompanyRequestFolderName[] = [];
     const companyFolders = scope.mode === 'company' && scope.companyArea === 'company';
     const isRequestFolder = currentFolder?.parentFolderId === null && isCompanyRequestFolder(currentFolder.title);
     const virtualFolderWrite: Partial<Record<CompanyRequestFolderName, boolean>> = {};
     const sectionRights = new Map<string, Promise<boolean>>();
-    const allows = (section: 'requests' | 'corporate', operation: DocumentRight) => {
-      const key = `${section}:${operation}`;
+    const allows = (section: 'requests' | 'corporate', operation: DocumentRight, candidate: DocumentActor) => {
+      const key = `${section}:${operation}:${candidate.roles?.[0] ?? ''}`;
       const cached = sectionRights.get(key);
       if (cached) return cached;
-      const allowed = this.scopeService.allowsCompanyFolderSection(scope, section, operation, input.actor);
+      const allowed = this.scopeService.allowsCompanyFolderSection(scope, section, operation, candidate);
       sectionRights.set(key, allowed);
       return allowed;
     };
@@ -128,33 +131,49 @@ export class ListProcessDocuments {
     const patterns = input.actor.isRoot
       ? new Map<string, DocumentAccessRule[]>()
       : await this.scopeService.folderPatterns.read(scope, childPaths);
-    const patternAllows = (path: string[], right: DocumentRight) => {
+    const patternAllows = (path: string[], right: DocumentRight, candidate: DocumentActor) => {
       const rules = patterns.get(folderPatternKey(scope, path));
-      return !rules || allowsFolderOperation({ rules }, right, input.actor);
+      return !rules || allowsFolderOperation({ rules }, right, candidate);
+    };
+    const childAllowed = async (
+      path: string[],
+      right: DocumentRight,
+      section?: 'requests' | 'corporate',
+      folder?: DocumentFolderRecord,
+    ) => {
+      for (const candidate of actors[right]) {
+        if (!patternAllows(path, right, candidate) || !allowsFolderOperation(folder?.grants, right, candidate))
+          continue;
+        if (
+          section === 'corporate' &&
+          !folderId &&
+          (!patternAllows(requestsPath, right, candidate) || !(await allows('requests', right, candidate)))
+        )
+          continue;
+        if (!section || (await allows(section, right, candidate))) return true;
+      }
+      return false;
     };
     if (companyFolders) {
       const corporate = companyRequestFolderTypes.our_companies;
       if (!folderId && !folders.some(({ title }) => isCompanyRequestFolder(title))) {
-        if (patternAllows(requestsPath, 'read') && (await allows('requests', 'read'))) {
+        if (await childAllowed(requestsPath, 'read', 'requests')) {
           emptyRequestFolders = [companyRequestFolderTitle];
           virtualFolderWrite[companyRequestFolderTitle] =
-            canWrite && patternAllows(requestsPath, 'write') && (await allows('requests', 'write'));
-          if (patternAllows(corporatePath, 'read') && (await allows('corporate', 'read'))) {
+            canWrite && (await childAllowed(requestsPath, 'write', 'requests'));
+          if (await childAllowed(corporatePath, 'read', 'corporate')) {
             virtualFolderWrite[corporate] =
               !!virtualFolderWrite[companyRequestFolderTitle] &&
-              patternAllows(corporatePath, 'write') &&
-              (await allows('corporate', 'write'));
+              (await childAllowed(corporatePath, 'write', 'corporate'));
           }
         }
       } else if (
         isRequestFolder &&
         !folders.some(({ title }) => title === corporate) &&
-        patternAllows(corporatePath, 'read') &&
-        (await allows('corporate', 'read'))
+        (await childAllowed(corporatePath, 'read', 'corporate'))
       ) {
         emptyRequestFolders = [corporate];
-        virtualFolderWrite[corporate] =
-          canWrite && patternAllows(corporatePath, 'write') && (await allows('corporate', 'write'));
+        virtualFolderWrite[corporate] = canWrite && (await childAllowed(corporatePath, 'write', 'corporate'));
       }
     }
     const visibleFolders = await Promise.all(
@@ -167,10 +186,7 @@ export class ListProcessDocuments {
               ? 'corporate'
               : undefined;
         const path = [...parentPath, folder.title];
-        const allowed = (right: DocumentRight) =>
-          patternAllows(path, right) &&
-          allowsFolderOperation(folder.grants, right, input.actor) &&
-          (!section || allows(section, right));
+        const allowed = (right: DocumentRight) => childAllowed(path, right, section, folder);
         if (!(await allowed('read'))) return [];
         const blocked = listing.blockedFolderIds?.has(folder.id);
         const protectedFolder = isShipmentDepartmentFolder(folder) || isManagedCompanyFolder(scope, path);

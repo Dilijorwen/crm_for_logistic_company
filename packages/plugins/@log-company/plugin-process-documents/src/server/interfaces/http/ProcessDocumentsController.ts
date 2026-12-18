@@ -8,6 +8,7 @@
  */
 
 import type { PreviewDocument, PreviewSource } from '../../application/PreviewDocument';
+import { documentRoles } from '../documentRoles';
 import type { DocumentIntegrity } from '../../application/DocumentIntegrity';
 import type { GetDocumentFolderConstraints } from '../../application/GetDocumentFolderConstraints';
 import fs from 'fs/promises';
@@ -918,9 +919,7 @@ export class ProcessDocumentsController {
   }
 
   private actor(context: Context): DocumentActor {
-    const currentRole = context.state?.currentRole;
-    const roles =
-      currentRole && currentRole !== 'union' ? [String(currentRole)] : (context.state?.currentRoles ?? []).map(String);
+    const roles = documentRoles(context.state);
     return {
       userId: parseIdentifier(
         context.state?.currentUser?.id ?? context.state?.currentUserId ?? context.state?.user?.id,

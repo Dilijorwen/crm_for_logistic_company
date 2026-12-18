@@ -40,11 +40,11 @@ it('проверяет авторизацию и идентификаторы д
     {},
   ] as unknown as ConstructorParameters<typeof ProcessDocumentsController>;
   new ProcessDocumentsController(...args).register();
-  async function call(name: string, body: Record<string, unknown>, signedIn = true) {
+  async function call(name: string, body: Record<string, unknown>, signedIn = true, currentRole = 'certifier') {
     const ctx = {
       state: {
         currentUser: signedIn ? { id: 4 } : null,
-        currentRole: 'certifier',
+        currentRole,
         currentRoles: ['root', 'certifier'],
       },
       request: { body },
@@ -99,4 +99,9 @@ it('проверяет авторизацию и идентификаторы д
   expect(catalog.open).toHaveBeenCalledWith('10', '50', '60', expect.objectContaining({ roles: ['certifier'] }));
   expect(result.set).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
   expect(result.body).toEqual(Buffer.from('PDF'));
+  await call('permitCatalogFolders', ids, true, '__union__');
+  expect(catalog.folders).toHaveBeenLastCalledWith(
+    '10',
+    expect.objectContaining({ roles: ['certifier', 'root'], isRoot: true }),
+  );
 });

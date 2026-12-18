@@ -86,13 +86,16 @@ export type DocumentRequestScope =
 
 export type FolderGrant = { kind: 'role' | 'user'; subject: string; level: 'read' | 'write' | 'delete' };
 
-export const documentSections = ['company', 'corporate', 'ved', 'permits', 'contracts', 'requests'] as const;
+// The existing company key applies only to documents stored directly in the company.
+export const documentFileSections = ['company', 'corporate', 'ved', 'permits', 'contracts', 'requests'] as const;
+export const documentSections = [...documentFileSections, 'allFiles'] as const;
 export const documentRights = ['read', 'write', 'download', 'rename', 'delete'] as const;
 export type DocumentSection = (typeof documentSections)[number];
 export type DocumentRight = (typeof documentRights)[number];
 export type DocumentRights = Partial<Record<DocumentRight, boolean>>;
 
-export function defaultDocumentSectionRights(_section: DocumentSection): DocumentRights {
+export function defaultDocumentSectionRights(section: DocumentSection): DocumentRights {
+  if (section === 'allFiles') return { read: false, write: false, download: false, rename: false, delete: false };
   return { read: false, rename: false, delete: false };
 }
 
@@ -186,9 +189,15 @@ export type DocumentAccessChange =
       expectedRules: DocumentAccessRule[];
     };
 
+export interface AllFilesPolicy {
+  common: DocumentAccessRule[];
+  local: DocumentAccessRule[];
+}
+
 export interface SectionAccessResponse {
   rules: DocumentAccessRule[];
   inherited: DocumentAccessRule[];
+  allFiles?: AllFilesPolicy;
 }
 
 export type FolderAccessConstraint =
@@ -202,7 +211,7 @@ export type FolderAccessConstraint =
     };
 
 export interface SectionPermissions {
-  sections: Record<DocumentSection, boolean>;
+  sections: Record<(typeof documentFileSections)[number], boolean>;
   canManageAccess: boolean;
 }
 

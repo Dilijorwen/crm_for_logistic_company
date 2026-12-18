@@ -8,6 +8,7 @@
  */
 
 import type { Context, Next } from '@nocobase/actions';
+import { documentRoles } from '../documentRoles';
 import type { Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { koaMulter as multer } from '@nocobase/utils';
@@ -468,8 +469,7 @@ export class FormDocumentDraftsController {
   private async handle(context: Context, run: (actor: DocumentActor & { userId: string }) => Promise<void>) {
     const userId = context.state.currentUser?.id;
     if (userId == null) context.throw(401, 'Войдите в систему.');
-    const role = context.state.currentRole;
-    const roles = role && role !== 'union' ? [String(role)] : (context.state.currentRoles ?? []).map(String);
+    const roles = documentRoles(context.state);
     try {
       await run({ userId: String(userId), isRoot: roles.includes('root'), roles, authorizationContext: context });
     } catch (error) {

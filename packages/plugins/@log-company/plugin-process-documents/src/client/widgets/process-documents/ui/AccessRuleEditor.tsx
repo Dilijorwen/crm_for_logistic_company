@@ -24,7 +24,6 @@ import {
 import { journalPermissions } from '../model/journalPermissions';
 import { placeScope, subjectId, type Journal, type JournalPlace } from '../model/permissionJournal';
 import { groups, type PermissionJournalEditor, type RuleSelection } from '../model/usePermissionJournal';
-import { folderCount } from './AccessRuleJournal';
 import { AccessRuleTree } from './AccessRuleTree';
 
 function rightDescription(values: PermissionValues, person: Recipient, right: DocumentRight, place: JournalPlace) {
@@ -52,11 +51,18 @@ function rightDescription(values: PermissionValues, person: Recipient, right: Do
   ) {
     return state + ' для всех компаний';
   }
+  if (values.allFiles && isChecked(values, person, right)) {
+    const granted = (rule: (typeof values.rules)[number]) =>
+      rule.rights[right] &&
+      (subjectId(rule) === subjectId(person) || (rule.kind === 'role' && person.roles.includes(rule.subject)));
+    if (values.allFiles.local.some(granted)) return 'Унаследовано от компании';
+    if (values.allFiles.common.some(granted)) return 'Разрешено для всех компаний';
+  }
   if ((right === 'download' || right === 'write') && place.kind === 'section' && isChecked(values, person, right)) {
     return 'Разрешено ранее';
   }
   if (place.kind !== 'section' && isChecked(values, person, right)) {
-    return 'Унаследовано от «' + (place.path[place.path.length - 2] ?? 'Файлы в корне компании') + '»';
+    return 'Унаследовано от «' + (place.path[place.path.length - 2] ?? 'Компания') + '»';
   }
   return 'Доступ не выдан';
 }
@@ -197,15 +203,12 @@ export function AccessRuleEditor({
             <Typography.Text strong>{place.path.join(' / ')}</Typography.Text>
             <br />
             <Typography.Text type="secondary">
-              {placeScope(journal, place)}
-              {place.count != null && (
-                <>
-                  {' '}
-                  · {folderCount(place.count)} сейчас
-                  <br />
-                  Правило действует и для новых папок по этому пути.
-                </>
-              )}
+              {place.kind === 'section' && place.section === 'allFiles'
+                ? place.companyIds.length
+                  ? 'Все файлы и папки этой компании, включая новые.'
+                  : 'Все файлы и папки во всех компаниях, включая новые компании.'
+                : placeScope(journal, place)}
+              {place.kind === 'pattern' && <> · Для существующих и новых папок по этому пути.</>}
               {place.kind === 'folder' && <> · ID папки {place.folder.id}</>}
               {place.kind === 'section' && place.section === 'company' && (
                 <>
