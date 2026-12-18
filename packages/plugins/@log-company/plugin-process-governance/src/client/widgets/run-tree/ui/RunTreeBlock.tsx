@@ -116,6 +116,7 @@ type ProcessRecord = {
   status?: string;
   process_number?: number;
   run_number?: number;
+  registration_number_input?: string;
   vehicle?: { registration_number?: string };
   createdAt?: string;
   updatedAt?: string;
@@ -315,9 +316,7 @@ function nodeTitle(node: ProcessRecord | undefined, entityKind: TreeEntityKind, 
   if (entityKind === 'process') {
     return node.title || fallback;
   }
-  const number = node.run_number ? `ТС №${node.run_number}` : 'Транспортное средство';
-  const registrationNumber = node.vehicle?.registration_number;
-  return registrationNumber ? `${number} — ${registrationNumber}` : number;
+  return node.registration_number_input || node.vehicle?.registration_number || 'Транспортное средство';
 }
 
 function historyNodeLabel(node: ProcessRecord, entityKind: TreeEntityKind): string {
@@ -530,7 +529,7 @@ function RunTreeBlockComponent({ processId, recordId, entityKind = 'run', modelC
           appends: entityKind === 'run' ? ['createdBy', 'updatedBy', 'vehicle'] : ['createdBy', 'updatedBy'],
           fields:
             entityKind === 'run'
-              ? ['id', 'run_number', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']
+              ? ['id', 'run_number', 'registration_number_input', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']
               : ['id', 'title', 'status', 'process_number', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'],
         },
         { skipNotify: true },
@@ -548,7 +547,7 @@ function RunTreeBlockComponent({ processId, recordId, entityKind = 'run', modelC
           appends: entityKind === 'run' ? ['createdBy', 'updatedBy', 'vehicle'] : ['createdBy', 'updatedBy'],
           fields:
             entityKind === 'run'
-              ? ['id', 'run_number', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']
+              ? ['id', 'run_number', 'registration_number_input', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']
               : ['id', 'title', 'status', 'process_number', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'],
         },
         { skipNotify: true },

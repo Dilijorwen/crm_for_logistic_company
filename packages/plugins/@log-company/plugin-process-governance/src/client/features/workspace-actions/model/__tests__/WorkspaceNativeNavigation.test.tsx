@@ -91,7 +91,7 @@ function fixture() {
   };
   engine.context.defineProperty('router', { value: router });
   engine.context.defineProperty('api', {
-    value: { resource: () => ({ get: async () => ({ data: { data: { run_number: 30 } } }) }) },
+    value: { resource: () => ({ get: async () => ({ data: { data: { registration_number_input: 'А 317 КМ' } } }) }) },
   });
   for (const [uid, collectionName, mode] of [
     ['lcwsrecordpopup', 'logistics_work_items', 'dialog'],
@@ -149,7 +149,7 @@ describe('native CRM view lifecycle without a browser', () => {
       fireEvent.click(screen.getByText('Карточка ДТ 21'));
       await waitFor(() => expect(screen.getByTestId('shipment-id')).toHaveTextContent('101'));
       expect(route.value.pathname).toContain('/view/lcwsshippagepopup/');
-      await screen.findByRole('button', { name: 'К карточкам ДТ ТС №30' });
+      await screen.findByRole('button', { name: 'К карточкам ДТ ТС · А 317 КМ' });
       fireEvent.click(screen.getByRole('button', { name: /К карточкам ДТ ТС/ }));
       await waitFor(() => expect(screen.queryByTestId('shipment-card')).toBeNull());
       expect(screen.getByTestId('run-card')).toBe(run);

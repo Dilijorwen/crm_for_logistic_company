@@ -44,14 +44,15 @@ import { resolveTreeRecordUrl, RunTreeBlock } from '../RunTreeBlock';
 interface RunNode {
   id: string;
   run_number: number;
+  registration_number_input: string;
   createdAt: string;
 }
 
 const nodes: Record<string, RunNode> = {
-  a: { id: 'a', run_number: 1, createdAt: '2026-09-01T00:00:00Z' },
-  b: { id: 'b', run_number: 2, createdAt: '2026-09-02T00:00:00Z' },
-  e: { id: 'e', run_number: 3, createdAt: '2026-09-03T00:00:00Z' },
-  c: { id: 'c', run_number: 4, createdAt: '2026-09-04T00:00:00Z' },
+  a: { id: 'a', run_number: 1, registration_number_input: 'А 101 КМ', createdAt: '2026-09-01T00:00:00Z' },
+  b: { id: 'b', run_number: 2, registration_number_input: 'А 102 КМ', createdAt: '2026-09-02T00:00:00Z' },
+  e: { id: 'e', run_number: 3, registration_number_input: 'А 103 КМ', createdAt: '2026-09-03T00:00:00Z' },
+  c: { id: 'c', run_number: 4, registration_number_input: 'А 104 КМ', createdAt: '2026-09-04T00:00:00Z' },
 };
 
 const parents: Record<string, string[]> = { a: [], b: [], e: ['a', 'b'], c: ['e'] };
@@ -92,14 +93,14 @@ describe('RunTreeBlock for transport runs', () => {
 
     await waitFor(() => expect(screen.getAllByText('Текущее ТС')).toHaveLength(2));
     expect(screen.getByText('Дерево ТС')).toBeInTheDocument();
-    expect(screen.getByText('ТС №1')).toBeInTheDocument();
-    expect(screen.getByText('ТС №2')).toBeInTheDocument();
-    expect(screen.getAllByText('ТС №3')).toHaveLength(2);
-    expect(screen.getAllByText('ТС №4')).toHaveLength(2);
-    expect(screen.getAllByText('ТС №3').every((item) => item.closest('button')?.disabled)).toBe(true);
-    expect(screen.getByText('ТС №1').closest('button')).toBeEnabled();
-    expect(screen.getByText('ТС №2').closest('button')).toBeEnabled();
-    expect(screen.getAllByText('ТС №4').every((item) => !item.closest('button')?.disabled)).toBe(true);
+    expect(screen.getByText('А 101 КМ')).toBeInTheDocument();
+    expect(screen.getByText('А 102 КМ')).toBeInTheDocument();
+    expect(screen.getAllByText('А 103 КМ')).toHaveLength(2);
+    expect(screen.getAllByText('А 104 КМ')).toHaveLength(2);
+    expect(screen.getAllByText('А 103 КМ').every((item) => item.closest('button')?.disabled)).toBe(true);
+    expect(screen.getByText('А 101 КМ').closest('button')).toBeEnabled();
+    expect(screen.getByText('А 102 КМ').closest('button')).toBeEnabled();
+    expect(screen.getAllByText('А 104 КМ').every((item) => !item.closest('button')?.disabled)).toBe(true);
     expect(screen.queryByText(/Статус:/)).not.toBeInTheDocument();
     expect(resource).toHaveBeenCalledWith('transport_runs.parent_runs', 'e');
     expect(resource).toHaveBeenCalledWith('transport_runs.child_runs', 'e');

@@ -8,10 +8,17 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { ReexportVehicleFieldModel, vehicleSearch } from '../ui/ReexportVehicleFieldModel';
+import { ReexportVehicleFieldModel, vehicleSearch, vehicleLabel } from '../ui/ReexportVehicleFieldModel';
 import { decimalText, formatDecimal } from '../../shared/ui/DecimalInput';
 
 describe('Поля процесса', () => {
+  it('показывает в реэкспорте госномер без порядкового номера, в том числе у старых ТС', () => {
+    const run = { id: '601', run_number: 46 };
+    expect(vehicleLabel({ ...run, registration_number_input: 'А 317 КМ' })).toBe('А 317 КМ');
+    expect(vehicleLabel({ ...run, vehicle: { registration_number: 'Р 762 МН' } })).toBe('Р 762 МН');
+    expect(vehicleLabel(run)).toBe('ТС недоступно');
+  });
+
   it('ищет по госномеру и номеру в CRM, исключая переполнение целого', () => {
     expect(vehicleSearch(' № 46 ')).toEqual({
       $or: [{ run_number: 46 }, { vehicle: { registration_number: { $includes: '46' } } }],

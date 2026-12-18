@@ -19,13 +19,8 @@ type Vehicle = {
   vehicle?: { registration_number?: string };
 };
 
-function label(item: Vehicle) {
-  const number = String(item.run_number ?? '').trim();
-  return (
-    [number && '№' + number, item.registration_number_input || item.vehicle?.registration_number]
-      .filter(Boolean)
-      .join(' · ') || 'ТС недоступно'
-  );
+export function vehicleLabel(item: Vehicle) {
+  return item.registration_number_input?.trim() || item.vehicle?.registration_number?.trim() || 'ТС недоступно';
 }
 
 export function vehicleSearch(query: string, currentId?: string | number) {
@@ -70,14 +65,12 @@ function ReexportVehicles({
   const [page, setPage] = useState(1);
   const selected = Array.isArray(value) ? value : [];
   const needsLabels = selected
-    .filter(
-      (item) => item.run_number == null || (!item.registration_number_input && !item.vehicle?.registration_number),
-    )
+    .filter((item) => !item.registration_number_input && !item.vehicle?.registration_number)
     .map((item) => item.id);
   const load = async (filter: object | undefined, pageNumber?: number, sort?: string[]) => {
     const response = await api.resource('transport_runs').list({
       filter,
-      fields: ['id', 'run_number', 'registration_number_input'],
+      fields: ['id', 'registration_number_input'],
       appends: ['vehicle'],
       sort,
       ...(pageNumber ? { page: pageNumber, pageSize: 25 } : { paginate: false }),
@@ -115,8 +108,11 @@ function ReexportVehicles({
       style={{ width: '100%' }}
       placeholder="Номер в CRM или госномер"
       labelInValue
-      value={selected.map((item) => ({ value: String(item.id), label: label(byId.get(String(item.id)) ?? item) }))}
-      options={rows.map((item) => ({ value: String(item.id), label: label(item) }))}
+      value={selected.map((item) => ({
+        value: String(item.id),
+        label: vehicleLabel(byId.get(String(item.id)) ?? item),
+      }))}
+      options={rows.map((item) => ({ value: String(item.id), label: vehicleLabel(item) }))}
       onChange={(items) =>
         onChange?.(items.map((item) => byId.get(String(item.value))).filter((item): item is Vehicle => !!item))
       }

@@ -27,17 +27,12 @@ export function WorkspaceRecordHeader({ context, entity, recordId, level = 5 }: 
       try {
         const response = await context.api.resource(entity === 'run' ? 'transport_runs' : 'shipments').get({
           filterByTk: recordId,
-          fields: entity === 'run' ? ['run_number', 'registration_number_input'] : ['shipment_number'],
+          fields: entity === 'run' ? ['registration_number_input'] : ['shipment_number'],
         });
         const data = response.data?.data as Record<string, unknown> | undefined;
         const title =
           entity === 'run'
-            ? [
-                data?.run_number == null ? 'Транспортное средство' : `ТС №${data.run_number}`,
-                data?.registration_number_input,
-              ]
-                .filter(Boolean)
-                .join(' · ')
+            ? String(data?.registration_number_input || 'Транспортное средство')
             : `Карточка ДТ №${data?.shipment_number ?? recordId}`;
         if (active) setState({ key, title });
       } catch (error) {

@@ -15,7 +15,7 @@ import { RunTreeBlock } from './RunTreeBlock';
 
 type RunRecord = {
   id?: string | number;
-  run_number?: string | number;
+  registration_number_input?: string;
 };
 
 function collectionName(collection: unknown): string {
@@ -44,10 +44,10 @@ function actionRecord(model: RunTreeActionModel): RunRecord {
   }
   const value = record as RunRecord & { get?: (key: string) => unknown };
   const id = value.id ?? value.get?.('id');
-  const runNumber = value.run_number ?? value.get?.('run_number');
+  const plate = value.registration_number_input ?? value.get?.('registration_number_input');
   return {
     id: typeof id === 'string' || typeof id === 'number' ? id : undefined,
-    run_number: typeof runNumber === 'string' || typeof runNumber === 'number' ? runNumber : undefined,
+    registration_number_input: typeof plate === 'string' ? plate : undefined,
   };
 }
 
@@ -55,7 +55,9 @@ function RunTreeAction({ model }: { model: RunTreeActionModel }) {
   const [open, setOpen] = useState(false);
   const record = actionRecord(model);
   const { title, ...buttonProps } = model.props;
-  const dialogTitle = record.run_number ? `Дерево ТС №${record.run_number}` : 'Дерево ТС';
+  const dialogTitle = record.registration_number_input
+    ? `Дерево ТС · ${record.registration_number_input}`
+    : 'Дерево ТС';
 
   return (
     <>

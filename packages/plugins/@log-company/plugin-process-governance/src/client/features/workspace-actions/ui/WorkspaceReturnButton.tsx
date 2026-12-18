@@ -31,12 +31,12 @@ export function WorkspaceReturnButton({ host }: { host: WorkspaceViewHost }) {
       try {
         const response = await host.context.api
           .resource('transport_runs')
-          .get({ filterByTk: runId, fields: ['run_number'] });
-        const value: unknown = response.data?.data?.run_number;
+          .get({ filterByTk: runId, fields: ['registration_number_input'] });
+        const value: unknown = response.data?.data?.registration_number_input;
         if (active && (typeof value === 'string' || typeof value === 'number')) setNumber({ runId, value });
       } catch (error) {
         // A secondary title request must not prevent the page or its back action from opening.
-        console.error('Не удалось загрузить номер ТС в CRM для ссылки возврата.', error);
+        console.error('Не удалось загрузить госномер ТС для ссылки возврата.', error);
       }
     }
     load();
@@ -44,7 +44,7 @@ export function WorkspaceReturnButton({ host }: { host: WorkspaceViewHost }) {
       active = false;
     };
   }, [host, runId]);
-  const suffix = number?.runId === runId ? ` №${number.value}` : '';
+  const suffix = number?.runId === runId ? ` · ${number.value}` : '';
   const title = runId ? `К карточкам ДТ ТС${suffix}` : 'К процессам';
   return (
     <Button
