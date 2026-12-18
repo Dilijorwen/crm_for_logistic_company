@@ -40,11 +40,7 @@ export async function loadWorkspaceHistory(
   const shipments = new Map<string, string>();
   for (const row of rows) {
     const id = workspaceRecordIds(row.id)?.shipmentId;
-    if (id)
-      shipments.set(
-        id,
-        recordLabel('Карточка ДТ', row.shipment_number == null ? undefined : String(row.shipment_number)),
-      );
+    if (id) shipments.set(id, recordLabel('Карточка ДТ', trip.cardNumbers?.[id]));
   }
   async function history(type: 'run' | 'shipment', id: string, source: string) {
     const response = await api
@@ -55,7 +51,7 @@ export async function loadWorkspaceHistory(
   }
   const entries = (
     await Promise.all([
-      ...(trip.vehicles ?? []).map((vehicle) => history('run', vehicle.id, recordLabel('ТС', vehicle.run_number))),
+      ...(trip.vehicles ?? []).map((vehicle) => history('run', vehicle.id, vehicle.registration_number || 'ТС')),
       ...[...shipments].map(([id, label]) => history('shipment', id, label)),
     ])
   ).flat();

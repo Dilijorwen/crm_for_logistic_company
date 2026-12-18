@@ -14,7 +14,6 @@ import type { TableBlockModel } from '@nocobase/client';
 import { it, expect, vi } from 'vitest';
 import { Table, type TableProps } from 'antd';
 import type { WorkspaceRow } from '../../../../../shared/workspace';
-import { workspaceRecordIds } from '../../../../shared/lib';
 import { WorkspaceSharedShipmentBadge } from '../../../../features/workspace-actions';
 import { WorkspaceTableProjection } from '../WorkspaceTableProjection';
 import { WorkspaceTableContext } from '../../model/WorkspaceTableContext';
@@ -77,7 +76,10 @@ function NativeContent({ columns, dataSource }: TableProps<WorkspaceRow> & { mod
       columns={columns}
       dataSource={dataSource}
       rowSelection={{
-        onCell: (row) => (workspaceRecordIds(row.id)?.shipmentId ? {} : { colSpan: 0 }),
+        hideSelectAll: true,
+        columnTitle: 'Колонки',
+        onCell: () => ({ colSpan: 0 }),
+        renderCell: () => null,
       }}
     />
   );
@@ -120,6 +122,9 @@ function renderProcesses(hiddenRunId?: string) {
 
 it('показывает все ТС при открытии и сворачивает целый процесс в одну строку без действий над ДТ', () => {
   const { page, renderTable, selectRun, navigateTo } = renderProcesses();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.queryByText('3 ТС')).toBeNull();
+  expect(screen.queryByText('2 карточки ДТ')).toBeNull();
   expect(screen.getAllByRole('group', { name: /Выбрать ТС/ })).toHaveLength(3);
   expect(screen.queryByRole('button', { name: /Свернуть ТС/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Свернуть процесс №12' }));
@@ -130,9 +135,10 @@ it('показывает все ТС при открытии и сворачив
   expect(width).toBe(screen.getAllByRole('columnheader').length);
   expect(screen.queryByText('Отвязать')).toBeNull();
   expect(screen.queryByText('Альфа')).toBeNull();
-  expect(screen.getByText('3 ТС')).toBeVisible();
-  expect(screen.getByText('2 карточки ДТ')).toBeVisible();
-  expect(screen.getByText('1 общая')).toBeVisible();
+  expect(screen.queryByText('3 ТС')).toBeNull();
+  expect(screen.queryByText('2 карточки ДТ')).toBeNull();
+  expect(screen.queryByText('1 общая')).toBeNull();
+  for (const plate of ['М 582 РТ25', 'М 800 СВ25', 'А 317 КМ125']) expect(screen.getByText(plate)).toBeVisible();
   expect(selectRun).not.toHaveBeenCalled();
   expect(navigateTo).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Развернуть процесс №12' }));
@@ -183,12 +189,12 @@ it.each([
 
 it('подсвечивает только прямую связь и переходит к той же карточке без редактора', () => {
   const { selectRun, navigateTo } = renderProcesses();
-  const peer = screen.getByRole('button', { name: 'Ещё в ТС №45' });
-  const dest = screen.getByRole('button', { name: 'Ещё в ТС №46' }).closest('tr');
+  const peer = screen.getByRole('button', { name: 'Ещё в М 800 СВ25' });
+  const dest = screen.getByRole('button', { name: 'Ещё в А 317 КМ125' }).closest('tr');
   if (!dest) throw new Error('Нет связанной строки');
   const scroll = vi.fn();
   dest.scrollIntoView = scroll;
-  expect(screen.queryByText('Ещё в ТС №48')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Ещё в М 582 РТ25' })).toBeNull();
   fireEvent.mouseEnter(peer);
   expect(dest).toHaveAttribute('data-lc-peer');
   expect(peer.closest('tr')).toHaveAttribute('data-lc-peer');
@@ -203,8 +209,8 @@ it('подсвечивает только прямую связь и перех�
 
 it('сохраняет подсветку клавиатурного фокуса после наведения на встречную ссылку', () => {
   renderProcesses();
-  const first = screen.getByRole('button', { name: 'Ещё в ТС №45' });
-  const second = screen.getByRole('button', { name: 'Ещё в ТС №46' });
+  const first = screen.getByRole('button', { name: 'Ещё в М 800 СВ25' });
+  const second = screen.getByRole('button', { name: 'Ещё в А 317 КМ125' });
   act(() => first.focus());
   fireEvent.mouseEnter(second);
   fireEvent.mouseLeave(second);
@@ -217,41 +223,46 @@ it('сохраняет подсветку клавиатурного фокус�
 
 it('показывает краткую карточку процесса, когда связанное ТС скрыто фильтром', () => {
   const { selectRun, navigateTo } = renderProcesses('900');
-  fireEvent.click(screen.getByRole('button', { name: 'Ещё в ТС №45' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Ещё в М 800 СВ25' }));
   expect(selectRun).toHaveBeenCalledWith('910', '900');
   expect(navigateTo).not.toHaveBeenCalled();
 });
 
-it('возвращает открытое окно к составу и выбирает скрытое фильтром ТС по ссылке', async () => {
-  const { value } = fixture();
+function SidebarFixture({ value }: { value: ReturnType<typeof fixture>['value'] }) {
+  const [overviewRequest, setRequest] = React.useState<{ target: string }>();
+  value.table.context.selectWorkspaceRun = (_id: string, target: string) => setRequest({ target });
+  const selectRun = (_id?: string, _view?: string, target?: string) => setRequest(target ? { target } : undefined);
+  return (
+    <WorkspaceTableContext.Provider value={{ ...value, selectRun, selectedRunId: '910', overviewRequest }}>
+      <WorkspaceSharedShipmentBadge host={value.table} runId="910" shipmentId="102" />
+      <WorkspaceRunSidebar />
+    </WorkspaceTableContext.Provider>
+  );
+}
+
+it('переходит из истории к краткой карточке скрытого фильтром ТС по ссылке', async () => {
+  const { value, list } = fixture();
   value.groups = value.groups.slice(0, 2);
-  function FilteredTable() {
-    const [overviewRequest, setRequest] = React.useState<{ target: string }>();
-    value.table.context.selectWorkspaceRun = (_id: string, target: string) => setRequest({ target });
-    return (
-      <WorkspaceTableContext.Provider value={{ ...value, selectedRunId: '910', overviewRequest }}>
-        <WorkspaceSharedShipmentBadge host={value.table} runId="910" shipmentId="102" />
-        <WorkspaceRunSidebar />
-      </WorkspaceTableContext.Provider>
-    );
-  }
-  render(<FilteredTable />);
+  render(<SidebarFixture value={value} />);
   const panel = within(screen.getByRole('complementary'));
-  await panel.findByText('Реэкспорт из ТС №46');
+  await panel.findByText('Реэкспорт из ТС А 317 КМ125');
   for (let attempt = 0; attempt < 2; attempt++) {
-    fireEvent.click(panel.getByRole('button', { name: 'Карточки ДТ для ТС №48' }));
-    expect(panel.queryByText(/Альфа/)).toBeNull();
     fireEvent.click(panel.getByRole('tab', { name: 'История' }));
     expect(panel.getByRole('tab', { name: 'История' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Ещё в ТС №45' }));
-    expect(panel.getByRole('tab', { name: 'Состав' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Ещё в М 800 СВ25' }));
+    expect(panel.queryByRole('tab')).toBeNull();
     expect(panel.getByText(/Альфа/)).toBeVisible();
     expect(panel.queryByText(/Бета/)).toBeNull();
-    expect(panel.getByText('Карточки ДТ · ТС №45')).toBeVisible();
+    expect(panel.getByText('Карточки ДТ · 1')).toBeVisible();
+    expect(panel.queryByText('М 800 СВ25')).toBeNull();
+    expect(panel.getByText('А 317 КМ125')).toBeVisible();
+    fireEvent.click(panel.getByRole('button', { name: 'Процесс №12' }));
+    expect(panel.getByRole('tab', { name: 'Состав' })).toHaveAttribute('aria-selected', 'true');
   }
+  expect(list).toHaveBeenCalledOnce();
 });
 
-it('различает переход по фону, номеру процесса, номеру ТС и госномеру', async () => {
+it('открывает краткие карточки по фону, а редактор по номеру процесса и госномеру', async () => {
   const { value, trip, selectRun, navigateTo } = fixture();
   render(
     <WorkspaceTableContext.Provider value={value}>
@@ -259,29 +270,30 @@ it('различает переход по фону, номеру процесс
       <WorkspaceRunHeader group={value.groups[1]} />
     </WorkspaceTableContext.Provider>,
   );
-  expect(screen.getByText('Город отправления · Харбин')).toBeVisible();
-  expect(screen.getByText('Менеджер · Олег Денисов')).toBeVisible();
-  expect(screen.getByText('Декларант · Илья Миронов')).toBeVisible();
+  expect(screen.queryByText(/Харбин|Олег Денисов|Илья Миронов|ТС №/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Краткая информация · Процесс №12' }));
   expect(selectRun).toHaveBeenCalledWith('990');
   expect(navigateTo).not.toHaveBeenCalled();
-  for (const name of ['Процесс №12', 'ТС №46', 'А 317 КМ125', 'Реэкспорт в ТС №48'])
-    fireEvent.click(screen.getByText(name));
-  await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(4));
-  expect(navigateTo.mock.calls.map(([args]) => args.filterByTk)).toEqual(['990:0', '910:102', '910:102', '990:0']);
-  expect(selectRun).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('group', { name: 'Выбрать ТС А 317 КМ125' }));
+  expect(selectRun).toHaveBeenLastCalledWith('910', 'vehicle');
+  expect(navigateTo).not.toHaveBeenCalled();
+  for (const name of ['Процесс №12', 'А 317 КМ125']) fireEvent.click(screen.getByText(name));
+  await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(2));
+  expect(navigateTo.mock.calls.map(([args]) => args.filterByTk)).toEqual(['990:0', '910:102']);
+  expect(selectRun).toHaveBeenCalledTimes(2);
 });
 
 it('обновляет открытую краткую карточку после быстрой правки и сохраняет выбранное ТС', async () => {
   const { value, list } = fixture();
   render(
-    <WorkspaceTableContext.Provider value={{ ...value, selectedRunId: '910' }}>
+    <WorkspaceTableContext.Provider value={{ ...value, selectedRunId: '990', selectedView: 'vehicle' }}>
       <WorkspaceRunSidebar />
     </WorkspaceTableContext.Provider>,
   );
   const panel = within(screen.getByRole('complementary'));
-  fireEvent.click(await panel.findByRole('button', { name: 'Карточки ДТ для ТС №48' }));
-  expect(panel.getByText(/Бета/)).toBeVisible();
+  expect(await panel.findByText(/Бета/)).toBeVisible();
+  expect(panel.queryByText('М 582 РТ25')).toBeNull();
+  expect(panel.queryByText(/Альфа/)).toBeNull();
   const response = await list.mock.results[0].value;
   list.mockResolvedValueOnce({
     data: {
@@ -301,24 +313,57 @@ it('обновляет открытую краткую карточку посл
   expect(panel.queryByText(/Бета/)).toBeNull();
 });
 
-it('получает процесс независимо от фильтра таблицы, убирает повторы и фильтрует по ТС', async () => {
+it('показывает в составе все доступные ТС и карточки без повторов и открывает выбранное ТС в редакторе', async () => {
   const { value, list, navigateTo } = fixture();
-  render(
-    <WorkspaceTableContext.Provider value={{ ...value, groups: [value.groups[1]], selectedRunId: '910' }}>
-      <WorkspaceRunSidebar />
-    </WorkspaceTableContext.Provider>,
+  const response = await list();
+  list.mockClear();
+  Object.assign(response.data.meta.workspace.trips[0], { cardNumbers: { '102': 1, '108': 2 } });
+  response.data.data.forEach((row) =>
+    Object.assign(row, {
+      transport_type: 'road',
+      invoice_number: 'INV-2',
+      declaration_number: row.id.startsWith('990:') ? ' ' : 'ДЕКЛАРАЦИЯ',
+      application_number: row.id.startsWith('990:') ? '112' : '111',
+    }),
   );
+  list.mockResolvedValue(response);
+  value.groups = [value.groups[1]];
+  render(<SidebarFixture value={value} />);
   const panel = within(screen.getByRole('complementary'));
-  expect(await panel.findByText('Реэкспорт из ТС №46')).toBeVisible();
-  expect(list).toHaveBeenCalledWith(expect.objectContaining({ workspaceProcessRunId: '910' }));
+  expect(await panel.findByText('Реэкспорт из ТС А 317 КМ125')).toBeVisible();
+  expect(list).toHaveBeenCalledWith(
+    expect.objectContaining({
+      workspaceProcessRunId: '910',
+      fields: expect.arrayContaining([
+        'registration_number',
+        'departure_city_name',
+        'manager_names',
+        'declarant_names',
+        'declaration_number',
+        'application_number',
+      ]),
+    }),
+  );
+  expect(panel.getByText('3 ТС · 2 карточки ДТ')).toBeVisible();
   expect(panel.getAllByText(/Альфа/)).toHaveLength(1);
-  fireEvent.click(panel.getByRole('button', { name: 'Карточки ДТ для ТС №48' }));
+  expect(panel.getByText('Карточка №1 · Альфа')).toBeVisible();
+  expect(panel.getByText('Карточка №2 · Бета')).toBeVisible();
+  expect(panel.queryByText(/ТС №/)).toBeNull();
+  expect(panel.getByText('Общая')).toBeVisible();
+  expect(panel.getByText('ДТ · ДЕКЛАРАЦИЯ')).toBeVisible();
+  expect(panel.getByText('ЗВ · 112')).toBeVisible();
+  expect(panel.queryByText(/ЗВ · 111/)).toBeNull();
+  fireEvent.click(panel.getByRole('button', { name: 'Краткая карточка ТС · М 582 РТ25' }));
   expect(panel.queryByText(/Альфа/)).toBeNull();
   expect(panel.getByText(/Бета/)).toBeVisible();
-  fireEvent.click(panel.getByText('Показать все'));
-  expect(panel.getByText(/Карточка №2 · Альфа/)).toBeVisible();
+  expect(panel.getByText('Автомобильная перевозка')).toBeVisible();
+  expect(screen.getByRole('complementary')).toHaveTextContent('Менеджер · Олег Денисов');
+  expect(screen.getByRole('complementary')).toHaveTextContent('Декларант · Илья Миронов');
+  expect(screen.getByRole('complementary')).toHaveTextContent('Город отправления · Харбин');
+  expect(panel.queryByText('М 582 РТ25')).toBeNull();
   expect(panel.queryByRole('link')).toBeNull();
   expect(navigateTo).not.toHaveBeenCalled();
   fireEvent.click(panel.getByRole('button', { name: 'Редактировать процесс' }));
   await waitFor(() => expect(navigateTo).toHaveBeenCalledOnce());
+  expect(navigateTo.mock.calls[0][0].filterByTk).toBe('990:0');
 });

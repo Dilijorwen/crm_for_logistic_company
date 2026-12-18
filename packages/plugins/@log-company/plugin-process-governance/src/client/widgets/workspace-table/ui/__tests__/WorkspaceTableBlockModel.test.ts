@@ -9,7 +9,8 @@
 
 import { Application, TableBlockModel } from '@nocobase/client';
 import { MultiRecordResource } from '@nocobase/flow-engine';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { TableProps } from 'antd';
 import { TableTemplatesBlockModel } from '../../../../../../../plugin-table-personalization/src/client/widgets/table-templates';
 import type { WorkspaceRow } from '../../../../../shared/workspace';
 import { LogisticsWorkspaceTableBlockModel } from '../WorkspaceTableBlockModel';
@@ -60,16 +61,31 @@ describe('workspace integration with native columns and templates', () => {
     expect(resource.getPageSize()).toBe(20);
   });
 
-  it('synchronizes shared selections through the unchanged native resource', () => {
-    const { resource } = setup();
-    resource.setData([{ id: '10:100' }, { id: '11:100' }, { id: '10:101' }, { id: '12:0' }]);
-    resource.setSelectedRows([{ id: '10:100' }]);
-    expect(resource.getSelectedRows().map((row) => row.id)).toEqual(['10:100', '11:100']);
-    resource.setSelectedRows([{ id: '11:100' }]);
-    expect(resource.getSelectedRows()).toEqual([]);
+  it('показывает в первом заголовке настройки без выбора строк', () => {
+    const { table } = setup();
+    const selection: NonNullable<TableProps<WorkspaceRow>['rowSelection']> = table.rowSelectionProps;
+    expect(selection.hideSelectAll).toBe(true);
+    expect(selection.columnWidth).toBe(34);
+    expect(selection.onCell?.({ id: '10:100' }, 0)).toEqual({ colSpan: 0 });
+    expect(selection.renderCell?.(false, { id: '10:100' }, 0, 'выбор')).toBeNull();
   });
 
-  it('keeps selection state and resolves current link metadata without mutating the root view', () => {
+  it('передаёт порядок ТС при обновлении таблицы с настроенным фильтром', async () => {
+    const { table, resource } = setup();
+    const send = vi.spyOn(table.context.api, 'request').mockResolvedValue({ data: { data: [], meta: {} } });
+    resource.addRequestParameter('searchTerm', 'ABC');
+    for (const order of ['oldest', 'recent']) {
+      resource.addRequestParameter('workspaceTripOrder', order);
+      await resource.refresh();
+      expect(send.mock.calls.at(-1)?.[0].params).toMatchObject({
+        workspaceTripOrder: order,
+        workspaceGroupByRun: true,
+        searchTerm: 'ABC',
+      });
+    }
+  });
+
+  it('resolves current link metadata without mutating the root view', () => {
     const { owner, table, resource } = setup();
     resource.setMeta({
       workspace: {
@@ -87,15 +103,12 @@ describe('workspace integration with native columns and templates', () => {
     const getLinks = table.context.getWorkspaceShipmentRuns as (id: string) => unknown[];
     select('10', '11');
     expect(owner.workspaceState.overviewRequest?.target).toBe('11');
+    expect(owner.workspaceState.selectedView).toBe('vehicle');
     select('10');
     expect(owner.workspaceState.overviewRequest).toBeUndefined();
+    expect(owner.workspaceState.selectedView).toBe('process');
     expect(owner.workspaceState.selectedRunId).toBe('10');
     expect(getLinks('100')).toHaveLength(2);
     expect(table.flowEngine.context.view.inputArgs).toEqual({});
-    expect(
-      (table.rowSelectionProps as { getCheckboxProps(row: WorkspaceRow): { disabled: boolean } }).getCheckboxProps({
-        id: 'run:10',
-      }).disabled,
-    ).toBe(true);
   });
 });

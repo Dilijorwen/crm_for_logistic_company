@@ -91,6 +91,11 @@ describe('native table row projection', () => {
               dataSource={rows}
               pagination={{ total: 2, pageSize: 1, current: 1 }}
               columns={[
+                { dataIndex: 'run_number' },
+                { dataIndex: 'registration_number' },
+                { dataIndex: 'declarant_names' },
+                { dataIndex: 'manager_names' },
+                { dataIndex: 'departure_city_name' },
                 { dataIndex: 'shipment_number', render: nativeRender, onCell: nativeOnCell },
                 { dataIndex: 'status', onCell: nativeOnCell },
                 { dataIndex: 'invoice_number', onCell: () => ({ editable: false }) },
@@ -112,11 +117,11 @@ describe('native table row projection', () => {
     expect(vehicle.onCell?.(rows[0], 0)).toMatchObject({ rowSpan: 2 });
     expect(vehicle.onCell?.(rows[1], 1)).toMatchObject({ rowSpan: 0 });
     expect(vehicle.onCell?.(rows[2], 2)).toMatchObject({ rowSpan: 1 });
-    const columns = result?.columns.slice(3);
+    const columns = result?.columns.slice(2);
     expect(columns?.[0].onCell?.(rows[0], 1)).toEqual({ title: 'native cell', editable: false });
     expect(columns?.[1].onCell?.(rows[0], 1)).toMatchObject({ editable: true });
     expect(columns?.[2].onCell?.(rows[0], 1)).toMatchObject({ editable: false });
-    expect(columns?.[0].onCell?.(rows[3], 3)).toMatchObject({ colSpan: 4 });
+    expect(columns?.[0].onCell?.(rows[3], 3)).toMatchObject({ colSpan: 3 });
     expect(columns?.[1].onCell?.(rows[3], 3)).toMatchObject({ colSpan: 0 });
     const first = columns?.[0];
     if (first && 'render' in first) expect(first.render?.('100', rows[0], 1)).toBe('source value');
@@ -175,7 +180,9 @@ it('keeps the full card entry point without offering to add a shipment in the si
     <WorkspaceTableContext.Provider
       value={{
         table,
-        groups: workspaceGroups([{ id: '10:0', run_number: 30, transport_type: 'road' }]),
+        groups: workspaceGroups([
+          { id: '10:0', run_number: 30, registration_number: 'Р 762 МН', transport_type: 'road' },
+        ]),
         selectedRunId: '10',
         selectRun: vi.fn(),
       }}
@@ -184,12 +191,14 @@ it('keeps the full card entry point without offering to add a shipment in the si
     </WorkspaceTableContext.Provider>,
   );
 
+  expect(screen.getByText('Автомобильная перевозка')).toBeVisible();
+  expect(screen.queryByText(/ТС №|Р 762 МН/)).toBeNull();
   expect(screen.getByText('Карточек ДТ пока нет')).toBeVisible();
   expect(screen.queryByRole('button', { name: /Добавить карточку ДТ/ })).toBeNull();
   expect(screen.getByRole('button', { name: 'Открыть полную карточку ТС' })).toBeVisible();
 });
 
-it('показывает в краткой карточке порядковый номер и госномер обеих связанных машин', async () => {
+it('показывает в краткой карточке госномера обеих связанных машин', async () => {
   const api = new APIClient();
   const related = {
     parent_runs: [{ id: '601', run_number: 46, vehicle: { registration_number: 'A001' } }],
@@ -202,6 +211,6 @@ it('показывает в краткой карточке порядковый
     return { config, data: { data: run ? related : [] }, status: 200, headers: {}, statusText: 'OK' };
   };
   const summary = await new WorkspaceSummaryApi(api).get('600');
-  expect(summary.parents).toEqual([{ id: '601', number: '46', registration: 'A001' }]);
-  expect(summary.children).toEqual([{ id: '602', number: '50', registration: 'A002' }]);
+  expect(summary.parents).toEqual([{ id: '601', registration: 'A001' }]);
+  expect(summary.children).toEqual([{ id: '602', registration: 'A002' }]);
 });

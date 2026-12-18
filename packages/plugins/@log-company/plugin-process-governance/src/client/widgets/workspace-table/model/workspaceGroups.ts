@@ -65,23 +65,3 @@ export function groupedTableRows(groups: WorkspaceRunGroup[], collapsed: Readonl
   }
   return { rows, cells };
 }
-
-/** Selecting/deselecting one occurrence changes every visible occurrence of that shipment. */
-export function synchronizedShipmentSelection(
-  previous: WorkspaceRow[],
-  requested: WorkspaceRow[],
-  available: WorkspaceRow[],
-): WorkspaceRow[] {
-  const requestedKeys = new Set(requested.map((row) => row.id));
-  const deselected = new Set(
-    previous
-      .filter((row) => !requestedKeys.has(row.id))
-      .map((row) => workspaceRecordIds(row.id)?.shipmentId)
-      .filter(Boolean),
-  );
-  const selected = new Set(
-    requested.map((row) => workspaceRecordIds(row.id)?.shipmentId).filter((id) => id && !deselected.has(id)),
-  );
-  const rows = [...requested, ...available].filter((row) => selected.has(workspaceRecordIds(row.id)?.shipmentId));
-  return [...new Map(rows.map((row) => [row.id, row])).values()];
-}

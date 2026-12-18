@@ -19,8 +19,7 @@ import {
 import { theme } from 'antd';
 import React from 'react';
 import type { WorkspaceRow, WorkspaceTableMeta } from '../../../../shared/workspace';
-import { workspaceRecordIds } from '../../../shared/lib';
-import { workspaceGroups, synchronizedShipmentSelection } from '../model/workspaceGroups';
+import { workspaceGroups } from '../model/workspaceGroups';
 import { WorkspaceTableContext } from '../model/WorkspaceTableContext';
 import { WorkspaceTableProjection } from './WorkspaceTableProjection';
 import { WorkspaceRunSidebar } from './WorkspaceRunSidebar';
@@ -41,9 +40,11 @@ const WorkspaceGroupedTable = observer(
           groups,
           selectedRunId: model.workspaceState.selectedRunId,
           overviewRequest: model.workspaceState.overviewRequest,
-          selectRun: (id) => {
+          selectedView: model.workspaceState.selectedView,
+          selectRun: (id, view = 'process', target) => {
+            model.workspaceState.selectedView = view;
             model.workspaceState.selectedRunId = id;
-            model.workspaceState.overviewRequest = undefined;
+            model.workspaceState.overviewRequest = target ? { target } : undefined;
           },
         }}
       >
@@ -53,6 +54,8 @@ const WorkspaceGroupedTable = observer(
           selected ? '360px' : ''
         };gap:${token.margin}px;align-items:start;}
         .${scope} .lc-workspace-list{min-width:0;}
+        .${scope} .lc-workspace-list th.ant-table-selection-column{padding-inline:0!important;}
+        .${scope} .lc-workspace-list td.lc-workspace-trip.ant-table-cell-fix-left{left:0!important;}
         .${scope} td.lc-workspace-trip{position:relative;background:${
           token.colorPrimaryBg
         }!important;box-shadow:inset 3px 0 ${token.colorPrimary};font-size:${
@@ -60,14 +63,9 @@ const WorkspaceGroupedTable = observer(
         }px;text-align:center;white-space:normal;line-height:1.55;color:${token.colorTextSecondary};}
         .${scope} td.lc-workspace-trip button{font-weight:600;}
         .${scope} .lc-process-title{display:flex;justify-content:center;align-items:center;}
-        .${scope} .lc-process-title button{position:relative;}
+        .${scope} .lc-process-title button{position:relative;white-space:normal;height:auto;overflow-wrap:anywhere;}
         .${scope} td.lc-workspace-trip.is-folded{background:${token.colorBgContainer}!important;box-shadow:none;}
         .${scope} .lc-workspace-summary{padding:0!important;}
-        .${scope} .lc-process-summary{font-size:${token.fontSizeSM}px;color:${
-          token.colorTextSecondary
-        };white-space:normal;
-          max-width:100%;height:auto;padding:${token.paddingXS}px;}
-        .${scope} .lc-process-summary .ant-typography{font-size:inherit;color:${token.colorPrimaryText};}
         .${scope} .lc-workspace-list tr[data-lc-peer]>td:not(.lc-workspace-vehicle):not(.lc-workspace-trip),
         .${scope} .lc-workspace-list td[data-lc-peer]{background:${token.colorPrimaryBg}!important;}
         .${scope} .lc-workspace-list td[data-lc-peer]{box-shadow:inset 3px 0 ${token.colorPrimary};}
@@ -77,6 +75,9 @@ const WorkspaceGroupedTable = observer(
           token.colorBorderSecondary
         };}
         .${scope} .lc-workspace-run-group{width:100%;}
+        .${scope} .lc-workspace-vehicle{cursor:pointer;}
+        .${scope} .lc-workspace-summary .lc-workspace-run-group{width:auto;}
+        .${scope} .lc-workspace-summary .lc-workspace-run-header{padding-block:${token.paddingXS}px;}
         .${scope} .lc-workspace-list .ant-table-tbody>tr:has(>td.lc-workspace-trip)>td{border-top:3px solid ${
           token.colorFillSecondary
         };}
@@ -88,10 +89,7 @@ const WorkspaceGroupedTable = observer(
         }px;padding:${token.paddingSM}px ${token.paddingXS}px;cursor:pointer;}
         .${scope} .lc-workspace-run-title{flex:1 1 0;min-width:0;overflow-wrap:anywhere;}
         .${scope} .lc-workspace-run-title a{font-size:${token.fontSize}px;}
-        .${scope} .lc-workspace-run-subtitle{display:grid;gap:2px;margin-top:5px;font-size:${
-          token.fontSizeSM
-        }px;color:${token.colorTextSecondary};}
-        .${scope} .lc-workspace-transport-icon{font-size:24px;color:${token.colorPrimary};}
+        .${scope} .lc-workspace-transport-icon{font-size:18px;color:${token.colorPrimary};}
         .${scope} .lc-workspace-empty-run{padding:${token.paddingSM}px;color:${token.colorTextTertiary};}
         .${scope} .lc-workspace-sidebar{padding:${token.paddingSM}px;border:1px solid ${
           token.colorBorderSecondary
@@ -125,6 +123,7 @@ const WorkspaceGroupedTable = observer(
 export class LogisticsWorkspaceTableBlockModel extends BlockModel {
   readonly workspaceState = observable.deep({
     selectedRunId: undefined as string | undefined,
+    selectedView: 'process' as 'vehicle' | 'process',
     overviewRequest: undefined as { target: string } | undefined,
   });
   private readonly initialized = new WeakSet<MultiRecordResource>();
@@ -150,20 +149,18 @@ export class LogisticsWorkspaceTableBlockModel extends BlockModel {
         // Ant sends an empty pagination object on sort when a separate pager handles whole trips.
         const setPageSize = resource.setPageSize.bind(resource);
         resource.setPageSize = (size) => (size == null ? resource : setPageSize(size));
+        // NocoBase always supplies rowSelection. Keep its header for column settings only.
+        Object.assign(table.rowSelectionProps, {
+          hideSelectAll: true,
+          renderCell: () => null,
+          onCell: () => ({ colSpan: 0 }),
+        });
         const setItem = resource.setItem.bind(resource);
         resource.setItem = (_index, row) => {
           // Collapsed groups shift the native table index. Skip stale rows replaced by a refresh.
           const currentIndex = resource.getData().indexOf(row);
           if (currentIndex >= 0) setItem(currentIndex, row);
         };
-        const setSelected = resource.setSelectedRows.bind(resource);
-        resource.setSelectedRows = (requested: WorkspaceRow[]) =>
-          setSelected(synchronizedShipmentSelection(resource.getSelectedRows(), requested, resource.getData()));
-        Object.assign(table.rowSelectionProps, {
-          preserveSelectedRowKeys: true,
-          getCheckboxProps: (row: WorkspaceRow) => ({ disabled: !workspaceRecordIds(row.id)?.shipmentId }),
-          onCell: (row: WorkspaceRow) => (!workspaceRecordIds(row.id)?.shipmentId ? { colSpan: 0 } : {}),
-        });
       },
     );
     this.context.defineMethod('getWorkspaceShipmentRuns', (shipmentId: string) => {
@@ -173,6 +170,7 @@ export class LogisticsWorkspaceTableBlockModel extends BlockModel {
     });
     this.context.defineMethod('selectWorkspaceRun', (id: string, target?: string) => {
       this.workspaceState.selectedRunId = id;
+      this.workspaceState.selectedView = target ? 'vehicle' : 'process';
       this.workspaceState.overviewRequest = target ? { target } : undefined;
     });
   }

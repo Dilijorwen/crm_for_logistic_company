@@ -2,7 +2,7 @@
   "name": "@log-company/plugin-process-governance",
   "displayName": "Процессы",
   "description": "Управление транспортными средствами, карточками ДТ, связями и историей изменений.",
-  "version": "2.0.164",
+  "version": "2.0.167",
   "main": "dist/server/index.js",
   "peerDependencies": {
     "@ant-design/icons": "*",

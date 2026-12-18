@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceRow } from '../../../../../shared/workspace';
-import { groupedTableRows, processKey, synchronizedShipmentSelection, workspaceGroups } from '../workspaceGroups';
+import { groupedTableRows, processKey, workspaceGroups } from '../workspaceGroups';
 
 const rows: WorkspaceRow[] = [
   { id: '10:100', run_number: 30, shipment_number: 20 },
@@ -18,7 +18,7 @@ const rows: WorkspaceRow[] = [
   { id: '12:0', run_number: 32, shipment_number: null },
 ];
 
-describe('workspace run groups and shared shipment selection', () => {
+describe('workspace run groups', () => {
   it('groups shipments by their run and retains an empty run', () => {
     const groups = workspaceGroups(rows);
     expect(groups.map((group) => [group.id, group.shipments.length, group.total])).toEqual([
@@ -74,20 +74,5 @@ describe('workspace run groups and shared shipment selection', () => {
     expect(projected.cells.get('3:3')?.tripSpan).toBe(4);
     expect(projected.cells.get('2:2')?.vehicleSpan).toBe(2);
     expect(projected.cells.get('2:3')?.vehicleSpan).toBe(0);
-  });
-
-  it('selects every occurrence of a shipment and deselects them together', () => {
-    const selected = synchronizedShipmentSelection([], [rows[0]], rows);
-    expect(selected.map((row) => row.id)).toEqual(['10:100', '11:100']);
-    expect(synchronizedShipmentSelection(selected, [rows[2]], rows)).toEqual([]);
-    expect(synchronizedShipmentSelection(selected, [rows[0]], rows)).toEqual([]);
-  });
-
-  it('does not select empty runs or synthetic headers and preserves other shipments', () => {
-    const selected = synchronizedShipmentSelection([], rows, rows);
-    expect(selected.map((row) => row.id)).toEqual(['10:100', '10:101', '11:100']);
-    const next = synchronizedShipmentSelection(selected, [rows[1], rows[2]], rows);
-    expect(next.map((row) => row.id)).toEqual(['10:101']);
-    expect(synchronizedShipmentSelection([], [{ id: 'run:10', workspaceHeader: true }, rows[3]], rows)).toEqual([]);
   });
 });

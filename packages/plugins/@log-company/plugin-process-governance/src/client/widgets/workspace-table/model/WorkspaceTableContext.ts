@@ -16,7 +16,8 @@ export interface WorkspaceTableState {
   groups: WorkspaceRunGroup[];
   selectedRunId?: string;
   overviewRequest?: { target: string };
-  selectRun(id?: string): void;
+  selectedView?: 'vehicle' | 'process';
+  selectRun(id?: string, view?: 'vehicle' | 'process', target?: string): void;
 }
 
 export const WorkspaceTableContext = React.createContext<WorkspaceTableState | null>(null);

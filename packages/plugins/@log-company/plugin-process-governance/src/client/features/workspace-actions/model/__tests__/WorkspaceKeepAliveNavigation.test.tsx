@@ -303,7 +303,7 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
     await act(async () => {
       documentsReady.value = true;
     });
-    const header = screen.getByRole('group', { name: 'Выбрать ТС №30' });
+    const header = screen.getByRole('group', { name: 'Выбрать ТС P762MH' });
     fireEvent.click(within(header).getByText('P762MH'));
     await screen.findByText('Загружено ТС 10');
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
@@ -317,9 +317,9 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
     const { request } = fixture();
     await screen.findByTestId('workspace-list');
     const list = screen.getByTestId('workspace-list');
-    for (const label of ['ТС №30', 'P762MH', 'ТС №31', 'P762MH']) {
+    for (const label of ['P111XX', 'P762MH', 'P111XX', 'P762MH']) {
       fireEvent.click(screen.getByText(label));
-      await screen.findByText(label === 'ТС №31' ? 'Загружено ТС 11' : 'Загружено ТС 10');
+      await screen.findByText(label === 'P111XX' ? 'Загружено ТС 11' : 'Загружено ТС 10');
       fireEvent.click(screen.getByRole('button', { name: 'К списку процессов' }));
       await waitFor(() => expect(screen.queryByTestId('run-card')).toBeNull());
       fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
@@ -337,6 +337,8 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
     for (let attempt = 0; attempt < 3; attempt++) {
       const add = screen.getByRole('button', { name: /Добавить карточку ДТ/ });
       await waitFor(() => expect(add).not.toBeDisabled());
+      const header = screen.getByRole('group', { name: 'Выбрать ТС P762MH' });
+      expect(within(header).queryByRole('button', { name: 'Привязать карточку ДТ' })).toBeNull();
       fireEvent.click(add);
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Привязать существующую' }));
       await screen.findByText('IN-4590');
@@ -365,7 +367,7 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
         fireEvent.click(within(screen.getByTestId('run-card')).getByRole('button', { name: /Добавить карточку ДТ/ }));
       } else {
         const list = screen.getByTestId('workspace-list');
-        const header = within(list).getByRole('group', { name: 'Выбрать ТС №30' });
+        const header = within(list).getByRole('group', { name: 'Выбрать ТС P762MH' });
         expect(within(header).queryByRole('button', { name: /Добавить карточку ДТ/ })).toBeNull();
         fireEvent.click(within(list).getByRole('button', { name: /Добавить карточку ДТ/ }));
       }
@@ -400,7 +402,7 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
       }
       return original(query);
     });
-    fireEvent.click(screen.getByText('ТС №30'));
+    fireEvent.click(screen.getByText('P762MH'));
     await screen.findByText('Не удалось загрузить карточку.');
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     await screen.findByText('Загружено ТС 10');

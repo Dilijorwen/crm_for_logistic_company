@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { Space, Table, Pagination, type PaginationProps, type TableColumnsType } from 'antd';
+import { Space, Pagination, type PaginationProps, type TableColumnsType } from 'antd';
 import type { TableBlockModel } from '@nocobase/client';
 import { observer } from '@nocobase/flow-engine';
 import React, { useLayoutEffect, useRef, useState } from 'react';
@@ -21,6 +21,15 @@ import { ProcessSummary, TripCell, WorkspaceVehicleSort } from './WorkspaceTrip'
 import { WorkspaceRunHeader } from './WorkspaceRunHeader';
 import { observeVehicleRowHeights } from './vehicleRowHeights';
 
+const SUMMARY_FIELDS = new Set([
+  'run_number',
+  'registration_number',
+  'departure_city_name',
+  'manager_names',
+  'declarant_names',
+  'process_card_number',
+]);
+
 interface NativeTableContentProps {
   model?: TableBlockModel;
   children?: React.ReactNode;
@@ -29,8 +38,17 @@ interface NativeTableContentProps {
   pagination?: PaginationProps | false;
 }
 
+interface ProjectedTable extends TableBlockModel {
+  getProjectedHeader?(
+    uid: string,
+    label: string,
+    defaultWidth: number,
+    title: React.ReactNode,
+  ): { title: React.ReactNode; width: number };
+}
+
 export const WorkspaceTableProjection = observer(
-  ({ native, table }: { native: React.ReactElement; table: TableBlockModel }) => {
+  ({ native, table }: { native: React.ReactElement; table: ProjectedTable }) => {
     const container = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => {
       if (container.current) return observeVehicleRowHeights(container.current);
@@ -39,14 +57,17 @@ export const WorkspaceTableProjection = observer(
     const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
     const { rows, cells } = groupedTableRows(state.groups, folded);
     const fixed = table.context.isMobileLayout ? undefined : 'left';
+    function header(key: string, label: string, width: number, title: React.ReactNode = label) {
+      return { key, ...(table.getProjectedHeader?.(key, label, width, title) ?? { title, width }) };
+    }
     const prefix: TableColumnsType<WorkspaceRow> = [
       {
-        title: 'Процесс',
-        key: 'workspace-trip',
-        width: 168,
+        ...header('workspace-trip', 'Процесс', 130),
         align: 'center',
         fixed,
         onCell: (row) => ({
+          // The settings icon occupies the first header slot. The process spans both slots below.
+          colSpan: 2,
           rowSpan: cells.get(row.id)?.tripSpan ?? 0,
           className: row.workspaceHeader ? 'lc-workspace-trip is-folded' : 'lc-workspace-trip',
         }),
@@ -71,27 +92,32 @@ export const WorkspaceTableProjection = observer(
         },
       },
       {
-        title: (
-          <Space>
-            Транспортное средство
+        ...header(
+          'workspace-vehicle',
+          'ТС',
+          192,
+          <Space size={4}>
+            ТС
             <WorkspaceVehicleSort table={table} />
-          </Space>
+          </Space>,
         ),
-        key: 'workspace-vehicle',
-        width: 320,
         fixed,
         onCell: (row) =>
           row.workspaceHeader
             ? { className: 'lc-workspace-summary' }
-            : { rowSpan: cells.get(row.id)?.vehicleSpan ?? 0, className: 'lc-workspace-vehicle' },
+            : {
+                rowSpan: cells.get(row.id)?.vehicleSpan ?? 0,
+                className: 'lc-workspace-vehicle',
+                onClick: (event) => {
+                  if (event.currentTarget === event.target) state.selectRun(cells.get(row.id)?.group.id, 'vehicle');
+                },
+              },
         render: (_, row) => {
           const cell = cells.get(row.id);
-          if (row.workspaceHeader && cell?.group.trip)
-            return <ProcessSummary trip={cell.group.trip} runId={cell.group.id} />;
+          if (row.workspaceHeader && cell?.group.trip) return <ProcessSummary trip={cell.group.trip} />;
           return cell?.vehicleSpan ? <WorkspaceRunHeader group={cell.group} /> : null;
         },
       },
-      Table.SELECTION_COLUMN,
     ];
     const unlink: TableColumnsType<WorkspaceRow>[number] = {
       key: 'workspace-unlink',
@@ -113,15 +139,18 @@ export const WorkspaceTableProjection = observer(
           ? React.cloneElement(node, undefined, React.Children.map(node.props.children, project))
           : node;
       }
-      const columns = node.props.columns.filter((column) => !column.hidden);
+      const columns = node.props.columns.filter(
+        (column) =>
+          !column.hidden &&
+          !('dataIndex' in column && typeof column.dataIndex === 'string' && SUMMARY_FIELDS.has(column.dataIndex)),
+      );
       if (!columns.length) columns.push({ key: 'workspace-empty' });
       const projected = columns.map((column, index) => ({
         ...column,
         onCell: (row: WorkspaceRow, rowIndex?: number) => {
           if (row.workspaceHeader || !workspaceRecordIds(row.id)?.shipmentId) {
             return {
-              // Empty vehicles skip selection. A folded process also skips the unlink cell.
-              colSpan: index === 0 ? columns.length + (row.workspaceHeader ? 2 : 1) : 0,
+              colSpan: index === 0 ? columns.length + (row.workspaceHeader ? 1 : 0) : 0,
               className: 'lc-workspace-group-cell',
               style: { padding: 0 },
             };

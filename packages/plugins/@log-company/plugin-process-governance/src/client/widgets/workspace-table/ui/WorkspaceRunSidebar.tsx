@@ -43,7 +43,7 @@ function Overview({ group }: { group: WorkspaceRunGroup }) {
       <Space direction="vertical">
         {items.map((run) => (
           <Typography.Link key={run.id} onClick={() => openWorkspaceRun(table, run.id)}>
-            №{run.number} · {run.registration}
+            {run.registration}
           </Typography.Link>
         ))}
       </Space>
@@ -169,12 +169,15 @@ export function WorkspaceRunSidebar() {
         </Space>
       </div>
       <Typography.Title level={4}>
-        <Space wrap size="small">
+        <Space wrap size="small" align="center">
           <span role="img" aria-label={TRANSPORT_TYPE_LABELS[group.row.transport_type as TransportType]}>
             {transportIcon(group.row.transport_type)}
           </span>
-          <span>ТС №{rowText(group.row, 'run_number')}</span>
-          <span>{rowText(group.row, 'registration_number')}</span>
+          <span>
+            {TRANSPORT_TYPE_LABELS[group.row.transport_type as TransportType]
+              ? TRANSPORT_TYPE_LABELS[group.row.transport_type as TransportType] + ' перевозка'
+              : 'Транспортное средство'}
+          </span>
         </Space>
       </Typography.Title>
       <Tabs

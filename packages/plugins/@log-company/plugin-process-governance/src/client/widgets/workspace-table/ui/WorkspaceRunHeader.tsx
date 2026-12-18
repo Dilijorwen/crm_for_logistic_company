@@ -7,11 +7,10 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { Space, Typography } from 'antd';
+import { Typography } from 'antd';
 import React from 'react';
 import { TRANSPORT_TYPE_LABELS, type TransportType } from '../../../../shared/transport';
-import { reexportLinks } from '../../../shared/lib';
-import { openWorkspaceRun, WorkspaceShipmentAddButton } from '../../../features/workspace-actions';
+import { openWorkspaceRun } from '../../../features/workspace-actions';
 import type { WorkspaceRunGroup } from '../model/workspaceGroups';
 import { useWorkspaceTable } from '../model/WorkspaceTableContext';
 
@@ -40,6 +39,7 @@ export function transportIcon(type: unknown): React.ReactNode {
   return (
     <svg
       viewBox="0 0 24 24"
+      style={{ display: 'block' }}
       width="1.25em"
       height="1.25em"
       fill="none"
@@ -62,7 +62,9 @@ export function rowText(row: Record<string, unknown>, field: string, fallback = 
 export function WorkspaceRunHeader({ group }: { group: WorkspaceRunGroup }) {
   const state = useWorkspaceTable();
   const { row } = group;
-  const selected = state.selectedRunId === group.id;
+  const selected =
+    state.selectedView === 'vehicle' && (state.overviewRequest?.target ?? state.selectedRunId) === group.id;
+  const plate = rowText(row, 'registration_number', 'ТС');
   const type = row.transport_type as TransportType;
   const open = () => openWorkspaceRun(state.table, group.id, row.id);
   return (
@@ -72,16 +74,16 @@ export function WorkspaceRunHeader({ group }: { group: WorkspaceRunGroup }) {
         data-run-id={group.id}
         role="group"
         tabIndex={0}
-        aria-label={`Выбрать ТС №${rowText(row, 'run_number')}`}
+        aria-label={`Выбрать ТС ${plate}`}
         onClick={(event) => {
           event.stopPropagation();
-          state.selectRun(group.id);
+          state.selectRun(group.id, 'vehicle');
         }}
         onKeyDown={(event) => {
           if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) {
             event.preventDefault();
             event.stopPropagation();
-            state.selectRun(group.id);
+            state.selectRun(group.id, 'vehicle');
           }
         }}
       >
@@ -91,44 +93,16 @@ export function WorkspaceRunHeader({ group }: { group: WorkspaceRunGroup }) {
           </span>
         )}
         <div className="lc-workspace-run-title">
-          <Space wrap size="small">
-            <Typography.Link
-              strong
-              onClick={(event) => {
-                event.stopPropagation();
-                return open();
-              }}
-            >
-              ТС №{rowText(row, 'run_number')}
-            </Typography.Link>
-            <Typography.Link
-              strong
-              onClick={(event) => {
-                event.stopPropagation();
-                return open();
-              }}
-            >
-              {rowText(row, 'registration_number')}
-            </Typography.Link>
-          </Space>
-          <div className="lc-workspace-run-subtitle">
-            {'departure_city_name' in row && <span>Город отправления · {rowText(row, 'departure_city_name')}</span>}
-            {'manager_names' in row && <span>Менеджер · {rowText(row, 'manager_names', 'Не назначен')}</span>}
-            {'declarant_names' in row && <span>Декларант · {rowText(row, 'declarant_names', 'Не назначен')}</span>}
-            {reexportLinks(group.trip, group.id).map((link) => (
-              <Typography.Link
-                key={link.id}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  return openWorkspaceRun(state.table, link.id);
-                }}
-              >
-                {link.title}
-              </Typography.Link>
-            ))}
-          </div>
+          <Typography.Link
+            strong
+            onClick={(event) => {
+              event.stopPropagation();
+              return open();
+            }}
+          >
+            {plate}
+          </Typography.Link>
         </div>
-        <WorkspaceShipmentAddButton host={state.table} runId={group.id} rowId={row.id} associateOnly />
       </div>
     </div>
   );

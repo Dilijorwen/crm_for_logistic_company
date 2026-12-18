@@ -10,18 +10,15 @@
 import {
   CaretDownOutlined,
   CaretRightOutlined,
-  FileTextOutlined,
-  LinkOutlined,
   SortAscendingOutlined,
   SortDescendingOutlined,
-  TruckOutlined,
 } from '@ant-design/icons';
 import type { TableBlockModel } from '@nocobase/client';
 import { Button, Space, Tooltip, Typography } from 'antd';
 import React, { useState } from 'react';
 import type { WorkspaceTripOrder, WorkspaceTrip } from '../../../../shared/workspace';
 import { openWorkspaceRun } from '../../../features/workspace-actions';
-import { vehicleCount, uniqueShipmentCount } from '../../../shared/lib';
+import { WorkspaceRunHeader } from './WorkspaceRunHeader';
 import { useWorkspaceTable } from '../model/WorkspaceTableContext';
 
 export function WorkspaceVehicleSort({ table }: { table: TableBlockModel }) {
@@ -66,41 +63,16 @@ export function WorkspaceVehicleSort({ table }: { table: TableBlockModel }) {
   );
 }
 
-export function ProcessSummary({ trip, runId }: { trip: WorkspaceTrip; runId: string }) {
-  const { selectRun } = useWorkspaceTable();
-  const seen = new Set<string>();
-  const shared = new Set<string>();
-  for (const vehicle of trip.vehicles ?? []) {
-    for (const id of vehicle.shipmentIds) {
-      if (seen.has(id)) shared.add(id);
-      seen.add(id);
-    }
-  }
-  const count = shared.size;
-  const plural = new Intl.PluralRules('ru').select(count);
+export function ProcessSummary({ trip }: { trip: WorkspaceTrip }) {
+  const { groups } = useWorkspaceTable();
   return (
-    <Button
-      type="text"
-      className="lc-process-summary"
-      onClick={(event) => {
-        event.stopPropagation();
-        selectRun(runId);
-      }}
-    >
-      <Space wrap size="middle">
-        <span>
-          <TruckOutlined /> {vehicleCount(trip.runIds.length)}
-        </span>
-        <span>
-          <FileTextOutlined /> {uniqueShipmentCount(trip.shipmentCount)}
-        </span>
-        {count > 0 && (
-          <Typography.Text type="secondary">
-            <LinkOutlined /> {count} {plural === 'one' ? 'общая' : plural === 'few' ? 'общие' : 'общих'}
-          </Typography.Text>
-        )}
-      </Space>
-    </Button>
+    <Space wrap size={4}>
+      {groups
+        .filter((group) => group.trip === trip)
+        .map((group) => (
+          <WorkspaceRunHeader key={group.id} group={group} />
+        ))}
+    </Space>
   );
 }
 
@@ -143,12 +115,6 @@ export function TripCell({ trip, folded, toggle }: { trip?: WorkspaceTrip; folde
           {title}
         </Button>
       </div>
-      {!folded && (
-        <>
-          <div>{vehicleCount(trip.runIds.length)}</div>
-          <div>{uniqueShipmentCount(trip.shipmentCount)}</div>
-        </>
-      )}
     </>
   );
 }

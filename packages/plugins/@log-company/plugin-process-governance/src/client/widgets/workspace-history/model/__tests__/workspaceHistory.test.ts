@@ -25,7 +25,11 @@ function fixture(shipments: Array<{ id: string; shipment_number: number }>, shar
               trips: [
                 {
                   runIds: shared ? ['7', '8'] : ['7'],
-                  vehicles: [{ id: '7', run_number: 30 }, ...(shared ? [{ id: '8', run_number: 31 }] : [])],
+                  cardNumbers: { 13: 1, 28: 2 },
+                  vehicles: [
+                    { id: '7', run_number: 30, registration_number: 'А 317 КМ' },
+                    ...(shared ? [{ id: '8', run_number: 31, registration_number: 'М 520 КМ' }] : []),
+                  ],
                 },
               ],
             },
@@ -62,16 +66,16 @@ describe('Общая история процесса', () => {
     expect(resource).toHaveBeenCalledWith('shipments.history', '13');
     expect(resource).toHaveBeenCalledWith('shipments.history', '28');
     expect(entries.map(({ key, source }) => ({ key, source }))).toEqual([
-      { key: 'shipment:1', source: 'Карточка ДТ №23' },
-      { key: 'run:1', source: 'ТС №30' },
-      { key: 'shipment:3', source: 'Карточка ДТ №41' },
+      { key: 'shipment:1', source: 'Карточка ДТ №1' },
+      { key: 'run:1', source: 'А 317 КМ' },
+      { key: 'shipment:3', source: 'Карточка ДТ №2' },
     ]);
   });
 
   it('не запрашивает историю карточек ДТ, если доступных связанных карточек ДТ нет', async () => {
     const { api, resource } = fixture([]);
 
-    expect(await loadWorkspaceHistory(api, '7')).toMatchObject([{ source: 'ТС №30' }]);
+    expect(await loadWorkspaceHistory(api, '7')).toMatchObject([{ source: 'А 317 КМ' }]);
     expect(resource).not.toHaveBeenCalledWith('shipments.history', expect.anything());
   });
 });
@@ -79,7 +83,7 @@ describe('Общая история процесса', () => {
 it('запрашивает историю общей карточки только раз и включает обе машины', async () => {
   const { api, resource } = fixture([{ id: '13', shipment_number: 23 }], true);
   const entries = await loadWorkspaceHistory(api, '7');
-  expect(entries.map((entry) => entry.source).sort()).toEqual(['Карточка ДТ №23', 'ТС №30', 'ТС №31']);
+  expect(entries.map((entry) => entry.source).sort()).toEqual(['А 317 КМ', 'Карточка ДТ №1', 'М 520 КМ']);
   expect(resource.mock.calls.filter(([name]) => name === 'shipments.history')).toHaveLength(1);
   expect(await loadWorkspaceHistory(api, '8')).toEqual(entries);
 });

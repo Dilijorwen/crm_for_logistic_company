@@ -15,7 +15,6 @@ export interface SummaryPerson {
 }
 export interface SummaryRun {
   id: string;
-  number: string;
   registration: string;
 }
 export interface SummaryShipment {
@@ -54,7 +53,6 @@ function people(value: unknown): SummaryPerson[] {
 function runs(value: unknown): SummaryRun[] {
   return items(value).map((item) => ({
     id: String(item.id),
-    number: label(item.run_number),
     registration: label(item.registration_number_input || object(item.vehicle).registration_number),
   }));
 }
