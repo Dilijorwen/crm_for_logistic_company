@@ -35,9 +35,7 @@ import {
   vehicleDocumentTokens,
   recordId,
   reexportLinks,
-  uniqueShipmentCount,
   useWorkspaceProcess,
-  vehicleCount,
   type VehicleDraftGroup,
   type WorkspaceViewHost,
 } from '../../../shared/lib';
@@ -82,14 +80,9 @@ export function ProcessEditor({
             action={<Button onClick={retry}>Повторить</Button>}
           />
         ) : data ? (
-          <Space wrap>
-            <Typography.Text strong style={{ fontSize: token.fontSizeHeading4 }}>
-              Процесс{data.trip.number ? ' №' + data.trip.number : ''}
-            </Typography.Text>
-            <Typography.Text type="secondary">
-              {vehicleCount(data.trip.runIds.length)} · {uniqueShipmentCount(data.trip.shipmentCount)}
-            </Typography.Text>
-          </Space>
+          <Typography.Text strong style={{ fontSize: token.fontSizeHeading4 }}>
+            Процесс{data.trip.number ? ' №' + data.trip.number : ''}
+          </Typography.Text>
         ) : (
           <Skeleton.Input active />
         )}
@@ -238,9 +231,14 @@ export function ProcessForm({ children }: React.PropsWithChildren) {
   if (editor.spare) keys.add(editor.spare);
   // Retain a just-saved form until its new record arrives.
   keys.add(editor.active);
-  const vehicles = vehicleTabs(editor, false);
+  const vehicles = vehicleTabs(editor);
   return (
-    <SharedShipmentNavigation vehicles={vehicles} selectVehicle={editor.select} edits={editor.group.edits}>
+    <SharedShipmentNavigation
+      cardNumbers={editor.data?.trip.cardNumbers}
+      vehicles={vehicles}
+      selectVehicle={editor.select}
+      edits={editor.group.edits}
+    >
       <NativeBlockTemplates>
         {[...keys].map((key) => (
           <VehicleKeyContext.Provider key={key} value={key}>
@@ -350,16 +348,14 @@ function VehicleNavigation() {
   return <ProcessVehicles {...editor} />;
 }
 
-function vehicleTabs({ data, panels }: ProcessState, showRegistration = true) {
+function vehicleTabs({ data, panels }: ProcessState) {
   const vehicles = data?.trip.vehicles ?? [];
   const drafts = panels.filter(isDraft);
   return vehicles
     .map((vehicle) => ({
       key: vehicle.id,
       shipmentIds: vehicle.shipmentIds,
-      label: ['ТС №' + (vehicle.run_number ?? '—'), showRegistration && vehicle.registration_number]
-        .filter(Boolean)
-        .join(' · '),
+      label: vehicle.registration_number || 'Транспортное средство',
     }))
     .concat(drafts.map((key, index) => ({ key, label: 'Новое ТС ' + (index + 1), shipmentIds: [] })));
 }
@@ -367,16 +363,14 @@ function vehicleTabs({ data, panels }: ProcessState, showRegistration = true) {
 function ProcessVehicles(editor: ProcessState) {
   const { data, runId, active, requested, allowed, select, add, remove } = editor;
   const { token } = theme.useToken();
-  const vehicles = data?.trip.vehicles ?? [];
   const items = [
     ...vehicleTabs(editor),
-    ...editor.detached.map(({ id, run_number }) => ({
+    ...editor.detached.map(({ id, registration_number }) => ({
       key: id,
-      label: 'ТС №' + (run_number ?? '—') + ' · вне процесса',
+      label: (registration_number || 'ТС') + ' · вне процесса',
     })),
   ];
   const outside = editor.detached.find((vehicle) => vehicle.id === active);
-  const current = outside ?? vehicles.find((vehicle) => vehicle.id === active);
   const links = data ? reexportLinks(data.trip, active) : [];
   return (
     <section aria-label="Транспортные средства процесса" aria-busy={requested !== active} style={{ minWidth: 0 }}>
@@ -416,11 +410,7 @@ function ProcessVehicles(editor: ProcessState) {
         </Typography.Link>
       ))}
       <Typography.Title level={5} style={{ margin: token.marginSM + 'px 0 0' }}>
-        {isDraft(active)
-          ? 'Новое ТС'
-          : current?.run_number == null
-            ? 'Транспортное средство'
-            : 'ТС №' + current.run_number}
+        {isDraft(active) ? 'Новое ТС' : 'Транспортное средство'}
       </Typography.Title>
     </section>
   );

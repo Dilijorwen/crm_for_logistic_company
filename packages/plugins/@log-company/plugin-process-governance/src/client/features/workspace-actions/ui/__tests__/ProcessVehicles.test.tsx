@@ -95,14 +95,16 @@ function setup(options: { load?: (uid: string) => Promise<void>; allowCreate?: b
 it('показывает ТС над основными данными только на вкладке процесса', async () => {
   const { page, editor } = setup();
   expect(await screen.findByText('Процесс №8')).toBeTruthy();
-  const vehicle = screen.getByText('ТС №42');
+  const vehicle = screen.getByRole('tab', { name: 'A456' });
+  expect(screen.queryByText(/ТС №/)).toBeNull();
+  expect(screen.queryByText(/2 ТС ·/)).toBeNull();
   const heading = screen.getAllByText('Основные данные').find((item) => !item.closest('[hidden]'));
   if (!heading) throw new Error('В текущем ТС не показаны основные данные');
   expect(vehicle.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   page.rerender(editor(<div>История</div>));
   expect(screen.getByText('Процесс №8')).toBeTruthy();
   expect(screen.queryByText('Добавить ТС')).toBeNull();
-  expect(screen.queryByText('ТС №42')).toBeNull();
+  expect(screen.queryByRole('tab', { name: 'A456' })).toBeNull();
 });
 
 it('переключает ТС и черновики без новых окон и потери ввода', async () => {
@@ -129,13 +131,13 @@ it('переключает ТС и черновики без новых окон
   );
   expect(fields).toContain(number());
   fireEvent.change(number(), { target: { value: 'C123' } });
-  fireEvent.click(tab('ТС №43 · B321'));
-  await screen.findByRole('tab', { name: 'ТС №43 · B321' });
+  fireEvent.click(tab('B321'));
+  await screen.findByRole('tab', { name: 'B321' });
   expect(findOne).toHaveBeenCalledWith({ uid: 'lcwsrunform' });
   expect(findOne).toHaveBeenCalledTimes(2);
   expect(fields).toContain(number());
   expect(args).toHaveBeenCalledWith(expect.objectContaining({ workspaceRunId: '302', filterByTk: '302' }));
-  fireEvent.click(tab('ТС №42 · A456'));
+  fireEvent.click(tab('A456'));
   expect(number()).toHaveValue('A456');
   fireEvent.click(tab('Новое ТС 1'));
   expect(number()).toHaveValue('C123');
@@ -175,26 +177,26 @@ it('не скрывает заполненную форму, пока новое
   fireEvent.click(await screen.findByRole('button', { name: 'Добавить ТС' }));
   expect(screen.getByRole('status')).toHaveTextContent('Загрузка ТС');
   expect(screen.getByRole('textbox', { name: 'Номер ТС' })).toBe(original);
-  fireEvent.click(screen.getByRole('tab', { name: 'ТС №42 · A456' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'A456' }));
   finish();
   await waitFor(() => expect(args).toHaveBeenCalledWith(expect.objectContaining({ workspaceJoinRunId: '301' })));
   expect(screen.getByRole('textbox', { name: 'Номер ТС' })).toHaveValue('Сохранить это значение');
   expect(screen.queryByLabelText('Документы ТС')).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: 'Новое ТС 1' }));
   const files = await screen.findByRole('textbox', { name: 'Документы ТС' });
-  fireEvent.click(screen.getByRole('tab', { name: 'ТС №42 · A456' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'A456' }));
   expect(screen.getByLabelText('Документы ТС')).toBe(files);
 });
 
 it('не готовит создание без прав и позволяет повторить неудачную загрузку ТС', async () => {
   const load = vi.fn().mockRejectedValueOnce(new Error('Ошибка загрузки')).mockResolvedValue(undefined);
   const { findOne } = setup({ load, allowCreate: false });
-  fireEvent.click(await screen.findByRole('tab', { name: 'ТС №43 · B321' }));
+  fireEvent.click(await screen.findByRole('tab', { name: 'B321' }));
   const retry = await screen.findByRole('button', { name: 'Повторить' });
   expect(screen.queryByRole('button', { name: 'Добавить ТС' })).toBeNull();
   expect(findOne).toHaveBeenCalledTimes(1);
   fireEvent.click(retry);
   expect(await screen.findByRole('textbox', { name: 'Номер ТС' })).toBeVisible();
   expect(findOne).toHaveBeenCalledTimes(2);
-  expect(screen.getByRole('tab', { name: 'ТС №43 · B321' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tab', { name: 'B321' })).toHaveAttribute('aria-selected', 'true');
 });

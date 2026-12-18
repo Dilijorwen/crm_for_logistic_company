@@ -25,6 +25,7 @@ interface CardTabs {
 }
 
 interface Navigation {
+  cardNumbers?: Readonly<Record<string, number>>;
   vehicles: VehicleTab[];
   edits: SharedShipmentEdits;
   selectVehicle(key: string): void;
@@ -35,12 +36,17 @@ interface Navigation {
 export const VehicleKeyContext = createContext('');
 const CardNavigation = createContext<Navigation | null>(null);
 
+export function useProcessCardNumbers() {
+  return useContext(CardNavigation)?.cardNumbers;
+}
+
 export function SharedShipmentNavigation({
+  cardNumbers,
   vehicles,
   edits,
   selectVehicle,
   children,
-}: React.PropsWithChildren<Pick<Navigation, 'vehicles' | 'selectVehicle' | 'edits'>>) {
+}: React.PropsWithChildren<Pick<Navigation, 'vehicles' | 'selectVehicle' | 'edits' | 'cardNumbers'>>) {
   const [tabs, setTabs] = useState<ReadonlyMap<string, CardTabs>>(() => new Map());
   const bind = useCallback((key: string, cards: CardTabs) => {
     setTabs((current) => new Map(current).set(key, cards));
@@ -54,7 +60,9 @@ export function SharedShipmentNavigation({
     };
   }, []);
   return (
-    <CardNavigation.Provider value={{ vehicles, selectVehicle, tabs, bind, edits }}>{children}</CardNavigation.Provider>
+    <CardNavigation.Provider value={{ cardNumbers, vehicles, selectVehicle, tabs, bind, edits }}>
+      {children}
+    </CardNavigation.Provider>
   );
 }
 

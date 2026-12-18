@@ -20,8 +20,8 @@ export function reexportLinks(trip: WorkspaceTrip | undefined, runId: string) {
   return vehicles.flatMap((vehicle) => {
     const from = sources.has(vehicle.id);
     if (!from && !vehicle.sourceIds.includes(runId)) return [];
-    const number = vehicle.run_number == null ? '' : ' №' + vehicle.run_number;
-    return [{ id: vehicle.id, title: (from ? 'Реэкспорт из ТС' : 'Реэкспорт в ТС') + number }];
+    const plate = vehicle.registration_number ? ' ' + vehicle.registration_number : '';
+    return [{ id: vehicle.id, title: (from ? 'Реэкспорт из ТС' : 'Реэкспорт в ТС') + plate }];
   });
 }
 
@@ -33,6 +33,11 @@ export async function fetchWorkspaceProcess(api: Pick<APIClient, 'resource'>, ru
     pageSize: 1,
     fields: [
       'id',
+      'registration_number',
+      'transport_type',
+      'departure_city_name',
+      'manager_names',
+      'declarant_names',
       'shipment_number',
       'status',
       'chinese_client_name',

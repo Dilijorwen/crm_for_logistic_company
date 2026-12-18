@@ -15,19 +15,24 @@ import { WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD, WORKSPACE_SHIPMENT_DOCUMENTS } f
 import { DEFAULT_LOGISTICS_STATUS, SHIPMENT_REFERENCE_FIELDS } from '../../../../shared/logistics';
 import { LogisticsWorkspaceShipmentFieldsGridModel } from './WorkspaceShipmentFieldsGridModel';
 import { rememberSelectedShipments, setShipmentSelectionPending } from './unifiedShipmentSave';
-import { ScopedNativeBlock, SharedShipmentLinks, VehicleDocuments } from '../../../shared/ui';
+import { ScopedNativeBlock, SharedShipmentLinks, VehicleDocuments, useProcessCardNumbers } from '../../../shared/ui';
 
 interface ShipmentRow extends Record<string, unknown> {
   id?: string | number;
   workspaceDraftKey?: string;
-  shipment_number?: string | number;
+  invoice_number?: string;
   __is_stored__?: boolean;
 }
 
-function cardLabel(row: ShipmentRow, index: number) {
-  const number = row?.shipment_number == null ? 'Новая карточка ДТ ' + (index + 1) : 'Карточка №' + row.shipment_number;
+function cardLabel(row: ShipmentRow, index: number, cardNumber?: string | number) {
+  let number = 'Новая карточка ДТ ' + (index + 1);
+  if (row?.id != null) {
+    number = row.__is_stored__ ? 'Новая привязка' : 'Карточка ДТ';
+    if (cardNumber != null) number = 'Карточка №' + cardNumber;
+  }
   const clients = Array.isArray(row?.chinese_client) ? row.chinese_client : [row?.chinese_client];
   const names = clients.map((client) => (typeof client?.name === 'string' ? client.name : '')).filter(Boolean);
+  if (row?.id != null && cardNumber == null && row.invoice_number) names.push(row.invoice_number);
   return [number, ...names].join(' · ');
 }
 
@@ -38,6 +43,8 @@ function WorkspaceShipmentSubform({
   model: LogisticsWorkspaceShipmentSubformModel;
   nativeFields: React.ReactElement;
 }) {
+  const cardNumbers = useProcessCardNumbers();
+  const numberOf = (row: ShipmentRow) => cardNumbers?.[String(row?.id)];
   const form = model.context.form;
   const name = model.props.name;
   const shipmentPath = Array.isArray(name) ? name : [name];
@@ -56,7 +63,7 @@ function WorkspaceShipmentSubform({
   const rows = (Array.isArray(value) ? value : []) as ShipmentRow[];
   const items = rows.map((row, index) => ({
     key: row?.id == null ? row.workspaceDraftKey ?? `new-${index}` : String(row.id),
-    label: cardLabel(row, index),
+    label: cardLabel(row, index, numberOf(row)),
   }));
   const selected = items.findIndex((item) => item.key === activeKey);
   const index = selected === -1 ? 0 : selected;
@@ -81,7 +88,7 @@ function WorkspaceShipmentSubform({
   }
   async function detachShipment() {
     if (shipmentId != null) {
-      const number = rows[index].shipment_number;
+      const number = numberOf(rows[index]);
       const confirmed = await model.context.modal.confirm({
         title: number == null ? 'Отвязать карточку ДТ от ТС?' : `Отвязать карточку №${number} от ТС?`,
         content: 'Связь будет снята после сохранения ТС.',

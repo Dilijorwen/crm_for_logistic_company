@@ -41,7 +41,7 @@ function PeerLink({ run, shipmentId, host, runId }: BadgeProps & { run: Workspac
   const { token } = theme.useToken();
   const ref = useRef<HTMLButtonElement>(null);
   const [highlight, setHighlight] = useState(false);
-  const label = run.run_number != null ? 'ТС №' + run.run_number : 'другом ТС';
+  const label = run.registration_number || 'ТС';
   const rowKey = run.id + ':' + shipmentId;
   useLayoutEffect(() => {
     if (!highlight) return;
@@ -61,9 +61,10 @@ function PeerLink({ run, shipmentId, host, runId }: BadgeProps & { run: Workspac
     };
   }, [highlight, rowKey, run.id]);
   return (
-    <Tooltip title={[label, run.registration_number, run.departure_city_name].filter(Boolean).join(' · ')}>
+    <Tooltip title={'Общая карточка ДТ · ' + label}>
       <Button
         ref={ref}
+        aria-label={'Ещё в ' + label}
         size="small"
         icon={<LinkOutlined aria-hidden />}
         style={{
@@ -96,7 +97,7 @@ function PeerLink({ run, shipmentId, host, runId }: BadgeProps & { run: Workspac
           target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }}
       >
-        Ещё в {label}
+        {label}
       </Button>
     </Tooltip>
   );
@@ -138,7 +139,7 @@ export const WorkspaceSharedShipmentBadge = observer(({ host, shipmentId, runId 
                   return openWorkspaceRun(host, run.id, `${run.id}:${shipmentId}`);
                 }}
               >
-                ТС №{run.run_number ?? '—'} · {run.registration_number || '—'}
+                {run.registration_number || 'ТС'}
                 {run.departure_city_name ? <div>{run.departure_city_name}</div> : null}
               </Typography.Link>
             </List.Item>

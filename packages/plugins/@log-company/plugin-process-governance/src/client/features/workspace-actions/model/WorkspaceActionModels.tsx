@@ -146,7 +146,8 @@ export class LogisticsWorkspaceRecordFieldModel extends DisplayTextFieldModel {
 
   renderComponent(value?: unknown, wrap?: boolean) {
     const shipment = this.context.collectionField?.name === 'shipment_number';
-    const text = shipment && value != null && !this.props.prefix ? `№${value}` : value;
+    const number = shipment ? this.context.record?.process_card_number ?? value : value;
+    const text = shipment && number != null && !this.props.prefix ? `№${number}` : number;
     const rendered = super.renderComponent(text, wrap);
     if (!shipment) return rendered;
     const current = workspaceRecordIds(recordId(this.context.record));

@@ -10,4 +10,9 @@
 export { NativeBlockTemplates, ScopedNativeBlock } from './ScopedNativeBlock';
 export { DecimalInput, formatDecimal } from './DecimalInput';
 export { VehiclePanel, VehicleDocuments } from './VehiclePanel';
-export { SharedShipmentNavigation, SharedShipmentLinks, VehicleKeyContext } from './SharedShipmentNavigation';
+export {
+  SharedShipmentNavigation,
+  SharedShipmentLinks,
+  VehicleKeyContext,
+  useProcessCardNumbers,
+} from './SharedShipmentNavigation';
