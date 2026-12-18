@@ -25,7 +25,10 @@ export interface DocumentShare {
   list(folder: readonly string[]): Promise<{ exists: boolean; files: SharedDocumentFile[]; present: string[] }>;
   ensureFolder(folder: readonly string[], canCreate: CanCreateFolder): Promise<boolean>;
   store(path: readonly string[], source: string, canCreate: CanCreateFolder): Promise<() => Promise<void>>;
-  open(path: readonly string[]): Promise<{ content: unknown; size: number }>;
+  open(
+    path: readonly string[],
+    expected?: { size: number; modified: number },
+  ): Promise<{ content: unknown; size: number }>;
   rename(path: readonly string[], title: string, kind: 'file' | 'folder'): Promise<SharedEntryChange | null>;
   remove(
     path: readonly string[],

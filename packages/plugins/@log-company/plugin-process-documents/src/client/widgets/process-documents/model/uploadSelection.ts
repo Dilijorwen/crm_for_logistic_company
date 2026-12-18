@@ -8,10 +8,7 @@
  */
 
 import type { SelectedDocument } from '../../../entities/process-document';
-import {
-  MAX_DOCUMENT_UPLOAD_ENTRIES as maxEntries,
-  MAX_DOCUMENT_UPLOAD_PATH_SEGMENTS as maxDepth,
-} from '../../../../contracts/processDocuments';
+import { MAX_DOCUMENT_UPLOAD_PATH_SEGMENTS as maxDepth } from '../../../../contracts/processDocuments';
 
 export type UploadSelection = { files: SelectedDocument[]; emptyFolders: string[] };
 
@@ -30,8 +27,6 @@ export interface UploadNode {
 }
 
 export function previewUpload({ files, emptyFolders }: UploadSelection) {
-  if (files.length + emptyFolders.length > maxEntries)
-    throw new Error(`Можно загрузить не более ${maxEntries} файлов и папок за раз.`);
   const roots: UploadNode[] = [];
   const folders = new Map<string, UploadNode[]>();
   function add(name: string, size?: number) {

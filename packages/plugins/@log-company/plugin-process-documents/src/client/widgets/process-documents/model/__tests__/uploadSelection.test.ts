@@ -43,13 +43,12 @@ describe('Предпросмотр загрузки папки', () => {
       expect(() => previewUpload({ files: [], emptyFolders: [path] })).toThrow('Недопустимое имя файла или папки');
     },
   );
-  it('проверяет лимит вложенности и количества файлов до построения дерева', () => {
+  it('проверяет вложенность и разрешает выбор больше одного пакета', () => {
     const path = Array(MAX_DOCUMENT_UPLOAD_PATH_SEGMENTS + 1)
       .fill('Папка')
       .join('/');
     expect(() => previewUpload({ files: [], emptyFolders: [path] })).toThrow('Слишком глубокая вложенность папок');
-    expect(() =>
-      previewUpload({ files: [], emptyFolders: Array(MAX_DOCUMENT_UPLOAD_ENTRIES + 1).fill('Папка') }),
-    ).toThrow('Можно загрузить не более');
+    const emptyFolders = Array.from({ length: MAX_DOCUMENT_UPLOAD_ENTRIES + 1 }, (_, i) => 'Папка ' + i);
+    expect(previewUpload({ files: [], emptyFolders }).roots).toHaveLength(emptyFolders.length);
   });
 });

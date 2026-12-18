@@ -18,6 +18,21 @@ const listing = {
 };
 
 describe('ProcessDocumentsApi contract', () => {
+  it('разбивает 1001 файл на два запроса и использует одну папку с ID от сервера', async () => {
+    const request = vi.fn().mockResolvedValue({ data: { id: '17', title: 'Документы (2)' } });
+    const api = new ProcessDocumentsApi({ request });
+    const file = new File(['ok'], 'a.txt');
+    await api.uploadSelected(
+      { shipmentId: '1' },
+      null,
+      Array.from({ length: 1001 }, (_, i) => ({ file, name: 'Документы/' + i + '.txt' })),
+    );
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request.mock.calls[0][0].url).toContain('createFolder');
+    const batches = request.mock.calls.slice(1).map(([item]) => item.data as FormData);
+    expect(batches.map((batch) => batch.get('folderId'))).toEqual(['17', '17']);
+    expect(batches.map((batch) => batch.getAll('files').length)).toEqual([1000, 1]);
+  });
   it.each([listing, { data: listing }, { data: { data: listing } }])(
     'decodes the server envelope',
     async (response) => {

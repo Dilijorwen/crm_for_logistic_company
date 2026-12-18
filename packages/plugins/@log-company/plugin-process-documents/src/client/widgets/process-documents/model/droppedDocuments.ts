@@ -8,10 +8,7 @@
  */
 
 import type { SelectedDocument } from '../../../entities/process-document';
-import {
-  MAX_DOCUMENT_UPLOAD_ENTRIES as maxFiles,
-  MAX_DOCUMENT_UPLOAD_PATH_SEGMENTS as maxDepth,
-} from '../../../../contracts/processDocuments';
+import { MAX_DOCUMENT_UPLOAD_PATH_SEGMENTS as maxDepth } from '../../../../contracts/processDocuments';
 
 export async function droppedDocuments(transfer: DataTransfer): Promise<SelectedDocument[]> {
   return (await readDroppedDocuments(transfer)).files;
@@ -24,20 +21,14 @@ export async function readDroppedDocuments(transfer: DataTransfer) {
   });
   if (!items.some(({ entry }) => entry)) {
     const files = Array.from(transfer.files, (file) => ({ file, name: file.webkitRelativePath || file.name }));
-    if (files.length > maxFiles) throw new Error(`Можно загрузить не более ${maxFiles} файлов и папок за раз.`);
     return { files, emptyFolders: [] };
   }
   const files: SelectedDocument[] = [];
   const emptyFolders: string[] = [];
-  function checkLimit() {
-    if (files.length + emptyFolders.length >= maxFiles)
-      throw new Error(`Можно загрузить не более ${maxFiles} файлов и папок за раз.`);
-  }
   async function read(entry: FileSystemEntry, prefix = '') {
     const name = prefix + entry.name;
     if (name.split('/').length > maxDepth) throw new Error('Слишком глубокая вложенность папок.');
     if (entry.isFile) {
-      checkLimit();
       const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject));
       files.push({ file, name });
     } else if (entry.isDirectory) {
@@ -50,7 +41,6 @@ export async function readDroppedDocuments(transfer: DataTransfer) {
         for (const child of children) await read(child, name + '/');
       }
       if (isEmpty) {
-        checkLimit();
         emptyFolders.push(name);
       }
     }
@@ -58,7 +48,6 @@ export async function readDroppedDocuments(transfer: DataTransfer) {
   for (const { entry, file } of items) {
     if (entry) await read(entry);
     else if (file) {
-      checkLimit();
       files.push({ file, name: file.webkitRelativePath || file.name });
     }
   }

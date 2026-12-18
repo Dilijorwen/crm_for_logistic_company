@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -28,6 +28,24 @@ afterEach(async () => {
 });
 
 describe('MountedDocumentShare', () => {
+  it('показывает и открывает большой файл на диске и обнаруживает изменение версии', async () => {
+    const { root, share } = await fixture();
+    await writeFile(join(root, '.crm-smb-share'), '');
+    const folders = ['Компании', '1'];
+    await mkdir(join(root, ...folders), { recursive: true });
+    const path = join(root, ...folders, 'Акт.pdf');
+    await writeFile(path, '%PDF-1.4');
+    const size = 5 * 1024 ** 3 + 123;
+    await truncate(path, size);
+    const listing = await share.list(folders);
+    expect(listing.files[0]).toMatchObject({ title: 'Акт.pdf', size });
+    const opened = await share.open([...folders, 'Акт.pdf']);
+    expect(opened.size).toBe(size);
+    opened.content.destroy();
+    await expect(share.open([...folders, 'Акт.pdf'], { size, modified: 0 })).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_CONFLICT',
+    });
+  });
   it('пишет обычный файл и считывает изменённую версию', async () => {
     const { root, upload, share } = await fixture();
     await writeFile(join(root, '.crm-smb-share'), '');
@@ -102,7 +120,10 @@ describe('MountedDocumentShare', () => {
     await writeFile(join(root, '.crm-smb-share'), '');
     const path = ['Рейсы', '12', 'Акт.txt'];
     const contents = Buffer.from('Копия');
-    const source = async () => (async function* () { yield contents; })();
+    const source = async () =>
+      (async function* () {
+        yield contents;
+      })();
     await expect(share.importFile(path, source, contents.byteLength - 1)).rejects.toMatchObject({
       code: 'DOCUMENT_SHARE_UNAVAILABLE',
     });

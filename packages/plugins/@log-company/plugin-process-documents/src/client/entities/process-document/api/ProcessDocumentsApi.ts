@@ -8,6 +8,7 @@
  */
 
 import {
+  MAX_DOCUMENT_UPLOAD_ENTRIES,
   companyRequestFolderTitle,
   companyRequestFolderTypes,
   isCompanyRequestFolder,
@@ -178,6 +179,9 @@ export class ProcessDocumentsApi {
     emptyFolders: readonly string[] = [],
   ) {
     if (!files.length && !emptyFolders.length) return;
+    if (files.length + emptyFolders.length > MAX_DOCUMENT_UPLOAD_ENTRIES) {
+      return this.uploadBatches(scope, folderId, files, emptyFolders);
+    }
     const data = new FormData();
     for (const [key, value] of Object.entries(scope)) {
       if (value !== undefined) data.append(key, String(value));
@@ -186,6 +190,58 @@ export class ProcessDocumentsApi {
     if (emptyFolders.length) data.append('emptyFolders', JSON.stringify(emptyFolders));
     appendDocumentFiles(data, files);
     await this.request('uploadFiles', data);
+  }
+
+  private async uploadBatches(
+    scope: DocumentRequestScope,
+    folderId: DocumentIdentifier | null,
+    files: readonly SelectedDocument[],
+    emptyFolders: readonly string[],
+  ): Promise<void> {
+    // Reuse the server-assigned folder ID across chunks, including when a name was deduplicated.
+    const parents = new Map<string, DocumentIdentifier>();
+    const batches = new Map<DocumentIdentifier | null, SelectedDocument[]>();
+    let completed = 0;
+    const ensure = async (path: string[]) => {
+      let parent = folderId;
+      let key = '';
+      for (const name of path) {
+        key += '/' + name;
+        let id = parents.get(key);
+        if (id === undefined) {
+          const created = await this.createFolder(scope, parent, name);
+          if (!created) throw new Error('Сервер не подтвердил создание папки.');
+          id = created.id;
+          parents.set(key, id);
+        }
+        parent = id;
+      }
+      return parent;
+    };
+    try {
+      for (const path of emptyFolders) await ensure(path.split('/'));
+      for (const item of files) {
+        const path = item.name.split('/');
+        const name = path.pop();
+        if (!name) throw new Error('Проверьте имя файла.');
+        const parent = await ensure(path);
+        const group = batches.get(parent) ?? [];
+        group.push({ file: item.file, name });
+        batches.set(parent, group);
+      }
+      for (const [parent, group] of batches) {
+        for (let i = 0; i < group.length; i += MAX_DOCUMENT_UPLOAD_ENTRIES) {
+          const batch = group.slice(i, i + MAX_DOCUMENT_UPLOAD_ENTRIES);
+          await this.uploadSelected(scope, parent, batch);
+          completed += batch.length;
+        }
+      }
+    } catch (cause) {
+      if (!parents.size && !completed) throw cause;
+      throw new Error(
+        `Загрузка прервана. Сохранено файлов ${completed} из ${files.length}, папок ${parents.size}. Обновите список перед повтором.`,
+      );
+    }
   }
 
   async createFolder(scope: DocumentRequestScope, parentFolderId: DocumentIdentifier | null, title: string) {

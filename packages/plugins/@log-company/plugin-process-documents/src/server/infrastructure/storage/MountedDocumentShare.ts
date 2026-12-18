@@ -9,12 +9,31 @@
 
 import { createHash } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
-import { copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  unlink,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { inspectUpload, InvalidUploadError, processDocumentUpload } from '@log-company/plugin-file-storage';
-import type { CanCreateFolder, DocumentShare, SharedDocumentFile, SharedEntryChange } from '../../application/ports/DocumentShare';
+import { inspectUpload, InvalidUploadError } from '@log-company/plugin-file-storage';
+import { documentTransfer } from './documentTransfer';
+import type {
+  CanCreateFolder,
+  DocumentShare,
+  SharedDocumentFile,
+  SharedEntryChange,
+} from '../../application/ports/DocumentShare';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import { isDocumentNameSegment } from '../../domain/documents/DocumentName';
 
@@ -40,10 +59,7 @@ function unavailable(): ProcessDocumentsError {
 }
 
 export class MountedDocumentShare implements DocumentShare {
-  constructor(
-    private readonly mount: string,
-    private readonly identityFile?: string,
-  ) {}
+  constructor(private readonly mount: string, private readonly identityFile?: string) {}
 
   async inspect(segments: readonly string[]) {
     this.validate(segments);
@@ -61,9 +77,9 @@ export class MountedDocumentShare implements DocumentShare {
   private async inspectFile(directory: string, title: string): Promise<SharedDocumentFile | undefined> {
     const path = join(directory, title);
     const stat = await lstat(path);
-    if (!stat.isFile() || stat.size > processDocumentUpload.maxFileBytes) return;
+    if (!stat.isFile() || !Number.isSafeInteger(stat.size)) return;
     try {
-      const mimeType = await inspectUpload({ path, originalName: title, size: stat.size }, processDocumentUpload);
+      const mimeType = await inspectUpload({ path, originalName: title, size: stat.size }, documentTransfer);
       return { title, size: stat.size, updatedAt: stat.mtime, mimeType };
     } catch (error) {
       if (!(error instanceof InvalidUploadError)) throw error;
@@ -96,7 +112,11 @@ export class MountedDocumentShare implements DocumentShare {
     return !!(await this.run(() => this.directory(segments, canCreate)));
   }
 
-  async store(segments: readonly string[], source: string, canCreate: CanCreateFolder = async () => true): Promise<() => Promise<void>> {
+  async store(
+    segments: readonly string[],
+    source: string,
+    canCreate: CanCreateFolder = async () => true,
+  ): Promise<() => Promise<void>> {
     this.validate(segments);
     const title = segments[segments.length - 1];
     const parents = segments.slice(0, -1);
@@ -129,9 +149,14 @@ export class MountedDocumentShare implements DocumentShare {
     });
   }
 
-  async importFile(segments: readonly string[], source: () => Promise<AsyncIterable<Uint8Array>>, size: number, canCreate?: CanCreateFolder) {
+  async importFile(
+    segments: readonly string[],
+    source: () => Promise<AsyncIterable<Uint8Array>>,
+    size: number,
+    canCreate?: CanCreateFolder,
+  ) {
     this.validate(segments);
-    if (size < 0 || size > processDocumentUpload.maxFileBytes) throw unavailable();
+    if (size < 0 || !Number.isSafeInteger(size)) throw unavailable();
     return this.run(async () => {
       const temporary = await mkdtemp(join(tmpdir(), 'crm-smb-'));
       const staged = join(temporary, 'document');
@@ -168,7 +193,7 @@ export class MountedDocumentShare implements DocumentShare {
     });
   }
 
-  async open(segments: readonly string[]) {
+  async open(segments: readonly string[], expected?: { size: number; modified: number }) {
     this.validate(segments);
     return this.run(async () => {
       const directory = await this.directory(segments.slice(0, -1), 'optional');
@@ -178,7 +203,9 @@ export class MountedDocumentShare implements DocumentShare {
           const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
           try {
             const stat = await file.stat();
-            if (!stat.isFile() || stat.size > processDocumentUpload.maxFileBytes) throw unavailable();
+            if (!stat.isFile() || !Number.isSafeInteger(stat.size)) throw unavailable();
+            if (expected && (stat.size !== expected.size || stat.mtime.getTime() !== expected.modified))
+              throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Файл на диске изменился.');
             return { content: file.createReadStream({ end: Math.max(stat.size - 1, 0) }), size: stat.size };
           } catch (error) {
             await file.close();
@@ -244,7 +271,10 @@ export class MountedDocumentShare implements DocumentShare {
         const remaining = new Set(knownPaths);
         await this.assertKnownEntries(staged.stagedPath, remaining);
         if ([...remaining].some((name) => !name.endsWith('/'))) {
-          throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'В папке отсутствуют документы. Проверьте целостность файлов.');
+          throw new ProcessDocumentsError(
+            'DOCUMENT_ACCESS_CONFLICT',
+            'В папке отсутствуют документы. Проверьте целостность файлов.',
+          );
         }
         return staged;
       } catch (error) {
@@ -254,7 +284,11 @@ export class MountedDocumentShare implements DocumentShare {
     });
   }
 
-  private async stageEntry(segments: readonly string[], kind: 'file' | 'folder', expected?: { size: number; modified: number }) {
+  private async stageEntry(
+    segments: readonly string[],
+    kind: 'file' | 'folder',
+    expected?: { size: number; modified: number },
+  ) {
     this.validate(segments);
     const parent = await this.directory(segments.slice(0, -1), 'optional');
     const title = segments[segments.length - 1];
@@ -296,7 +330,10 @@ export class MountedDocumentShare implements DocumentShare {
       throw error;
     });
     if (target) {
-      throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке уже есть файл или каталог с таким именем.');
+      throw new ProcessDocumentsError(
+        'DOCUMENT_NAME_CONFLICT',
+        'В сетевой папке уже есть файл или каталог с таким именем.',
+      );
     }
     await rename(source, destination);
   }
@@ -306,7 +343,10 @@ export class MountedDocumentShare implements DocumentShare {
       const path = parent + entry.name;
       const expected = entry.isDirectory() ? path + '/' : path;
       if ((!entry.isFile() && !entry.isDirectory()) || !known.delete(expected)) {
-        throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке есть элементы, отсутствующие в CRM.');
+        throw new ProcessDocumentsError(
+          'DOCUMENT_NAME_CONFLICT',
+          'В сетевой папке есть элементы, отсутствующие в CRM.',
+        );
       }
       if (entry.isDirectory()) await this.assertKnownEntries(join(directory, entry.name), known, expected);
     }
@@ -328,8 +368,13 @@ export class MountedDocumentShare implements DocumentShare {
       const markerFile = await open(markerPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const stat = await markerFile.stat();
-        if (!stat.isFile() || stat.size > 64 || !/^[0-9a-f]{32}$/.test(expected) ||
-            (await markerFile.readFile('utf8')).trim() !== expected) throw unavailable();
+        if (
+          !stat.isFile() ||
+          stat.size > 64 ||
+          !/^[0-9a-f]{32}$/.test(expected) ||
+          (await markerFile.readFile('utf8')).trim() !== expected
+        )
+          throw unavailable();
       } finally {
         await markerFile.close();
       }
@@ -364,7 +409,10 @@ export class MountedDocumentShare implements DocumentShare {
     } catch (error) {
       if (error instanceof ProcessDocumentsError) throw error;
       if (errorCode(error) === 'EACCES' || errorCode(error) === 'EPERM') {
-        throw new ProcessDocumentsError('DOCUMENT_SHARE_ACCESS_DENIED', 'Хранилище отказало CRM в доступе. Проверьте права SMB.');
+        throw new ProcessDocumentsError(
+          'DOCUMENT_SHARE_ACCESS_DENIED',
+          'Хранилище отказало CRM в доступе. Проверьте права SMB.',
+        );
       }
       if (errorCode(error) === 'EEXIST') {
         throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке уже есть файл с таким именем.');

@@ -11,6 +11,7 @@ import type { PreviewDocument, PreviewSource } from '../../application/PreviewDo
 import type { DocumentIntegrity } from '../../application/DocumentIntegrity';
 import type { GetDocumentFolderConstraints } from '../../application/GetDocumentFolderConstraints';
 import fs from 'fs/promises';
+import { documentTransfer, temporarySpace } from '../../infrastructure/storage/documentTransfer';
 import os from 'os';
 import path from 'path';
 import type { Context, Next } from '@nocobase/actions';
@@ -66,12 +67,7 @@ import { normalizeNullableIdentifier, parseDraftToken, parseIdentifier } from '.
 import { isCompanyDocumentArea, PROCESS_DOCUMENTS_DRAFT_FIELD } from '../../../contracts/processDocuments';
 import type { DocumentsListResponse } from '../../../contracts/processDocuments';
 
-import {
-  documentUploadFieldBytes,
-  documentUploadRequestBytes,
-  parseUploadedEmptyFolders,
-  resolveUploadedFilePaths,
-} from './UploadedDocumentName';
+import { documentUploadFieldBytes, parseUploadedEmptyFolders, resolveUploadedFilePaths } from './UploadedDocumentName';
 import { filterNativeAttachments, nativeAttachmentSection, restrictAttachmentList } from './filterNativeAttachments';
 import { DocumentDrive } from '../../application/DocumentDrive';
 import { WebDavController } from './webdav/WebDavController';
@@ -116,7 +112,7 @@ export class ProcessDocumentsController {
     preservePath: true,
     limits: {
       files: processDocumentUpload.maxFiles,
-      fileSize: processDocumentUpload.maxFileBytes + 1,
+      fileSize: documentTransfer.maxFileBytes,
       fields: 9,
       fieldSize: documentUploadFieldBytes,
     },
@@ -487,18 +483,18 @@ export class ProcessDocumentsController {
   private readonly restoreMissing = async (context: UploadContext, next: Next) => {
     await this.handle(context, async () => {
       const actor = this.integrityActor(context);
-      if (context.request.length == null || context.request.length > processDocumentUpload.maxFileBytes + 65536) {
-        context.throw(413, 'Превышен допустимый размер файла.');
+      if (context.request.length == null || context.request.length > (await temporarySpace())) {
+        context.throw(413, 'Проверьте размер файла и свободное место на сервере.');
       }
       try {
         await this.upload(context, async () => undefined);
         const { id, version } = this.repairTarget(context);
         const files = context.files ?? [];
         if (files.length !== 1) context.throw(400, 'Выберите один файл.');
-        validateUploadBatch(files, processDocumentUpload);
+        validateUploadBatch(files, documentTransfer);
         const { path, size } = files[0];
         const [originalName] = resolveUploadedFilePaths(this.asRecord(context.request.body).filePaths, files);
-        const mimeType = await inspectUpload({ path, size, originalName }, processDocumentUpload);
+        const mimeType = await inspectUpload({ path, size, originalName }, documentTransfer);
         await this.actions.integrity.repair(actor, id, version, {
           kind: 'restore',
           file: { path, size, mimeType, originalName },
@@ -513,14 +509,15 @@ export class ProcessDocumentsController {
 
   private readonly uploadFiles = async (context: UploadContext, next: Next): Promise<void> => {
     await this.handle(context, async () => {
-      if (context.request.length == null || context.request.length > documentUploadRequestBytes) {
-        context.throw(413, 'Размер запроса загрузки неизвестен или превышает допустимый.');
+      if (context.request.length == null || context.request.length > (await temporarySpace())) {
+        context.throw(413, 'Проверьте размер загрузки и свободное место на сервере.');
       }
       try {
         await this.upload(context, async () => undefined);
         const files = context.files || [];
         const values = this.actionValues(context);
-        validateUploadBatch(files, processDocumentUpload);
+        const profile = values.draftToken ? processDocumentUpload : documentTransfer;
+        validateUploadBatch(files, profile);
         const filePaths = resolveUploadedFilePaths(values.filePaths, files);
         const verifiedFiles: UploadedDocumentFile[] = [];
         for (const [index, file] of files.entries()) {
@@ -528,7 +525,7 @@ export class ProcessDocumentsController {
           verifiedFiles.push({
             path: file.path,
             originalName,
-            mimeType: await inspectUpload({ path: file.path, originalName, size: file.size }, processDocumentUpload),
+            mimeType: await inspectUpload({ path: file.path, originalName, size: file.size }, profile),
             size: file.size,
           });
         }

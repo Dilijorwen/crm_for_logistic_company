@@ -16,7 +16,8 @@ import { join } from 'node:path';
 import type { IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { inspectUpload, processDocumentUpload } from '@log-company/plugin-file-storage';
+import { inspectUpload } from '@log-company/plugin-file-storage';
+import { documentTransfer, temporarySpace } from '../../../infrastructure/storage/documentTransfer';
 import { DocumentDrive, type DriveEntry, type DriveFile } from '../../../application/DocumentDrive';
 import type { DocumentActor } from '../../../application/ports/ProcessDocumentsRepository';
 import type { UploadedDocumentFile } from '../../../application/UploadProcessDocuments';
@@ -97,7 +98,7 @@ async function download(ctx: Context, file: DriveFile, head: boolean) {
 }
 
 async function receive(ctx: Context, name: string, save: (file: UploadedDocumentFile) => Promise<void>) {
-  const maximum = processDocumentUpload.maxFileBytes;
+  const maximum = await temporarySpace();
   if (ctx.get('content-range') || ctx.get('content-encoding')) throw new DavError(415);
   if (ctx.request.length > maximum) throw new DavError(413);
   const temporary = await mkdtemp(join(tmpdir(), 'crm-webdav-'));
@@ -113,7 +114,7 @@ async function receive(ctx: Context, name: string, save: (file: UploadedDocument
   try {
     await pipeline(chunks(), createWriteStream(path, { flags: 'wx', mode: 0o600 }));
     if (!ctx.req.complete || (ctx.request.length != null && size !== ctx.request.length)) throw new DavError(400);
-    const mimeType = await inspectUpload({ path, originalName: name, size }, processDocumentUpload);
+    const mimeType = await inspectUpload({ path, originalName: name, size }, documentTransfer);
     await save({ path, originalName: name, size, mimeType });
   } finally {
     await rm(temporary, { recursive: true, force: true });
