@@ -9,7 +9,7 @@
 
 import { ACL } from '@nocobase/acl';
 import actions from '@nocobase/actions';
-import { createMockDatabase, type Database } from '@nocobase/database';
+import { createMockDatabase, type BelongsToManyRepository, type Model, type Database } from '@nocobase/database';
 import PluginACLServer from '@nocobase/plugin-acl';
 import { Resourcer } from '@nocobase/resourcer';
 import type { Plugin } from '@nocobase/server';
@@ -117,12 +117,15 @@ describe('LogisticsPreActions database integration', () => {
       },
       updateAssociationValues: ['runs'],
     };
-    let shipmentId: unknown;
+    let shipmentId: string | number | undefined;
     await handlers.get('shipments:create')?.({ action: { actionName: 'create', params: createParams } }, async () => {
       shipmentId = (await db.getRepository('shipments').create(createParams)).get('id');
     });
+    if (shipmentId == null) throw new Error('The create action did not return a shipment ID');
     expect(
-      (await db.getRepository('transport_runs.shipments', run.get('id')).find()).map((item) => item.get('id')),
+      (await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', run.get('id')).find()).map(
+        (item: Model) => item.get('id'),
+      ),
     ).toEqual([shipmentId]);
     const updateParams = {
       filterByTk: shipmentId,
@@ -133,8 +136,8 @@ describe('LogisticsPreActions database integration', () => {
       await db.getRepository('shipments').update(updateParams);
     });
     expect(
-      (await db.getRepository('transport_runs.shipments', run.get('id')).find()).map((item) =>
-        item.get('display_name'),
+      (await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', run.get('id')).find()).map(
+        (item: Model) => item.get('display_name'),
       ),
     ).toEqual(['Исправленная поставка']);
   });
@@ -144,7 +147,7 @@ describe('LogisticsPreActions database integration', () => {
 
     const run = await db.getRepository('transport_runs').create({ values: {} });
     const shipment = await db.getRepository('shipments').create({ values: { display_name: 'Актуальное название' } });
-    const params: Record<string, unknown> = {
+    const params = {
       filterByTk: run.get('id'),
       values: {
         shipments: [{ id: shipment.get('id'), display_name: 'Устаревшее название' }],
@@ -161,9 +164,11 @@ describe('LogisticsPreActions database integration', () => {
     });
 
     const persistedShipment = await db.getRepository('shipments').findOne({ filterByTk: shipment.get('id') });
-    const linkedShipments = await db.getRepository('transport_runs.shipments', run.get('id')).find();
+    const linkedShipments = await db
+      .getRepository<BelongsToManyRepository>('transport_runs.shipments', run.get('id'))
+      .find();
     expect(persistedShipment?.get('display_name')).toBe('Актуальное название');
-    expect(linkedShipments.map((record) => record.get('id'))).toEqual([shipment.get('id')]);
+    expect(linkedShipments.map((record: Model) => record.get('id'))).toEqual([shipment.get('id')]);
   });
 
   it('links selected shipments and edits the original row under a field-limited role', async () => {
@@ -207,8 +212,8 @@ describe('LogisticsPreActions database integration', () => {
     });
 
     expect(await shipments.count()).toBe(2);
-    const linked = await db.getRepository('transport_runs.shipments', run.get('id')).find();
-    expect(linked.map((shipment) => [shipment.get('id'), shipment.get('display_name')])).toEqual(
+    const linked = await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', run.get('id')).find();
+    expect(linked.map((shipment: Model) => [shipment.get('id'), shipment.get('display_name')])).toEqual(
       expect.arrayContaining([
         [selected.get('id'), 'Исходная поставка'],
         [edited.get('id'), 'Уточнённая поставка'],
@@ -256,6 +261,7 @@ describe('LogisticsPreActions database integration', () => {
     });
     const resourcer = new Resourcer({ prefix: '/api' });
     const authorizeAssociations: Parameters<Resourcer['registerPreActionHandler']>[1] = async ({ action }, next) => {
+      if (!action) throw new Error('Missing action for association authorization');
       action.params.whitelist = ['shipments'];
       action.params.values = await PluginACLServer.prototype.sanitizeAssociationValues({
         acl,
@@ -292,7 +298,7 @@ describe('LogisticsPreActions database integration', () => {
     });
 
     const draftsSeen: unknown[] = [];
-    db.on('shipments.afterCreate', (_model, options) => {
+    db.on('shipments.afterCreate', (_model: Model, options: { inputValues?: Record<string, unknown> }) => {
       if (options.inputValues?._workspaceShipmentDocuments)
         draftsSeen.push(options.inputValues._workspaceShipmentDocuments);
     });
@@ -304,7 +310,7 @@ describe('LogisticsPreActions database integration', () => {
     });
     expect(created.status).toBe(200);
     const runId = created.body.id;
-    const linked = db.getRepository('transport_runs.shipments', runId);
+    const linked = db.getRepository<BelongsToManyRepository>('transport_runs.shipments', runId);
     expect(await linked.count()).toBe(2);
     const savedShipment = await shipments.findOne({ filterByTk: first.get('id') });
     expect(savedShipment.get('company_id')).toBe(company.get('id'));
@@ -315,7 +321,7 @@ describe('LogisticsPreActions database integration', () => {
       .post(`/api/transport_runs:update/${runId}?${query}`)
       .send({ shipments: [{ id: more.get('id') }, { display_name: 'Четвёртая поставка' }] });
     expect(updated.status).toBe(200);
-    expect((await linked.find()).map((row) => row.get('display_name'))).toEqual(
+    expect((await linked.find()).map((row: Model) => row.get('display_name'))).toEqual(
       expect.arrayContaining(['Первая поставка', 'Новая при создании ТС', 'Третья поставка', 'Четвёртая поставка']),
     );
     expect(await linked.count()).toBe(4);
@@ -331,8 +337,12 @@ describe('LogisticsPreActions database integration', () => {
     ]);
     expect(batch.status).toBe(200);
     expect(batch.body).toHaveLength(2);
-    expect(await db.getRepository('transport_runs.shipments', batch.body[0].id).count()).toBe(1);
-    expect(await db.getRepository('transport_runs.shipments', batch.body[1].id).count()).toBe(2);
+    expect(await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', batch.body[0].id).count()).toBe(
+      1,
+    );
+    expect(await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', batch.body[1].id).count()).toBe(
+      2,
+    );
     expect(draftsSeen).toContainEqual(['draft-second']);
     role.revokeAction('shipments:create');
     const invalidBatch = await agent
@@ -363,11 +373,13 @@ describe('LogisticsPreActions database integration', () => {
     expect(await shipments.count({ filter })).toBe(0);
     await deletion.executeSelection({ runIds: [], shipmentIds: [String(first.get('id'))] });
     expect(await runs.count()).toBe(2);
-    expect(await db.getRepository('transport_runs.shipments', firstRun.get('id')).count()).toBe(0);
+    expect(
+      await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', firstRun.get('id')).count(),
+    ).toBe(0);
     expect(await shipments.count({ filter })).toBe(0);
     await deletion.executeSelection({ runIds: [String(secondRun.get('id'))], shipmentIds: [] });
     expect(await runs.count()).toBe(1);
-    expect((await shipments.find({ filter })).map((row) => row.get('id'))).toEqual([kept.get('id')]);
+    expect((await shipments.find({ filter })).map((row: Model) => row.get('id'))).toEqual([kept.get('id')]);
   });
 
   it('проверяет права каждой записи и возвращает 409 при устаревшем подтверждении', async () => {
@@ -414,7 +426,9 @@ describe('LogisticsPreActions database integration', () => {
     const preview = await agent.post('/api/logisticsWorkspace:previewDeletion').send(selection).expect(200);
     expect(preview.body.emptiedRuns).toEqual([{ id: String(run.get('id')), number: '—' }]);
 
-    await db.getRepository('transport_runs.shipments', run.get('id')).add(otherShipment.get('id'));
+    await db
+      .getRepository<BelongsToManyRepository>('transport_runs.shipments', run.get('id'))
+      .add(otherShipment.get('id'));
     await agent
       .post('/api/logisticsWorkspace:destroySelection')
       .send({ ...selection, expectedRevision: preview.body.revision })

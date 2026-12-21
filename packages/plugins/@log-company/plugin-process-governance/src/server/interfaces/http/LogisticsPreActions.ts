@@ -7,9 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createUserProvider, parseJsonTemplate } from '@nocobase/acl';
 import type { Context } from '@nocobase/actions';
-import type { Model } from '@nocobase/database';
+import type { Filter, Model } from '@nocobase/database';
+import {
+  workspaceScope,
+  type WorkspacePermission,
+} from '../../infrastructure/persistence/nocobase/workspacePermissions';
 import type { Plugin } from '@nocobase/server';
 import { requireShipmentChineseClients } from '../../domain/logistics/ShipmentChineseClients';
 import { asLogisticsHttpError } from '../logistics/LogisticsHttpError';
@@ -23,6 +26,8 @@ import {
   uniqueIdentifiers,
   type EntityId,
 } from '../../domain/shared/Identifiers';
+import { asRecord, httpError, type ResourceAction } from '../actionValues';
+import { parentLinks, parentSelection } from './parentLinks';
 import { LOGISTICS_COLLECTIONS, SHIPMENT_REFERENCE_FIELDS } from '../../../shared/logistics';
 import { WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD, WORKSPACE_SHIPMENT_DOCUMENTS } from '../../../shared/workspace';
 import { logisticsErrorStatus } from '../logistics/LogisticsHttpError';
@@ -31,14 +36,10 @@ import { creatingProcess, processAnchor } from '../processAnchor';
 
 interface ActionContext {
   throw?: (status: number, message: string) => never;
-  can?: (input: { resource: string; action: string }) => { params?: { filter?: Record<string, unknown> } } | null;
+  can?: (input: { resource: string; action: string }) => WorkspacePermission | null;
   state?: Context['state'];
   get?: (header: string) => string;
-  action?: {
-    actionName?: string;
-    sourceId?: unknown;
-    params?: Record<string, unknown>;
-  };
+  action?: ResourceAction;
 }
 
 const RUN_SHIPMENTS_FIELD = 'shipments';
@@ -58,20 +59,18 @@ export class LogisticsPreActions {
       this.plugin.app.resourcer.registerPreActionHandler(`${resource}:create`, this.shipmentWrite);
       this.plugin.app.resourcer.registerPreActionHandler(`${resource}:update`, this.shipmentWrite);
     }
-    this.plugin.app.resourcer.registerPreActionHandler(
-      `${LOGISTICS_COLLECTIONS.runs}.parent_runs:add`,
-      this.parentRelation,
-    );
-    this.plugin.app.resourcer.registerPreActionHandler(
-      `${LOGISTICS_COLLECTIONS.runs}.parent_runs:set`,
-      this.parentRelation,
-    );
-    this.plugin.app.resourcer.registerPreActionHandler(
-      `${LOGISTICS_COLLECTIONS.runs}.parent_runs:remove`,
-      this.parentRelation,
-    );
-    this.plugin.app.resourcer.registerPreActionHandler(`${LOGISTICS_COLLECTIONS.runParents}:create`, this.parentLink);
-    this.plugin.app.resourcer.registerPreActionHandler(`${LOGISTICS_COLLECTIONS.runParents}:update`, this.parentLink);
+    for (const action of ['add', 'set', 'remove']) {
+      this.plugin.app.resourcer.registerPreActionHandler(
+        `${LOGISTICS_COLLECTIONS.runs}.parent_runs:${action}`,
+        this.parentRelation,
+      );
+    }
+    for (const action of ['create', 'update']) {
+      this.plugin.app.resourcer.registerPreActionHandler(
+        `${LOGISTICS_COLLECTIONS.runParents}:${action}`,
+        this.parentLink,
+      );
+    }
     this.plugin.app.resourcer.registerPreActionHandler(
       `${LOGISTICS_COLLECTIONS.shipments}:destroy`,
       this.shipmentDestroy,
@@ -91,7 +90,7 @@ export class LogisticsPreActions {
       if (unified && context.action?.actionName === 'create' && params?.workspaceJoinRunId !== undefined) {
         const anchor = String(params.workspaceJoinRunId);
         if (typeof params.workspaceJoinRunId !== 'string' || !/^[1-9]\d{0,18}$/.test(anchor))
-          throw this.httpError(400, 'Некорректное ТС процесса.');
+          throw httpError(400, 'Некорректное ТС процесса.');
         await this.checkProcessAnchor(context, anchor);
         joinId = anchor;
       }
@@ -99,7 +98,7 @@ export class LogisticsPreActions {
       if (params && unified && context.action?.actionName === 'create' && Array.isArray(params.values)) {
         const rows = params.values;
         if (!rows.length || rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row) || 'id' in row))
-          throw this.httpError(400, 'Некорректный список новых ТС.');
+          throw httpError(400, 'Некорректный список новых ТС.');
         const prepared: unknown[] = [];
         for (const row of rows) {
           params.values = row;
@@ -107,7 +106,7 @@ export class LogisticsPreActions {
             prepared.push(params.values);
           });
         }
-        if (prepared.length !== rows.length) throw this.httpError(403, 'Нет прав на создание ТС.');
+        if (prepared.length !== rows.length) throw httpError(403, 'Нет прав на создание ТС.');
         params.values = prepared;
         if (joinId) await saveRun();
         else await creatingProcess.run({}, next);
@@ -119,7 +118,7 @@ export class LogisticsPreActions {
 
   private async prepareRun(context: ActionContext, unified: boolean, saveRun: () => Promise<unknown>) {
     const params = context.action?.params;
-    const values = this.asRecord(params?.values);
+    const values = asRecord(params?.values);
     const detach = values[WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD];
     delete values[WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD];
     const detachedIds = new Set<string>();
@@ -128,7 +127,7 @@ export class LogisticsPreActions {
         !Array.isArray(detach) ||
         detach.some((id) => !['number', 'string'].includes(typeof id) || !/^[1-9]\d*$/.test(String(id)))
       ) {
-        throw this.httpError(400, 'Не удалось определить карточку ДТ для отвязки.');
+        throw httpError(400, 'Не удалось определить карточку ДТ для отвязки.');
       }
       for (const id of detach) detachedIds.add(String(id));
     }
@@ -151,7 +150,7 @@ export class LogisticsPreActions {
       // pre-action. Explicitly run the registered native association ACL before write.
       const manager = this.plugin.app.resourcer;
       const handlers = manager.getRegisteredPreActionHandlers('', context.action?.actionName || '');
-      if (!handlers.length) throw this.httpError(403, 'Недоступна проверка прав на изменение карточек ДТ.');
+      if (!handlers.length) throw httpError(403, 'Недоступна проверка прав на изменение карточек ДТ.');
       const shipmentRows =
         unified && Array.isArray(values.shipments) ? await this.prepareShipmentAclRows(context, values.shipments) : [];
       if (shipmentRows.length) {
@@ -175,44 +174,30 @@ export class LogisticsPreActions {
   }
 
   private async checkProcessAnchor(context: ActionContext, anchor: string) {
-    const scopes: Record<string, unknown>[] = [{ id: anchor }];
+    const scopes: Filter[] = [{ id: anchor }];
     for (const action of ['list', 'update']) {
       const permission = context.can?.({ resource: LOGISTICS_COLLECTIONS.runs, action });
-      if (!permission) throw this.httpError(403, 'Недостаточно прав для добавления ТС в процесс.');
-      const filter = permission.params?.filter;
-      if (filter)
-        scopes.push(
-          (await parseJsonTemplate(filter, {
-            state: context.state,
-            timezone: context.get?.('x-timezone'),
-            userProvider: createUserProvider({ db: this.plugin.db, currentUser: context.state?.currentUser }),
-          })) ?? filter,
-        );
+      if (!permission) throw httpError(403, 'Недостаточно прав для добавления ТС в процесс.');
+      const scope = await workspaceScope(this.plugin.db, context, permission);
+      if (scope) scopes.push(scope);
     }
     const row = await this.plugin.db
       .getRepository(LOGISTICS_COLLECTIONS.runs)
       .findOne({ fields: ['id'], filter: { $and: scopes } });
-    if (!row) throw this.httpError(404, 'ТС процесса недоступно.');
+    if (!row) throw httpError(404, 'ТС процесса недоступно.');
   }
 
   private async prepareShipmentAclRows(context: ActionContext, rows: unknown[]): Promise<unknown[]> {
     const ids = uniqueIdentifiers(rows);
     if (!ids.length) return rows;
     if (ids.some((id) => !/^[1-9]\d*$/.test(String(id)))) {
-      throw this.httpError(400, 'Не удалось определить выбранную карточку ДТ.');
+      throw httpError(400, 'Не удалось определить выбранную карточку ДТ.');
     }
     const permission = context.can?.({ resource: LOGISTICS_COLLECTIONS.shipments, action: 'list' });
     if (context.can && !permission) {
-      throw this.httpError(403, 'Нет прав на просмотр выбранных карточек ДТ.');
+      throw httpError(403, 'Нет прав на просмотр выбранных карточек ДТ.');
     }
-    const rawFilter = permission?.params?.filter;
-    const scope = rawFilter
-      ? await parseJsonTemplate(rawFilter, {
-          state: context.state,
-          timezone: context.get?.('x-timezone'),
-          userProvider: createUserProvider({ db: this.plugin.db, currentUser: context.state?.currentUser }),
-        })
-      : undefined;
+    const scope = await workspaceScope(this.plugin.db, context, permission);
     const selected = { id: { $in: ids } };
     const records = await this.plugin.db.getRepository('shipments').find({
       filter: scope ? { $and: [scope, selected] } : selected,
@@ -227,32 +212,32 @@ export class LogisticsPreActions {
       const id = extractIdentifier(row);
       if (id === null) return row;
       const stored = storedIds.get(String(id));
-      if (stored == null) throw this.httpError(400, 'Одна из выбранных карточек ДТ больше недоступна.');
-      return { ...this.asRecord(row), id: stored };
+      if (stored == null) throw httpError(400, 'Одна из выбранных карточек ДТ больше недоступна.');
+      return { ...asRecord(row), id: stored };
     });
   }
 
   private restoreShipmentIdentities(params: Record<string, unknown>, submittedRows: unknown[]): void {
     if (!Array.isArray(params.values) || params.values.length !== submittedRows.length + 1) {
-      throw this.httpError(400, 'Не удалось проверить сохранение карточек ДТ.');
+      throw httpError(400, 'Не удалось проверить сохранение карточек ДТ.');
     }
     const [main, ...checkedRows] = params.values;
-    const run = this.asRecord(main);
+    const run = asRecord(main);
     if (!Array.isArray(run.shipments)) {
-      throw this.httpError(403, 'Нет прав на изменение карточек ДТ ТС.');
+      throw httpError(403, 'Нет прав на изменение карточек ДТ ТС.');
     }
     run.shipments = checkedRows.map((checked, index) => {
-      const { shipments } = this.asRecord(checked);
+      const { shipments } = asRecord(checked);
       if (!Array.isArray(shipments) || shipments[0] == null) {
-        throw this.httpError(403, 'Нет прав на сохранение одной из карточек ДТ ТС.');
+        throw httpError(403, 'Нет прав на сохранение одной из карточек ДТ ТС.');
       }
       const row: unknown = shipments[0];
       const id = extractIdentifier(submittedRows[index]);
       if (id === null) {
-        const documents = this.asRecord(submittedRows[index])[WORKSPACE_SHIPMENT_DOCUMENTS];
-        return documents === undefined ? row : { ...this.asRecord(row), [WORKSPACE_SHIPMENT_DOCUMENTS]: documents };
+        const documents = asRecord(submittedRows[index])[WORKSPACE_SHIPMENT_DOCUMENTS];
+        return documents === undefined ? row : { ...asRecord(row), [WORKSPACE_SHIPMENT_DOCUMENTS]: documents };
       }
-      const { id: checkedId, ...edits } = this.asRecord(row);
+      const { id: checkedId, ...edits } = asRecord(row);
       return Object.keys(edits).length ? { ...edits, id } : id;
     });
     params.values = run;
@@ -261,7 +246,7 @@ export class LogisticsPreActions {
   private async preserveRunShipmentLinks(context: ActionContext, detachedIds: ReadonlySet<string>): Promise<void> {
     if (context.action?.actionName !== 'update') return;
     const runId = this.actionIdentifier(context);
-    const values = this.asRecord(context.action.params?.values);
+    const values = asRecord(context.action.params?.values);
     if (runId === null || !Array.isArray(values.shipments)) return;
     const existing = await this.plugin.db.getRepository('transport_run_shipments').find({
       filter: { transport_run_id: runId },
@@ -297,10 +282,8 @@ export class LogisticsPreActions {
       .filter((item) => item != null)
       .map((item) => {
         if (typeof item === 'string' || typeof item === 'number') return item;
-        const shipment = Object.fromEntries(
-          Object.entries(this.asRecord(item)).filter(([key]) => editableFields.has(key)),
-        );
-        const documents = this.asRecord(item)[WORKSPACE_SHIPMENT_DOCUMENTS];
+        const shipment = Object.fromEntries(Object.entries(asRecord(item)).filter(([key]) => editableFields.has(key)));
+        const documents = asRecord(item)[WORKSPACE_SHIPMENT_DOCUMENTS];
         if (documents !== undefined && extractIdentifier(shipment) === null) {
           shipment[WORKSPACE_SHIPMENT_DOCUMENTS] = documents;
         }
@@ -317,7 +300,7 @@ export class LogisticsPreActions {
             continue;
           }
           const id = extractIdentifier(value);
-          if (id === null) throw this.httpError(400, 'Не удалось определить выбранное значение карточки ДТ.');
+          if (id === null) throw httpError(400, 'Не удалось определить выбранное значение карточки ДТ.');
           shipment[field] = id;
         }
         return shipment;
@@ -355,34 +338,18 @@ export class LogisticsPreActions {
 
   private readonly parentRelation = async (context: ActionContext, next: () => Promise<unknown>): Promise<void> => {
     await this.mapErrors(context, async () => {
-      const runId = extractIdentifier(context.action?.sourceId ?? context.action?.params?.associatedIndex);
-      if (runId === null || context.action?.actionName === 'remove') {
-        await next();
-        return;
+      const selection = await parentSelection(context.action, (id) => this.repository.getRunParentIds(id));
+      if (selection) {
+        await this.validateRunParents.execute({ runId: selection.childId, parentIds: selection.parentIds });
       }
-      const incomingIds = normalizeIdentifiers(
-        context.action?.params?.filterByTk ?? context.action?.params?.filterByTks ?? context.action?.params?.values,
-      );
-      const parentIds =
-        context.action?.actionName === 'add'
-          ? uniqueIdentifiers([...(await this.repository.getRunParentIds(runId)), ...incomingIds])
-          : incomingIds;
-      await this.validateRunParents.execute({ runId, parentIds });
       await next();
     });
   };
 
   private readonly parentLink = async (context: ActionContext, next: () => Promise<unknown>): Promise<void> => {
     await this.mapErrors(context, async () => {
-      const rawValues = context.action?.params?.values;
-      const rows = Array.isArray(rawValues) ? rawValues : [rawValues];
-      for (const rawRow of rows) {
-        const row = this.asRecord(rawRow);
-        const childRunId = extractIdentifier(row.child_run_id ?? row.childRunId);
-        const parentRunId = extractIdentifier(row.parent_run_id ?? row.parentRunId);
-        if (childRunId !== null && parentRunId !== null) {
-          await this.validateRunParents.execute({ runId: childRunId, parentIds: [parentRunId] });
-        }
+      for (const { childId, parentIds } of parentLinks(context.action?.params?.values, 'run')) {
+        await this.validateRunParents.execute({ runId: childId, parentIds });
       }
       await next();
     });
@@ -408,14 +375,14 @@ export class LogisticsPreActions {
     const rawValues = params.values;
     const rows = Array.isArray(rawValues) ? rawValues : [rawValues];
     for (const rawRow of rows) {
-      const values = this.asRecord(rawRow);
+      const values = asRecord(rawRow);
       if (Object.prototype.hasOwnProperty.call(values, 'runs')) {
         const rawRuns = values.runs;
         const runs = rawRuns === null ? [] : Array.isArray(rawRuns) ? rawRuns : [rawRuns];
         if (runs.some((run) => extractIdentifier(run) === null)) {
           const message = 'Не удалось определить ТС карточки ДТ. Выберите ТС и повторите сохранение.';
           if (context.throw) context.throw(400, message);
-          throw this.httpError(400, message);
+          throw httpError(400, message);
         }
         values.runs = uniqueIdentifiers(runs);
       }
@@ -471,7 +438,7 @@ export class LogisticsPreActions {
     if (context.throw) {
       context.throw(403, message);
     }
-    throw this.httpError(403, message);
+    throw httpError(403, message);
   };
 
   private actionIdentifier(context: ActionContext): EntityId | null {
@@ -489,19 +456,9 @@ export class LogisticsPreActions {
         if (context.throw) {
           context.throw(status, error.message);
         }
-        throw this.httpError(status, error.message);
+        throw httpError(status, error.message);
       }
       throw error;
     }
-  }
-
-  private asRecord(value: unknown): Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
-  }
-
-  private httpError(status: number, message: string): Error {
-    return Object.assign(new Error(message), { status, statusCode: status });
   }
 }

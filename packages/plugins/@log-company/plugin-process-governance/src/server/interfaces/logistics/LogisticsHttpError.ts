@@ -8,6 +8,7 @@
  */
 
 import { LogisticsError } from '../../domain/logistics/LogisticsError';
+import { httpError } from '../actionValues';
 
 export function logisticsErrorStatus(error: LogisticsError): number {
   if (error.code === 'SHIPMENT_LINKED_TO_RUNS' || error.code === 'SHIPMENT_USES_CONTRACT') {
@@ -24,6 +25,5 @@ export function logisticsErrorStatus(error: LogisticsError): number {
 }
 
 export function asLogisticsHttpError(error: LogisticsError): Error {
-  const status = logisticsErrorStatus(error);
-  return Object.assign(new Error(error.message), { status, statusCode: status });
+  return httpError(logisticsErrorStatus(error), error.message);
 }

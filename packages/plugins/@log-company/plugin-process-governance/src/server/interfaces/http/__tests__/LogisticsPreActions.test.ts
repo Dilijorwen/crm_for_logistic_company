@@ -55,7 +55,7 @@ function setup(linkedRunCount = 0, genericHandlers: PreActionHandler[] = [], lin
     new ValidateRunParents(repository),
     new ValidateShipmentDeletion(repository),
   ).register();
-  return { handlers };
+  return { handlers, repository };
 }
 
 describe('LogisticsPreActions', () => {
@@ -293,6 +293,42 @@ describe('LogisticsPreActions', () => {
       status: 409,
       message: 'Нельзя удалить поставку, пока она связана с ТС. Удалите связанные ТС или уберите поставку из них.',
     });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('checks the combined parents on add, only replacements on set and skips checks on remove', async () => {
+    const { handlers, repository } = setup();
+    vi.mocked(repository.getRunParentIds).mockResolvedValue(['parent-1']);
+    const next = vi.fn(async () => undefined);
+    for (const actionName of ['add', 'set', 'remove']) {
+      const params = { associatedIndex: 'run', filterByTks: [{ id: 'parent-2' }, 'parent-2'] };
+      await handlers.get(`transport_runs.parent_runs:${actionName}`)?.({ action: { actionName, params } }, next);
+    }
+
+    expect(repository.getRunParentIds).toHaveBeenCalledOnce();
+    expect(repository.runParentSelectionCreatesCycle).toHaveBeenNthCalledWith(
+      1,
+      'run',
+      ['parent-1', 'parent-2'],
+      undefined,
+    );
+    expect(repository.runParentSelectionCreatesCycle).toHaveBeenNthCalledWith(2, 'run', ['parent-2'], undefined);
+    expect(repository.runParentSelectionCreatesCycle).toHaveBeenCalledTimes(2);
+    expect(next).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['create', 'update'])('rejects a self-link in a batch on %s', async (actionName) => {
+    const { handlers, repository } = setup();
+    const next = vi.fn(async () => undefined);
+    const values = [
+      { child_run_id: 'run-1', parent_run_id: 'run-2' },
+      { childRunId: 'run-3', parentRunId: 'run-3' },
+    ];
+    const handler = handlers.get(`transport_run_parent_links:${actionName}`);
+    await expect(handler?.({ action: { actionName, params: { values } } }, next)).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(repository.runParentSelectionCreatesCycle).toHaveBeenCalledWith('run-1', ['run-2'], undefined);
     expect(next).not.toHaveBeenCalled();
   });
 

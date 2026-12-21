@@ -12,12 +12,9 @@ import { ValidateProcessParents } from '../../application/ValidateProcessParents
 import { ValidateProcessStatusChange } from '../../application/ValidateProcessStatusChange';
 import type { ProcessGovernanceRepository } from '../../application/ports/ProcessGovernanceRepository';
 import { ProcessGovernanceError } from '../../domain/process/ProcessGovernanceError';
-import {
-  extractIdentifier,
-  normalizeIdentifiers,
-  uniqueIdentifiers,
-  type EntityId,
-} from '../../domain/shared/Identifiers';
+import { extractIdentifier, normalizeIdentifiers, type EntityId } from '../../domain/shared/Identifiers';
+import { asRecord, httpError, type ResourceAction } from '../actionValues';
+import { parentLinks, parentSelection } from './parentLinks';
 import {
   extractProcessRoleNames,
   processGovernanceErrorMessage,
@@ -37,11 +34,7 @@ interface ActionContext {
   };
   t?: (key: string, options: { ns: string }) => string;
   throw?: (status: number, message: string) => never;
-  action?: {
-    actionName?: string;
-    sourceId?: unknown;
-    params?: Record<string, unknown>;
-  };
+  action?: ResourceAction;
 }
 
 export class ProcessGovernancePreActions {
@@ -55,28 +48,23 @@ export class ProcessGovernancePreActions {
   register(): void {
     this.plugin.app.resourcer.registerPreActionHandler(`${PROCESS_COLLECTION}:create`, this.processAction);
     this.plugin.app.resourcer.registerPreActionHandler(`${PROCESS_COLLECTION}:update`, this.processAction);
-    this.plugin.app.resourcer.registerPreActionHandler(
-      `${PROCESS_COLLECTION}.${PARENT_FIELD}:add`,
-      this.parentRelation,
-    );
-    this.plugin.app.resourcer.registerPreActionHandler(
-      `${PROCESS_COLLECTION}.${PARENT_FIELD}:set`,
-      this.parentRelation,
-    );
-    this.plugin.app.resourcer.registerPreActionHandler(
-      `${PROCESS_COLLECTION}.${PARENT_FIELD}:remove`,
-      this.parentRelation,
-    );
-    this.plugin.app.resourcer.registerPreActionHandler(`${PARENT_LINKS_COLLECTION}:create`, this.parentLink);
-    this.plugin.app.resourcer.registerPreActionHandler(`${PARENT_LINKS_COLLECTION}:update`, this.parentLink);
-    this.plugin.app.resourcer.registerPreActionHandler(`${HISTORY_COLLECTION}:create`, this.denyHistoryWrite);
-    this.plugin.app.resourcer.registerPreActionHandler(`${HISTORY_COLLECTION}:update`, this.denyHistoryWrite);
-    this.plugin.app.resourcer.registerPreActionHandler(`${HISTORY_COLLECTION}:destroy`, this.denyHistoryWrite);
+    for (const action of ['add', 'set', 'remove']) {
+      this.plugin.app.resourcer.registerPreActionHandler(
+        `${PROCESS_COLLECTION}.${PARENT_FIELD}:${action}`,
+        this.parentRelation,
+      );
+    }
+    for (const action of ['create', 'update']) {
+      this.plugin.app.resourcer.registerPreActionHandler(`${PARENT_LINKS_COLLECTION}:${action}`, this.parentLink);
+    }
+    for (const action of ['create', 'update', 'destroy']) {
+      this.plugin.app.resourcer.registerPreActionHandler(`${HISTORY_COLLECTION}:${action}`, this.denyHistoryWrite);
+    }
   }
 
   private readonly processAction = async (context: ActionContext, next: () => Promise<unknown>): Promise<void> => {
     await this.mapErrors(context, async () => {
-      const values = this.asRecord(context.action?.params?.values);
+      const values = asRecord(context.action?.params?.values);
       const processId =
         context.action?.actionName === 'create'
           ? extractIdentifier(values.id)
@@ -119,34 +107,18 @@ export class ProcessGovernancePreActions {
 
   private readonly parentRelation = async (context: ActionContext, next: () => Promise<unknown>): Promise<void> => {
     await this.mapErrors(context, async () => {
-      const processId = extractIdentifier(context.action?.sourceId ?? context.action?.params?.associatedIndex);
-      if (processId === null || context.action?.actionName === 'remove') {
-        await next();
-        return;
+      const selection = await parentSelection(context.action, (id) => this.repository.getParentIds(id));
+      if (selection) {
+        await this.validateParents.execute({ processId: selection.childId, parentIds: selection.parentIds });
       }
-      const incomingIds = normalizeIdentifiers(
-        context.action?.params?.filterByTk ?? context.action?.params?.filterByTks ?? context.action?.params?.values,
-      );
-      const parentIds =
-        context.action?.actionName === 'add'
-          ? uniqueIdentifiers([...(await this.repository.getParentIds(processId)), ...incomingIds])
-          : incomingIds;
-      await this.validateParents.execute({ processId, parentIds });
       await next();
     });
   };
 
   private readonly parentLink = async (context: ActionContext, next: () => Promise<unknown>): Promise<void> => {
     await this.mapErrors(context, async () => {
-      const rawValues = context.action?.params?.values;
-      const rows = Array.isArray(rawValues) ? rawValues : [rawValues];
-      for (const rawRow of rows) {
-        const row = this.asRecord(rawRow);
-        const childId = extractIdentifier(row.child_process_id ?? row.childProcessId);
-        const parentId = extractIdentifier(row.parent_process_id ?? row.parentProcessId);
-        if (childId !== null && parentId !== null) {
-          await this.validateParents.execute({ processId: childId, parentIds: [parentId] });
-        }
+      for (const { childId, parentIds } of parentLinks(context.action?.params?.values, 'process')) {
+        await this.validateParents.execute({ processId: childId, parentIds });
       }
       await next();
     });
@@ -157,7 +129,7 @@ export class ProcessGovernancePreActions {
     if (context.throw) {
       context.throw(403, message);
     }
-    throw this.httpError(403, message);
+    throw httpError(403, message);
   };
 
   private async mapErrors(context: ActionContext, work: () => Promise<void>): Promise<void> {
@@ -170,19 +142,9 @@ export class ProcessGovernancePreActions {
         if (context.throw) {
           context.throw(status, message);
         }
-        throw this.httpError(status, message);
+        throw httpError(status, message);
       }
       throw error;
     }
-  }
-
-  private httpError(status: number, message: string): Error {
-    return Object.assign(new Error(message), { status, statusCode: status });
-  }
-
-  private asRecord(value: unknown): Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
   }
 }
