@@ -10,16 +10,20 @@
 import { useAPIClient } from '@nocobase/client';
 import { Alert, Button, Modal, Select, Space, Spin, message } from 'antd';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RecordAttachmentsApi, getDocumentErrorText, isDocumentAccessDenied } from '../../../entities/process-document';
+import {
+  RecordAttachmentsApi,
+  getDocumentErrorText,
+  isDocumentAccessDenied,
+  recordAttachmentTarget,
+} from '../../../entities/process-document';
 import type { CatalogId, RecordAttachment, RecordAttachmentField } from '../../../entities/process-document';
-import { documentActions, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { openDocumentTab, DocumentPreviewDialog, downloadWithFeedback } from './DocumentPreviewDialog';
 import { useDocumentArchive } from './DocumentArchiveDialog';
 import { DocumentsList } from './DocumentsList';
 import { blockClass, useDocumentsTheme } from './styles';
+import { permitAttachmentsChangedEvent } from '../model/formDocumentDraft';
 
-export function permitAttachmentsChangedEvent(recordId: string | number) {
-  return `log-company:permit_documents:${recordId}:documents:changed`;
-}
+export { permitAttachmentsChangedEvent };
 
 interface RecordAttachmentsProps {
   recordId: string | number;
@@ -147,27 +151,19 @@ function AttachmentFieldDocuments({
   }
 
   const target = React.useCallback(
-    (file: RecordAttachment) => ({
-      ...documentActions(
+    (file: RecordAttachment) =>
+      recordAttachmentTarget(
         client,
         file,
-        { collection, recordId, attachmentId: file.id },
-        dataSourceKey === 'main' && name === 'documents',
+        { collection, recordId },
+        { reader: api, native: dataSourceKey === 'main' && name === 'documents' },
       ),
-      name: file.title,
-      size: file.file_size,
-      load: (signal?: AbortSignal) => api.open(file.id, signal),
-    }),
     [client, collection, recordId, name, dataSourceKey, api],
   );
   const previewTarget = useMemo(() => preview && target(preview), [preview, target]);
 
-  async function downloadFile(file: RecordAttachment) {
-    try {
-      await downloadDocument(target(file));
-    } catch (error) {
-      message.error(getDocumentErrorText(error, 'Не удалось скачать документ.'));
-    }
+  function downloadFile(file: RecordAttachment) {
+    return downloadWithFeedback(target(file));
   }
 
   if (error)

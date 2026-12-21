@@ -60,7 +60,9 @@ describe('Загрузка в папки файлового менеджера',
     });
     request.mockReset().mockResolvedValue({ data: list });
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it.each([
     [{ shipmentId: '51' }, ['shipment:51']],

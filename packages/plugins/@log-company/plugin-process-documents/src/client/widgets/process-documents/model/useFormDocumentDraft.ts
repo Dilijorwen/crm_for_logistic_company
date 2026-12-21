@@ -1,0 +1,245 @@
+/**
+ * This file is part of the NocoBase (R) project.
+ * Copyright (c) 2020-2024 NocoBase Co., Ltd.
+ * Authors: NocoBase Team.
+ *
+ * This project is dual-licensed under AGPL-3.0 and NocoBase Commercial License.
+ * For more information, please refer to: https://www.nocobase.com/agreement.
+ */
+
+import { useAPIClient } from '@nocobase/client';
+import type { SingleRecordResource } from '@nocobase/flow-engine';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FORM_DOCUMENT_DRAFT_HEADER,
+  FORM_DOCUMENT_DRAFT_PENDING,
+  isDocumentFormResource,
+  supportsFormFolderUploads,
+  type DocumentIdentifier,
+} from '../../../../contracts/processDocuments';
+import {
+  FormDocumentDraftsApi,
+  getDocumentErrorText,
+  type FormDocumentBatch,
+} from '../../../entities/process-document';
+import {
+  draftLocation,
+  formRecordId,
+  permitAttachmentsChangedEvent,
+  type DocumentFormBinding,
+  type FormDocumentSource,
+} from './formDocumentDraft';
+import type { UploadSelection } from './uploadSelection';
+import { useDocumentAccess } from './useDocumentAccess';
+
+const attached = new WeakSet<SingleRecordResource>();
+
+function reportCleanupError() {
+  console.warn('[process-documents] Временные файлы будут удалены автоочисткой.');
+}
+
+function tokens(batches: FormDocumentBatch[]) {
+  return batches.map(({ token }) => token);
+}
+
+function useDraftAccess(source: FormDocumentSource, api: FormDocumentDraftsApi) {
+  const { resource, findForm, shipmentDraft } = source;
+  const { recordId, companyId, isCreatingDocuments } = draftLocation(source);
+  const accessKey = recordId !== undefined ? JSON.stringify([resource, recordId, companyId]) : undefined;
+  const loadAccess = useCallback(() => {
+    if (recordId !== undefined && (resource === 'shipments' || resource === 'transport_runs')) {
+      return api.folderPermissions(resource, recordId, companyId);
+    }
+  }, [recordId, api, resource, companyId]);
+  const currentAccess = useDocumentAccess(accessKey, loadAccess);
+  const canStage =
+    Boolean(findForm || shipmentDraft) &&
+    (!supportsFormFolderUploads(resource) || currentAccess?.permissions?.canWrite === true);
+  return { accessKey, currentAccess, canStage, companyId, isCreatingDocuments };
+}
+
+interface DraftSession {
+  batches: FormDocumentBatch[];
+  binding?: DocumentFormBinding;
+  unbind?: () => void;
+  mounted: boolean;
+  busy: boolean;
+  generation: number;
+}
+
+function updateHeader(session: DraftSession, pending = false) {
+  const resource = session.binding?.resource;
+  if (!resource) return;
+  const values = pending ? FORM_DOCUMENT_DRAFT_PENDING : tokens(session.batches).join(',');
+  if (values) resource.addRequestHeader(FORM_DOCUMENT_DRAFT_HEADER, values);
+  else resource.removeRequestHeader(FORM_DOCUMENT_DRAFT_HEADER);
+}
+
+export function useFormDocumentDraft(source: FormDocumentSource, folder: string | null) {
+  const { resource: collection, findForm, shipmentDraft } = source;
+  const client = useAPIClient();
+  const api = useMemo(() => new FormDocumentDraftsApi(client), [client]);
+  const access = useDraftAccess(source, api);
+  const [batches, setBatches] = useState<FormDocumentBatch[]>([]);
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const session = useRef<DraftSession>({ batches: [], mounted: false, busy: false, generation: 0 });
+
+  useEffect(() => {
+    const current = session.current;
+    current.mounted = true;
+    current.busy = false;
+    setBatches(current.batches);
+    setBusy(false);
+    setError(undefined);
+    return () => {
+      current.mounted = false;
+      current.generation += 1;
+      current.unbind?.();
+      shipmentDraft?.setTokens([]);
+      api.discard(tokens(current.batches)).catch(reportCleanupError);
+      current.batches = [];
+    };
+  }, [api, collection, shipmentDraft]);
+
+  function bind(form: DocumentFormBinding, recordId: string | undefined) {
+    const current = session.current;
+    if (current.binding?.resource === form.resource) return;
+    if (current.binding || attached.has(form.resource)) {
+      throw new Error('Для сохранения файлов используйте один блок загрузки на форму.');
+    }
+    const finish = (saved: boolean) => {
+      const previous = tokens(current.batches);
+      current.generation += 1;
+      current.busy = false;
+      current.batches = [];
+      updateHeader(current);
+      setBatches(current.batches);
+      setBusy(false);
+      setError(undefined);
+      if (!saved) {
+        api.discard(previous).catch(reportCleanupError);
+        return;
+      }
+      setRevision((value) => value + 1);
+      // The details popup stays mounted in a separate FlowEngine while its editor is open.
+      if (previous.length && collection === 'permit_documents' && recordId) {
+        client.app.eventBus.dispatchEvent(new Event(permitAttachmentsChangedEvent(recordId)));
+      }
+    };
+    const reset = () => finish(false);
+    const saved = () => finish(true);
+    attached.add(form.resource);
+    current.binding = form;
+    form.resource.on('saved', saved);
+    form.model.emitter.on('onFieldReset', reset);
+    current.unbind = () => {
+      form.resource.off('saved', saved);
+      form.model.emitter.off('onFieldReset', reset);
+      form.resource.removeRequestHeader(FORM_DOCUMENT_DRAFT_HEADER);
+      attached.delete(form.resource);
+      current.binding = undefined;
+      current.unbind = undefined;
+    };
+  }
+
+  async function updateDraft(
+    change: (previous: FormDocumentBatch[], active: () => boolean) => Promise<FormDocumentBatch[]>,
+  ) {
+    const current = session.current;
+    if (!current.mounted) return;
+    if (current.busy) throw new Error('Временные файлы уже изменяются.');
+    const generation = current.generation;
+    const active = () => current.mounted && current.generation === generation;
+    const previous = current.batches;
+    current.busy = true;
+    setBusy(true);
+    try {
+      updateHeader(current, true);
+      shipmentDraft?.setTokens([FORM_DOCUMENT_DRAFT_PENDING]);
+      const next = await change(previous, active);
+      if (!active()) {
+        // Reset or replacement already released the old tokens. Discard only the late upload.
+        const existing = new Set(tokens(previous));
+        await api.discard(tokens(next).filter((token) => !existing.has(token))).catch(reportCleanupError);
+        return;
+      }
+      current.batches = next;
+      setBatches(next);
+      setError(undefined);
+    } catch (reason) {
+      if (active()) throw reason;
+    } finally {
+      if (active()) {
+        current.busy = false;
+        updateHeader(current);
+        shipmentDraft?.setTokens(tokens(current.batches));
+        setBusy(false);
+      }
+    }
+  }
+
+  async function stage(
+    select: () => Promise<UploadSelection>,
+    folderId?: DocumentIdentifier | null,
+    targetPath = folder,
+  ) {
+    if (session.current.busy || !session.current.mounted || !access.canStage || (shipmentDraft && targetPath === null))
+      return;
+    setError(undefined);
+    try {
+      const form = findForm?.();
+      if (!shipmentDraft && !form)
+        throw new Error('Блок загрузки должен находиться рядом с одной штатной формой добавления или изменения.');
+      const recordId = form?.resource.isNewRecord ? undefined : formRecordId(form);
+      const resource = shipmentDraft ? 'shipments' : form?.resource.getResourceName();
+      if (
+        !isDocumentFormResource(resource) ||
+        resource !== collection ||
+        (form && !form.resource.isNewRecord && !recordId)
+      )
+        throw new Error('Не удалось определить сохраняемую запись.');
+      if (form) bind(form, recordId);
+      await updateDraft(async (previous, active) => {
+        const { files, emptyFolders } = await select();
+        if (!active()) return previous;
+        const prefix = access.isCreatingDocuments && targetPath ? `${targetPath}/` : '';
+        const folders = supportsFormFolderUploads(resource) ? emptyFolders?.map((name) => prefix + name) : undefined;
+        if (!files.length && !folders?.length) throw new Error('В выбранной папке нет файлов.');
+        const batch = await api.stage(
+          { resource, recordId: recordId ?? null },
+          prefix ? files.map((item) => ({ ...item, name: prefix + item.name })) : files,
+          folderId,
+          folders,
+          access.companyId,
+        );
+        return [...previous, batch];
+      });
+    } catch (reason) {
+      setError(getDocumentErrorText(reason, 'Не удалось добавить файлы.'));
+    }
+  }
+
+  async function clearDraft() {
+    try {
+      await updateDraft(async (previous) => {
+        await api.discard(tokens(previous));
+        return [];
+      });
+    } catch (reason) {
+      setError(getDocumentErrorText(reason, 'Не удалось удалить временные файлы.'));
+    }
+  }
+
+  function editFile(fileId: DocumentIdentifier, title: string | null) {
+    return updateDraft(async (previous) => {
+      const batch = previous.find(({ files }) => files.some(({ id }) => id === fileId));
+      if (!batch) return previous;
+      const next = await api.editFile(batch.token, String(fileId), title);
+      return previous.flatMap((item) => (item === batch ? (next ? [next] : []) : [item]));
+    });
+  }
+
+  return { ...access, batches, busy, error, revision, stage, clearDraft, editFile };
+}

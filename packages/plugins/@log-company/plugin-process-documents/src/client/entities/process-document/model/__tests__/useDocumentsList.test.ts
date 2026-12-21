@@ -88,11 +88,8 @@ describe('document listing lifecycle', () => {
   it('resets the selected folder when switching from a draft to a shipment', async () => {
     const request = vi.fn().mockResolvedValue(response('file'));
     const api = new ProcessDocumentsApi({ request });
-    const draft: DocumentRequestScope = { draftToken: 'draft' };
-    const { result, rerender } = renderHook(
-      ({ scope }: { scope: DocumentRequestScope }) => useDocumentsList(api, scope),
-      { initialProps: { scope: draft } },
-    );
+    const initialProps: { scope: DocumentRequestScope } = { scope: { draftToken: 'draft' } };
+    const { result, rerender } = renderHook(({ scope }) => useDocumentsList(api, scope), { initialProps });
     await waitFor(() => expect(result.current.loading).toBe(false));
     act(() => result.current.setFolderId('folder'));
     await waitFor(() =>
