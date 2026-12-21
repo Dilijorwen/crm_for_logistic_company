@@ -7,9 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createUserProvider, parseJsonTemplate } from '@nocobase/acl';
 import type { Context } from '@nocobase/actions';
-import type { Database, Filter, Model, Transaction } from '@nocobase/database';
+import type { Database, Model, Transaction } from '@nocobase/database';
 import { createHash } from 'node:crypto';
 import { QueryTypes } from 'sequelize';
 import type { WorkspaceDeletionRecord } from '../../../../shared/workspaceDeletion';
@@ -23,16 +22,11 @@ import {
 } from '../../../application/logistics/DeleteWorkspaceShipments';
 
 import { lockTripNumbers, readProcessCardNumbers, readTripNumbers } from './TransportTripNumbers';
+import { permitsWorkspaceField, workspaceScope, type WorkspacePermission } from './workspacePermissions';
 
-interface Permission {
-  params?: { filter?: Filter; fields?: string[]; whitelist?: string[]; blacklist?: string[] };
-}
-type AuthorizedContext = Context & { can?: (request: { resource: string; action: string }) => Permission | null };
-
-function permitsField(permission: Permission, name: string) {
-  const { fields, whitelist, blacklist } = permission.params ?? {};
-  return (!fields || fields.includes(name)) && (!whitelist || whitelist.includes(name)) && !blacklist?.includes(name);
-}
+type AuthorizedContext = Context & {
+  can?: (request: { resource: string; action: string }) => WorkspacePermission | null;
+};
 
 class DeletionSession implements WorkspaceDeletionSession {
   constructor(
@@ -41,8 +35,8 @@ class DeletionSession implements WorkspaceDeletionSession {
     private readonly transaction: Transaction,
   ) {}
 
-  private async visibleWorkspaceRows(permission: Permission, runIds: string[]) {
-    const scope = await this.permissionFilter(permission);
+  private async visibleWorkspaceRows(permission: WorkspacePermission, runIds: string[]) {
+    const scope = await workspaceScope(this.db, this.context, permission);
     if (!scope || !runIds.length) return;
     const rows: Model[] = await this.db.getRepository('logistics_work_items').find({
       fields: ['id'],
@@ -176,9 +170,9 @@ class DeletionSession implements WorkspaceDeletionSession {
       kind === 'run' ? ['transport_runs', 'registration_number_input'] : ['shipments', 'shipment_number'];
     const permission = this.context.can?.({ resource, action });
     if (!permission) return new Map();
-    const scope = await this.permissionFilter(permission);
+    const scope = await workspaceScope(this.db, this.context, permission);
     const selection = { id: { $in: ids } };
-    const canReadNumber = action === 'list' && permitsField(permission, numberField);
+    const canReadNumber = action === 'list' && permitsWorkspaceField(permission, numberField, 'read');
     const rows: Model[] = await this.db.getRepository(resource).find({
       filter: scope ? { $and: [selection, scope] } : selection,
       fields: canReadNumber && this.db.getCollection(resource).hasField(numberField) ? ['id', numberField] : ['id'],
@@ -190,7 +184,7 @@ class DeletionSession implements WorkspaceDeletionSession {
         : null;
     const linked = new Set(links.map((link) => link.shipmentId));
     const owner = new Map<string, string>();
-    if (workspace && permitsField(workspace, numberField)) {
+    if (workspace && permitsWorkspaceField(workspace, numberField, 'read')) {
       const visible = await this.visibleWorkspaceRows(
         workspace,
         links.map((link) => link.runId),
@@ -244,23 +238,11 @@ class DeletionSession implements WorkspaceDeletionSession {
           ? 'Нет прав на удаление выбранного ТС. Удаление отменено.'
           : 'Нет прав для удаления выбранных поставок или доступа к их ТС.',
       );
-    const filter = await this.permissionFilter(permission);
+    const filter = await workspaceScope(this.db, this.context, permission);
     const row = await this.db
       .getRepository(resource)
       .findOne({ filterByTk: id, filter, transaction: this.transaction });
     if (!row) throw new WorkspaceDeletionError('FORBIDDEN', 'Выбранная запись недоступна для этого действия.');
-  }
-
-  private async permissionFilter(permission: Permission): Promise<Filter | undefined> {
-    const filter = permission.params?.filter;
-    if (!filter) return;
-    return (
-      (await parseJsonTemplate(filter, {
-        state: this.context.state,
-        timezone: this.context.get('x-timezone'),
-        userProvider: createUserProvider({ db: this.db, currentUser: this.context.state.currentUser }),
-      })) ?? filter
-    );
   }
 
   async assertShipmentDeletion(id: string): Promise<void> {

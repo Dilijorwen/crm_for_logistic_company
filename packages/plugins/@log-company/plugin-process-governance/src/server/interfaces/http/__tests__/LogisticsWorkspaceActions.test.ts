@@ -10,7 +10,7 @@
 import actions from '@nocobase/actions';
 import type { Context, Next } from '@nocobase/actions';
 import { createMockDatabase } from '@nocobase/database';
-import type { Database, Model } from '@nocobase/database';
+import type { BelongsToManyRepository, Database, Model } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import logisticsWorkItems from '../../../collections/logisticsWorkItems';
@@ -21,7 +21,14 @@ import { NocoBaseWorkspaceReadModel } from '../../../infrastructure/read-model/N
 
 type Handler = (context: Context, next: Next) => Promise<void>;
 interface Permission {
-  params?: { fields?: string[]; whitelist?: string[]; blacklist?: string[]; filter?: Record<string, unknown> };
+  params?: {
+    fields?: string[];
+    appends?: string[];
+    except?: string[];
+    whitelist?: string[];
+    blacklist?: string[];
+    filter?: Record<string, unknown>;
+  };
 }
 
 describe('logistics workspace authorization and live search', () => {
@@ -170,7 +177,9 @@ describe('logistics workspace authorization and live search', () => {
   it('finds a shipment by either selected client, including an exact name filter', async () => {
     const first = await db.getRepository('chinese_clients').create({ values: { name: 'Клиент А' } });
     const second = await db.getRepository('chinese_clients').create({ values: { name: 'Клиент Б' } });
-    await db.getRepository('shipments.chinese_client', 100).set([first.get('id'), second.get('id')]);
+    await db
+      .getRepository<BelongsToManyRepository>('shipments.chinese_client', 100)
+      .set([first.get('id'), second.get('id')]);
     for (const name of ['Клиент А', 'Клиент Б']) {
       const rows = await list(context({ filter: { chinese_client_name: { $eq: name } } }));
       expect(rows.map((row) => row.id).sort()).toEqual(['10:100', '11:100']);
@@ -209,6 +218,45 @@ describe('logistics workspace authorization and live search', () => {
     expect(Object.keys(selected[0]).sort()).toEqual(['id', 'run_number']);
   });
 
+  it('applies excluded source fields to grouped labels, row values, filters, sorting and search', async () => {
+    const permissions = {
+      transport_runs: { params: { except: ['registration_number_input'] } },
+      shipments: { params: { fields: ['manager_comment', 'status'], except: ['manager_comment'] } },
+    };
+    const grouped = context(
+      { workspaceGroupByRun: true, fields: ['registration_number', 'manager_comment', 'status'] },
+      permissions,
+    );
+    await authorize(grouped, () => groupedList(grouped, async () => undefined));
+    const page = grouped.body as { rows: Record<string, unknown>[]; workspace: { trips: { vehicles: object[] }[] } };
+    expect(page.rows.some((row) => row.status === 'queue')).toBe(true);
+    for (const row of page.rows) {
+      expect(row).not.toHaveProperty('registration_number');
+      expect(row).not.toHaveProperty('manager_comment');
+    }
+    const vehicles = page.workspace.trips.flatMap((trip) => trip.vehicles);
+    expect(vehicles.length).toBeGreaterThan(0);
+    for (const vehicle of vehicles) expect(vehicle).not.toHaveProperty('registration_number');
+    await expect(list(context({ filter: { manager_comment: 'Скрытая заметка' } }, permissions))).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(list(context({ sort: '-registration_number' }, permissions))).rejects.toMatchObject({ status: 403 });
+    await expect(
+      find(context({ searchTerm: 'Скрытая', searchFields: ['manager_comment'] }, permissions)),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it('keeps allowed appends but excludes fields denied by the workspace itself', async () => {
+    const ctx = context(
+      { fields: ['manager_comment', 'registration_number'] },
+      {
+        transport_runs: { params: { fields: [], appends: ['registration_number_input'] } },
+      },
+    );
+    ctx.permission = { can: { params: { except: ['manager_comment'] } } };
+    expect(await list(ctx)).toContainEqual({ id: '10:100', registration_number: 'AB123' });
+  });
+
   it('returns the same creation timestamp for a shipment in two runs and respects shipment field access', async () => {
     const params = { fields: ['shipment_created_at'] };
     const fields = ['shipment_number', 'createdAt'];
@@ -220,7 +268,7 @@ describe('logistics workspace authorization and live search', () => {
     const permitted = await list(
       context({ fields: ['shipment_created_at'] }, { shipments: { params: { fields: ['shipment_number'] } } }),
     );
-    expect(permitted.every((row) => !Object.hasOwn(row, 'shipment_created_at'))).toBe(true);
+    expect(permitted.every((row) => !Object.prototype.hasOwnProperty.call(row, 'shipment_created_at'))).toBe(true);
   });
 
   async function edit(params: Record<string, unknown>, permissions?: Record<string, Permission | null>) {
@@ -539,7 +587,7 @@ describe('logistics workspace authorization and live search', () => {
       ['latestTrip', 4],
       ['multi', 4],
       ['single', 0],
-    ]) {
+    ] as const) {
       const ctx = context({ workspaceGroupByRun: true, workspaceTripFilter });
       await authorize(ctx, () => groupedList(ctx, async () => undefined));
       expect((ctx.body as { rows: unknown[] }).rows).toHaveLength(size);

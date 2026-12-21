@@ -8,7 +8,13 @@
  */
 
 import type { Context } from '@nocobase/actions';
-import { createMockDatabase, type Database } from '@nocobase/database';
+import {
+  createMockDatabase,
+  type Database,
+  type Model,
+  type Transaction,
+  type BelongsToManyRepository,
+} from '@nocobase/database';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DeleteWorkspaceShipments } from '../../../../application/logistics/DeleteWorkspaceShipments';
 import { clientShipmentsField, shipmentChineseClientsField } from '../../../metadata/LogisticsAssociationFields';
@@ -86,6 +92,22 @@ describe('workspace deletion transaction with real repositories', () => {
     return new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(db, context));
   }
 
+  it('скрывает исключённые поля в подтверждении удаления и связанных записях', async () => {
+    const context = {
+      state: {},
+      get: () => '+00:00',
+      can: () => ({ params: { except: ['registration_number_input', 'shipment_number'] } }),
+    } as unknown as Context;
+    const action = new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(db, context));
+    const preview = await action.previewSelection({ runIds: ['10'], shipmentIds: ['100'] });
+    expect(preview).toMatchObject({
+      runs: [{ id: '10', number: '—' }],
+      shipments: [{ id: '100', number: '—' }],
+      standaloneShipments: [{ id: '101', number: '—' }],
+      affectedRuns: [{ id: '11', number: '—' }],
+    });
+  });
+
   it('различает выбранные записи и сохраняемые записи, у которых изменятся связи', async () => {
     const selection = { runIds: ['10'], shipmentIds: ['100'] };
     const preview = await deletion().previewSelection(selection);
@@ -108,7 +130,7 @@ describe('workspace deletion transaction with real repositories', () => {
   it('не удаляет записи, если новая связь изменила последствия подтверждённой операции', async () => {
     const selection = { runIds: ['10'], shipmentIds: ['100'] };
     const preview = await deletion().previewSelection(selection);
-    await db.getRepository('transport_runs.shipments', 11).add(101);
+    await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', 11).add(101);
 
     await expect(
       deletion().executeSelection({ ...selection, expectedRevision: preview.revision }),
@@ -123,7 +145,7 @@ describe('workspace deletion transaction with real repositories', () => {
   it('останавливает удаление одного ТС, если к нему привязали ещё одну общую карточку', async () => {
     const selection = { runIds: ['11'], shipmentIds: [] };
     const preview = await deletion().previewSelection(selection);
-    await db.getRepository('transport_runs.shipments', 11).add(101);
+    await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', 11).add(101);
     const current = await deletion().previewSelection(selection);
     expect(preview.standaloneShipments).toEqual([]);
     expect(current.standaloneShipments).toEqual([]);
@@ -177,14 +199,17 @@ describe('workspace deletion transaction with real repositories', () => {
 
   it('передаёт данные пользователя и транзакцию в обработчики только удаляемых связей', async () => {
     const detached: { runId: string; shipmentId: string; hasUser: boolean; hasTransaction: boolean }[] = [];
-    db.on('transport_run_shipments.afterDestroy', (model, options) => {
-      detached.push({
-        runId: String(model.get('transport_run_id')),
-        shipmentId: String(model.get('shipment_id')),
-        hasUser: options.context?.state.currentUser?.id === 1,
-        hasTransaction: Boolean(options.transaction),
-      });
-    });
+    db.on(
+      'transport_run_shipments.afterDestroy',
+      (model: Model, options: { context?: Context; transaction?: Transaction }) => {
+        detached.push({
+          runId: String(model.get('transport_run_id')),
+          shipmentId: String(model.get('shipment_id')),
+          hasUser: options.context?.state.currentUser?.id === 1,
+          hasTransaction: Boolean(options.transaction),
+        });
+      },
+    );
     const context = { state: { currentUser: { id: 1 } }, get: () => '+00:00', can: () => ({}) } as unknown as Context;
     const useCase = new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(db, context));
     await useCase.executeSelection({ runIds: [], shipmentIds: ['100'] });
@@ -228,7 +253,7 @@ describe('workspace deletion transaction with real repositories', () => {
 
   it('removes a shipment from all runs and deletes only the run that becomes empty', async () => {
     const hookIds: string[] = [];
-    db.on('shipments.beforeDestroy', async (model, options) => {
+    db.on('shipments.beforeDestroy', async (model: Model, options: { transaction?: Transaction }) => {
       expect(
         await db
           .getRepository('transport_run_shipments')
