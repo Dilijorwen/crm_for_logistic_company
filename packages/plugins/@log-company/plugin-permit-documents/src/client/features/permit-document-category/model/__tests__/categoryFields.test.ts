@@ -14,7 +14,7 @@ describe('permit document category form fields', () => {
   it('проверяет обязательные вложения по состоянию блока именно на момент отправки формы', async () => {
     let token: string | undefined;
     const rule = requiredCategoryFieldRule('documents', () => token);
-    if (!('validator' in rule)) throw new Error('Для документов нужна проверка отложенной загрузки');
+    if (typeof rule.validator !== 'function') throw new Error('Для документов нужна проверка отложенной загрузки');
     await expect(rule.validator({}, [])).rejects.toThrow('Прикрепите');
     token = 'pending';
     await expect(rule.validator({}, [])).rejects.toThrow('Дождитесь');

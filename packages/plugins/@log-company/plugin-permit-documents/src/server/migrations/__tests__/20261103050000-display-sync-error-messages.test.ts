@@ -12,6 +12,7 @@ import { FlowModelRepository } from '../../../../../../@nocobase/plugin-flow-eng
 import flowModels from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModels';
 import flowModelTreePath from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModelTreePath';
 import { afterEach, expect, it } from 'vitest';
+import { flowModelSnapshot } from './flowModelSnapshot';
 import DisplaySyncErrorMessages from '../20261103050000-display-sync-error-messages';
 
 let db: Database;
@@ -56,7 +57,7 @@ it('changes only the error renderer and preserves field identity, order and popu
     typeof DisplaySyncErrorMessages
   >[0]);
   await migration.up();
-  const first = (await repository.find({ sort: ['uid'] })).map((model) => model.toJSON());
+  const first = await flowModelSnapshot(repository);
   const tree = await repository.findModelById('item');
   expect(tree.stepParams.detailItemSettings.model.use).toBe('PermitDocumentSyncErrorFieldModel');
   expect(tree.stepParams.detailItemSettings.label.title).toBe('Оригинальный заголовок');
@@ -67,5 +68,5 @@ it('changes only the error renderer and preserves field identity, order and popu
   });
   expect(first).toContainEqual(other);
   await migration.up();
-  expect((await repository.find({ sort: ['uid'] })).map((model) => model.toJSON())).toEqual(first);
+  expect(await flowModelSnapshot(repository)).toEqual(first);
 });

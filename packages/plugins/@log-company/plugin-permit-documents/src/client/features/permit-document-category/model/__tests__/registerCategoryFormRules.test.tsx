@@ -11,6 +11,7 @@ import { Application, EditFormModel, FormGridModel, FormItemModel, InputFieldMod
 import { Form } from 'antd';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { registerNativeModels } from '../../../../__tests__/flowEngineFixture';
 import { registerCategoryFormRules } from '../registerCategoryFormRules';
 
 const names = [
@@ -39,11 +40,13 @@ describe('native edit popup category flows', () => {
     const app = new Application();
     const engine = app.flowEngine;
     engine.context.defineProperty('app', { value: app });
-    engine.context.dataSourceManager.getDataSource('main').addCollection({
+    const main = engine.context.dataSourceManager.getDataSource('main');
+    if (!main) throw new Error('В приложении отсутствует основной источник данных');
+    main.addCollection({
       name: 'permit_documents',
       fields: names.map((name) => ({ name, type: 'string', interface: 'input' })),
     });
-    engine.registerModels({ EditFormModel, FormGridModel, FormItemModel, InputFieldModel });
+    registerNativeModels(engine, { EditFormModel, FormGridModel, FormItemModel, InputFieldModel });
     const model = engine.createModel<EditFormModel>({
       use: 'EditFormModel',
       stepParams: {
@@ -65,7 +68,8 @@ describe('native edit popup category flows', () => {
     const hook = renderHook(() => Form.useForm());
     const form = hook.result.current[0];
     model.context.defineProperty('form', { value: form });
-    const items = model.subModels.grid.subModels.items;
+    const items = model.subModels?.grid.subModels.items;
+    if (!items) throw new Error('Не найдены поля формы');
     for (const item of items)
       Object.defineProperty(item, 'collectionField', { value: model.collection.getField(item.uid) });
     const before = model.serialize();
@@ -78,17 +82,27 @@ describe('native edit popup category flows', () => {
       });
       await model.applyFlow('permitDocumentCategory-beforeRender');
     });
-    const props = (name: string) => items.find((item) => item.uid === name).props;
+    const formItem = (name: string) => {
+      const item = items.find((item) => item.uid === name);
+      if (!item) throw new Error(`Отсутствует поле ${name}`);
+      return item;
+    };
+    const props = (name: string) => formItem(name).props;
+    const fieldProps = (name: string) => {
+      const field = formItem(name).subModels?.field;
+      if (!(field instanceof InputFieldModel)) throw new Error(`Отсутствует поле ввода ${name}`);
+      return field.props;
+    };
     expect(props('company').hidden).toBe(true);
     expect(props('rental_until')).toMatchObject({ hidden: false, required: true });
     for (const name of ['status', 'period_from']) expect(props(name).hidden).toBe(true);
     expect(props('related_document').hidden).toBe(false);
     expect(props('related_document').normalize(undefined)).toBeNull();
-    const typeOptions = () => items.find((item) => item.uid === 'document_type').subModels.field.props.options;
+    const typeOptions = () => fieldProps('document_type').options;
     expect(typeOptions().map((option: { label: string }) => option.label)).toEqual(['ДС', 'СС']);
     expect(form.getFieldValue('document_type')).toBeUndefined();
     expect(props('technical_regulations')).toMatchObject({ hidden: false, required: false });
-    expect(items.find((item) => item.uid === 'technical_regulations').subModels.field.props.disabled).toBe(false);
+    expect(fieldProps('technical_regulations').disabled).toBe(false);
     expect(form.getFieldValue('rental_until')).toBe('2027-01-01');
     await act(async () => {
       form.setFieldValue('category', 'voluntary');

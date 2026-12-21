@@ -24,8 +24,9 @@ import {
   TableColumnModel,
   titleField,
 } from '@nocobase/client';
-import { DataSourceManager, FlowEngine, FlowEngineProvider, type ModelConstructor } from '@nocobase/flow-engine';
+import { FlowEngine, FlowEngineProvider } from '@nocobase/flow-engine';
 import { expect, it, vi } from 'vitest';
+import { createMainDataSource, registerNativeModels } from '../../../../__tests__/flowEngineFixture';
 
 const dateField = { type: 'dateOnly', interface: 'date' };
 const dateProps = { dateOnly: true, dateFormat: 'DD.MM.YYYY' };
@@ -69,9 +70,9 @@ const regulationFields = [
 
 async function renderCells(collectionName: string, fields: typeof permitFields | typeof regulationFields, row: object) {
   const engine = new FlowEngine();
-  engine.registerModels({
-    TableBlockModel: TableBlockModel as unknown as ModelConstructor,
-    TableColumnModel: TableColumnModel as unknown as ModelConstructor,
+  registerNativeModels(engine, {
+    TableBlockModel,
+    TableColumnModel,
     DisplayDateTimeFieldModel,
     DisplayEnumFieldModel,
     DisplayNumberFieldModel,
@@ -85,16 +86,12 @@ async function renderCells(collectionName: string, fields: typeof permitFields |
     overflowMode,
     titleField,
   });
-  const manager = new DataSourceManager();
-  manager.setFlowEngine(engine);
-  manager.addDataSource({ key: 'main' });
-  manager.getDataSource('main').addCollection({ name: collectionName, filterTargetKey: 'id', fields });
-  engine.context.defineProperty('dataSourceManager', { value: manager });
+  createMainDataSource(engine).addCollection({ name: collectionName, filterTargetKey: 'id', fields });
   engine.context.defineProperty('acl', { value: { data: {} } });
   engine.context.defineProperty('flowSettingsEnabled', { value: false });
   engine.context.defineMethod('aclCheck', vi.fn().mockResolvedValue(true));
 
-  const table = engine.createModel<TableBlockModel>({
+  const table = engine.createModel({
     use: 'TableBlockModel',
     stepParams: { resourceSettings: { init: { dataSourceKey: 'main', collectionName } } },
     subModels: {
@@ -108,6 +105,7 @@ async function renderCells(collectionName: string, fields: typeof permitFields |
       })),
     },
   });
+  if (!(table instanceof TableBlockModel)) throw new Error('Ожидалась штатная таблица');
   const cells: React.ReactElement[] = [];
   for (const column of table.subModels.columns) {
     if (!(column instanceof TableColumnModel)) throw new Error('Expected native table column');

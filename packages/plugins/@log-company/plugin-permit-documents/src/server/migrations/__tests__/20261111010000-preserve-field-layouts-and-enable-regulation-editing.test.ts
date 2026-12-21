@@ -9,6 +9,7 @@
 
 import { createMockDatabase, type Database } from '@nocobase/database';
 import { afterEach, expect, it } from 'vitest';
+import { flowModelSnapshot } from './flowModelSnapshot';
 import flowModels from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModels';
 import flowModelTreePath from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModelTreePath';
 import { FlowModelRepository } from '../../../../../../@nocobase/plugin-flow-engine/src/server/repository';
@@ -79,6 +80,7 @@ it('restores captured nested grids, column order and widths without replacing ac
   }
   // The captured create form has acquired an extra designer field since the snapshot.
   const changed = fieldLayout.blocks.find((block) => block.use === 'CreateFormModel');
+  if (!changed?.grid) throw new Error('В исходной схеме отсутствует сетка создания документа');
   await repository.upsertModel({
     uid: 'extra',
     use: 'FormItemModel',
@@ -91,9 +93,9 @@ it('restores captured nested grids, column order and widths without replacing ac
     typeof PreserveFieldLayoutsAndEnableRegulationEditing
   >[0]);
   await migration.up();
-  const first = (await repository.find({ sort: ['uid'] })).map((model) => model.toJSON());
+  const first = await flowModelSnapshot(repository);
   await migration.up();
-  expect((await repository.find({ sort: ['uid'] })).map((model) => model.toJSON())).toEqual(first);
+  expect(await flowModelSnapshot(repository)).toEqual(first);
   for (const block of fieldLayout.blocks) {
     const tree = await repository.findModelById(block.uid);
     expect(tree.stepParams.popupSettings).toEqual(popup.popupSettings);
@@ -106,10 +108,11 @@ it('restores captured nested grids, column order and widths without replacing ac
     expect(items.map((item: { uid: string }) => item.uid)).toEqual(block.fields.map((field) => field.uid));
     for (const item of items) {
       expect(item.stepParams.popupSettings).toEqual(popup.popupSettings);
-      if (!block.grid)
-        expect(item.stepParams.tableColumnSettings).toEqual(
-          block.fields.find((field) => field.uid === item.uid).columnSettings,
-        );
+      if (!block.grid) {
+        const original = block.fields.find((field) => field.uid === item.uid);
+        if (!original) throw new Error(`Отсутствует исходная колонка ${item.uid}`);
+        expect(item.stepParams.tableColumnSettings).toEqual(original.columnSettings);
+      }
     }
     if (block.grid) expect(tree.subModels.grid.stepParams.gridSettings.grid).toEqual(block.grid.settings ?? {});
   }

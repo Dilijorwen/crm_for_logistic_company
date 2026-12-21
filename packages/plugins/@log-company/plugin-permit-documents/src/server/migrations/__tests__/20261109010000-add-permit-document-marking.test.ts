@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createMockDatabase, type Database } from '@nocobase/database';
+import { createMockDatabase, type Database, type Model } from '@nocobase/database';
 import { afterEach, expect, it } from 'vitest';
 import flowModels from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModels';
 import flowModelTreePath from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModelTreePath';
@@ -85,7 +85,7 @@ it('adds a nullable manual field to the existing create, edit and details layout
 
   const [records] = await db.sequelize.query('select title, marking from permit_documents');
   expect(records).toEqual([{ title: 'Исходный документ', marking: null }]);
-  const fields = await db.getRepository('fields').find();
+  const fields: Model[] = await db.getRepository('fields').find();
   expect(fields.map((field) => field.toJSON())).toMatchObject([
     { name: 'marking', type: 'text', interface: 'textarea', uiSchema: { title: 'Маркировка' } },
   ]);

@@ -20,9 +20,10 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from 'antd';
-import { DataSourceManager, FlowEngine, type ModelConstructor } from '@nocobase/flow-engine';
+import { FlowEngine } from '@nocobase/flow-engine';
 import { TableBlockModel } from '@nocobase/client';
 import { expect, it, vi } from 'vitest';
+import { createMainDataSource, registerNativeModels } from '../../../../__tests__/flowEngineFixture';
 import { PermitDocumentsPageGridModel } from '../../model/PermitDocumentsPageGridModel';
 import { decoratePermitTable } from '../PermitWorkspaceTable';
 
@@ -60,24 +61,21 @@ function TestTable({ columns, dataSource }: { columns: TestColumn[]; dataSource:
 
 function createWorkspace(collectionName = 'permit_documents') {
   const engine = new FlowEngine();
-  engine.registerModels({
+  registerNativeModels(engine, {
     PermitDocumentsPageGridModel,
-    TableBlockModel: TableBlockModel as unknown as ModelConstructor,
+    TableBlockModel,
   });
-  const manager = new DataSourceManager();
-  manager.setFlowEngine(engine);
-  manager.addDataSource({ key: 'main' });
-  manager.getDataSource('main').addCollection({ name: collectionName, filterTargetKey: 'id' });
-  engine.context.defineProperty('dataSourceManager', { value: manager });
+  createMainDataSource(engine).addCollection({ name: collectionName, filterTargetKey: 'id' });
   const request = vi.fn().mockResolvedValue({});
   const aclCheck = vi.fn().mockResolvedValue(true);
   engine.context.defineProperty('api', { value: { request } });
   engine.context.defineMethod('aclCheck', aclCheck);
   const grid = engine.createModel<PermitDocumentsPageGridModel>({ use: 'PermitDocumentsPageGridModel' });
-  const table = grid.addSubModel<TableBlockModel>('items', {
+  const table = grid.addSubModel('items', {
     use: 'TableBlockModel',
     stepParams: { resourceSettings: { init: { dataSourceKey: 'main', collectionName } } },
   });
+  if (!(table instanceof TableBlockModel)) throw new Error('Ожидалась штатная таблица');
   const refresh = vi.spyOn(table.resource, 'refresh').mockResolvedValue();
   return { grid, table, refresh, request, aclCheck };
 }

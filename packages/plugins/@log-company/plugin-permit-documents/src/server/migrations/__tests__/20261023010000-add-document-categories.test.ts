@@ -21,25 +21,31 @@ describe('document categories migration', () => {
       name: 'permit_documents',
       fields: [
         { name: 'internal_number', type: 'bigInt' },
+        { name: 'sync_status', type: 'string', allowNull: false },
+        { name: 'document_type', type: 'string' },
+        { name: 'company_id', type: 'bigInt' },
+        { name: 'related_document_id', type: 'bigInt' },
+        { name: 'product_information', type: 'text' },
         { name: 'valid_from', type: 'dateOnly' },
         { name: 'valid_until', type: 'dateOnly' },
       ],
     });
     await database.sync();
-    await database
-      .getRepository('permit_documents')
-      .create({ values: { internal_number: 17, valid_from: '2026-01-01', valid_until: '2030-12-31' } });
+    await database.getRepository('permit_documents').create({
+      values: { internal_number: 17, sync_status: 'SUCCESS', valid_from: '2026-01-01', valid_until: '2030-12-31' },
+    });
     const migration = new AddDocumentCategories({ db: database } as unknown as ConstructorParameters<
       typeof AddDocumentCategories
     >[0]);
     await migration.up();
     await migration.up();
     const [rows] = await database.sequelize.query(
-      'select category, internal_number, valid_from, valid_until, period_from, period_until from permit_documents',
+      'select category, sync_status, internal_number, valid_from, valid_until, period_from, period_until from permit_documents',
     );
     expect(rows).toEqual([
       {
         category: 'ordinary',
+        sync_status: 'SUCCESS',
         internal_number: 17,
         valid_from: '2026-01-01',
         valid_until: '2030-12-31',
