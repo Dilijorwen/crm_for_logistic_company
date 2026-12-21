@@ -10,6 +10,26 @@
 import type { ResolvedTechnicalRegulationReference } from './RegistryDocument';
 
 const TECHNICAL_REGULATION_PATTERN = /ТР\s+(?:ТС|ЕАЭС)\s+\d{1,3}\s*\/\s*\d{4}/giu;
+const GOST_PATTERN = /(?:^|\s)(ГОСТ (?:[А-ЯЁA-Z/]+ )*\d+(?:[.-]\d+)*)(?=$|[\s,;()])/u;
+
+export function parseGostStandards(
+  standards: readonly { designation: string | null; name: string | null }[],
+): ResolvedTechnicalRegulationReference[] {
+  const regulations = new Map<string, ResolvedTechnicalRegulationReference>();
+  for (const standard of standards) {
+    const designation = normalizeDocNum(standard.designation || '').replace(/ *[-‐‑‒–—−] */gu, '-');
+    const docNum = designation.match(GOST_PATTERN)?.[1];
+    if (!docNum) continue;
+    const name =
+      standard.name
+        ?.replace(/\s+/gu, ' ')
+        .trim()
+        .replace(/^["«“](.*)["»”]$/u, '$1')
+        .trim() || null;
+    regulations.set(docNum, { docNum, name: regulations.get(docNum)?.name ?? name });
+  }
+  return Array.from(regulations.values());
+}
 
 export function parseTechnicalRegulations(values: readonly string[]): ResolvedTechnicalRegulationReference[] {
   const regulations = new Map<string, ResolvedTechnicalRegulationReference>();

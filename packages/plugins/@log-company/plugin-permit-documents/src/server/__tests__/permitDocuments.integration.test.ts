@@ -30,6 +30,8 @@ import {
 } from '../infrastructure/nocobase/NocoBasePermitDocumentRepository';
 import type { RegistryDocument } from '../domain/permit-document/RegistryDocument';
 import { PermitDocumentNumberingError } from '../domain/permit-document/PermitDocumentNumbering';
+import { SynchronizePermitDocument } from '../application/SynchronizePermitDocument';
+import { FsaResponseParser } from '../infrastructure/registry/FsaResponseParser';
 
 describe('permit documents persistence', () => {
   let database: Database;
@@ -307,6 +309,56 @@ describe('permit documents persistence', () => {
     const saved = await documents.findOne({ filterByTk: id });
     expect(saved.get('status')).toBe('valid');
     expect(saved.get('workspace_section')).toBe('active');
+  });
+
+  it('«Проверить сейчас» заменяет ручной ГОСТ только у проверяемой ДС, проверка статуса сохраняет выбор', async () => {
+    const first = await createRegistryDocument('РОСС RU Д-CN.РА01.В.45512/26', '22114373');
+    const other = await createRegistryDocument('РОСС RU Д-CN.РА01.В.36060/22', '17088937');
+    const manual = { docNum: 'ГОСТ 30407-2019', name: 'Посуда стеклянная', fsaId: null };
+    const now = new Date('2026-12-21T01:00:00Z');
+    for (const { identity, valid } of [first, other]) {
+      await registryRepository.applySuccess(identity, valid, identity.title, [manual], now);
+    }
+    const regulations = database.getRepository('technical_regulations');
+    const links = database.getRepository('document_technical_regulations');
+    const linkedNumbers = async (id: string) => {
+      const rows: Model[] = await links.find({ filter: { document_id: id } });
+      const ids = rows.map((row) => row.get('technical_regulation_id'));
+      const linked: Model[] = await regulations.find({ filter: { id: { $in: ids } } });
+      return linked.map((row) => row.get('doc_num'));
+    };
+    await registryRepository.applyStatusCheck(first.identity, first.valid.externalId, first.valid, now);
+    expect(await linkedNumbers(first.id)).toEqual([manual.docNum]);
+
+    const name = 'Посуда хозяйственная из листового алюминия. Общие технические условия';
+    const standard = { designation: 'ГОСТ 17151-2019', name: `"${name}"` };
+    const gateway = {
+      findByTitle: vi.fn(),
+      findStatusByTitle: vi.fn(),
+      getByExternalId: async () =>
+        new FsaResponseParser().parseCard('declaration_of_conformity', {
+          idDeclaration: 22114373,
+          number: first.identity.title,
+          idStatus: 6,
+          declRegDate: '2026-11-03',
+          declEndDate: '2031-11-02',
+          idTechnicalReglaments: [],
+          product: { identifications: [{ name: 'Посуда', standards: [standard, standard] }] },
+        }),
+    };
+    const catalog = { getTechnicalRegulations: vi.fn() };
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const sync = new SynchronizePermitDocument(registryRepository, gateway, { now: () => now }, logger, catalog);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(sync.execute(first.id)).resolves.toBe('SUCCESS');
+      expect(await linkedNumbers(first.id)).toEqual([standard.designation]);
+    }
+    expect(await linkedNumbers(other.id)).toEqual([manual.docNum]);
+    expect(await regulations.count()).toBe(2);
+    const saved = await regulations.findOne({ filter: { doc_num: standard.designation } });
+    expect(saved.get('name')).toBe(name);
+    expect(saved.get('fsa_id')).toBeNull();
+    expect(catalog.getTechnicalRegulations).not.toHaveBeenCalled();
   });
 
   it.each(['initial', 'rebound'])(

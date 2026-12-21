@@ -12,6 +12,72 @@ import { EaeuResponseParser } from '../EaeuResponseParser';
 import { FsaResponseParser } from '../FsaResponseParser';
 
 describe('registry response parsers', () => {
+  it('читает ГОСТы СС из всех позиций продукции и объединяет повторные номера', () => {
+    const card = new FsaResponseParser().parseCard('certificate_of_conformity', {
+      idCertificate: 3671429,
+      idStatus: 6,
+      number: 'РОСС RU С-CN.НЕ40.В.00208/26',
+      idTechnicalReglaments: [],
+      product: {
+        identifications: [
+          { name: 'Канаты', standards: [{ designation: 'ГОСТ 3241-91', idStandard: 123 }] },
+          {
+            name: 'Канаты стальные',
+            standards: [
+              { designation: ' гост  3241–91 ', name: '"Канаты стальные. Технические условия"' },
+              { designation: 'ГОСТ IEC 62115-2022', name: '«Игрушки (электрические)»' },
+              { designation: 'Соответствие', name: 'ГОСТ 30407-2019' },
+            ],
+          },
+        ],
+      },
+      documents: { complianceStandards: [{ designation: 'ГОСТ 1111-99' }] },
+      testingLabs: [{ protocols: [{ standards: [{ designation: 'ГОСТ 2222-99' }] }] }],
+    });
+    expect(card.technicalRegulations).toEqual([
+      { docNum: 'ГОСТ 3241-91', name: 'Канаты стальные. Технические условия' },
+      { docNum: 'ГОСТ IEC 62115-2022', name: 'Игрушки (электрические)' },
+    ]);
+  });
+
+  it.each([
+    { type: 'certificate_of_conformity', id: { idCertificate: 3157442 }, ids: [11, 24] },
+    { type: 'declaration_of_conformity', id: { idDeclaration: 20010254 }, ids: [4501729] },
+  ] as const)('отдаёт приоритет ТР в карточке ФСА $type', ({ type, id, ids }) => {
+    const card = new FsaResponseParser().parseCard(type, {
+      ...id,
+      idStatus: 6,
+      idTechnicalReglaments: ids,
+      product: { identifications: [{ name: 'Продукт', standards: [{ designation: 'ГОСТ IEC 60335-1-2015' }] }] },
+    });
+    expect(card.technicalRegulations).toEqual(ids.map((fsaId) => ({ fsaId })));
+  });
+
+  it.each([undefined, null, '11', [null], [0]].map((ids) => ({ ids })))(
+    'отклоняет повреждённый список ТР $ids вместо подстановки ГОСТ',
+    ({ ids }) => {
+      expect(() =>
+        new FsaResponseParser().parseCard('declaration_of_conformity', {
+          idDeclaration: 17088937,
+          idStatus: 6,
+          idTechnicalReglaments: ids,
+          product: { identifications: [{ name: 'Посуда', standards: [{ designation: 'ГОСТ 30407-2019' }] }] },
+        }),
+      ).toThrow('identifiers');
+    },
+  );
+
+  it('не принимает повреждённый список ГОСТов за пустой', () => {
+    expect(() =>
+      new FsaResponseParser().parseCard('declaration_of_conformity', {
+        idDeclaration: 17088937,
+        idStatus: 6,
+        idTechnicalReglaments: [],
+        product: { identifications: [{ name: 'Посуда', standards: { designation: 'ГОСТ 30407-2019' } }] },
+      }),
+    ).toThrow('standards');
+  });
+
   it('reads manufacturer addresses, not applicants or production sites', () => {
     expect(
       new FsaResponseParser().parseCard('certificate_of_conformity', {

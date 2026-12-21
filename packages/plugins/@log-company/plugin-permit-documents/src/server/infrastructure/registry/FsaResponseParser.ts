@@ -14,6 +14,7 @@ import {
   type RegistryDocument,
   type RegistryDocumentStatus,
 } from '../../domain/permit-document/RegistryDocument';
+import { parseGostStandards } from '../../domain/permit-document/TechnicalRegulationParser';
 import { asArray, asRecord, numberValue, stringValue } from './RegistryValueReader';
 
 export class FsaResponseParser {
@@ -58,10 +59,14 @@ export class FsaResponseParser {
     }
     const declaration = documentType === 'declaration_of_conformity';
     const externalId = numberValue(declaration ? card.idDeclaration : card.idCertificate);
-    const product = asRecord(card.product);
+    const identifications = asArray(asRecord(card.product).identifications).map(asRecord);
     const manufacturer = asRecord(card.manufacturer);
-    const technicalRegulations = asArray(card.idTechnicalReglaments).map(numberValue);
-    if (externalId === null || !technicalRegulations.every((value): value is number => value !== null)) {
+    const regulationIds = card.idTechnicalReglaments;
+    if (
+      externalId === null ||
+      !Array.isArray(regulationIds) ||
+      !regulationIds.every((value: unknown): value is number => (numberValue(value) ?? 0) > 0)
+    ) {
       throw new InvalidRegistryDocumentError('FSA card identifiers are missing or invalid.');
     }
 
@@ -73,7 +78,10 @@ export class FsaResponseParser {
       validFrom: stringValue(declaration ? card.declRegDate : card.certRegDate) || '',
       validUntil: this.normalizeDate(stringValue(declaration ? card.declEndDate : card.certEndDate)),
       status,
-      productInformation: this.productInformation(product),
+      productInformation: identifications
+        .map((item) => stringValue(item.name))
+        .filter((name): name is string => name !== null)
+        .join('\n'),
       manufacturerName: stringValue(manufacturer.fullName),
       manufacturerAddress:
         Array.from(
@@ -83,7 +91,10 @@ export class FsaResponseParser {
               .filter((address): address is string => address !== null),
           ),
         ).join('\n') || null,
-      technicalRegulations: technicalRegulations.map((fsaId) => ({ fsaId })),
+      // Карточка с ТР может содержать и вспомогательные ГОСТы. В справочник попадают только ТР.
+      technicalRegulations: regulationIds.length
+        ? regulationIds.map((fsaId) => ({ fsaId }))
+        : this.productStandards(identifications),
     };
   }
 
@@ -96,11 +107,18 @@ export class FsaResponseParser {
     return items.map(asRecord).find((item) => stringValue(item.number) === documentNumber) ?? null;
   }
 
-  private productInformation(product: Record<string, unknown>): string {
-    return asArray(product.identifications)
-      .map((value) => stringValue(asRecord(value).name))
-      .filter((value): value is string => value !== null)
-      .join('\n');
+  private productStandards(identifications: Record<string, unknown>[]) {
+    const standards = identifications.flatMap((item) => {
+      const entries = item.standards ?? [];
+      if (!Array.isArray(entries)) {
+        throw new InvalidRegistryDocumentError('FSA product standards must be an array.');
+      }
+      return entries.map((value: unknown) => {
+        const standard = asRecord(value);
+        return { designation: stringValue(standard.designation), name: stringValue(standard.name) };
+      });
+    });
+    return parseGostStandards(standards);
   }
 
   parseTechnicalRegulations(body: unknown): Array<{ fsaId: number; docNum: string; name: string | null }> {
