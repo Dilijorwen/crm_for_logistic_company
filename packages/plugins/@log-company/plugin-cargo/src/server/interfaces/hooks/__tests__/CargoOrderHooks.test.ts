@@ -142,7 +142,9 @@ describe('сохранение и доступ к связанным запис�
     });
     const resourcer = new Resourcer({ prefix: '/api' });
     resourcer.registerPreActionHandler('update', async ({ action }, next) => {
-      const { params } = acl.can({ roles: ['operator'], resource: 'cargo_orders', action: 'update' });
+      const permission = acl.can({ roles: ['operator'], resource: 'cargo_orders', action: 'update' });
+      if (!action || !permission) throw new Error('Не настроено разрешение на обновление заказа карго.');
+      const { params } = permission;
       action.params.whitelist = params.whitelist;
       action.params.values = await PluginACLServer.prototype.sanitizeAssociationValues({
         acl,

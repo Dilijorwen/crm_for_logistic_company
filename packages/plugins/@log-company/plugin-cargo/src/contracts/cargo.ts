@@ -28,3 +28,11 @@ export type CargoPayment = {
   company_id: string | number;
   description?: string;
 };
+
+export function isCargoIdentifier(value: unknown): value is string | number {
+  return (
+    (typeof value === 'string' || Number.isSafeInteger(value)) &&
+    /^[1-9]\d{0,18}$/.test(String(value)) &&
+    BigInt(String(value)) <= 9223372036854775807n
+  );
+}

@@ -10,6 +10,7 @@
 import {
   CARGO_PURCHASE_RATE_SCALE,
   CARGO_STATUS_LABELS,
+  isCargoIdentifier,
   type CargoGoodsItem,
   type CargoPayment,
 } from '../../contracts/cargo';
@@ -50,10 +51,7 @@ function attributes(value: unknown): Record<string, unknown> {
 }
 
 export function cargoIdentifier(value: unknown): string {
-  if ((typeof value !== 'string' && !Number.isSafeInteger(value)) || !/^[1-9]\d{0,18}$/.test(String(value))) {
-    reject('Выберите существующую запись.');
-  }
-  if (BigInt(String(value)) > 9223372036854775807n) reject('Выберите существующую запись.');
+  if (!isCargoIdentifier(value)) reject('Выберите существующую запись.');
   return String(value);
 }
 

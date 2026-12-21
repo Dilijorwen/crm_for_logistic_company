@@ -8,7 +8,13 @@
  */
 
 import type { APIClient } from '@nocobase/client';
-import type { CargoCurrency, CargoGoodsItem, CargoPayment, CargoStatus } from '../../../contracts/cargo';
+import {
+  isCargoIdentifier,
+  type CargoCurrency,
+  type CargoGoodsItem,
+  type CargoPayment,
+  type CargoStatus,
+} from '../../../contracts/cargo';
 
 export type Identifier = string | number;
 export interface Reference {
@@ -64,22 +70,36 @@ export function listOrders(api: APIClient, page: number, shipmentId?: Identifier
   });
 }
 
+function matchesOrder(value: unknown, id: Identifier) {
+  return isCargoIdentifier(value) && String(value) === String(id);
+}
+
 export async function getOrder(api: APIClient, id: Identifier): Promise<Order> {
+  if (!isCargoIdentifier(id)) throw new Error('Не удалось определить номер заказа.');
   const { data } = await api
     .resource('cargo_orders', undefined, { 'X-With-ACL-Meta': '1' })
     .get({ filterByTk: id, appends: ['client'] });
-  const updateIds: Identifier[] | undefined = data.meta?.allowedActions?.update;
-  return { ...data.data, canUpdate: updateIds?.some((allowedId) => String(allowedId) === String(id)) ?? false };
+  if (!matchesOrder(data?.data?.id, id)) throw new Error('Не удалось определить номер заказа.');
+  const updateIds: unknown = data.meta?.allowedActions?.update;
+  return {
+    ...data.data,
+    canUpdate: Array.isArray(updateIds) && updateIds.some((allowedId: unknown) => matchesOrder(allowedId, id)),
+  };
 }
 
 export async function createOrder(api: APIClient, values: Pick<OrderValues, 'client_id' | 'goods'>): Promise<Order> {
   const result = await api.resource('cargo_orders').create({ values });
-  return result.data.data;
+  const created: Order = result.data?.data;
+  if (!isCargoIdentifier(created?.id)) {
+    throw new CargoSaveError('Сервер не вернул номер заказа. Проверьте список заказов перед повторным созданием.');
+  }
+  return created;
 }
 
 export class CargoSaveError extends Error {}
 
 export async function updateOrder(api: APIClient, order: Order, values: Partial<OrderValues>) {
+  if (!isCargoIdentifier(order.id)) throw new CargoSaveError('Не удалось определить номер заказа.');
   const cargoOriginalRows = {
     ...(values.goods && { goods: order.goods }),
     ...(values.payments && { payments: order.payments ?? [] }),
@@ -89,7 +109,7 @@ export async function updateOrder(api: APIClient, order: Order, values: Partial<
       filterByTk: order.id,
       values: Object.keys(cargoOriginalRows).length ? { ...values, cargoOriginalRows } : values,
     });
-    if (!Array.isArray(data?.data) || data.data.length !== 1 || String(data.data[0]?.id) !== String(order.id)) {
+    if (!Array.isArray(data?.data) || data.data.length !== 1 || !matchesOrder(data.data[0]?.id, order.id)) {
       throw new CargoSaveError('Заказ удалён или недоступен. Скопируйте введённые данные и обновите список заказов.');
     }
   } catch (error) {
