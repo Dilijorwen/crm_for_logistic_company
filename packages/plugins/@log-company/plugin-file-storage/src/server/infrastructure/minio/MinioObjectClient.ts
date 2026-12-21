@@ -27,6 +27,20 @@ import type { Readable } from 'stream';
 import { validateStorageKey } from '../../domain/StorageKey';
 import type { MinioConfig } from './FileStorageConfig';
 
+const partSizeBytes = 64 * 1024 ** 2;
+const maxParts = 10000;
+
+interface ObjectMetadata {
+  size: number;
+  contentType?: string;
+}
+
+interface FileUpload extends ObjectMetadata {
+  key: string;
+  filePath: string;
+  createOnly?: boolean;
+}
+
 export function isMissingObject(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
   const value = error as { name?: string; $metadata?: { httpStatusCode?: number } };
@@ -57,24 +71,21 @@ export class MinioObjectClient {
     }
   }
 
-  async putObject(input: {
-    key: string;
-    filePath: string;
-    size: number;
-    contentType?: string;
-    createOnly?: boolean;
-  }): Promise<void> {
-    if (input.size > 64 * 1024 ** 2) return this.putParts(input);
-    const stream = fs.createReadStream(input.filePath);
+  async putObject(input: FileUpload): Promise<void> {
+    if (input.size > partSizeBytes) return this.putParts(input);
+    return this.putStream(input.key, fs.createReadStream(input.filePath), input, input.createOnly);
+  }
+
+  private async putStream(key: string, stream: Readable, metadata: ObjectMetadata, createOnly = false) {
     try {
       await this.client.send(
         new PutObjectCommand({
           Bucket: this.config.bucket,
-          Key: validateStorageKey(input.key),
+          Key: validateStorageKey(key),
           Body: stream,
-          ContentLength: input.size,
-          ContentType: input.contentType || 'application/octet-stream',
-          IfNoneMatch: input.createOnly ? '*' : undefined,
+          ContentLength: metadata.size,
+          ContentType: metadata.contentType || 'application/octet-stream',
+          IfNoneMatch: createOnly ? '*' : undefined,
         }),
       );
     } finally {
@@ -83,15 +94,9 @@ export class MinioObjectClient {
   }
 
   // Keep a single file range open at a time and stay within the S3 part count.
-  private async putParts(input: {
-    key: string;
-    filePath: string;
-    size: number;
-    contentType?: string;
-    createOnly?: boolean;
-  }) {
+  private async putParts(input: FileUpload) {
     const target = { Bucket: this.config.bucket, Key: validateStorageKey(input.key) };
-    const partSize = Math.max(64 * 1024 ** 2, Math.ceil(input.size / 10000));
+    const partSize = Math.max(partSizeBytes, Math.ceil(input.size / maxParts));
     const { UploadId } = await this.client.send(
       new CreateMultipartUploadCommand({
         ...target,
@@ -145,24 +150,10 @@ export class MinioObjectClient {
 
   async copyNewObject(sourceKey: string, targetKey: string): Promise<void> {
     const metadata = await this.statObject(sourceKey);
-    const stream = await this.getObject(sourceKey);
-    try {
-      await this.client.send(
-        new PutObjectCommand({
-          Bucket: this.config.bucket,
-          Key: validateStorageKey(targetKey),
-          Body: stream,
-          ContentLength: metadata.size,
-          ContentType: metadata.contentType || 'application/octet-stream',
-          IfNoneMatch: '*',
-        }),
-      );
-    } finally {
-      stream.destroy();
-    }
+    return this.putStream(targetKey, await this.getObject(sourceKey), metadata, true);
   }
 
-  async statObject(key: string): Promise<{ size: number; contentType?: string }> {
+  async statObject(key: string): Promise<ObjectMetadata> {
     const response = await this.client.send(
       new HeadObjectCommand({ Bucket: this.config.bucket, Key: validateStorageKey(key) }),
     );
@@ -192,20 +183,7 @@ export class MinioObjectClient {
       return;
     }
     const metadata = await source.statObject(sourceKey);
-    const stream = await source.getObject(sourceKey);
-    try {
-      await this.client.send(
-        new PutObjectCommand({
-          Bucket: this.config.bucket,
-          Key: validateStorageKey(targetKey),
-          Body: stream,
-          ContentLength: metadata.size,
-          ContentType: metadata.contentType || 'application/octet-stream',
-        }),
-      );
-    } finally {
-      stream.destroy();
-    }
+    return this.putStream(targetKey, await source.getObject(sourceKey), metadata);
   }
 
   async listObjects(prefix: string): Promise<string[]> {
