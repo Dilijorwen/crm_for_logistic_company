@@ -7,7 +7,10 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { predicate } from '@nocobase/acl';
+import type { Context, Next } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
+import { isDeepStrictEqual } from 'node:util';
 import type { ChatLogger } from '../../application/ports/ChatLogger';
 import type { FileTypeDetector } from '../../application/ports/FileTypeDetector';
 import type { ChatActions } from './ChatActions';
@@ -17,20 +20,12 @@ import { ChatMessagesController } from './ChatMessagesController';
 import { ChatsController } from './ChatsController';
 import { ChatOwnershipController } from './ChatOwnershipController';
 
-const CHAT_ACTION_NAMES = [
-  'ownershipTransfers',
-  'list',
-  'get',
-  'createDirect',
-  'createGroup',
-  'addMembers',
-  'removeMember',
-  'leave',
-  'updateGroup',
-  'unreadCount',
-  'availableUsers',
-  'delete',
-];
+type ChatHandler = (context: Context, next: Next) => Promise<void>;
+
+function isDefaultOwnerFilter(filter: unknown) {
+  const own = predicate.own.filter;
+  return isDeepStrictEqual(filter, own) || isDeepStrictEqual(filter, { $or: [own] });
+}
 
 export class ChatController {
   constructor(
@@ -47,15 +42,45 @@ export class ChatController {
     const attachments = new ChatAttachmentsController(this.chatActions, http, this.fileTypes, this.logger);
 
     const ownership = new ChatOwnershipController(this.plugin, this.chatActions.handleDeletedUser);
-    this.plugin.app.resourceManager.define({
-      name: 'chats',
-      actions: { ...chats.actions, ownershipTransfers: ownership.options },
-    });
-    this.plugin.app.resourceManager.define({ name: 'chatMessages', actions: messages.actions });
-    this.plugin.app.resourceManager.define({ name: 'chatAttachments', actions: attachments.actions });
+    this.registerResource('chats', { ...chats.actions, ownershipTransfers: ownership.options });
+    this.registerResource('chatMessages', messages.actions);
+    this.registerResource('chatAttachments', attachments.actions);
 
-    this.plugin.app.acl.allow('chats', CHAT_ACTION_NAMES, 'loggedIn');
-    this.plugin.app.acl.allow('chatMessages', ['list', 'send', 'delete', 'markRead'], 'loggedIn');
-    this.plugin.app.acl.allow('chatAttachments', ['upload', 'download', 'preview'], 'loggedIn');
+    // NocoBase applies view:own even to loggedIn handlers. These reads use active membership, not createdById.
+    const { acl } = this.plugin.app;
+    const membershipReads = new Map([
+      ['chats:list', chats.actions.list],
+      ['chats:get', chats.actions.get],
+      ['chatMessages:list', messages.actions.list],
+    ]);
+    acl.use(
+      async (context: Context, next: Next) => {
+        const { action, permission, state } = context;
+        const handler = membershipReads.get(action.resourceName + ':' + action.actionName);
+        if (handler && state.currentUser && permission?.skip && action.getHandler?.() === handler) {
+          const params = permission.can?.params;
+          const roles = state.currentRoles?.length ? state.currentRoles : [state.currentRole];
+          if (
+            params?.filter &&
+            isDefaultOwnerFilter(params.filter) &&
+            roles.every((name: string) => {
+              const role = acl.getRole(name);
+              return role && !role.getResource(action.resourceName);
+            })
+          ) {
+            delete params.filter;
+          }
+        }
+        await next();
+      },
+      { tag: 'log-company.chat-membership', after: 'allow-manager', before: 'core' },
+    );
+  }
+
+  private registerResource(name: string, actions: Record<string, ChatHandler>) {
+    const { resourceManager, acl } = this.plugin.app;
+    const actionNames = Object.keys(actions);
+    resourceManager.define({ name, actions: { ...actions } });
+    acl.allow(name, actionNames, 'loggedIn');
   }
 }
