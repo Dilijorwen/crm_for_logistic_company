@@ -19,7 +19,10 @@ import { PermitDocumentSubmitSyncMiddleware } from '../PermitDocumentSubmitSyncM
 
 type Middleware = (context: Context, next: Next) => Promise<void>;
 
-function snapshot(title: string, documentType = 'declaration_of_conformity'): PermitDocumentSnapshot {
+function snapshot(
+  title: string,
+  documentType: PermitDocumentSnapshot['documentType'] = 'declaration_of_conformity',
+): PermitDocumentSnapshot {
   return {
     id: '42',
     title,
@@ -32,15 +35,13 @@ function snapshot(title: string, documentType = 'declaration_of_conformity'): Pe
 }
 
 function fixture() {
-  let handle: Middleware | null = null;
-  const use = vi.fn((middleware: Middleware) => {
-    handle = middleware;
-  });
+  const use = vi.fn<[Middleware, { tag: string; after: string }], void>();
   const plugin = { app: { resourceManager: { use } } } as unknown as Plugin;
   const repository = { findById: vi.fn() } as unknown as PermitDocumentRepository;
   const synchronize = { execute: vi.fn().mockResolvedValue('SUCCESS') };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as SyncLogger;
   new PermitDocumentSubmitSyncMiddleware(plugin, repository, synchronize, logger).register();
+  const handle = use.mock.calls[0]?.[0];
   if (!handle) {
     throw new Error('Submit synchronization middleware was not registered.');
   }
@@ -58,7 +59,7 @@ describe('PermitDocumentSubmitSyncMiddleware', () => {
   it('starts creation synchronization only after the submit action completes', async () => {
     const { handle, synchronize } = fixture();
     const requestContext = context('create');
-    let completeSubmit: (() => void) | null = null;
+    let completeSubmit!: () => void;
     const submit = new Promise<void>((resolve) => {
       completeSubmit = resolve;
     });
@@ -69,7 +70,7 @@ describe('PermitDocumentSubmitSyncMiddleware', () => {
 
     await Promise.resolve();
     expect(synchronize.execute).not.toHaveBeenCalled();
-    completeSubmit?.();
+    completeSubmit();
     await execution;
 
     expect(synchronize.execute).toHaveBeenCalledWith('42');

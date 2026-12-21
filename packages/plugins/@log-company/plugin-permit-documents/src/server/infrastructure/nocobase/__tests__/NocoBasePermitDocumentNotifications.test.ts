@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { Model } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { createMockServer, type MockServer } from '@nocobase/test';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -94,7 +95,7 @@ describe('native permit document notifications', () => {
     await expect(new NocoBasePermitDocumentNotifications(plugin).deliverPending()).resolves.toBe(0);
 
     const inbox = app.db.getRepository('notificationInAppMessages');
-    const recipients = await inbox.find({ filter: { userId: recipientId } });
+    const recipients: Model[] = await inbox.find({ filter: { userId: recipientId } });
     expect(recipients.map((row) => row.get('title'))).toEqual(
       expect.arrayContaining(['До окончания действия документа осталась неделя', 'Срок действия документа истёк']),
     );

@@ -22,7 +22,7 @@ function fixture(
   record: { get(key: string): unknown } | null,
   synchronizationResult: SynchronizePermitDocumentResult = 'SUCCESS',
 ) {
-  let handler: ActionHandler | null = null;
+  const define = vi.fn<[{ actions: { sync: ActionHandler } }], void>();
   const repository = { findOne: vi.fn().mockResolvedValue(record) };
   const acl = {
     getAvailableAction: vi.fn().mockReturnValue({ options: { type: 'new-data', aliases: ['edit'] } }),
@@ -30,11 +30,7 @@ function fixture(
   };
   const plugin = {
     app: {
-      resourceManager: {
-        define: vi.fn((resource: { actions: { sync: ActionHandler } }) => {
-          handler = resource.actions.sync;
-        }),
-      },
+      resourceManager: { define },
       acl,
       logger: { error: vi.fn() },
     },
@@ -43,6 +39,7 @@ function fixture(
     execute: vi.fn().mockResolvedValue(synchronizationResult),
   } as unknown as SynchronizePermitDocument;
   new PermitDocumentSyncController(plugin, synchronize).register();
+  const handler = define.mock.calls[0]?.[0].actions.sync;
   if (!handler) {
     throw new Error('Sync action was not registered.');
   }

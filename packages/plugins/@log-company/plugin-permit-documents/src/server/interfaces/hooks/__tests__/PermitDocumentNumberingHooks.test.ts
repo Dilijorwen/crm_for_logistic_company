@@ -52,6 +52,7 @@ describe('permit document numbering HTTP guards', () => {
       name: 'permit_documents',
       actions: {
         async [action](context, next) {
+          if (!context.action) throw new Error('В запросе отсутствует действие');
           savedValues.push(context.action.params.values);
           context.body = { id: '456', ...context.action.params.values };
           await next();

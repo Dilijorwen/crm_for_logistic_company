@@ -7,14 +7,28 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { ForeignKeyConstraintError, UniqueConstraintError, ValidationError, ValidationErrorItem } from 'sequelize';
+import {
+  ForeignKeyConstraintError,
+  Model,
+  UniqueConstraintError,
+  ValidationError,
+  ValidationErrorItem,
+} from 'sequelize';
 import { describe, expect, it } from 'vitest';
 import { permitDocumentSaveError } from '../PermitDocumentSaveError';
+
+function validationIssue(type: 'notNull Violation' | 'Validation error', path: string, value: string | null) {
+  const kind = type === 'notNull Violation' ? 'notnull violation' : 'validation error';
+  const item = new ValidationErrorItem('secret', kind, path, value ?? '', Model.prototype, '', '', []);
+  // Sequelize reports mixed-case validation types and nulls that its constructor signature excludes.
+  Object.assign(item, { type, value, instance: null });
+  return item;
+}
 
 describe('permit document save error presentation', () => {
   it('names the missing field without exposing internal field identifiers', () => {
     const result = permitDocumentSaveError(
-      new ValidationError('internal', [new ValidationErrorItem('secret', 'notNull Violation', 'title', null)]),
+      new ValidationError('internal', [validationIssue('notNull Violation', 'title', null)]),
     );
     expect(result).toMatchObject({ status: 422, message: 'Заполните поле «Номер документа».' });
     expect(result.message).not.toMatch(/secret|title/);
@@ -43,7 +57,7 @@ describe('permit document save error presentation', () => {
         code: 'INVALID_RELATED_DOCUMENT',
         message: 'Выберите существующий документ.',
       });
-      expect(result.cause).toBeUndefined();
+      expect(result).not.toHaveProperty('cause');
     }
   });
   it('does not leak unexpected exceptions or unknown field paths', () => {
@@ -53,7 +67,7 @@ describe('permit document save error presentation', () => {
     });
     expect(
       permitDocumentSaveError(
-        new ValidationError('secret', [new ValidationErrorItem('secret', 'Validation error', 'private_password', '')]),
+        new ValidationError('secret', [validationIssue('Validation error', 'private_password', '')]),
       ).message,
     ).not.toContain('password');
     expect(permitDocumentSaveError(Object.assign(new Error('SQL secret'), { status: 400 })).message).not.toContain(

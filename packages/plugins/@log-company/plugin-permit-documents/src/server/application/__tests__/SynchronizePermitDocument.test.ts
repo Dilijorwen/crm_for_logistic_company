@@ -205,7 +205,7 @@ describe('SynchronizePermitDocument', () => {
 
   it('shares an active synchronization between repeated requests for the same document', async () => {
     const { gateway, fsaTechnicalRegulations, useCase } = fixture();
-    let resolveCard: ((value: typeof card) => void) | null = null;
+    let resolveCard!: (value: typeof card) => void;
     vi.mocked(gateway.findByTitle).mockReturnValue(
       new Promise((resolve) => {
         resolveCard = resolve;
@@ -217,7 +217,7 @@ describe('SynchronizePermitDocument', () => {
 
     const first = useCase.execute('10');
     const second = useCase.execute('10');
-    resolveCard?.(card);
+    resolveCard(card);
 
     await expect(Promise.all([first, second])).resolves.toEqual(['SUCCESS', 'SUCCESS']);
     expect(gateway.findByTitle).toHaveBeenCalledOnce();
