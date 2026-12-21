@@ -99,6 +99,19 @@ describe('карточка карго', () => {
     await waitFor(() => expect(saved).toHaveBeenCalledWith(8));
     expect(create).toHaveBeenCalledWith({ values: { client_id: '12', goods: [{ name: 'Лампа', quantity: 1 }] } });
   });
+  it('оставляет ввод и не подтверждает создание без номера заказа в ответе', async () => {
+    create.mockResolvedValueOnce({ data: { data: {} } });
+    const saved = vi.fn();
+    render(<OrderEditor onSaved={saved} />);
+    fireEvent.change(await screen.findByLabelText('Клиент'), { target: { value: '12' } });
+    const product = screen.getByLabelText('Товар');
+    fireEvent.change(product, { target: { value: 'Лампа' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Создать заказ' }));
+    expect(await screen.findByText(/Проверьте список заказов/)).toBeTruthy();
+    expect(saved).not.toHaveBeenCalled();
+    expect(product).toHaveValue('Лампа');
+  });
+
   it('only writes edited allowed fields, leaves payments intact and keeps the edit on a failed save', async () => {
     access.allowAll = false;
     update.mockRejectedValueOnce(new Error('Ошибка')).mockResolvedValueOnce({ data: { data: [order] } });

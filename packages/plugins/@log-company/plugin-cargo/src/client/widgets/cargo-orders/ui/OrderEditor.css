@@ -11,6 +11,12 @@
   container: cargo-order-editor / inline-size;
 }
 
+.cargo-order-editor-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  column-gap: 16px;
+}
+
 .cargo-order-editor-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

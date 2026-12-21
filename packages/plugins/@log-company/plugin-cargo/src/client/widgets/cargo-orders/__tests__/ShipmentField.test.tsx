@@ -49,14 +49,14 @@ describe('привязка поставки', () => {
     render(<ShipmentField onChange={change} />);
     fireEvent.click(screen.getByRole('button', { name: 'Привязать поставку' }));
     let modal = within(await screen.findByRole('dialog'));
-    expect((modal.getByRole('button', { name: 'Привязать', exact: true }) as HTMLButtonElement).disabled).toBe(true);
+    expect((modal.getByRole('button', { name: /^Привязать$/ }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(modal.getByRole('radio'));
     fireEvent.click(modal.getByRole('button', { name: 'Отмена' }));
     expect(change).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Привязать поставку' }));
     modal = within(await screen.findByRole('dialog'));
     fireEvent.click(modal.getByRole('radio'));
-    fireEvent.click(modal.getByRole('button', { name: 'Привязать', exact: true }));
+    fireEvent.click(modal.getByRole('button', { name: /^Привязать$/ }));
     expect(change).toHaveBeenCalledWith('502');
   });
 });
