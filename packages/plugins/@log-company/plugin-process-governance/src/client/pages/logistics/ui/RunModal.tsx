@@ -9,6 +9,7 @@
 
 import { Alert, Form, Input, Modal, Select, Tabs } from 'antd';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEmployeeOptions } from '../../../shared/lib';
 import { apiErrorMessage, isFormValidationError } from '../api/apiResponse';
 import { HistoryTable } from './HistoryTable';
 import type { LogisticsService } from '../api/LogisticsService';
@@ -21,6 +22,8 @@ interface RunFormValues {
   transportType: string;
   registrationNumber: string;
   departureCityId?: string;
+  managerId?: string;
+  declarantId?: string;
   managerIds?: string[];
   declarantIds?: string[];
   parentRunIds?: string[];
@@ -69,6 +72,8 @@ export function RunModal({
       registrationNumber: run?.registrationNumber,
       transportType: run?.transportType,
       departureCityId: run?.departureCity?.id,
+      managerId: run?.manager?.id,
+      declarantId: run?.declarant?.id,
       managerIds: run?.managers.map((item) => item.id) || [],
       declarantIds: run?.declarants.map((item) => item.id) || [],
       parentRunIds: run?.parentRuns.map((item) => item.id) || [],
@@ -92,6 +97,8 @@ export function RunModal({
         registrationNumber: values.registrationNumber,
         transportType: values.transportType,
         departureCityId: values.departureCityId || null,
+        managerId: values.managerId || null,
+        declarantId: values.declarantId || null,
         managerIds: values.managerIds || [],
         declarantIds: values.declarantIds || [],
         parentRunIds: values.parentRunIds || [],
@@ -104,6 +111,8 @@ export function RunModal({
           ...savedRun,
           registrationNumber: input.registrationNumber,
           departureCity: referenceData.departureCities.find((item) => item.id === input.departureCityId) || null,
+          manager: referenceData.users.find((item) => item.id === input.managerId) || null,
+          declarant: referenceData.users.find((item) => item.id === input.declarantId) || null,
           managers: referenceData.users.filter((item) => input.managerIds.includes(item.id)),
           declarants: referenceData.users.filter((item) => input.declarantIds.includes(item.id)),
           parentRuns: runs
@@ -138,6 +147,10 @@ export function RunModal({
   };
 
   const userOptions = referenceData.users.map((item) => ({ value: item.id, label: item.label }));
+  const managers = useEmployeeOptions(form, 'managerId', userOptions);
+  const manager = useEmployeeOptions(form, 'managerIds', userOptions);
+  const declarants = useEmployeeOptions(form, 'declarantId', userOptions);
+  const declarant = useEmployeeOptions(form, 'declarantIds', userOptions);
   const runOptions = useMemo(
     () =>
       runs
@@ -199,11 +212,17 @@ export function RunModal({
                     options={referenceData.departureCities.map((item) => ({ value: item.id, label: item.label }))}
                   />
                 </Form.Item>
-                <Form.Item name="managerIds" label="Менеджеры">
-                  <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={userOptions} />
+                <Form.Item name="managerId" label="Менеджер">
+                  <Select allowClear showSearch optionFilterProp="label" options={manager} />
                 </Form.Item>
-                <Form.Item name="declarantIds" label="Декларанты">
-                  <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={userOptions} />
+                <Form.Item name="managerIds" label="Дополнительный менеджер">
+                  <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={managers} />
+                </Form.Item>
+                <Form.Item name="declarantId" label="Декларант">
+                  <Select allowClear showSearch optionFilterProp="label" options={declarant} />
+                </Form.Item>
+                <Form.Item name="declarantIds" label="Дополнительный декларант">
+                  <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={declarants} />
                 </Form.Item>
                 <Form.Item name="parentRunIds" label="Исходное ТС для реэкспорта">
                   <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={runOptions} />

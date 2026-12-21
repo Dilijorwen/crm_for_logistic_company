@@ -89,6 +89,7 @@ async function mountUnifiedForm({
   withFold = false,
   editing = false,
   withContract = false,
+  employeeRole = '',
   restricted = false,
 } = {}) {
   const app = new Application();
@@ -151,11 +152,34 @@ async function mountUnifiedForm({
       uiSchema: { title: 'СВХ' },
     });
   }
+  const employeeFields = employeeRole ? [employeeRole, employeeRole + 's'] : [];
+  if (employeeRole) {
+    source?.addCollection({
+      name: 'users',
+      filterTargetKey: 'id',
+      titleField: 'nickname',
+      fields: [
+        { name: 'id', type: 'bigInt', interface: 'integer' },
+        { name: 'nickname', type: 'string', interface: 'input' },
+      ],
+    });
+  }
   source?.addCollection({
     name: 'transport_runs',
     filterTargetKey: 'id',
     fields: [
       { name: 'id', type: 'bigInt', interface: 'integer' },
+      ...employeeFields.map((name, index) => ({
+        name,
+        type: index ? 'belongsToMany' : 'belongsTo',
+        interface: index ? 'm2m' : 'm2o',
+        target: 'users',
+        targetKey: 'id',
+        uiSchema: {
+          title: name,
+          'x-component-props': { multiple: Boolean(index), fieldNames: { value: 'id', label: 'nickname' } },
+        },
+      })),
       {
         name: 'shipments',
         type: 'belongsToMany',
@@ -342,6 +366,11 @@ async function mountUnifiedForm({
         use: 'FormGridModel',
         subModels: {
           items: [
+            ...employeeFields.map((name) => ({
+              use: 'FormItemModel',
+              stepParams: { fieldSettings: { init: field(name) } },
+              subModels: { field: { use: 'LogisticsWorkspaceScopedSelectFieldModel' } },
+            })),
             ...(vehicles
               ? [{ use: 'LogisticsWorkspaceVehicleSectionModel', props: { label: 'Основные данные' } }]
               : []),
@@ -397,6 +426,10 @@ async function mountUnifiedForm({
         vehicles: processVehicles,
       };
       return { data: { data: [], meta: { workspace: { trips: [trip] } } } };
+    }
+    if (employeeRole && url.includes('users:list')) {
+      const data = ['Первый', 'Второй', 'Третий'].map((nickname, index) => ({ id: index + 1, nickname }));
+      return { data: { data, meta: { count: data.length, page: 1, pageSize: 40 } } };
     }
     if (url.includes('contracts:list')) {
       return { data: { data: [], meta: { count: 0, page: 1, pageSize: 40 } } };
@@ -904,6 +937,33 @@ describe('FlowEngine permissions and shared native detach action', () => {
     fireEvent.click(section);
     expect(model.form.getFieldValue(['shipments', 0, 'invoice_number'])).toBe('INV-FOLD');
   });
+
+  it.each(['manager', 'declarant'])(
+    'excludes the other %s assignment from the native dropdown and restores cleared choices',
+    async (employeeRole) => {
+      const { model } = await mountUnifiedForm({ employeeRole });
+      await waitFor(() => expect(screen.getAllByRole('combobox')).toHaveLength(2));
+      const [main, additional] = screen.getAllByRole('combobox');
+      const dropdown = () => document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+      act(() => model.form.setFieldValue(employeeRole, { id: '1', nickname: 'Первый' }));
+      fireEvent.mouseDown(additional);
+      await waitFor(() => expect(dropdown()).toHaveTextContent('Второй'));
+      expect(dropdown()).not.toHaveTextContent('Первый');
+      act(() => model.form.setFieldValue(employeeRole, null));
+      await waitFor(() => expect(dropdown()).toHaveTextContent('Первый'));
+      fireEvent.keyDown(additional, { key: 'Escape', code: 'Escape', keyCode: 27 });
+      act(() =>
+        model.form.setFieldValue(employeeRole + 's', [
+          { id: '2', nickname: 'Второй' },
+          { id: 3, nickname: 'Третий' },
+        ]),
+      );
+      fireEvent.mouseDown(main);
+      await waitFor(() => expect(dropdown()).toHaveTextContent('Первый'));
+      expect(dropdown()).not.toHaveTextContent('Второй');
+      expect(dropdown()).not.toHaveTextContent('Третий');
+    },
+  );
 
   it('filters contracts by the importer of each shipment in the native selector', async () => {
     const { model, request } = await mountUnifiedForm({ withContract: true });

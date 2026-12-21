@@ -101,6 +101,8 @@ describe('LogisticsService', () => {
     await service.createRun({
       registrationNumber: 'AB123CD',
       departureCityId: '20',
+      managerId: '1',
+      declarantId: null,
       managerIds: ['2', '3'],
       declarantIds: [],
       parentRunIds: ['99'],
@@ -110,6 +112,8 @@ describe('LogisticsService', () => {
       values: {
         registration_number_input: 'AB123CD',
         departure_city: { id: '20' },
+        manager: { id: '1' },
+        declarant: null,
         managers: [{ id: '2' }, { id: '3' }],
         declarants: [],
         parent_runs: [{ id: '99' }],

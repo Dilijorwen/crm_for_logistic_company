@@ -67,8 +67,16 @@ const columnDefinitions: Record<WorkspaceColumn, TableColumnsType<LogisticsWorkI
     width: 180,
     render: (_, item) => item.run.departureCity?.label || '—',
   },
-  managers: { title: 'Менеджеры', width: 190, render: (_, item) => referenceNames(item.run.managers) },
-  declarants: { title: 'Декларанты', width: 190, render: (_, item) => referenceNames(item.run.declarants) },
+  managers: {
+    title: 'Менеджеры',
+    width: 190,
+    render: (_, item) => referenceNames([...(item.run.manager ? [item.run.manager] : []), ...item.run.managers]),
+  },
+  declarants: {
+    title: 'Декларанты',
+    width: 190,
+    render: (_, item) => referenceNames([...(item.run.declarant ? [item.run.declarant] : []), ...item.run.declarants]),
+  },
   parentRuns: {
     title: 'Исходное ТС для реэкспорта',
     width: 180,

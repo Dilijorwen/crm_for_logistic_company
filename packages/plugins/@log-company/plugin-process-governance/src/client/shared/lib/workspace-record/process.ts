@@ -36,6 +36,8 @@ export async function fetchWorkspaceProcess(api: Pick<APIClient, 'resource'>, ru
       'registration_number',
       'transport_type',
       'departure_city_name',
+      'manager_name',
+      'declarant_name',
       'manager_names',
       'declarant_names',
       'shipment_number',

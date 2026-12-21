@@ -60,6 +60,8 @@ export interface TransportRunRecord {
   createdAt: string;
   registrationNumber: string;
   departureCity: ReferenceRecord | null;
+  manager?: ReferenceRecord | null;
+  declarant?: ReferenceRecord | null;
   managers: ReferenceRecord[];
   declarants: ReferenceRecord[];
   parentRuns: ReferenceRecord[];
@@ -81,6 +83,8 @@ export interface RunMutationInput {
   transportType?: string;
   registrationNumber: string;
   departureCityId: Identifier | null;
+  managerId?: Identifier | null;
+  declarantId?: Identifier | null;
   managerIds: Identifier[];
   declarantIds: Identifier[];
   parentRunIds: Identifier[];

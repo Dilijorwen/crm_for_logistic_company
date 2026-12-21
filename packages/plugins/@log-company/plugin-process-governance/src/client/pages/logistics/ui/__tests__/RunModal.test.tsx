@@ -22,6 +22,8 @@ const stored = normalizeRun({
   registration_number_input: 'T123',
   transport_type: 'rail',
   departure_city: { id: '4', name: 'Чита' },
+  manager: { id: '17', nickname: 'Основной менеджер' },
+  declarant: { id: '18', nickname: 'Основной декларант' },
   managers: [{ id: '7', nickname: 'Менеджер' }],
   declarants: [{ id: '8', nickname: 'Декларант' }],
   parent_runs: [{ id: '41', run_number: 13 }],
@@ -48,7 +50,12 @@ function setup(record: typeof stored | null, initialTab: 'run' | 'shipments' = '
           chineseClients: [],
           customsWarehouses: [],
           contracts: [],
-          users: [...stored.managers, ...stored.declarants],
+          users: [
+            ...(stored.manager ? [stored.manager] : []),
+            ...(stored.declarant ? [stored.declarant] : []),
+            ...stored.managers,
+            ...stored.declarants,
+          ],
           departureCities: [{ id: '4', label: 'Чита' }],
         }}
         service={service}
@@ -88,6 +95,22 @@ function submitNewRun() {
 describe('RunModal', () => {
   afterEach(cleanup);
 
+  it.each([
+    ['Менеджер', 'Основной менеджер', 'Дополнительный менеджер'],
+    ['Декларант', 'Основной декларант', 'Дополнительный декларант'],
+  ])('does not offer an existing %s twice', async (role, current, extra) => {
+    setup(stored);
+    const dropdown = () => document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+    const additional = await screen.findByLabelText(extra);
+    fireEvent.mouseDown(additional);
+    await waitFor(() => expect(dropdown()).toHaveTextContent(role));
+    expect(dropdown()).not.toHaveTextContent(current);
+    fireEvent.keyDown(additional, { key: 'Escape', code: 'Escape', keyCode: 27 });
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: role }));
+    await waitFor(() => expect(dropdown()).toHaveTextContent(current));
+    expect(dropdown()).not.toHaveTextContent(role);
+  });
+
   it.each([false, true])('preserves all run fields when saving directly from Shipments (reopen=%s)', async (reopen) => {
     const { update, show } = setup(reopen ? parent : stored, 'shipments');
     if (reopen) {
@@ -102,6 +125,8 @@ describe('RunModal', () => {
       transportType: 'rail',
       registrationNumber: 'T123',
       departureCityId: '4',
+      managerId: '17',
+      declarantId: '18',
       managerIds: ['7'],
       declarantIds: ['8'],
       parentRunIds: ['41'],

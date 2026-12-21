@@ -44,8 +44,10 @@ function fixture() {
     shipment_number: v.id === '990' ? 8 : 2,
     chinese_client_name: v.id === '990' ? 'Бета' : 'Альфа',
     departure_city_name: 'Харбин',
-    manager_names: 'Олег Денисов',
-    declarant_names: 'Илья Миронов',
+    manager_name: 'Олег Денисов',
+    manager_names: 'Анна Волкова, Пётр Иванов',
+    declarant_name: 'Илья Миронов',
+    declarant_names: null,
   }));
   const selectRun = vi.fn();
   const navigateTo = vi.fn();
@@ -337,7 +339,9 @@ it('показывает в составе все доступные ТС и к�
       fields: expect.arrayContaining([
         'registration_number',
         'departure_city_name',
+        'manager_name',
         'manager_names',
+        'declarant_name',
         'declarant_names',
         'declaration_number',
         'application_number',
@@ -358,7 +362,9 @@ it('показывает в составе все доступные ТС и к�
   expect(panel.getByText(/Бета/)).toBeVisible();
   expect(panel.getByText('Автомобильная перевозка')).toBeVisible();
   expect(screen.getByRole('complementary')).toHaveTextContent('Менеджер · Олег Денисов');
+  expect(screen.getByRole('complementary')).toHaveTextContent('Дополнительный менеджер · Анна Волкова, Пётр Иванов');
   expect(screen.getByRole('complementary')).toHaveTextContent('Декларант · Илья Миронов');
+  expect(panel.queryByText(/Дополнительный декларант/)).toBeNull();
   expect(screen.getByRole('complementary')).toHaveTextContent('Город отправления · Харбин');
   expect(panel.queryByText('М 582 РТ25')).toBeNull();
   expect(panel.queryByRole('link')).toBeNull();

@@ -62,7 +62,16 @@ export class WorkspaceSummaryApi {
     const results = await Promise.allSettled([
       this.api.resource('transport_runs').get({
         filterByTk: runId,
-        appends: ['managers', 'declarants', 'parent_runs', 'parent_runs.vehicle', 'child_runs', 'child_runs.vehicle'],
+        appends: [
+          'manager',
+          'managers',
+          'declarant',
+          'declarants',
+          'parent_runs',
+          'parent_runs.vehicle',
+          'child_runs',
+          'child_runs.vehicle',
+        ],
       }),
       this.api.resource('transport_runs.shipments', runId).list({
         paginate: false,
@@ -86,8 +95,8 @@ export class WorkspaceSummaryApi {
     );
     const run = object(runResponse?.data?.data);
     return {
-      managers: people(run.managers),
-      declarants: people(run.declarants),
+      managers: people([...(run.manager ? [run.manager] : []), ...items(run.managers)]),
+      declarants: people([...(run.declarant ? [run.declarant] : []), ...items(run.declarants)]),
       parents: runs(run.parent_runs),
       children: runs(run.child_runs),
       shipments: items(shipmentsResponse?.data?.data).map((item) => ({

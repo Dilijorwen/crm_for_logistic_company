@@ -50,10 +50,18 @@ export function filterLogisticsWorkItems(
     if (filters.status && item.shipment?.status !== filters.status) {
       return false;
     }
-    if (filters.managerId && !item.run.managers.some((manager) => manager.id === filters.managerId)) {
+    if (
+      filters.managerId &&
+      item.run.manager?.id !== filters.managerId &&
+      !item.run.managers.some((manager) => manager.id === filters.managerId)
+    ) {
       return false;
     }
-    if (filters.declarantId && !item.run.declarants.some((declarant) => declarant.id === filters.declarantId)) {
+    if (
+      filters.declarantId &&
+      item.run.declarant?.id !== filters.declarantId &&
+      !item.run.declarants.some((declarant) => declarant.id === filters.declarantId)
+    ) {
       return false;
     }
     if (!search) {
@@ -70,6 +78,8 @@ function searchableValues(item: LogisticsWorkItem): string[] {
     String(item.run.runNumber),
     item.run.registrationNumber,
     item.run.departureCity?.label || '',
+    item.run.manager?.label || '',
+    item.run.declarant?.label || '',
     ...item.run.managers.map((manager) => manager.label),
     ...item.run.declarants.map((declarant) => declarant.label),
     shipment ? String(shipment.shipmentNumber) : '',

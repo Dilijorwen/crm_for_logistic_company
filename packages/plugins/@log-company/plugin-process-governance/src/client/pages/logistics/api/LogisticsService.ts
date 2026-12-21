@@ -138,6 +138,8 @@ export function normalizeRun(value: Record<string, unknown>): TransportRunRecord
     createdAt: stringValue(value.createdAt),
     registrationNumber: stringValue(value.registration_number_input) || stringValue(vehicle.registration_number),
     departureCity: reference(value.departure_city, ['name', 'title']),
+    manager: reference(value.manager, ['nickname', 'username']),
+    declarant: reference(value.declarant, ['nickname', 'username']),
     managers: references(value.managers, ['nickname', 'username']),
     declarants: references(value.declarants, ['nickname', 'username']),
     parentRuns: references(value.parent_runs, ['run_number']),
@@ -197,7 +199,16 @@ export class LogisticsService {
       paginate: false,
       sort: ['-run_number'],
       fields: ['id', 'run_number', 'transport_type', 'createdAt', 'registration_number_input'],
-      appends: ['vehicle', 'departure_city', 'managers', 'declarants', 'parent_runs', 'shipments'],
+      appends: [
+        'vehicle',
+        'departure_city',
+        'manager',
+        'managers',
+        'declarant',
+        'declarants',
+        'parent_runs',
+        'shipments',
+      ],
     });
     return responseRecords(response)
       .map(normalizeRun)
@@ -208,7 +219,16 @@ export class LogisticsService {
     const response: unknown = await this.api.resource('transport_runs').get({
       filterByTk: runId,
       fields: ['id', 'run_number', 'transport_type', 'createdAt', 'registration_number_input'],
-      appends: ['vehicle', 'departure_city', 'managers', 'declarants', 'parent_runs', 'shipments'],
+      appends: [
+        'vehicle',
+        'departure_city',
+        'manager',
+        'managers',
+        'declarant',
+        'declarants',
+        'parent_runs',
+        'shipments',
+      ],
     });
     const run = normalizeRun(responseRecord(response));
     if (!run.id) throw new Error('ТС не найдено или недоступно. Обновите рабочий список.');
@@ -309,6 +329,8 @@ export class LogisticsService {
       registration_number_input: input.registrationNumber,
       transport_type: input.transportType,
       departure_city: association(input.departureCityId),
+      ...(input.managerId !== undefined && { manager: association(input.managerId) }),
+      ...(input.declarantId !== undefined && { declarant: association(input.declarantId) }),
       managers: associations(input.managerIds),
       declarants: associations(input.declarantIds),
       parent_runs: associations(input.parentRunIds),

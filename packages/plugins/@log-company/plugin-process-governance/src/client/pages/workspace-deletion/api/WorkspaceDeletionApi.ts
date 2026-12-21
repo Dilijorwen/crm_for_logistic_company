@@ -104,7 +104,16 @@ export class WorkspaceDeletionApi {
       workspaceGroupByRun: true,
       page,
       pageSize: deletionPageSize,
-      fields: ['id', 'registration_number', 'manager_names', 'declarant_names', 'transport_type', 'shipment_number'],
+      fields: [
+        'id',
+        'registration_number',
+        'manager_name',
+        'manager_names',
+        'declarant_name',
+        'declarant_names',
+        'transport_type',
+        'shipment_number',
+      ],
     });
     const { data, meta } = response.data as {
       data: WorkspaceRow[];
@@ -168,8 +177,8 @@ export class WorkspaceDeletionApi {
         id,
         number: text(row.registration_number),
         transport: TRANSPORT_TYPE_LABELS[row.transport_type as TransportType] ?? text(row.transport_type),
-        managers: text(row.manager_names),
-        declarants: text(row.declarant_names),
+        managers: text([row.manager_name, row.manager_names].filter(Boolean).join(', ')),
+        declarants: text([row.declarant_name, row.declarant_names].filter(Boolean).join(', ')),
         blockReason: reasonFor(id, reasons),
         processNumber,
         cardNumbers: trip?.cardNumbers,
@@ -190,8 +199,8 @@ export class WorkspaceDeletionApi {
       page,
       pageSize: deletionPageSize,
       sort: ['-run_number', '-id'],
-      appends: ['managers', 'declarants'],
-      fields: ['id', 'transport_type', 'registration_number_input', 'managers', 'declarants'],
+      appends: ['manager', 'managers', 'declarant', 'declarants'],
+      fields: ['id', 'transport_type', 'registration_number_input', 'manager', 'managers', 'declarant', 'declarants'],
     });
     const result: WireRow[] = data.data;
     if (!result.length) return { rows: [], total: Number(data.meta?.count ?? 0) };
@@ -203,8 +212,8 @@ export class WorkspaceDeletionApi {
       id: String(row.id),
       number: text(row.registration_number_input),
       transport: TRANSPORT_TYPE_LABELS[row.transport_type as TransportType] ?? text(row.transport_type),
-      managers: names(row.managers, (person) => person.nickname || person.username),
-      declarants: names(row.declarants, (person) => person.nickname || person.username),
+      managers: names([row.manager, row.managers].flat(), (person) => person.nickname || person.username),
+      declarants: names([row.declarant, row.declarants].flat(), (person) => person.nickname || person.username),
       blockReason: reasonFor(String(row.id), availability.runs),
     }));
     return { rows: rows.map((run) => ({ runs: [run] })), total: Number(data.meta?.count ?? rows.length) };

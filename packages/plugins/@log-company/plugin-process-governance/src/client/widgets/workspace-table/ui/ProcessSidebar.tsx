@@ -29,13 +29,18 @@ import { rowText, transportIcon } from './WorkspaceRunHeader';
 function VehicleDetails({ row, trip, id }: { row: WorkspaceRow; trip: WorkspaceTrip; id: string }) {
   return (
     <Space direction="vertical" size={4} style={{ width: '100%' }}>
-      {['departure_city_name', 'manager_names', 'declarant_names'].map(
-        (field, index) =>
-          field in row && (
+      {[
+        ['departure_city_name', 'Город отправления'],
+        ['manager_name', 'Менеджер'],
+        ['manager_names', 'Дополнительный менеджер'],
+        ['declarant_name', 'Декларант'],
+        ['declarant_names', 'Дополнительный декларант'],
+      ].map(
+        ([field, label]) =>
+          field in row &&
+          (!field.endsWith('_names') || Boolean(row[field])) && (
             <div key={field}>
-              <Typography.Text type="secondary">
-                {['Город отправления', 'Менеджер', 'Декларант'][index]} ·{' '}
-              </Typography.Text>
+              <Typography.Text type="secondary">{label} · </Typography.Text>
               {rowText(row, field)}
             </div>
           ),
