@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createMockDatabase, type Database } from '@nocobase/database';
+import { createMockDatabase, type Database, type Model } from '@nocobase/database';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import shipments from '../../../collections/shipments';
 import logisticsWorkItems from '../../../collections/logisticsWorkItems';
@@ -78,7 +78,9 @@ describe('workspace field presentation from source metadata', () => {
         },
       });
     }
-    const sourceBefore = (await fields.find({ filter: { collectionName: 'shipments' } })).map((row) => row.toJSON());
+    const sourceBefore = (await fields.find({ filter: { collectionName: 'shipments' } })).map((row: Model) =>
+      row.toJSON(),
+    );
     await db.sequelize.transaction(async (transaction) => {
       await synchronizeWorkspaceFieldPresentation(db, transaction);
       await synchronizeWorkspaceFieldPresentation(db, transaction);
@@ -93,7 +95,7 @@ describe('workspace field presentation from source metadata', () => {
         uiSchema: { ...source.get('options').uiSchema, title: 'Мой заголовок' },
       });
     }
-    expect((await fields.find({ filter: { collectionName: 'shipments' } })).map((row) => row.toJSON())).toEqual(
+    expect((await fields.find({ filter: { collectionName: 'shipments' } })).map((row: Model) => row.toJSON())).toEqual(
       sourceBefore,
     );
   });

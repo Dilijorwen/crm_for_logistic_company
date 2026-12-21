@@ -52,7 +52,7 @@ describe('logistics collection metadata', () => {
       writableView: false,
       titleField: 'shipment_number',
     });
-    expect(logisticsWorkItems.fields.map((field) => field.name)).toEqual(
+    expect(logisticsWorkItems.fields?.map((field) => field.name)).toEqual(
       expect.arrayContaining([
         'run_number',
         'registration_number',
@@ -84,21 +84,21 @@ describe('logistics collection metadata', () => {
   it('uses the shipment number as title and hides the technical vehicle relation', () => {
     expect(shipments.titleField).toBe('shipment_number');
     expect(shipments.fields?.some((field) => field.name === 'display_name')).toBe(false);
-    expect(transportRuns.fields.find((field) => field.name === 'vehicle')?.hidden).toBe(true);
-    expect(transportRuns.fields.find((field) => field.name === 'vehicle_id')?.hidden).toBe(true);
+    expect(transportRuns.fields?.find((field) => field.name === 'vehicle')?.hidden).toBe(true);
+    expect(transportRuns.fields?.find((field) => field.name === 'vehicle_id')?.hidden).toBe(true);
   });
 
   it('stores the optional-selection status on shipments instead of runs', () => {
-    const status = shipments.fields.find((field) => field.name === 'status');
+    const status = shipments.fields?.find((field) => field.name === 'status');
 
     expect(status).toMatchObject({ allowNull: false, defaultValue: 'queue' });
     expect(status?.validation).toBeUndefined();
     expect(status?.uiSchema?.required).toBeUndefined();
-    expect(transportRuns.fields.some((field) => field.name === 'status')).toBe(false);
+    expect(transportRuns.fields?.some((field) => field.name === 'status')).toBe(false);
   });
 
   it('accepts a comma or a dot in every double shipment field', () => {
-    const doubleFields = shipments.fields.filter((field) => field.type === 'double');
+    const doubleFields = shipments.fields?.filter((field) => field.type === 'double') ?? [];
     expect(doubleFields).toHaveLength(6);
     for (const field of doubleFields) {
       expect(field.uiSchema?.['x-component-props']).toEqual(expect.objectContaining({ decimalSeparator: ',' }));

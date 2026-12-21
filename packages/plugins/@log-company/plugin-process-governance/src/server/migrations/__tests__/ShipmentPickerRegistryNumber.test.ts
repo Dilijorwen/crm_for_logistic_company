@@ -9,14 +9,17 @@
 
 import { expect, it } from 'vitest';
 import { workspaceUnifiedShipmentPicker } from '../../infrastructure/metadata/WorkspaceAssociatedShipmentsTree';
-import { workspaceColumn, type WorkspaceFlowTree } from '../../infrastructure/metadata/LogisticsWorkspaceNativeModels';
+import { workspaceColumn } from '../../infrastructure/metadata/LogisticsWorkspaceNativeModels';
 import { pickerColumnPatch } from '../20261218040000-shipment-picker-registry-number';
 
 it('в выборе существующей ДТ подписывает сквозной номер как номер в реестре', () => {
   const picker = workspaceUnifiedShipmentPicker('lcwsrunformunifiedshipmentfield');
-  const [table] = picker.subModels.items as WorkspaceFlowTree[];
-  const [number] = table.subModels.columns as WorkspaceFlowTree[];
-  expect(number.props.title).toBe('№ в реестре');
+  const tables = picker.subModels?.items;
+  if (!Array.isArray(tables)) throw new Error('Missing picker tables');
+  const columns = tables[0].subModels?.columns;
+  if (!Array.isArray(columns)) throw new Error('Missing picker columns');
+  const [number] = columns;
+  expect(number.props?.title).toBe('№ в реестре');
   expect(number.stepParams).toMatchObject({
     fieldSettings: { init: { fieldPath: 'shipment_number' } },
     tableColumnSettings: { title: { title: '№ в реестре' } },

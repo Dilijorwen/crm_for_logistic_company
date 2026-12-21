@@ -8,8 +8,15 @@
  */
 
 import type { Context } from '@nocobase/actions';
-import { createMockDatabase, type Database, type MigrationContext, type Transaction } from '@nocobase/database';
+import {
+  createMockDatabase,
+  type BelongsToManyRepository,
+  type Model,
+  type Database,
+  type Transaction,
+} from '@nocobase/database';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { migrationContext } from './migrationContext';
 import { DeleteWorkspaceShipments } from '../../application/logistics/DeleteWorkspaceShipments';
 import type { planTripNumbers } from '../../domain/logistics/TransportTrips';
 import { NocoBaseWorkspaceDeletion } from '../../infrastructure/persistence/nocobase/NocoBaseWorkspaceDeletion';
@@ -107,10 +114,10 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     if (db) await db.close();
   });
   it('backfills, attaches, merges and splits without partial changes on rollback', async () => {
-    const migration = new Migration({ db } as MigrationContext);
+    const migration = new Migration(migrationContext(db));
     await migration.up();
     await migration.up();
-    const cards = new ProcessCardMigration({ db } as MigrationContext);
+    const cards = new ProcessCardMigration(migrationContext(db));
     await cards.up();
     await cards.up();
     await db.sequelize.query(`
@@ -138,7 +145,7 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     const links = db.getRepository('transport_run_shipments');
     const attach = (id: number, shipment: number) =>
       links.create({ values: { transport_run_id: id, shipment_id: shipment } });
-    const shipments = db.getRepository('transport_runs.shipments', 104);
+    const shipments = db.getRepository<BelongsToManyRepository>('transport_runs.shipments', 104);
     await shipments.add(20);
     expect((await numbers()).get('104')).toBe(1);
     await shipments.remove(20);
@@ -175,7 +182,7 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
         vehicles: [4, 2, 1].map((n) => ({ id: String(100 + n), run_number: n, sourceIds: [], shipmentIds: ['20'] })),
       },
     ]);
-    const processes = new ProcessMigration({ db } as MigrationContext);
+    const processes = new ProcessMigration(migrationContext(db));
     await processes.up();
     await processes.up();
     await db.sequelize.transaction(async (transaction) => {
@@ -196,7 +203,7 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
           }),
         );
         const tripNumbers = await readTripNumbers(db, transaction);
-        const ids = created.map((row) => tripNumbers.get(String(row.get('id'))));
+        const ids = created.map((row: Model) => tripNumbers.get(String(row.get('id'))));
         expect(ids[0]).toBeGreaterThan(1);
         expect(ids).toEqual([ids[0], ids[0], ids[0]]);
         throw new Error('rollback batch');
@@ -262,9 +269,9 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
   });
 
   async function createProcess(size: number) {
-    await new Migration({ db } as MigrationContext).up();
-    await new ProcessCardMigration({ db } as MigrationContext).up();
-    await new ProcessMigration({ db } as MigrationContext).up();
+    await new Migration(migrationContext(db)).up();
+    await new ProcessCardMigration(migrationContext(db)).up();
+    await new ProcessMigration(migrationContext(db)).up();
     const card = await db.getRepository('shipments').create({ values: { shipment_number: 50 } });
     const shipmentId = String(card.get('id'));
     const runIds: string[] = [];
@@ -329,7 +336,7 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
       values: { shipments: [{ shipment_number: 51 }] },
       updateAssociationValues: ['shipments'],
     });
-    const cards = await db.getRepository('transport_runs.shipments', runId).find();
+    const cards = await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', runId).find();
     expect(cards).toHaveLength(1);
     expect(String(cards[0].get('id'))).not.toBe(shipmentId);
     const numbers = await db.sequelize.transaction((transaction) => readTripNumbers(db, transaction));
@@ -355,8 +362,8 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
         updateAssociationValues: ['shipments'],
       }),
     ).rejects.toThrow('новую карточку ДТ');
-    const cards = await db.getRepository('transport_runs.shipments', runId).find();
-    expect(cards.map((card) => String(card.get('id')))).toEqual([child.shipmentId]);
+    const cards = await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', runId).find();
+    expect(cards.map((card: Model) => String(card.get('id')))).toEqual([child.shipmentId]);
     expect(await db.sequelize.transaction((transaction) => readTripNumbers(db, transaction))).toEqual(before);
     expect(transfers).toEqual(earlierTransfers);
   });
@@ -367,7 +374,7 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
       const created = await creatingProcess.run({}, () =>
         runs.create({ values: [{ run_number: 201 }, { run_number: 202 }, { run_number: 203 }], transaction }),
       );
-      return created.map((row) => String(row.get('id')));
+      return created.map((row: Model) => String(row.get('id')));
     });
     const number = await db.sequelize.transaction(async (tx) => (await readTripNumbers(db, tx)).get(ids[0]));
     expect(number).toBeGreaterThan(0);
@@ -407,7 +414,7 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     expect(first.shipments).toEqual([{ id: shipmentId, number: '1', processNumber: String(number) }]);
     const added = await db.getRepository('shipments').create({ values: { shipment_number: 52 } });
     const newCard = String(added.get('id'));
-    await db.getRepository('transport_runs.shipments', runIds[1]).add(newCard);
+    await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', runIds[1]).add(newCard);
     await expect(deletion.executeSelection({ ...selection, expectedRevision: first.revision })).rejects.toMatchObject({
       code: 'SELECTION_CHANGED',
     });

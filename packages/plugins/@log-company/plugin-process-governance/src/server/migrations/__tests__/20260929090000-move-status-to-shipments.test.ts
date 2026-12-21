@@ -18,7 +18,7 @@ function setup(statusExists: boolean) {
     addColumn: vi.fn(async () => undefined),
     changeColumn: vi.fn(async () => undefined),
   };
-  const query = vi.fn(async () => undefined);
+  const query = vi.fn(async (_sql: string) => undefined);
   const update = vi.fn(async () => undefined);
   const fields = {
     findOne: vi.fn(async () => (statusExists ? { update } : null)),

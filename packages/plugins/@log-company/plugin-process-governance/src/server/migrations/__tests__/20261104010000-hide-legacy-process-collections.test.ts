@@ -9,6 +9,7 @@
 
 import { createMockDatabase, type Database } from '@nocobase/database';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { migrationContext } from './migrationContext';
 import Migration from '../20261104010000-hide-legacy-process-collections';
 import { LEGACY_PROCESS_COLLECTIONS } from '../../../shared/legacyProcessCollections';
 import processHistory from '../../collections/processHistory';
@@ -40,7 +41,7 @@ describe('legacy process collection archival', () => {
     });
     const comment = await db.getRepository('process_comments').create({ values: { text: 'Архивный комментарий' } });
     const before = comment.toJSON();
-    const migration = new Migration({ db });
+    const migration = new Migration(migrationContext(db));
     await migration.up();
     await migration.up();
     for (const name of LEGACY_PROCESS_COLLECTIONS) {
@@ -56,7 +57,7 @@ describe('legacy process collection archival', () => {
   });
 
   it('allows upgrading a database without legacy collection metadata', async () => {
-    await expect(new Migration({ db }).up()).resolves.toBeUndefined();
+    await expect(new Migration(migrationContext(db)).up()).resolves.toBeUndefined();
     expect(await db.getRepository('collections').count()).toBe(0);
   });
 });

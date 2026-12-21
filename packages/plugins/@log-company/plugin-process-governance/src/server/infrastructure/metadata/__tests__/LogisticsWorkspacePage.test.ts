@@ -7,11 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createMockDatabase, type Database } from '@nocobase/database';
-import flowModels from '../../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModels';
-import flowModelTreePath from '../../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModelTreePath';
-import { FlowSchemaModel } from '../../../../../../../@nocobase/plugin-flow-engine/src/server/model';
-import FlowModelRepository from '../../../../../../../@nocobase/plugin-flow-engine/src/server/repository';
+import { createMockDatabase, type Database, type Model } from '@nocobase/database';
+import {
+  registerFlowModels,
+  registerTestModels,
+  type FlowModelRepository,
+} from '../../../../../../__tests__/flowModels';
 import uiSchemas from '../../../../../../../@nocobase/plugin-ui-schema-storage/src/server/collections/uiSchemas';
 import uiSchemaTreePath from '../../../../../../../@nocobase/plugin-ui-schema-storage/src/server/collections/uiSchemaTreePath';
 import uiSchemaServerHooks from '../../../../../../../@nocobase/plugin-ui-schema-storage/src/server/collections/uiSchemaServerHooks';
@@ -43,11 +44,14 @@ import { configureWorkspaceViewLoading } from '../ConfigureWorkspaceViewLoading'
 import { refineWorkspacePresentation } from '../RefineWorkspacePresentation';
 import { WORKSPACE_SHIPMENT_VIEW_UID } from '../../../../shared/workspace';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { migrationContext } from '../../../migrations/__tests__/migrationContext';
 import {
   ensureLogisticsWorkspacePage,
   LOGISTICS_WORKSPACE_ROUTE_UID,
   LOGISTICS_WORKSPACE_TAB_UID,
 } from '../LogisticsWorkspacePage';
+
+type WorkspaceField = { stepParams: { fieldSettings: { init: { fieldPath: string } } } };
 
 describe('logistics workspace with the real FlowModelRepository', () => {
   let db: Database;
@@ -59,14 +63,13 @@ describe('logistics workspace with the real FlowModelRepository', () => {
 
   beforeEach(async () => {
     db = await createMockDatabase({ dialect: 'sqlite', storage: ':memory:' });
-    db.registerModels({ FlowSchemaModel, UiSchemaModel, ServerHookModel });
-    db.registerRepositories({ FlowModelRepository, UiSchemaRepository });
+    registerTestModels(db, { UiSchemaModel, ServerHookModel });
+    db.registerRepositories({ UiSchemaRepository });
     db.collection({ name: 'roles', autoGenId: false, fields: [{ type: 'string', name: 'name', primaryKey: true }] });
     db.collection(uiSchemaServerHooks);
     db.collection(uiSchemas);
     db.collection(uiSchemaTreePath);
-    db.collection(flowModels);
-    db.collection(flowModelTreePath);
+    registerFlowModels(db);
     db.collection({
       name: 'desktopRoutes',
       fields: [
@@ -138,9 +141,7 @@ describe('logistics workspace with the real FlowModelRepository', () => {
   it('adds one native shipment subform to each run editor and preserves the configured table actions', async () => {
     await installWorkspacePresentation(db);
     const table = await fullModel('lclogworkspacetable');
-    const migration = new ConfigureUnifiedWorkspace({ db } as ConstructorParameters<
-      typeof ConfigureUnifiedWorkspace
-    >[0]);
+    const migration = new ConfigureUnifiedWorkspace(migrationContext(db));
     await migration.up();
     await migration.up();
     const actions = (await fullModel('lclogworkspacetable')).subModels.actions;
@@ -149,7 +150,7 @@ describe('logistics workspace with the real FlowModelRepository', () => {
         .filter((action) => action.uid !== 'lcwsdeleteshipment')
         .map(({ uid, use, props, stepParams }) => ({ uid, use, props, stepParams }));
     expect(toolbarSettings(actions)).toEqual(toolbarSettings(table.subModels.actions));
-    expect(actions.find((action) => action.uid === 'lcwsdeleteshipment').props.iconOnly).toBe(true);
+    expect(actions.find((action: WorkspaceFlowTree) => action.uid === 'lcwsdeleteshipment').props.iconOnly).toBe(true);
     for (const uid of ['lcwscreaterun', 'lcwsrunform']) {
       const form = await fullModel(uid);
       expect(form.props.workspaceUnified).toBe(true);
@@ -160,7 +161,7 @@ describe('logistics workspace with the real FlowModelRepository', () => {
       expect(subform.stepParams.fieldSettings.init.fieldPath).toBe('shipments');
       expect(subform.subModels.field.use).toBe('LogisticsWorkspaceShipmentSubformModel');
       const fields = subform.subModels.field.subModels.grid.subModels.items;
-      const paths = fields.map((item) => item.stepParams.fieldSettings.init.fieldPath);
+      const paths = fields.map((item: WorkspaceField) => item.stepParams.fieldSettings.init.fieldPath);
       expect(paths.slice(0, 5)).toEqual([
         'shipments.status',
         'shipments.chinese_client',
@@ -178,102 +179,295 @@ describe('logistics workspace with the real FlowModelRepository', () => {
     await installWorkspacePresentation(db);
     await models.upsertModel({ uid: 'lcwsdeleteshipment', use: 'LogisticsWorkspaceBulkDeleteActionModel' });
     const associatedAction = await fullModel('lcwsrsdelete');
-    const migrate = new OpenWorkspaceDeletionPage({ db } as ConstructorParameters<typeof OpenWorkspaceDeletionPage>[0]);
+    const migrate = new OpenWorkspaceDeletionPage(migrationContext(db));
     await migrate.up();
     await migrate.up();
     expect((await fullModel('lcwsdeleteshipment')).use).toBe('LogisticsWorkspaceOpenDeletionActionModel');
     expect((await fullModel('lcwsrsdelete')).use).toBe(associatedAction.use);
   });
 
-  it('scopes native selectors across run and shipment forms while preserving other field settings', async () => {
-    await installWorkspacePresentation(db);
-    await new ConfigureUnifiedWorkspace({ db } as ConstructorParameters<typeof ConfigureUnifiedWorkspace>[0]).up();
-    const filter = (field: WorkspaceFlowTree) => field.stepParams?.selectSettings;
-    const existing = await fullModel('lcwscreaterununifiedshipmentdetailsf2input');
-    const original = existing.stepParams.selectSettings;
-    const other = { path: 'name', operator: '$ne', value: 'Скрыто' };
-    await models.upsertModel({
-      uid: existing.uid,
-      stepParams: {
-        ...existing.stepParams,
-        selectSettings: { ...original, dataScope: { filter: { logic: '$and', items: [other] } } },
-      },
+  describe('upgrades to an existing unified workspace', () => {
+    beforeEach(async () => {
+      await installWorkspacePresentation(db);
+      await new ConfigureUnifiedWorkspace(migrationContext(db)).up();
     });
-    const migration = new ConfigureWorkspaceSelectorScopes({ db } as ConstructorParameters<
-      typeof ConfigureWorkspaceSelectorScopes
-    >[0]);
-    await migration.up();
-    await migration.up();
-    const active = { path: 'is_active', operator: '$isTruly', value: true, noValue: true };
-    for (const uid of ['lcwscreaterun', 'lcwsrunform']) {
-      expect(filter(await fullModel(`${uid}f5input`))).toMatchObject({
-        dataScope: { filter: { logic: '$and', items: [{ path: 'roles.title', operator: '$eq', value: 'Декларант' }] } },
-      });
-      expect(filter(await fullModel(`${uid}unifiedshipmentdetailsf4input`))).toMatchObject({
-        dataScope: { filter: { logic: '$and', items: [active] } },
-      });
-      expect(filter(await fullModel(`${uid}unifiedshipmentdetailsf5input`))).toMatchObject({
-        dataScope: {
-          filter: {
-            logic: '$and',
-            items: [
-              { path: 'importers.id', operator: '$eq', value: '{{ ctx.item.value.company.id }}' },
-              { path: 'importers.id', operator: '$notEmpty', value: true },
-              active,
-            ],
-          },
-        },
-      });
-    }
-    expect(filter(await fullModel(existing.uid))).toMatchObject({
-      allowMultiple: { allowMultiple: true },
-      dataScope: { filter: { logic: '$and', items: [active, other] } },
-    });
-    for (const uid of ['lcwscreateship', 'lcwspagegeneral']) {
-      expect(filter(await fullModel(`${uid}f1input`))).toMatchObject({ dataScope: { filter: { items: [active] } } });
-      const contract = await fullModel(`${uid}f6input`);
-      expect(contract.use).toBe('LogisticsWorkspaceScopedSelectFieldModel');
-      expect(filter(contract)).toMatchObject({
-        dataScope: {
-          filter: {
-            items: [
-              { path: 'importers.id', operator: '$eq', value: '{{ ctx.formValues.company.id }}' },
-              { path: 'importers.id', operator: '$notEmpty', value: true },
-              active,
-            ],
-          },
-        },
-      });
-    }
-  });
 
-  it('uses the active-record scope for the native warehouse selectors', async () => {
-    await installWorkspacePresentation(db);
-    await new ConfigureUnifiedWorkspace({ db } as ConstructorParameters<typeof ConfigureUnifiedWorkspace>[0]).up();
-    const importerUid = 'lcwscreaterununifiedshipmentdetailsf4input';
-    const existingImporter = await fullModel(importerUid);
-    const uids = [
-      'lcwscreaterununifiedshipmentdetailsf6',
-      'lcwsrunformunifiedshipmentdetailsf6',
-      'lcwscreateshipf8',
-      'lcwspagecustomsf2',
-    ];
-    const migration = new ScopeWorkspaceCustomsWarehouses({ db } as ConstructorParameters<
-      typeof ScopeWorkspaceCustomsWarehouses
-    >[0]);
-    await migration.up();
-    await migration.up();
-    expect(await fullModel(importerUid)).toEqual(existingImporter);
-    for (const uid of uids) {
-      expect(await fullModel(`${uid}input`)).toMatchObject({
-        use: 'LogisticsWorkspaceScopedSelectFieldModel',
+    it('scopes native selectors across run and shipment forms while preserving other field settings', async () => {
+      const filter = (field: WorkspaceFlowTree) => field.stepParams?.selectSettings;
+      const existing = await fullModel('lcwscreaterununifiedshipmentdetailsf2input');
+      const original = existing.stepParams.selectSettings;
+      const other = { path: 'name', operator: '$ne', value: 'Скрыто' };
+      await models.upsertModel({
+        uid: existing.uid,
         stepParams: {
-          selectSettings: {
-            dataScope: { filter: { items: [{ path: 'is_active', operator: '$isTruly', value: true, noValue: true }] } },
-          },
+          ...existing.stepParams,
+          selectSettings: { ...original, dataScope: { filter: { logic: '$and', items: [other] } } },
         },
       });
-    }
+      const migration = new ConfigureWorkspaceSelectorScopes(migrationContext(db));
+      await migration.up();
+      await migration.up();
+      const active = { path: 'is_active', operator: '$isTruly', value: true, noValue: true };
+      for (const uid of ['lcwscreaterun', 'lcwsrunform']) {
+        expect(filter(await fullModel(`${uid}f5input`))).toMatchObject({
+          dataScope: {
+            filter: { logic: '$and', items: [{ path: 'roles.title', operator: '$eq', value: 'Декларант' }] },
+          },
+        });
+        expect(filter(await fullModel(`${uid}unifiedshipmentdetailsf4input`))).toMatchObject({
+          dataScope: { filter: { logic: '$and', items: [active] } },
+        });
+        expect(filter(await fullModel(`${uid}unifiedshipmentdetailsf5input`))).toMatchObject({
+          dataScope: {
+            filter: {
+              logic: '$and',
+              items: [
+                { path: 'importers.id', operator: '$eq', value: '{{ ctx.item.value.company.id }}' },
+                { path: 'importers.id', operator: '$notEmpty', value: true },
+                active,
+              ],
+            },
+          },
+        });
+      }
+      expect(filter(await fullModel(existing.uid))).toMatchObject({
+        allowMultiple: { allowMultiple: true },
+        dataScope: { filter: { logic: '$and', items: [active, other] } },
+      });
+      for (const uid of ['lcwscreateship', 'lcwspagegeneral']) {
+        expect(filter(await fullModel(`${uid}f1input`))).toMatchObject({ dataScope: { filter: { items: [active] } } });
+        const contract = await fullModel(`${uid}f6input`);
+        expect(contract.use).toBe('LogisticsWorkspaceScopedSelectFieldModel');
+        expect(filter(contract)).toMatchObject({
+          dataScope: {
+            filter: {
+              items: [
+                { path: 'importers.id', operator: '$eq', value: '{{ ctx.formValues.company.id }}' },
+                { path: 'importers.id', operator: '$notEmpty', value: true },
+                active,
+              ],
+            },
+          },
+        });
+      }
+    });
+
+    it('uses the active-record scope for the native warehouse selectors', async () => {
+      const importerUid = 'lcwscreaterununifiedshipmentdetailsf4input';
+      const existingImporter = await fullModel(importerUid);
+      const uids = [
+        'lcwscreaterununifiedshipmentdetailsf6',
+        'lcwsrunformunifiedshipmentdetailsf6',
+        'lcwscreateshipf8',
+        'lcwspagecustomsf2',
+      ];
+      const migration = new ScopeWorkspaceCustomsWarehouses(migrationContext(db));
+      await migration.up();
+      await migration.up();
+      expect(await fullModel(importerUid)).toEqual(existingImporter);
+      for (const uid of uids) {
+        expect(await fullModel(`${uid}input`)).toMatchObject({
+          use: 'LogisticsWorkspaceScopedSelectFieldModel',
+          stepParams: {
+            selectSettings: {
+              dataScope: {
+                filter: { items: [{ path: 'is_active', operator: '$isTruly', value: true, noValue: true }] },
+              },
+            },
+          },
+        });
+      }
+    });
+
+    it('puts shipments before run fields in both unified forms and preserves widths and documents', async () => {
+      await new ConsolidateRunEditor(migrationContext(db)).up();
+
+      const edit = await fullModel('lcwsrunformgrid');
+      const [runItems, shipmentItems] = edit.stepParams.gridSettings.grid.rows.details;
+      const runCell = { id: 'run', rows: [{ id: 'nested', cells: [{ id: 'fields', items: runItems }] }] };
+      const shipmentCell = { id: 'shipments', items: shipmentItems };
+      const savedLayout = { version: 2, rows: [{ id: 'details', cells: [runCell, shipmentCell], sizes: [9, 15] }] };
+      await models.upsertModel({
+        uid: edit.uid,
+        stepParams: {
+          ...edit.stepParams,
+          gridSettings: { grid: { ...edit.stepParams.gridSettings.grid, layout: savedLayout } },
+        },
+        props: { layout: savedLayout },
+      });
+
+      const migration = new SwapUnifiedFormColumns(migrationContext(db));
+      await migration.up();
+      await migration.up();
+
+      for (const formUid of ['lcwscreaterun', 'lcwsrunform']) {
+        const grid = await fullModel(`${formUid}grid`);
+        const layout = grid.stepParams.gridSettings.grid;
+        expect(layout.rows.details[0]).toEqual([`${formUid}unifiedshipment`]);
+        expect(layout.rows.details[1]).toContain(`${formUid}griddocuments`);
+        expect(layout.sizes.details).toEqual([14, 10]);
+      }
+      const updated = await fullModel(edit.uid);
+      const expected = { version: 2, rows: [{ id: 'details', cells: [shipmentCell, runCell], sizes: [15, 9] }] };
+      expect(updated.stepParams.gridSettings.grid.layout).toEqual(expected);
+      expect(updated.props.layout).toEqual(expected);
+      expect(updated.subModels).toEqual(edit.subModels);
+    });
+
+    it('puts run documents below the run fields and retires the separate shipment tab without losing its saved selector', async () => {
+      const migration = new ConsolidateRunEditor(migrationContext(db));
+      await migration.up();
+      await migration.up();
+      const page = await fullModel('lcwsrecordpage');
+      expect(page.subModels.tabs.map((tab: WorkspaceFlowTree) => tab.uid)).toEqual([
+        'lcwsruntab',
+        'lcwsruntreetab',
+        'lcwsrunhistorytab',
+        'lcwsrundiscussiontab',
+      ]);
+      expect((await fullModel('lcwsrsassociate')).use).toBe('LogisticsWorkspaceAssociateActionModel');
+      for (const uid of ['lcwsrunformgrid', 'lcwscreaterungrid']) {
+        const grid = await fullModel(uid);
+        const docsId = `${uid}documents`;
+        expect(grid.stepParams.gridSettings.grid.rows.details[0].at(-1)).toBe(docsId);
+        expect(grid.subModels.items.filter((item: WorkspaceFlowTree) => item.uid === docsId)).toMatchObject([
+          {
+            use: 'LogisticsWorkspaceRunDocumentsModel',
+            subModels: {
+              files: {
+                use: 'CompanyFilesBlockModel',
+                props: { source: 'auto' },
+                decoratorProps: { title: 'Документы рейса' },
+              },
+            },
+          },
+        ]);
+      }
+      const unifiedDocuments = new UseUnifiedDocumentsForRuns(migrationContext(db));
+      await unifiedDocuments.up();
+      await unifiedDocuments.up();
+      await new ProcessVehicleLabels(migrationContext(db)).up();
+      const trips = new TransportTrips(migrationContext(db));
+      await trips.up();
+      await trips.up();
+      for (const uid of ['lcwsrunformgrid', 'lcwscreaterungrid']) {
+        const wrapper = await fullModel(`${uid}documents`);
+        expect(wrapper.subModels.files).toMatchObject({
+          uid: `${uid}documentsfiles`,
+          use: 'ProcessDocumentsBlockModel',
+          decoratorProps: { title: 'Документы ТС' },
+        });
+      }
+      expect((await fullModel('lcwspagedocs')).use).toBe('ProcessDocumentsBlockModel');
+    });
+
+    it('upgrades the existing selector associations and preserves designer widths and field identities', async () => {
+      await new RefineUnifiedShipmentForm(migrationContext(db)).up();
+      const uid = 'lcwsrunformunifiedshipmentfieldpickertableref0';
+      await models.upsertModel({
+        uid,
+        props: { width: 290 },
+        stepParams: {
+          fieldSettings: { init: { collectionName: 'shipments', fieldPath: 'company.name', dataSourceKey: 'main' } },
+        },
+      });
+      await models.upsertModel({ uid: 'lcwsrunformf6input', use: 'RecordSelectFieldModel' });
+      const migration = new ProcessVehicleLabels(migrationContext(db));
+      await migration.up();
+      await migration.up();
+      const column = await fullModel(uid);
+      expect(column.props.width).toBe(290);
+      expect(column.stepParams.fieldSettings.init.fieldPath).toBe('company');
+      expect(column.stepParams.tableColumnSettings.title.title).toBe('Импортёр');
+      expect(column.subModels.field.props.titleField).toBe('name');
+      expect((await fullModel('lcwsrunformf6input')).use).toBe('ReexportVehicleFieldModel');
+    });
+
+    it('configures a native picker and moves invoice, customs and NTM fields into their original editors', async () => {
+      const migration = new RefineUnifiedShipmentForm(migrationContext(db));
+      const editUid = 'lcwsrunformunifiedshipmentfield';
+      const before = (await fullModel(editUid)).subModels.grid.subModels.items as WorkspaceFlowTree[];
+      await migration.up();
+      await migration.up();
+      const button = await fullModel('lcwsadd');
+      expect(button.stepParams.buttonSettings.general).toMatchObject({
+        title: 'Добавить процесс',
+        icon: 'PlusOutlined',
+      });
+      const oldTab = { pageTabSettings: { tab: { title: 'Транспортное средство', icon: 'CarOutlined' } } };
+      await models.upsertModel({ uid: 'lcwsruntab', stepParams: oldTab });
+      const sectionIds = ['lcwsrunformgridsection0', 'lcwscreaterungridsection0'];
+      for (const uid of sectionIds) await models.upsertModel({ uid, use: 'DividerItemModel' });
+      const originalSettings = (await fullModel(sectionIds[0])).stepParams;
+      const editor = new ProcessEditor(migrationContext(db));
+      await editor.up();
+      expect((await fullModel('lcwsruntab')).stepParams.pageTabSettings.tab).toEqual({
+        title: 'Процесс',
+        icon: 'CarOutlined',
+      });
+      await models.upsertModel({
+        uid: 'lcwsruntab',
+        stepParams: { pageTabSettings: { tab: { title: 'Мой процесс' } } },
+      });
+      await editor.up();
+      expect((await fullModel('lcwsruntab')).stepParams.pageTabSettings.tab.title).toBe('Мой процесс');
+      for (const uid of sectionIds) expect((await fullModel(uid)).use).toBe('LogisticsWorkspaceVehicleSectionModel');
+      expect((await fullModel(sectionIds[0])).stepParams).toEqual(originalSettings);
+      const upgrade = new WorkspaceProcesses(migrationContext(db));
+      await upgrade.up();
+      await upgrade.up();
+      expect((await fullModel('lcwsadd')).stepParams.buttonSettings.general).toMatchObject({
+        title: 'Создать процесс',
+        icon: 'PlusOutlined',
+      });
+      for (const uid of ['lcwscreaterununifiedshipmentfield', editUid]) {
+        const field = await fullModel(uid);
+        expect(field.stepParams.selectExitRecordSettings.openView).toEqual({ mode: 'dialog', size: 'large' });
+        const selector = field.subModels['grid-block'].subModels.items[0];
+        expect(selector.use).toBe('TableSelectModel');
+        expect(selector.stepParams.resourceSettings.init).toEqual({
+          dataSourceKey: 'main',
+          collectionName: 'shipments',
+        });
+        for (const [path, title] of Object.entries({
+          chinese_client: 'Китайские клиенты',
+          company: 'Импортёр',
+          contract_record: 'Контракт',
+          customs_warehouse: 'СВХ',
+        })) {
+          const column = selector.subModels.columns.find(
+            (entry: WorkspaceField) => entry.stepParams.fieldSettings.init.fieldPath === path,
+          );
+          expect(column.stepParams.tableColumnSettings).toMatchObject({
+            title: { title },
+            fieldNames: { label: 'name' },
+          });
+          expect(column.subModels.field.props.titleField).toBe('name');
+        }
+      }
+      const after = (await fullModel(editUid)).subModels.grid.subModels.items as WorkspaceFlowTree[];
+      const sections = after.filter((item) => item.use === 'LogisticsWorkspaceShipmentFoldGridModel');
+      expect(sections.map((item) => item.props?.workspaceSectionTitle)).toEqual([
+        'Инвойс и товары',
+        'Таможенное оформление',
+        'НТМ',
+      ]);
+      const nested = sections.flatMap((section) => {
+        const items = section.subModels?.items;
+        if (!Array.isArray(items)) throw new Error('Missing items in ' + section.uid);
+        return items;
+      });
+      expect([...after.filter((item) => !sections.includes(item)), ...nested].map((item) => item.uid).sort()).toEqual(
+        before.map((item) => item.uid).sort(),
+      );
+      for (const uid of ['lclogworkspacetable', 'lcwsrunshipments']) {
+        const table = await fullModel(uid);
+        const column = table.subModels.columns.find(
+          (item: WorkspaceField) => item.stepParams.fieldSettings?.init?.fieldPath === 'shipment_number',
+        );
+        expect(column.subModels.field.stepParams.displayFieldSettings.clickToOpen.clickToOpen).toBe(false);
+      }
+    });
   });
 
   it('registers the declarant comment in the designer only once', async () => {
@@ -289,7 +483,7 @@ describe('logistics workspace with the real FlowModelRepository', () => {
       ],
     });
     await db.sync();
-    const migration = new RegisterDeclarantComment({ db } as ConstructorParameters<typeof RegisterDeclarantComment>[0]);
+    const migration = new RegisterDeclarantComment(migrationContext(db));
     await migration.up();
     await migration.up();
     const fields = await db.getRepository('fields').find({ filter: { collectionName: 'shipments' } });
@@ -302,51 +496,12 @@ describe('logistics workspace with the real FlowModelRepository', () => {
     });
   });
 
-  it('puts shipments before run fields in both unified forms and preserves widths and documents', async () => {
-    await installWorkspacePresentation(db);
-    await new ConfigureUnifiedWorkspace({ db } as ConstructorParameters<typeof ConfigureUnifiedWorkspace>[0]).up();
-    await new ConsolidateRunEditor({ db } as ConstructorParameters<typeof ConsolidateRunEditor>[0]).up();
-
-    const edit = await fullModel('lcwsrunformgrid');
-    const [runItems, shipmentItems] = edit.stepParams.gridSettings.grid.rows.details;
-    const runCell = { id: 'run', rows: [{ id: 'nested', cells: [{ id: 'fields', items: runItems }] }] };
-    const shipmentCell = { id: 'shipments', items: shipmentItems };
-    const savedLayout = { version: 2, rows: [{ id: 'details', cells: [runCell, shipmentCell], sizes: [9, 15] }] };
-    await models.upsertModel({
-      uid: edit.uid,
-      stepParams: {
-        ...edit.stepParams,
-        gridSettings: { grid: { ...edit.stepParams.gridSettings.grid, layout: savedLayout } },
-      },
-      props: { layout: savedLayout },
-    });
-
-    const migration = new SwapUnifiedFormColumns({ db } as ConstructorParameters<typeof SwapUnifiedFormColumns>[0]);
-    await migration.up();
-    await migration.up();
-
-    for (const formUid of ['lcwscreaterun', 'lcwsrunform']) {
-      const grid = await fullModel(`${formUid}grid`);
-      const layout = grid.stepParams.gridSettings.grid;
-      expect(layout.rows.details[0]).toEqual([`${formUid}unifiedshipment`]);
-      expect(layout.rows.details[1]).toContain(`${formUid}griddocuments`);
-      expect(layout.sizes.details).toEqual([14, 10]);
-    }
-    const updated = await fullModel(edit.uid);
-    const expected = { version: 2, rows: [{ id: 'details', cells: [shipmentCell, runCell], sizes: [15, 9] }] };
-    expect(updated.stepParams.gridSettings.grid.layout).toEqual(expected);
-    expect(updated.props.layout).toEqual(expected);
-    expect(updated.subModels).toEqual(edit.subModels);
-  });
-
   it('enables column settings on existing shipment pickers without changing saved table columns', async () => {
     await installWorkspacePresentation(db);
     const uid = 'lcwsrsassoselecttable';
     await models.upsertModel({ uid, props: { oldSetting: true } });
     const before = await fullModel(uid);
-    const migration = new PersonalizeShipmentPickers({ db } as ConstructorParameters<
-      typeof PersonalizeShipmentPickers
-    >[0]);
+    const migration = new PersonalizeShipmentPickers(migrationContext(db));
     await migration.up();
     await migration.up();
 
@@ -360,12 +515,8 @@ describe('logistics workspace with the real FlowModelRepository', () => {
     await installWorkspacePresentation(db);
     await models.upsertModel({ uid: 'lcwsrunhistorytable', use: 'TableBlockModel' });
     await models.remove('lcwsrundiscussiontab');
-    const history = new UseCombinedWorkspaceHistory({ db } as ConstructorParameters<
-      typeof UseCombinedWorkspaceHistory
-    >[0]);
-    const discussion = new ConfigureSharedWorkspaceDiscussion({ db } as ConstructorParameters<
-      typeof ConfigureSharedWorkspaceDiscussion
-    >[0]);
+    const history = new UseCombinedWorkspaceHistory(migrationContext(db));
+    const discussion = new ConfigureSharedWorkspaceDiscussion(migrationContext(db));
     await history.up();
     await discussion.up();
     await discussion.up();
@@ -377,158 +528,6 @@ describe('logistics workspace with the real FlowModelRepository', () => {
     expect(await fullModel('lcwspagediscussion')).toMatchObject({ props: { workspaceDiscussion: 'shipment' } });
     const page = await fullModel('lcwsrecordpage');
     expect(page.subModels.tabs.filter((tab: WorkspaceFlowTree) => tab.uid === 'lcwsrundiscussiontab')).toHaveLength(1);
-  });
-
-  it('puts run documents below the run fields and retires the separate shipment tab without losing its saved selector', async () => {
-    await installWorkspacePresentation(db);
-    await new ConfigureUnifiedWorkspace({ db } as ConstructorParameters<typeof ConfigureUnifiedWorkspace>[0]).up();
-    const migration = new ConsolidateRunEditor({ db } as ConstructorParameters<typeof ConsolidateRunEditor>[0]);
-    await migration.up();
-    await migration.up();
-    const page = await fullModel('lcwsrecordpage');
-    expect(page.subModels.tabs.map((tab: WorkspaceFlowTree) => tab.uid)).toEqual([
-      'lcwsruntab',
-      'lcwsruntreetab',
-      'lcwsrunhistorytab',
-      'lcwsrundiscussiontab',
-    ]);
-    expect((await fullModel('lcwsrsassociate')).use).toBe('LogisticsWorkspaceAssociateActionModel');
-    for (const uid of ['lcwsrunformgrid', 'lcwscreaterungrid']) {
-      const grid = await fullModel(uid);
-      const docsId = `${uid}documents`;
-      expect(grid.stepParams.gridSettings.grid.rows.details[0].at(-1)).toBe(docsId);
-      expect(grid.subModels.items.filter((item: WorkspaceFlowTree) => item.uid === docsId)).toMatchObject([
-        {
-          use: 'LogisticsWorkspaceRunDocumentsModel',
-          subModels: {
-            files: {
-              use: 'CompanyFilesBlockModel',
-              props: { source: 'auto' },
-              decoratorProps: { title: 'Документы рейса' },
-            },
-          },
-        },
-      ]);
-    }
-    const unifiedDocuments = new UseUnifiedDocumentsForRuns({ db } as ConstructorParameters<
-      typeof UseUnifiedDocumentsForRuns
-    >[0]);
-    await unifiedDocuments.up();
-    await unifiedDocuments.up();
-    await new ProcessVehicleLabels({ db } as ConstructorParameters<typeof ProcessVehicleLabels>[0]).up();
-    const trips = new TransportTrips({ db } as ConstructorParameters<typeof TransportTrips>[0]);
-    await trips.up();
-    await trips.up();
-    for (const uid of ['lcwsrunformgrid', 'lcwscreaterungrid']) {
-      const wrapper = await fullModel(`${uid}documents`);
-      expect(wrapper.subModels.files).toMatchObject({
-        uid: `${uid}documentsfiles`,
-        use: 'ProcessDocumentsBlockModel',
-        decoratorProps: { title: 'Документы ТС' },
-      });
-    }
-    expect((await fullModel('lcwspagedocs')).use).toBe('ProcessDocumentsBlockModel');
-  });
-
-  it('upgrades the existing selector associations and preserves designer widths and field identities', async () => {
-    await installWorkspacePresentation(db);
-    await new ConfigureUnifiedWorkspace({ db } as ConstructorParameters<typeof ConfigureUnifiedWorkspace>[0]).up();
-    await new RefineUnifiedShipmentForm({ db } as ConstructorParameters<typeof RefineUnifiedShipmentForm>[0]).up();
-    const uid = 'lcwsrunformunifiedshipmentfieldpickertableref0';
-    await models.upsertModel({
-      uid,
-      props: { width: 290 },
-      stepParams: {
-        fieldSettings: { init: { collectionName: 'shipments', fieldPath: 'company.name', dataSourceKey: 'main' } },
-      },
-    });
-    await models.upsertModel({ uid: 'lcwsrunformf6input', use: 'RecordSelectFieldModel' });
-    const migration = new ProcessVehicleLabels({ db } as ConstructorParameters<typeof ProcessVehicleLabels>[0]);
-    await migration.up();
-    await migration.up();
-    const column = await fullModel(uid);
-    expect(column.props.width).toBe(290);
-    expect(column.stepParams.fieldSettings.init.fieldPath).toBe('company');
-    expect(column.stepParams.tableColumnSettings.title.title).toBe('Импортёр');
-    expect(column.subModels.field.props.titleField).toBe('name');
-    expect((await fullModel('lcwsrunformf6input')).use).toBe('ReexportVehicleFieldModel');
-  });
-
-  it('configures a native picker and moves invoice, customs and NTM fields into their original editors', async () => {
-    await installWorkspacePresentation(db);
-    await new ConfigureUnifiedWorkspace({ db } as ConstructorParameters<typeof ConfigureUnifiedWorkspace>[0]).up();
-    const migration = new RefineUnifiedShipmentForm({ db } as ConstructorParameters<
-      typeof RefineUnifiedShipmentForm
-    >[0]);
-    const editUid = 'lcwsrunformunifiedshipmentfield';
-    const before = (await fullModel(editUid)).subModels.grid.subModels.items as WorkspaceFlowTree[];
-    await migration.up();
-    await migration.up();
-    const button = await fullModel('lcwsadd');
-    expect(button.stepParams.buttonSettings.general).toMatchObject({ title: 'Добавить процесс', icon: 'PlusOutlined' });
-    const oldTab = { pageTabSettings: { tab: { title: 'Транспортное средство', icon: 'CarOutlined' } } };
-    await models.upsertModel({ uid: 'lcwsruntab', stepParams: oldTab });
-    const sectionIds = ['lcwsrunformgridsection0', 'lcwscreaterungridsection0'];
-    for (const uid of sectionIds) await models.upsertModel({ uid, use: 'DividerItemModel' });
-    const originalSettings = (await fullModel(sectionIds[0])).stepParams;
-    const editor = new ProcessEditor({ db } as ConstructorParameters<typeof ProcessEditor>[0]);
-    await editor.up();
-    expect((await fullModel('lcwsruntab')).stepParams.pageTabSettings.tab).toEqual({
-      title: 'Процесс',
-      icon: 'CarOutlined',
-    });
-    await models.upsertModel({ uid: 'lcwsruntab', stepParams: { pageTabSettings: { tab: { title: 'Мой процесс' } } } });
-    await editor.up();
-    expect((await fullModel('lcwsruntab')).stepParams.pageTabSettings.tab.title).toBe('Мой процесс');
-    for (const uid of sectionIds) expect((await fullModel(uid)).use).toBe('LogisticsWorkspaceVehicleSectionModel');
-    expect((await fullModel(sectionIds[0])).stepParams).toEqual(originalSettings);
-    const upgrade = new WorkspaceProcesses({ db } as ConstructorParameters<typeof WorkspaceProcesses>[0]);
-    await upgrade.up();
-    await upgrade.up();
-    expect((await fullModel('lcwsadd')).stepParams.buttonSettings.general).toMatchObject({
-      title: 'Создать процесс',
-      icon: 'PlusOutlined',
-    });
-    for (const uid of ['lcwscreaterununifiedshipmentfield', editUid]) {
-      const field = await fullModel(uid);
-      expect(field.stepParams.selectExitRecordSettings.openView).toEqual({ mode: 'dialog', size: 'large' });
-      const selector = field.subModels['grid-block'].subModels.items[0];
-      expect(selector.use).toBe('TableSelectModel');
-      expect(selector.stepParams.resourceSettings.init).toEqual({ dataSourceKey: 'main', collectionName: 'shipments' });
-      for (const [path, title] of Object.entries({
-        chinese_client: 'Китайские клиенты',
-        company: 'Импортёр',
-        contract_record: 'Контракт',
-        customs_warehouse: 'СВХ',
-      })) {
-        const column = selector.subModels.columns.find(
-          (entry) => entry.stepParams.fieldSettings.init.fieldPath === path,
-        );
-        expect(column.stepParams.tableColumnSettings).toMatchObject({
-          title: { title },
-          fieldNames: { label: 'name' },
-        });
-        expect(column.subModels.field.props.titleField).toBe('name');
-      }
-    }
-    const after = (await fullModel(editUid)).subModels.grid.subModels.items as WorkspaceFlowTree[];
-    const sections = after.filter((item) => item.use === 'LogisticsWorkspaceShipmentFoldGridModel');
-    expect(sections.map((item) => item.props.workspaceSectionTitle)).toEqual([
-      'Инвойс и товары',
-      'Таможенное оформление',
-      'НТМ',
-    ]);
-    const nested = sections.flatMap((section) => section.subModels.items as WorkspaceFlowTree[]);
-    expect([...after.filter((item) => !sections.includes(item)), ...nested].map((item) => item.uid).sort()).toEqual(
-      before.map((item) => item.uid).sort(),
-    );
-    for (const uid of ['lclogworkspacetable', 'lcwsrunshipments']) {
-      const table = await fullModel(uid);
-      const column = table.subModels.columns.find(
-        (item) => item.stepParams.fieldSettings?.init?.fieldPath === 'shipment_number',
-      );
-      expect(column.subModels.field.stepParams.displayFieldSettings.clickToOpen.clickToOpen).toBe(false);
-    }
   });
 
   it('repairs orphaned metadata from the earlier migration without losing settings', async () => {
@@ -637,7 +636,7 @@ describe('logistics workspace with the real FlowModelRepository', () => {
         },
       },
     });
-    const migration = new RepairWorkspaceForms({ db } as ConstructorParameters<typeof RepairWorkspaceForms>[0]);
+    const migration = new RepairWorkspaceForms(migrationContext(db));
     await migration.up();
     await migration.up();
     const grid = await fullModel('legacy-grid');
@@ -670,7 +669,7 @@ describe('logistics workspace with the real FlowModelRepository', () => {
         },
       },
     });
-    const migration = new RepairWorkspaceForms({ db } as ConstructorParameters<typeof RepairWorkspaceForms>[0]);
+    const migration = new RepairWorkspaceForms(migrationContext(db));
     await migration.up();
     await migration.up();
     const grid = await fullModel('edit-grid');
@@ -740,14 +739,13 @@ describe('logistics workspace with the real FlowModelRepository', () => {
     const runForm = await fullModel('lcwsrunform');
     expect(
       runForm.subModels.grid.subModels.items.some(
-        (item: { stepParams: { fieldSettings: { init: { fieldPath: string } } } }) =>
-          item.stepParams.fieldSettings.init.fieldPath === 'shipments',
+        (item: WorkspaceField) => item.stepParams.fieldSettings.init.fieldPath === 'shipments',
       ),
     ).toBe(true);
     expect(runForm.subModels.actions).toHaveLength(1);
     expect(runForm.subModels.actions[0].stepParams.buttonSettings.general.title).toBe('Сохранить ТС');
     const popupPaths = await db.getRepository('flowModelTreePath').find({ filter: { descendant: 'lcwsrunshipments' } });
-    expect(popupPaths.map((path) => path.get('ancestor'))).toContain(LOGISTICS_WORKSPACE_TAB_UID);
+    expect(popupPaths.map((path: Model) => path.get('ancestor'))).toContain(LOGISTICS_WORKSPACE_TAB_UID);
     const docs = await fullModel('lcwscreatedocuments');
     expect(docs.use).toBe('ProcessDocumentsBlockModel');
     const createPage = await models.findModelByParentId('lcwsnewshipment', { subKey: 'page', includeAsyncNode: true });
@@ -787,10 +785,7 @@ describe('logistics workspace with the real FlowModelRepository', () => {
     expect(table.use).toBe('TableBlockModel');
     expect(table.subModels.columns).toHaveLength(9);
     expect(
-      table.subModels.columns.map(
-        (column: { stepParams: { fieldSettings: { init: { fieldPath: string } } } }) =>
-          column.stepParams.fieldSettings.init.fieldPath,
-      ),
+      table.subModels.columns.map((column: WorkspaceField) => column.stepParams.fieldSettings.init.fieldPath),
     ).not.toContain('run_number');
     expect((await fullModel('lclogworkfilter')).props).toMatchObject({ iconOnly: true, position: 'left' });
     const association = await fullModel('lcwsrunshipments');
@@ -810,9 +805,8 @@ describe('logistics workspace with the real FlowModelRepository', () => {
     expect(form.subModels.grid.subModels.sections).toHaveLength(6);
     const fields = form.subModels.grid.subModels.sections
       .slice(0, 3)
-      .flatMap(
-        (section: { subModels: { items: { stepParams: { fieldSettings: { init: { fieldPath: string } } } }[] } }) =>
-          section.subModels.items.map((field) => field.stepParams.fieldSettings.init.fieldPath),
+      .flatMap((section: { subModels: { items: WorkspaceField[] } }) =>
+        section.subModels.items.map((field) => field.stepParams.fieldSettings.init.fieldPath),
       );
     expect(fields).not.toContain('runs');
     expect(fields).toContain('ntm_certificate_goods');
@@ -820,13 +814,10 @@ describe('logistics workspace with the real FlowModelRepository', () => {
     expect(
       created.subModels.grid.subModels.sections
         .flatMap((section: { subModels?: { items?: unknown[] } }) => section.subModels?.items || [])
-        .map(
-          (field: { stepParams: { fieldSettings: { init: { fieldPath: string } } } }) =>
-            field.stepParams.fieldSettings.init.fieldPath,
-        ),
+        .map((field: WorkspaceField) => field.stepParams.fieldSettings.init.fieldPath),
     ).not.toContain('runs');
     const paths = await db.getRepository('flowModelTreePath').find({ filter: { descendant: 'lcwsrsassoselecttable' } });
-    expect(paths.map((path) => path.get('ancestor'))).toContain(LOGISTICS_WORKSPACE_TAB_UID);
+    expect(paths.map((path: Model) => path.get('ancestor'))).toContain(LOGISTICS_WORKSPACE_TAB_UID);
   });
 
   it('recreates a missing workspace route and rolls menu changes back when assembly fails', async () => {
@@ -917,10 +908,7 @@ describe('logistics workspace with the real FlowModelRepository', () => {
       ).toEqual(['Основные данные', 'Ответственные', 'Реэкспорт']);
       const fieldPaths = items
         .filter((item: { use: string }) => item.use === 'FormItemModel')
-        .map(
-          (item: { stepParams: { fieldSettings: { init: { fieldPath: string } } } }) =>
-            item.stepParams.fieldSettings.init.fieldPath,
-        );
+        .map((item: WorkspaceField) => item.stepParams.fieldSettings.init.fieldPath);
       expect(new Set(fieldPaths).size).toBe(fieldPaths.length);
       expect(fieldPaths).toEqual([
         'transport_type',

@@ -14,7 +14,7 @@ type MigrationContext = ConstructorParameters<typeof RestrictShipmentStatusAcces
 
 describe('restrict shipment status access migration', () => {
   it('removes automatically expanded edit rights and preserves intended status access', async () => {
-    const query = vi.fn(async () => undefined);
+    const query = vi.fn(async (_sql: string) => undefined);
     const migration = new RestrictShipmentStatusAccess({
       db: { sequelize: { query } },
     } as unknown as MigrationContext);
