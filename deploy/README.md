@@ -1,5 +1,7 @@
 # Развёртывание Log Company на Ubuntu Server 24.04 LTS
 
+Для работающей CRM с сетевыми файлами используйте [обновление с проверкой SMB, WebDAV и диска Z:](UPDATE.md).
+
 Compose запускает NocoBase 2.0.60, PostgreSQL 16, MinIO и Caddy. Порты 80 и 443 обслуживает Caddy. PostgreSQL,
 MinIO и HTTP-порт приложения доступны только внутри Docker-сети. Для HTTPS домен должен вести на адрес VM
 или на шлюз, который перенаправляет порты 80 и 443 на неё.
