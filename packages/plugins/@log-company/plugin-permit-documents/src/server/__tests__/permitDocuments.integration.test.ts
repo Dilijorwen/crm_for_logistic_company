@@ -41,7 +41,8 @@ describe('permit documents persistence', () => {
     database = await createMockDatabase();
     assertCanLink.mockClear();
     let generatedId = 9000;
-    SnowflakeIdField.setApp({ snowflakeIdGenerator: { generate: () => ++generatedId } });
+    const app = { snowflakeIdGenerator: { generate: () => ++generatedId } };
+    SnowflakeIdField.setApp(app);
     await database.clean({ drop: true });
     database.collection({ name: 'users', fields: [{ type: 'string', name: 'nickname' }] });
     database.collection({
@@ -69,7 +70,7 @@ describe('permit documents persistence', () => {
     const { name: reverseFieldName, ...reverseField } = companyPermitDocumentsField;
     permitDocuments.addField(companyFieldName, companyField as FieldOptions);
     companies.addField(reverseFieldName, reverseField as FieldOptions);
-    const pluginForDatabase = { db: database } as unknown as Plugin;
+    const pluginForDatabase = { db: database, app } as unknown as Plugin;
     registryRepository = new NocoBasePermitDocumentRepository(pluginForDatabase);
     new PermitDocumentValidationHooks(pluginForDatabase, registryRepository).register();
     resourcer = new ResourceManager();
@@ -83,8 +84,10 @@ describe('permit documents persistence', () => {
       new AssignPermitDocumentNumber(numbering, { assertCanLink }),
     ).register();
     await database.sync({ force: true });
+    if (!indexes?.length) throw new Error('Expected permit document indexes');
     for (const index of indexes) {
-      await database.sequelize.getQueryInterface().addIndex('permit_documents', index.fields, index);
+      if (!index.fields) throw new Error('Expected index fields');
+      await database.sequelize.getQueryInterface().addIndex('permit_documents', { ...index, fields: index.fields });
     }
   });
 
@@ -92,15 +95,15 @@ describe('permit documents persistence', () => {
     await database.close();
   });
 
-  it('archives and resumes status changes from both registry paths, preserving manual moves', async () => {
+  async function createRegistryDocument(title = 'ДС-1', externalId = '51') {
     const documents = database.getRepository('permit_documents');
     const record = await documents.create({
-      values: { title: 'ДС-1', document_type: 'declaration_of_conformity' },
+      values: { title, document_type: 'declaration_of_conformity' },
     });
     const id = String(record.get('id'));
-    const identity = { id, title: 'ДС-1', documentType: 'declaration_of_conformity' } as const;
+    const identity = { id, title, documentType: 'declaration_of_conformity' } as const;
     const valid: RegistryDocument = {
-      externalId: '51',
+      externalId,
       externalStatus: '6',
       documentName: identity.title,
       documentType: identity.documentType,
@@ -110,6 +113,125 @@ describe('permit documents persistence', () => {
       productInformation: 'Продукт',
       technicalRegulations: [],
     };
+    return { documents, id, identity, valid };
+  }
+
+  it('сохраняет неизменившиеся связи при повторном и частичном обновлении регламентов', async () => {
+    const { id, identity, valid } = await createRegistryDocument();
+    const regulations = database.getRepository('technical_regulations');
+    const links = database.getRepository('document_technical_regulations');
+    const one = { docNum: 'ТР ТС 001/2011', fsaId: 1, name: null };
+    const two = { docNum: 'ТР ТС 002/2011', fsaId: 2, name: 'Ручное название' };
+    const three = { docNum: 'ТР ТС 003/2011', fsaId: null, name: null };
+    const sync = (items: Parameters<typeof registryRepository.applySuccess>[3]) =>
+      registryRepository.applySuccess(identity, valid, identity.title, items, new Date());
+    const linksOf = () => links.find({ filter: { document_id: id } });
+    await sync([two, one, { ...two, fsaId: null }]);
+    expect(await linksOf()).toHaveLength(2);
+    const existing = (await registryRepository.findTechnicalRegulationsByFsaIds([2]))[0];
+    const retainedLink = async () =>
+      String(
+        (
+          await links.findOne({
+            filter: { document_id: id, technical_regulation_id: existing.id },
+          })
+        ).get('id'),
+      );
+    const originalLink = await retainedLink();
+    await sync([one, two]);
+    expect(await retainedLink()).toBe(originalLink);
+    await sync([three, { ...two, name: 'Новое название' }]);
+    expect(await retainedLink()).toBe(originalLink);
+    expect(await linksOf()).toHaveLength(2);
+    expect(await regulations.count()).toBe(3);
+    expect(await registryRepository.findTechnicalRegulationsByFsaIds([2])).toEqual([existing]);
+    await sync([]);
+    expect(await linksOf()).toHaveLength(0);
+    expect(await regulations.count()).toBe(3);
+  });
+
+  it('откатывает всё обновление при конфликте номера и ID ФСА с сохранённым регламентом', async () => {
+    const { id, documents, identity, valid } = await createRegistryDocument();
+    const regulations = database.getRepository('technical_regulations');
+    const current = { docNum: 'ТР ТС 002/2011', fsaId: 2, name: 'Исходный' };
+    const other = { docNum: 'ТР ТС 001/2011', fsaId: 1, name: null };
+    await registryRepository.applySuccess(identity, valid, identity.title, [current], new Date());
+    await expect(
+      registryRepository.applySuccess(
+        identity,
+        { ...valid, status: 'terminated' },
+        identity.title,
+        [other, { ...current, fsaId: 3 }],
+        new Date(),
+      ),
+    ).rejects.toMatchObject({ code: 'TECHNICAL_REGULATION_CONFLICT', isTemporary: false });
+    expect((await documents.findOne({ filterByTk: id })).get('status')).toBe('valid');
+    expect(await regulations.count()).toBe(1);
+    expect(await database.getRepository('document_technical_regulations').count({ filter: { document_id: id } })).toBe(
+      1,
+    );
+  });
+
+  it('синхронизирует два документа с общими регламентами, полученными в обратном порядке', async () => {
+    const first = await createRegistryDocument();
+    const second = await createRegistryDocument('ДС-2', '52');
+    const one = { docNum: 'ТР ТС 001/2011', fsaId: 1, name: null };
+    const two = { docNum: 'ТР ТС 002/2011', fsaId: 2, name: 'Регламент' };
+    const sync = ({ identity, valid }: typeof first, regulations: (typeof one | typeof two)[]) =>
+      registryRepository.applySuccess(identity, valid, identity.title, regulations, new Date());
+    const results =
+      database.sequelize.getDialect() === 'postgres'
+        ? await Promise.all([sync(first, [one, two]), sync(second, [two, one])])
+        : [await sync(first, [one, two]), await sync(second, [two, one])];
+    expect(results).toEqual(['UPDATED', 'UPDATED']);
+    expect(await database.getRepository('technical_regulations').count()).toBe(2);
+    const links = database.getRepository('document_technical_regulations');
+    for (const { id } of [first, second]) {
+      expect(await links.count({ filter: { document_id: id } })).toBe(2);
+    }
+  });
+
+  it.runIf(process.env.DB_DIALECT === 'postgres')(
+    'сохраняет ручное название регламента при одновременной синхронизации',
+    async () => {
+      const { identity, valid } = await createRegistryDocument();
+      const regulations = database.getRepository('technical_regulations');
+      const regulation = { docNum: 'ТР ТС 001/2011', fsaId: 1, name: 'Из реестра' };
+      await regulations.create({ values: { id: '3001', doc_num: regulation.docNum } });
+      const manual = await database.sequelize.transaction();
+      await database.sequelize.query("update technical_regulations set name = 'Вручную' where id = 3001", {
+        transaction: manual,
+      });
+      const synchronization = registryRepository.applySuccess(
+        identity,
+        valid,
+        identity.title,
+        [regulation],
+        new Date(),
+      );
+      try {
+        await vi.waitFor(
+          async () => {
+            const [rows] = await database.sequelize.query(
+              'select exists (select 1 from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))) as waiting',
+              { transaction: manual },
+            );
+            expect(rows).toEqual([{ waiting: true }]);
+          },
+          { timeout: 3000 },
+        );
+      } finally {
+        await manual.commit();
+        await synchronization;
+      }
+      const saved = await regulations.findOne({ filterByTk: '3001' });
+      expect(saved.get('name')).toBe('Вручную');
+      expect(saved.get('fsa_id')).toBe(1);
+    },
+  );
+
+  it('archives and resumes status changes from both registry paths, preserving manual moves', async () => {
+    const { documents, id, identity, valid } = await createRegistryDocument();
     const reloaded = () => documents.findOne({ filterByTk: id });
     const checkedAt = new Date('2026-12-01T10:00:00Z');
     const listener = vi.fn();
@@ -234,10 +356,10 @@ describe('permit documents persistence', () => {
       expect(String(second.get('internal_number'))).toBe('2');
       expect(String(third.get('internal_number'))).toBe('1');
       expect(String(first.get('company_id'))).toBe('1001');
-      const reloadedSecond = await repository.findOne({ filterByTk: second.get('id') });
+      const reloadedSecond = await repository.findOne({ filterByTk: String(second.get('id')) });
       expect(reloadedSecond.get('company_id')).toBeNull();
       expect(String(third.get('related_document_id'))).toBe(String(first.get('id')));
-      const reloadedFirst = await repository.findOne({ filterByTk: first.get('id') });
+      const reloadedFirst = await repository.findOne({ filterByTk: String(first.get('id')) });
       expect(String(reloadedFirst.get('related_document_id'))).toBe(String(third.get('id')));
       expect(reloadedFirst.get('title')).toBe('СС-1');
     },
@@ -508,7 +630,7 @@ describe('permit documents persistence', () => {
       values: { id: '8003', title: 'THIRD', document_type: 'state_registration_certificate' },
     });
     expect([first, second, third].map((document) => String(document.get('internal_number')))).toEqual(['1', '2', '3']);
-    await repository.destroy({ filterByTk: second.get('id') });
+    await repository.destroy({ filterByTk: String(second.get('id')) });
     const fourth = await repository.create({
       values: { id: '8004', title: 'FOURTH', document_type: 'declaration_of_conformity' },
     });
@@ -529,8 +651,8 @@ describe('permit documents persistence', () => {
         related_document: { id: first.get('id') },
       },
     });
-    const left = await repository.findOne({ filterByTk: first.get('id'), appends: ['related_document'] });
-    const right = await repository.findOne({ filterByTk: second.get('id'), appends: ['related_document'] });
+    const left = await repository.findOne({ filterByTk: String(first.get('id')), appends: ['related_document'] });
+    const right = await repository.findOne({ filterByTk: String(second.get('id')), appends: ['related_document'] });
     expect(String(left.get('internal_number'))).toBe('1');
     expect(String(right.get('internal_number'))).toBe('1');
     expect(String(left.get('related_document_id'))).toBe(String(second.get('id')));
@@ -548,14 +670,14 @@ describe('permit documents persistence', () => {
       }),
     ).rejects.toThrow('уже есть связанный документ');
     expect(await repository.count()).toBe(2);
-    await repository.destroy({ filterByTk: first.get('id') });
-    const survivor = await repository.findOne({ filterByTk: second.get('id') });
+    await repository.destroy({ filterByTk: String(first.get('id')) });
+    const survivor = await repository.findOne({ filterByTk: String(second.get('id')) });
     expect(survivor.get('related_document_id')).toBeNull();
     const next = await repository.create({
       values: { id: '8104', title: 'NEXT', document_type: 'certificate_of_conformity' },
     });
     expect(String(next.get('internal_number'))).toBe('2');
-    await repository.destroy({ filterByTk: second.get('id') });
+    await repository.destroy({ filterByTk: String(second.get('id')) });
     const reused = await repository.create({
       values: { id: '8105', title: 'REUSED', document_type: 'declaration_of_conformity' },
     });
@@ -594,7 +716,7 @@ describe('permit documents persistence', () => {
       await resourcer.middleware({ prefix: '/api' })(context, async () => {});
     };
     const pairState = async (id: unknown) => {
-      const document = await repository.findOne({ filterByTk: id });
+      const document = await repository.findOne({ filterByTk: String(id) });
       const relatedId = document.get('related_document_id');
       return [String(document.get('internal_number')), relatedId == null ? null : String(relatedId)];
     };
@@ -602,7 +724,7 @@ describe('permit documents persistence', () => {
     await submit({ id: second.get('id') });
     expect(await pairState(first.get('id'))).toEqual(['2', '8202']);
     expect(await pairState(second.get('id'))).toEqual(['2', '8201']);
-    expect((await repository.findOne({ filterByTk: second.get('id') })).get('title')).toBe('SECOND');
+    expect((await repository.findOne({ filterByTk: String(second.get('id')) })).get('title')).toBe('SECOND');
 
     await expect(submit(first.get('id'))).rejects.toMatchObject({ code: 'SELF_RELATED_DOCUMENT' });
     assertCanLink
@@ -622,11 +744,13 @@ describe('permit documents persistence', () => {
     await submit(null);
     expect(await pairState(first.get('id'))).toEqual(['1', null]);
     expect(await pairState(third.get('id'))).toEqual(['3', null]);
-    await expect(repository.update({ filterByTk: first.get('id'), values: { internal_number: 99 } })).rejects.toThrow(
-      'назначается автоматически',
+    await expect(
+      repository.update({ filterByTk: String(first.get('id')), values: { internal_number: 99 } }),
+    ).rejects.toThrow('назначается автоматически');
+    await repository.update({ filterByTk: String(first.get('id')), values: { title: 'FIRST-UPDATED' } });
+    expect(String((await repository.findOne({ filterByTk: String(first.get('id')) })).get('internal_number'))).toBe(
+      '1',
     );
-    await repository.update({ filterByTk: first.get('id'), values: { title: 'FIRST-UPDATED' } });
-    expect(String((await repository.findOne({ filterByTk: first.get('id') })).get('internal_number'))).toBe('1');
   });
 
   it('rejects SGR for rented permits on create and update', async () => {
@@ -677,7 +801,7 @@ describe('permit documents persistence', () => {
       }),
     ).rejects.toThrow('Transaction cancelled');
     expect(await repository.count()).toBe(1);
-    expect((await repository.findOne({ filterByTk: first.get('id') })).get('related_document_id')).toBeNull();
+    expect((await repository.findOne({ filterByTk: String(first.get('id')) })).get('related_document_id')).toBeNull();
     const second = await repository.create({
       values: {
         id: '8302',

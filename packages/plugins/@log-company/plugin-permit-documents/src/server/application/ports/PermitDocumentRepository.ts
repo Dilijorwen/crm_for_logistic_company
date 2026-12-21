@@ -14,6 +14,10 @@ import type {
 } from '../../domain/permit-document/PermitDocumentPolicy';
 import type { RegistryDocument, RegistryDocumentStatus } from '../../domain/permit-document/RegistryDocument';
 
+import type { TechnicalRegulationCandidate } from '../../domain/permit-document/TechnicalRegulation';
+
+export type { TechnicalRegulationCandidate } from '../../domain/permit-document/TechnicalRegulation';
+
 export type TransactionContext = unknown;
 
 export interface PermitDocumentSnapshot {
@@ -34,17 +38,8 @@ export interface PermitDocumentIdentity {
   category?: 'ordinary' | 'rented' | 'voluntary';
 }
 
-export interface TechnicalRegulationRecord {
+export interface TechnicalRegulationRecord extends TechnicalRegulationCandidate {
   id: string;
-  fsaId: number | null;
-  docNum: string;
-  name: string | null;
-}
-
-export interface TechnicalRegulationCandidate {
-  fsaId: number | null;
-  docNum: string;
-  name: string | null;
 }
 
 export type ApplySyncResult = 'UPDATED' | 'STALE' | 'MISSING';

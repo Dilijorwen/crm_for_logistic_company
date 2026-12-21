@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { Model, Transaction } from 'sequelize';
+import type { Transaction } from 'sequelize';
 import type { Filter } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import type {
@@ -32,11 +32,7 @@ import {
   permitDocumentWorkspaceSection,
 } from '../../domain/permit-document/PermitDocumentWorkspacePolicy';
 import type { RegistryDocument, RegistryDocumentStatus } from '../../domain/permit-document/RegistryDocument';
-import { RegistryError } from '../../domain/permit-document/RegistryErrors';
-
-interface SnowflakeIdGenerator {
-  generate(): string | number | bigint;
-}
+import { NocoBaseTechnicalRegulations } from './NocoBaseTechnicalRegulations';
 
 interface PermitDocumentRow {
   id: string | number | bigint;
@@ -75,19 +71,16 @@ export interface PermitDocumentWorkspaceStatusChanged {
   transaction: Transaction;
 }
 
-interface TechnicalRegulationRow {
-  id: string | number | bigint;
-  fsa_id: number | null;
-  doc_num: string;
-  name: string | null;
-}
-
 interface IdentifierRow {
   id: string | number | bigint;
 }
 
 export class NocoBasePermitDocumentRepository implements PermitDocumentRepository {
-  constructor(private readonly plugin: Plugin) {}
+  private readonly regulations: NocoBaseTechnicalRegulations;
+
+  constructor(private readonly plugin: Plugin) {
+    this.regulations = new NocoBaseTechnicalRegulations(plugin);
+  }
 
   async findById(documentId: string): Promise<PermitDocumentSnapshot | null> {
     const [rows] = (await this.plugin.db.sequelize.query(
@@ -111,15 +104,8 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
     };
   }
 
-  async findTechnicalRegulationsByFsaIds(fsaIds: readonly number[]): Promise<TechnicalRegulationRecord[]> {
-    if (fsaIds.length === 0) {
-      return [];
-    }
-    const records = await this.plugin.db.getRepository('technical_regulations').find({
-      filter: { fsa_id: { $in: [...fsaIds] } },
-      fields: ['id', 'fsa_id', 'doc_num', 'name'],
-    });
-    return records.map((record: Model) => this.mapTechnicalRegulation(record.toJSON() as TechnicalRegulationRow));
+  findTechnicalRegulationsByFsaIds(fsaIds: readonly number[]): Promise<TechnicalRegulationRecord[]> {
+    return this.regulations.findByFsaIds(fsaIds);
   }
 
   markNotFound(identity: PermitDocumentIdentity, checkedAt: Date): Promise<ApplySyncResult> {
@@ -163,10 +149,7 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
         return current;
       }
       const section = this.sectionForStatus(current, document.status);
-      const regulationIds: string[] = [];
-      for (const candidate of this.uniqueCandidates(regulations)) {
-        regulationIds.push(await this.resolveTechnicalRegulation(candidate, transaction));
-      }
+      const regulationIds = await this.regulations.resolve(regulations, transaction);
       await this.plugin.db.sequelize.query(
         `update permit_documents
          set name = :name,
@@ -206,7 +189,7 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
           transaction,
         },
       );
-      await this.replaceTechnicalRegulations(identity.id, regulationIds, transaction);
+      await this.regulations.replaceLinks(identity.id, regulationIds, transaction);
       await this.publishStatusChange(current, document.status, section, document.validUntil, checkedAt, transaction);
       return 'UPDATED';
     });
@@ -471,108 +454,5 @@ export class NocoBasePermitDocumentRepository implements PermitDocumentRepositor
       transaction,
     };
     await this.plugin.db.emitAsync(PERMIT_DOCUMENT_WORKSPACE_STATUS_CHANGED, event);
-  }
-
-  private async resolveTechnicalRegulation(
-    candidate: TechnicalRegulationCandidate,
-    transaction: Transaction,
-  ): Promise<string> {
-    if (this.plugin.db.sequelize.getDialect() === 'postgres') {
-      await this.plugin.db.sequelize.query('select pg_advisory_xact_lock(hashtext(:docNum))', {
-        replacements: { docNum: candidate.docNum },
-        transaction,
-      });
-    }
-    const repository = this.plugin.db.getRepository('technical_regulations');
-    const byDocNum = await repository.findOne({ filter: { doc_num: candidate.docNum }, transaction });
-    const byFsaId =
-      candidate.fsaId === null ? null : await repository.findOne({ filter: { fsa_id: candidate.fsaId }, transaction });
-    if (byDocNum && byFsaId && String(byDocNum.get('id')) !== String(byFsaId.get('id'))) {
-      throw new RegistryError(
-        'TECHNICAL_REGULATION_CONFLICT',
-        'Technical regulation identifiers point to different records.',
-        false,
-      );
-    }
-    const existing = byDocNum || byFsaId;
-    if (existing) {
-      if (String(existing.get('doc_num')) !== candidate.docNum) {
-        throw new RegistryError('TECHNICAL_REGULATION_CONFLICT', 'FSA regulation number changed.', false);
-      }
-      const values: Record<string, unknown> = {};
-      if (existing.get('fsa_id') == null && candidate.fsaId !== null) {
-        values.fsa_id = candidate.fsaId;
-      }
-      if (!existing.get('name') && candidate.name) {
-        values.name = candidate.name;
-      }
-      if (Object.keys(values).length > 0) {
-        await existing.update(values, { transaction });
-      }
-      return String(existing.get('id'));
-    }
-    const created = await repository.create({
-      values: { id: this.generateId(), fsa_id: candidate.fsaId, doc_num: candidate.docNum, name: candidate.name },
-      transaction,
-    });
-    return String(created.get('id'));
-  }
-
-  private async replaceTechnicalRegulations(
-    documentId: string,
-    regulationIds: readonly string[],
-    transaction: Transaction,
-  ): Promise<void> {
-    const repository = this.plugin.db.getRepository('document_technical_regulations');
-    const existing = await repository.find({
-      filter: { document_id: documentId },
-      fields: ['technical_regulation_id'],
-      transaction,
-    });
-    const currentIds: string[] = existing.map((record: Model) => String(record.get('technical_regulation_id'))).sort();
-    const nextIds = [...regulationIds].sort();
-    if (currentIds.length === nextIds.length && currentIds.every((id, index) => id === nextIds[index])) {
-      return;
-    }
-    await repository.destroy({ filter: { document_id: documentId }, transaction });
-    for (const technicalRegulationId of nextIds) {
-      await repository.create({
-        values: {
-          id: this.generateId(),
-          document_id: documentId,
-          technical_regulation_id: technicalRegulationId,
-        },
-        transaction,
-      });
-    }
-  }
-
-  private uniqueCandidates(candidates: readonly TechnicalRegulationCandidate[]): TechnicalRegulationCandidate[] {
-    const byDocNum = new Map<string, TechnicalRegulationCandidate>();
-    for (const candidate of candidates) {
-      const existing = byDocNum.get(candidate.docNum);
-      if (existing && existing.fsaId !== null && candidate.fsaId !== null && existing.fsaId !== candidate.fsaId) {
-        throw new RegistryError(
-          'TECHNICAL_REGULATION_CONFLICT',
-          'The same technical regulation number has different FSA identifiers.',
-          false,
-        );
-      }
-      byDocNum.set(candidate.docNum, {
-        fsaId: existing?.fsaId ?? candidate.fsaId,
-        docNum: candidate.docNum,
-        name: existing?.name ?? candidate.name,
-      });
-    }
-    return [...byDocNum.values()];
-  }
-
-  private mapTechnicalRegulation(row: TechnicalRegulationRow): TechnicalRegulationRecord {
-    return { id: String(row.id), fsaId: row.fsa_id, docNum: row.doc_num, name: row.name };
-  }
-
-  private generateId(): string {
-    const application = this.plugin.app as typeof this.plugin.app & { snowflakeIdGenerator: SnowflakeIdGenerator };
-    return String(application.snowflakeIdGenerator.generate());
   }
 }
