@@ -7,13 +7,10 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord } from '../../../../shared/record';
 import type { Database, Model } from '@nocobase/database';
 import { COLLECTION_SEARCH_ACTION_MODEL } from '../../../application/AuthorizeSearchConfigurationChange';
 import type { SearchFlowModelRepository } from '../../../application/ports/SearchFlowModelRepository';
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 
 export class NocoBaseSearchFlowModelRepository implements SearchFlowModelRepository {
   constructor(private readonly database: Database) {}

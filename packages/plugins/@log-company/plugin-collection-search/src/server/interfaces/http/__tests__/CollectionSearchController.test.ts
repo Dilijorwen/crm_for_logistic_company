@@ -23,38 +23,43 @@ function createController(plugin: Plugin, repository: NocoBaseSearchIndexReposit
   const controller = new CollectionSearchController(
     plugin,
     (context: Context, dataSource: SearchDataSource) =>
-      new SearchCurrentCollection(
-        new NocoBaseCollectionSearchGateway(
-          context,
-          dataSource as ConstructorParameters<typeof NocoBaseCollectionSearchGateway>[1],
-          repository,
-        ),
-      ),
+      new SearchCurrentCollection(new NocoBaseCollectionSearchGateway(context, dataSource, repository)),
     indexedSearch,
   );
   return { controller, withFilter };
 }
 
+function registerController(
+  controller: CollectionSearchController,
+  collectionManager: SearchDataSource['collectionManager'] = {},
+  aliases?: string[],
+) {
+  let handler: ((context: Context, next: Next) => Promise<void>) | undefined;
+  const setAvailableAction = vi.fn();
+  controller.register({
+    name: 'main',
+    resourceManager: {
+      registerActionHandler: (_name, registeredHandler) => {
+        handler = registeredHandler;
+      },
+    },
+    acl: {
+      getAvailableAction: () => (aliases ? { options: { aliases } } : undefined),
+      setAvailableAction,
+      getActionParams: async () => undefined,
+    },
+    collectionManager,
+  });
+  if (!handler) throw new Error('Обработчик поиска не зарегистрирован.');
+  return { handler, setAvailableAction };
+}
+
 describe('CollectionSearchController', () => {
   it('returns a Russian validation error and preserves its machine-readable code', async () => {
-    let handler: ((context: Context, next: Next) => Promise<void>) | undefined;
-    const dataSource = {
-      name: 'main',
-      resourceManager: {
-        registerActionHandler: (_name: string, registeredHandler: typeof handler) => {
-          handler = registeredHandler;
-        },
-      },
-      acl: {
-        getAvailableAction: () => undefined,
-        setAvailableAction: vi.fn(),
-      },
-      collectionManager: {},
-    };
     const logger = { error: vi.fn() };
     const plugin = { app: { logger } } as unknown as Plugin;
     const indexRepository = {} as NocoBaseSearchIndexRepository;
-    createController(plugin, indexRepository).controller.register(dataSource);
+    const { handler } = registerController(createController(plugin, indexRepository).controller);
     const throwHttpError = vi.fn((status: number, message: string, properties?: Record<string, unknown>) => {
       throw Object.assign(new Error(message), { status, ...properties });
     });
@@ -63,7 +68,7 @@ describe('CollectionSearchController', () => {
       throw: throwHttpError,
     } as unknown as Context;
 
-    await expect(handler?.(context, (async () => undefined) as Next)).rejects.toMatchObject({
+    await expect(handler(context, async () => undefined)).rejects.toMatchObject({
       status: 400,
       code: 'SEARCH_TERM_TOO_SHORT',
       message: 'Введите не менее 3 символов',
@@ -81,27 +86,12 @@ describe('CollectionSearchController', () => {
           { type: 'text', name: 'hidden_comment' },
         ],
       });
-      let handler: ((context: Context, next: Next) => Promise<void>) | undefined;
-      const setAvailableAction = vi.fn();
-      const dataSource = {
-        name: 'main',
-        resourceManager: {
-          registerActionHandler: (_name: string, registeredHandler: typeof handler) => {
-            handler = registeredHandler;
-          },
-        },
-        acl: {
-          getAvailableAction: () => ({ options: { aliases: ['get'] } }),
-          setAvailableAction,
-        },
-        collectionManager: { db: database },
-      };
       const ensureSynchronized = vi.fn(async () => undefined);
       const plugin = { app: { logger: { error: vi.fn() } } } as unknown as Plugin;
       const { controller, withFilter } = createController(plugin, {
         ensureSynchronized,
       } as unknown as NocoBaseSearchIndexRepository);
-      controller.register(dataSource);
+      const { handler, setAvailableAction } = registerController(controller, { db: database }, ['get']);
       const next = vi.fn(async () => undefined);
       const list = vi.spyOn(actions, 'list').mockImplementation(async (_context, actionNext) => {
         await actionNext();
@@ -121,7 +111,7 @@ describe('CollectionSearchController', () => {
         getCurrentRepository: () => ({ collection }),
       } as unknown as Context;
 
-      await handler?.(context, next as Next);
+      await handler(context, next);
 
       expect(ensureSynchronized).toHaveBeenCalledOnce();
       expect(list).toHaveBeenCalledWith(context, next);
@@ -159,25 +149,11 @@ describe('CollectionSearchController', () => {
           { type: 'text', name: 'hidden_comment' },
         ],
       });
-      let handler: ((context: Context, next: Next) => Promise<void>) | undefined;
-      const dataSource = {
-        name: 'main',
-        resourceManager: {
-          registerActionHandler: (_name: string, registeredHandler: typeof handler) => {
-            handler = registeredHandler;
-          },
-        },
-        acl: {
-          getAvailableAction: () => undefined,
-          setAvailableAction: vi.fn(),
-        },
-        collectionManager: { db: database },
-      };
       const plugin = { app: { logger: { error: vi.fn() } } } as unknown as Plugin;
       const { controller, withFilter } = createController(plugin, {
         ensureSynchronized: vi.fn(async () => undefined),
       } as unknown as NocoBaseSearchIndexRepository);
-      controller.register(dataSource);
+      const { handler } = registerController(controller, { db: database });
       const list = vi.spyOn(actions, 'list').mockImplementation(async (_context, actionNext) => {
         await actionNext();
       });
@@ -187,19 +163,19 @@ describe('CollectionSearchController', () => {
         getCurrentRepository: () => ({ collection }),
       } as unknown as Context;
 
-      await handler?.(context, (async () => undefined) as Next);
+      await handler(context, async () => undefined);
 
       expect(withFilter).toHaveBeenCalledWith(
         expect.objectContaining({ searchableFieldNames: ['title', 'hidden_comment'] }),
         expect.any(Function),
       );
-      await handler?.(
+      await handler(
         {
           ...context,
           action: { params: { searchTerm: 'needle' } },
           permission: { can: { params: { fields: [], except: ['hidden_comment'] } } },
         } as unknown as Context,
-        (async () => undefined) as Next,
+        async () => undefined,
       );
       expect(withFilter).toHaveBeenLastCalledWith(
         expect.objectContaining({ searchableFieldNames: ['title'] }),
@@ -221,25 +197,11 @@ describe('CollectionSearchController', () => {
           { type: 'text', name: 'related_value' },
         ],
       });
-      let handler: ((context: Context, next: Next) => Promise<void>) | undefined;
-      const dataSource = {
-        name: 'main',
-        resourceManager: {
-          registerActionHandler: (_name: string, registeredHandler: typeof handler) => {
-            handler = registeredHandler;
-          },
-        },
-        acl: {
-          getAvailableAction: () => undefined,
-          setAvailableAction: vi.fn(),
-        },
-        collectionManager: { db: database },
-      };
       const plugin = { app: { logger: { error: vi.fn() } } } as unknown as Plugin;
       const { controller, withFilter } = createController(plugin, {
         ensureSynchronized: vi.fn(async () => undefined),
       } as unknown as NocoBaseSearchIndexRepository);
-      controller.register(dataSource);
+      const { handler } = registerController(controller, { db: database });
       const list = vi.spyOn(actions, 'list').mockImplementation(async (_context, actionNext) => {
         await actionNext();
       });
@@ -254,7 +216,7 @@ describe('CollectionSearchController', () => {
         getCurrentRepository: () => ({ collection }),
       } as unknown as Context;
 
-      await handler?.(context, (async () => undefined) as Next);
+      await handler(context, async () => undefined);
 
       expect(withFilter).toHaveBeenCalledWith(
         expect.objectContaining({ searchableFieldNames: ['related_value'] }),
@@ -267,22 +229,8 @@ describe('CollectionSearchController', () => {
   });
 
   it('rejects malformed configured search fields', async () => {
-    let handler: ((context: Context, next: Next) => Promise<void>) | undefined;
-    const dataSource = {
-      name: 'main',
-      resourceManager: {
-        registerActionHandler: (_name: string, registeredHandler: typeof handler) => {
-          handler = registeredHandler;
-        },
-      },
-      acl: {
-        getAvailableAction: () => undefined,
-        setAvailableAction: vi.fn(),
-      },
-      collectionManager: {},
-    };
     const plugin = { app: { logger: { error: vi.fn() } } } as unknown as Plugin;
-    createController(plugin, {} as NocoBaseSearchIndexRepository).controller.register(dataSource);
+    const { handler } = registerController(createController(plugin, {} as NocoBaseSearchIndexRepository).controller);
     const context = {
       action: { params: { searchTerm: 'needle', searchFields: '{broken' } },
       throw(status: number, message: string, properties?: Record<string, unknown>) {
@@ -290,7 +238,7 @@ describe('CollectionSearchController', () => {
       },
     } as unknown as Context;
 
-    await expect(handler?.(context, (async () => undefined) as Next)).rejects.toMatchObject({
+    await expect(handler(context, async () => undefined)).rejects.toMatchObject({
       status: 400,
       code: 'INVALID_SEARCH_FIELDS',
     });

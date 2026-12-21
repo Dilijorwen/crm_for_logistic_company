@@ -20,7 +20,10 @@ class ResourceStub implements IndexedSearchTableResource {
   actionName = 'list';
   data: unknown[] = [];
   meta: Record<string, unknown> = {};
-  runAction = vi.fn(async (): Promise<{ data: unknown[]; meta?: Record<string, unknown> }> => ({ data: [] }));
+  runAction = vi.fn<
+    Parameters<IndexedSearchTableResource['runAction']>,
+    ReturnType<IndexedSearchTableResource['runAction']>
+  >(async () => ({ data: [] }));
 
   getRequestOptions() {
     return { params: this.params };

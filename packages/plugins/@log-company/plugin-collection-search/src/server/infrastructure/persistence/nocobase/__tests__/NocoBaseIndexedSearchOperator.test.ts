@@ -43,9 +43,20 @@ describe('NocoBaseIndexedSearchOperator', () => {
     };
     const filter = await indexedSearch.withFilter(plan, async (issuedFilter) => {
       const parser = new FilterParser({ $and: [{ title: 'fixture' }, issuedFilter] }, { collection });
-      const query = database.sequelize
-        .getQueryInterface()
-        .queryGenerator.selectQuery(collection.model.getTableName(), parser.toSequelizeParams(), collection.model);
+      const { queryGenerator } = database.sequelize.getQueryInterface();
+      if (
+        !queryGenerator ||
+        typeof queryGenerator !== 'object' ||
+        !('selectQuery' in queryGenerator) ||
+        typeof queryGenerator.selectQuery !== 'function'
+      ) {
+        throw new Error('В текущем диалекте нет генератора SELECT.');
+      }
+      const query = queryGenerator.selectQuery(
+        collection.model.getTableName(),
+        parser.toSequelizeParams(),
+        collection.model,
+      );
       expect(query).toContain('EXISTS');
       expect(query).toContain('lc_collection_search_documents');
       expect(query).toContain('ILIKE');

@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord } from '../../../shared/record';
 import type { Context, Next } from '@nocobase/actions';
 import {
   AuthorizeSearchConfigurationChange,
@@ -25,10 +26,6 @@ const MUTATING_ACTIONS = new Set([
   'create',
   'update',
 ]);
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 
 function identifier(value: unknown): string | undefined {
   return typeof value === 'string' && value ? value : undefined;

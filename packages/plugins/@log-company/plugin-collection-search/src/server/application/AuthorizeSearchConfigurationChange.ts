@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord } from '../../shared/record';
 import type { SearchFlowModelRepository } from './ports/SearchFlowModelRepository';
 
 export const COLLECTION_SEARCH_ACTION_MODEL = 'CollectionSearchActionModel';
@@ -16,10 +17,6 @@ export class SearchConfigurationForbiddenError extends Error {
     super('Only the root role can change collection search configuration.');
     this.name = 'SearchConfigurationForbiddenError';
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 function containsSearchAction(value: unknown): boolean {
