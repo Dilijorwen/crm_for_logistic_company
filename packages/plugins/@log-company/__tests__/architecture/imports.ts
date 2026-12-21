@@ -12,29 +12,86 @@ export function sourceFiles(directory: string): string[] {
   });
 }
 
-export function importsOf(source: string, filename = 'module.ts'): string[] {
+function hasRuntimeBindings(elements: readonly (ts.ImportSpecifier | ts.ExportSpecifier)[]) {
+  return elements.length === 0 || elements.some((item) => !item.isTypeOnly);
+}
+
+function importsValues(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
+  if (ts.isExportDeclaration(node)) {
+    const clause = node.exportClause;
+    return !node.isTypeOnly && (!clause || !ts.isNamedExports(clause) || hasRuntimeBindings(clause.elements));
+  }
+  const clause = node.importClause;
+  if (!clause) return true;
+  if (clause.isTypeOnly) return false;
+  const bindings = clause.namedBindings;
+  return Boolean(
+    clause.name || (bindings && (ts.isNamespaceImport(bindings) || hasRuntimeBindings(bindings.elements))),
+  );
+}
+
+function isDeferredFunction(node: ts.Node) {
+  if (!ts.isFunctionLike(node)) return false;
+  if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return true;
+  let expression: ts.Expression = node;
+  while (ts.isParenthesizedExpression(expression.parent)) expression = expression.parent;
+  return !ts.isCallExpression(expression.parent) || expression.parent.expression !== expression;
+}
+
+export function moduleImports(source: string, filename = 'module.ts') {
   const file = ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true);
-  const imports: string[] = [];
+  const imports: { dependency: string; eager: boolean }[] = [];
   function visit(node: ts.Node): void {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
-      if (ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
+      if (ts.isStringLiteral(node.moduleSpecifier)) {
+        imports.push({ dependency: node.moduleSpecifier.text, eager: importsValues(node) });
+      }
     } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       const expression = node.moduleReference.expression;
-      if (expression && ts.isStringLiteral(expression)) imports.push(expression.text);
+      if (expression && ts.isStringLiteral(expression)) {
+        imports.push({ dependency: expression.text, eager: !node.isTypeOnly });
+      }
     } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
-      if (ts.isStringLiteral(node.argument.literal)) imports.push(node.argument.literal.text);
+      if (ts.isStringLiteral(node.argument.literal))
+        imports.push({ dependency: node.argument.literal.text, eager: false });
     } else if (
       ts.isCallExpression(node) &&
       (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
     ) {
       const argument = node.arguments[0];
-      if (argument && ts.isStringLiteralLike(argument)) imports.push(argument.text);
+      if (argument && ts.isStringLiteralLike(argument)) {
+        const eager = ts.isIdentifier(node.expression) && !ts.findAncestor(node, isDeferredFunction);
+        imports.push({ dependency: argument.text, eager });
+      }
     }
     ts.forEachChild(node, visit);
   }
   visit(file);
   return imports;
+}
+
+export function importsOf(source: string, filename?: string) {
+  return moduleImports(source, filename).map(({ dependency }) => dependency);
+}
+
+export function importCycles(graph: ReadonlyMap<string, readonly string[]>): string[][] {
+  const visited = new Set<string>();
+  const stack: string[] = [];
+  const cycles: string[][] = [];
+  function visit(file: string) {
+    if (visited.has(file)) {
+      const start = stack.indexOf(file);
+      if (start >= 0) cycles.push([...stack.slice(start), file]);
+      return;
+    }
+    visited.add(file);
+    stack.push(file);
+    for (const target of graph.get(file) ?? []) visit(target);
+    stack.pop();
+  }
+  for (const file of graph.keys()) visit(file);
+  return cycles;
 }
 
 const frontendLayers = ['shared', 'entities', 'features', 'widgets', 'pages', 'app'];
@@ -48,6 +105,14 @@ export function frontendBoundary(file: string): { layer: string; slice: string; 
 }
 
 export function boundaryViolation(source: string, target: string, dependency: string): string | undefined {
+  const plugin = (file: string) => file.match(/\/(plugin-[^/]+)\/src\//)?.[1];
+  if (
+    dependency.startsWith('@log-company/') &&
+    !/^@log-company\/plugin-[^/]+(?:\/(?:client|server))?$/.test(dependency)
+  )
+    return 'plugin public API is bypassed';
+  if (dependency.startsWith('.') && plugin(source) && plugin(target) && plugin(source) !== plugin(target))
+    return 'relative import crosses plugin boundaries';
   const isClient = /\/src\/client(?:-v2)?\//.test(source);
   const isServer = source.includes('/src/server/');
   const isContract = /\/src\/(?:shared|contracts)\//.test(source);
@@ -70,7 +135,7 @@ export function boundaryViolation(source: string, target: string, dependency: st
   const targetLayer = target.match(/\/src\/server\/([^/]+)\//)?.[1];
   if (serverLayer === 'domain' || serverLayer === 'application') {
     const allowed = serverLayer === 'domain' ? ['domain'] : ['domain', 'application'];
-    if ((!dependency.startsWith('.') && !target.includes('/src/')) || (targetLayer && !allowed.includes(targetLayer))) {
+    if (!dependency.startsWith('.') || (targetLayer && !allowed.includes(targetLayer))) {
       return 'inner Onion layer imports an external dependency';
     }
     if (target.includes('/src/') && !targetLayer && !/\/src\/(shared|contracts)\//.test(target)) {
@@ -83,7 +148,12 @@ export function boundaryViolation(source: string, target: string, dependency: st
   if (!isClient) return undefined;
   const from = frontendBoundary(source);
   const to = frontendBoundary(target);
-  if (!from || !to || from.root === to.root) return undefined;
+  if (!from || !to) return undefined;
+  if (from.root === to.root) {
+    if (from.layer !== 'app' && [`${from.root}/index.ts`, `${from.root}/index.tsx`].includes(target))
+      return 'FSD slice imports its own public API';
+    return undefined;
+  }
   if (frontendLayers.indexOf(from.layer) < frontendLayers.indexOf(to.layer)) return 'FSD import points upwards';
   if (from.layer === to.layer && !['app', 'shared'].includes(from.layer)) return 'FSD sibling slices are coupled';
   if (to.layer !== 'app' && ![`${to.root}/index.ts`, `${to.root}/index.tsx`].includes(target))
