@@ -9,7 +9,7 @@
 
 import { normalizeGroupTitle } from '../domain/chat/ChatPolicy';
 import { ChatUserNotFoundError } from '../domain/chat/ChatErrors';
-import { serializeSystemMessage } from '../domain/chat/SystemMessage';
+import { systemMessage } from './systemMessage';
 import { ChatAccessService } from './ChatAccessService';
 import type { ChatMessageRepository } from './ports/ChatMessageRepository';
 import type { ChatRepository } from './ports/ChatRepository';
@@ -40,16 +40,7 @@ export class UpdateGroupChat {
       const now = this.clock.now();
       await this.chats.updateGroupTitle(chatId, title, now, transaction);
       await this.messages.create(
-        {
-          id: this.ids.generate(),
-          chatId,
-          authorId: actor.id,
-          authorName: actor.name,
-          text: serializeSystemMessage({ key: 'groupTitleChanged', actorName: actor.name, title }),
-          messageType: 'system',
-          replyToMessageId: null,
-          createdAt: now,
-        },
+        systemMessage(this.ids.generate(), chatId, actor, now, { key: 'groupTitleChanged', title }),
         transaction,
       );
       await this.chats.updateLastMessageAt(chatId, now, transaction);

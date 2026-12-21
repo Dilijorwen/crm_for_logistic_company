@@ -11,8 +11,11 @@ import { describe, expect, it } from 'vitest';
 import { parseSystemMessage } from '../../domain/chat/SystemMessage';
 import { AddChatMembers } from '../AddChatMembers';
 import { ChatAccessService } from '../ChatAccessService';
+import { LeaveChat } from '../LeaveChat';
 import { RemoveChatMember } from '../RemoveChatMember';
+import { UpdateGroupChat } from '../UpdateGroupChat';
 import type { ChatMessageDto } from '../dto/ChatDto';
+import type { CreateChatMessageInput } from '../ports/ChatMessageRepository';
 import {
   activeMember,
   chatMessage,
@@ -29,6 +32,7 @@ import {
 function setupAccess() {
   const chats = chatRepository({
     findById: async () => chatRecord({ type: 'group', title: 'Team', directKey: null }),
+    updateGroupTitle: async () => undefined,
     updateLastMessageAt: async () => undefined,
   });
   const members = memberRepository({
@@ -38,6 +42,34 @@ function setupAccess() {
 }
 
 describe('group membership management', () => {
+  it('keeps the event payloads and actors for a rename and a voluntary departure', async () => {
+    const { chats } = setupAccess();
+    const members = memberRepository({
+      findMembership: async (_, userId) => activeMember({ userId, role: userId === '1' ? 'owner' : 'member' }),
+      markLeft: async () => undefined,
+    });
+    const access = new ChatAccessService(chats, members);
+    const events: CreateChatMessageInput[] = [];
+    const messages = messageRepository({
+      create: async (input) => {
+        events.push(input);
+        return chatMessage(input);
+      },
+    });
+    const services = [userDirectory(), transactionManager(), fixedClock(), sequentialIds()] as const;
+    await new UpdateGroupChat(access, chats, messages, ...services).execute('100', '1', '  Новая  ');
+    await new LeaveChat(access, chats, members, messages, ...services).execute('100', '2');
+
+    expect(events).toMatchObject([
+      { chatId: '100', authorId: '1', authorName: 'First user', messageType: 'system', replyToMessageId: null },
+      { chatId: '100', authorId: '2', authorName: 'Second user', messageType: 'system', replyToMessageId: null },
+    ]);
+    expect(events.map((event) => parseSystemMessage(event.text))).toEqual([
+      { key: 'groupTitleChanged', actorName: 'First user', title: 'Новая' },
+      { key: 'memberLeft', actorName: 'Second user', subjectName: 'Second user' },
+    ]);
+  });
+
   it('adds a participant and records a system message in the same transaction', async () => {
     const { chats, members, access } = setupAccess();
     const systemMessages: ChatMessageDto[] = [];

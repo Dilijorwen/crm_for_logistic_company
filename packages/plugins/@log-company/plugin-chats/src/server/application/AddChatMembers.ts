@@ -9,7 +9,7 @@
 
 import { CHAT_LIMITS } from '../../shared/chatLimits';
 import { ChatUserNotFoundError, ChatValidationError } from '../domain/chat/ChatErrors';
-import { serializeSystemMessage } from '../domain/chat/SystemMessage';
+import { systemMessage } from './systemMessage';
 import { ChatAccessService } from './ChatAccessService';
 import type { ChatMemberRepository } from './ports/ChatMemberRepository';
 import type { ChatMessageRepository } from './ports/ChatMessageRepository';
@@ -84,16 +84,7 @@ export class AddChatMembers {
           continue;
         }
         await this.messages.create(
-          {
-            id: this.ids.generate(),
-            chatId: input.chatId,
-            authorId: actor.id,
-            authorName: actor.name,
-            text: serializeSystemMessage({ key: 'memberAdded', actorName: actor.name, subjectName: user.name }),
-            messageType: 'system',
-            replyToMessageId: null,
-            createdAt: now,
-          },
+          systemMessage(this.ids.generate(), input.chatId, actor, now, { key: 'memberAdded', subjectName: user.name }),
           transaction,
         );
         lastMessageAt = now;

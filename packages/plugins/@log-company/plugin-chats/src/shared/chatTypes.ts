@@ -1,0 +1,91 @@
+/**
+ * This file is part of the NocoBase (R) project.
+ * Copyright (c) 2020-2024 NocoBase Co., Ltd.
+ * Authors: NocoBase Team.
+ *
+ * This project is dual-licensed under AGPL-3.0 and NocoBase Commercial License.
+ * For more information, please refer to: https://www.nocobase.com/agreement.
+ */
+
+export type ChatType = 'direct' | 'group';
+export type ChatMemberRole = 'owner' | 'admin' | 'member';
+export type ChatMessageType = 'text' | 'system' | 'file';
+export type SystemMessageKey = 'memberAdded' | 'memberRemoved' | 'memberLeft' | 'groupTitleChanged';
+
+export interface SystemMessageEvent {
+  key: SystemMessageKey;
+  actorName: string;
+  subjectName?: string;
+  title?: string;
+}
+
+export interface LastChatMessage<TDate = string> {
+  text: string | null;
+  authorName: string;
+  createdAt: TDate;
+  deleted: boolean;
+  messageType: ChatMessageType;
+  systemEvent: SystemMessageEvent | null;
+}
+
+export interface ChatListItem<TDate = string> {
+  id: string;
+  type: ChatType;
+  title: string;
+  unavailable: boolean;
+  lastMessage: LastChatMessage<TDate> | null;
+  unreadCount: number;
+  updatedAt: TDate;
+}
+
+export interface ChatMember<TDate = string> {
+  id: string;
+  userId: string | null;
+  memberName: string;
+  role: ChatMemberRole;
+  joinedAt: TDate;
+  leftAt: TDate | null;
+  lastReadAt: TDate | null;
+  isMuted: boolean;
+  deleted: boolean;
+}
+
+export interface ChatDetails<TDate = string> extends ChatListItem<TDate> {
+  members: ChatMember<TDate>[];
+  currentRole: ChatMemberRole;
+  canManageMembers: boolean;
+  canDeleteChat: boolean;
+}
+
+export interface ChatAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+}
+
+export interface ChatMessage<TDate = string> {
+  id: string;
+  chatId: string;
+  authorId: string | null;
+  authorName: string;
+  text: string | null;
+  messageType: ChatMessageType;
+  systemEvent: SystemMessageEvent | null;
+  replyToMessageId: string | null;
+  createdAt: TDate;
+  deletedAt: TDate | null;
+  deletedById: string | null;
+  attachments: ChatAttachment[];
+  canDelete: boolean;
+}
+
+export interface MessagePage<TDate = string> {
+  items: ChatMessage<TDate>[];
+  nextCursor: string | null;
+}
+
+export interface ChatUser {
+  id: string;
+  name: string;
+}

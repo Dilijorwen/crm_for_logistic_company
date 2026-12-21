@@ -7,15 +7,10 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-export type ChatType = 'direct' | 'group';
-export type ChatMemberRole = 'owner' | 'admin' | 'member';
-export type ChatMessageType = 'text' | 'system' | 'file';
-
-export type SystemMessageKey = 'memberAdded' | 'memberRemoved' | 'memberLeft' | 'groupTitleChanged';
-
-export interface SystemMessageEvent {
-  key: SystemMessageKey;
-  actorName: string;
-  subjectName?: string;
-  title?: string;
-}
+export type {
+  ChatType,
+  ChatMemberRole,
+  ChatMessageType,
+  SystemMessageKey,
+  SystemMessageEvent,
+} from '../../../shared/chatTypes';

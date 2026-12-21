@@ -8,6 +8,7 @@
  */
 
 import { CHAT_LIMITS } from '../../../shared/chatLimits';
+import { compareIdentifiers } from '../../../shared/compareIdentifiers';
 import {
   ChatAccessDeniedError,
   ChatOwnerRemovalForbiddenError,
@@ -20,13 +21,6 @@ import type { ChatMemberRole, ChatType } from './ChatTypes';
 
 export function canDeleteChat(type: ChatType, role: ChatMemberRole): boolean {
   return type === 'direct' || role === 'owner';
-}
-
-function compareIdentifiers(left: string, right: string): number {
-  if (left.length !== right.length) {
-    return left.length - right.length;
-  }
-  return left.localeCompare(right);
 }
 
 export function createDirectChatKey(currentUserId: string, otherUserId: string): string {

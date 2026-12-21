@@ -7,12 +7,10 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { ChatUser } from '../../../shared/chatTypes';
 import type { TransactionContext } from './TransactionManager';
 
-export interface ChatUser {
-  id: string;
-  name: string;
-}
+export type { ChatUser };
 
 export interface UserDirectory {
   findById(userId: string, transaction?: TransactionContext): Promise<ChatUser | null>;

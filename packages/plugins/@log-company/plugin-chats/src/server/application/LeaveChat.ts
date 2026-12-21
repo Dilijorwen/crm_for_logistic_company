@@ -9,7 +9,7 @@
 
 import { assertMemberCanBeRemoved } from '../domain/chat/ChatPolicy';
 import { ChatUserNotFoundError, GroupChatRequiredError } from '../domain/chat/ChatErrors';
-import { serializeSystemMessage } from '../domain/chat/SystemMessage';
+import { systemMessage } from './systemMessage';
 import { ChatAccessService } from './ChatAccessService';
 import type { ChatMemberRepository } from './ports/ChatMemberRepository';
 import type { ChatMessageRepository } from './ports/ChatMessageRepository';
@@ -45,16 +45,7 @@ export class LeaveChat {
       const now = this.clock.now();
       await this.members.markLeft(member.id, now, transaction);
       await this.messages.create(
-        {
-          id: this.ids.generate(),
-          chatId,
-          authorId: actor.id,
-          authorName: actor.name,
-          text: serializeSystemMessage({ key: 'memberLeft', actorName: actor.name, subjectName: actor.name }),
-          messageType: 'system',
-          replyToMessageId: null,
-          createdAt: now,
-        },
+        systemMessage(this.ids.generate(), chatId, actor, now, { key: 'memberLeft', subjectName: actor.name }),
         transaction,
       );
       await this.chats.updateLastMessageAt(chatId, now, transaction);

@@ -23,12 +23,17 @@ export class DeleteChatMessage {
   ) {}
 
   async execute(messageId: string, actorId: string): Promise<void> {
+    // Discover the parent without locking. Replies and read receipts also lock the chat before the message.
+    const chatId = (await this.messages.findById(messageId))?.chatId;
+    if (!chatId) {
+      throw new MessageNotFoundError();
+    }
     await this.transactions.execute(async (transaction) => {
+      await this.access.requireActiveMember(chatId, actorId, transaction);
       const message = await this.messages.findById(messageId, transaction);
-      if (!message) {
+      if (message?.chatId !== chatId) {
         throw new MessageNotFoundError();
       }
-      await this.access.requireActiveMember(message.chatId, actorId, transaction);
       assertCanDeleteMessage(message.authorId, actorId, message.deletedAt);
       await this.messages.softDelete(messageId, actorId, this.clock.now(), transaction);
     });
