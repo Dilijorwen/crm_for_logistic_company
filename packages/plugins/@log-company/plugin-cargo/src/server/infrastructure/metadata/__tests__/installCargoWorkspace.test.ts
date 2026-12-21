@@ -23,12 +23,19 @@ vi.mock('../cargoPageModelParents', () => ({ fillCargoPageModelParents: vi.fn() 
 
 type Route = { schemaUid: string; id: number; parentId: number | null; title?: string; sort?: number };
 
+function matches<T extends object>(record: T, filter: Partial<T>) {
+  for (const key in filter) {
+    if (Object.prototype.hasOwnProperty.call(filter, key) && record[key] !== filter[key]) return false;
+  }
+  return true;
+}
+
 function setup(initialRoutes: Route[] = []) {
   const savedRoutes = [...initialRoutes];
   const getModel = (route: Route) => ({ get: (name: keyof Route) => route[name] });
   const routes = {
     findOne: vi.fn(async ({ filter }: { filter: Partial<Route> }) => {
-      const match = savedRoutes.find((route) => Object.entries(filter).every(([key, value]) => route[key] === value));
+      const match = savedRoutes.find((route) => matches(route, filter));
       return match ? getModel(match) : null;
     }),
     create: vi.fn(async ({ values }: { values: Omit<Route, 'id'> }) => {

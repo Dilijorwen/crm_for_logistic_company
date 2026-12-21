@@ -29,10 +29,10 @@ describe('удаление из справочника «Русские»', () =
     await db.sync();
 
     const resourceManager = new ResourceManager({ prefix: '/api' });
-    resourceManager.registerActionHandler('destroy', actions.destroy);
-    resourceManager.define({ name: russianClients.name, actions: ['destroy'] });
+    resourceManager.define({ name: russianClients.name, actions: { destroy: actions.destroy } });
     registerRussianClientDeleteErrors({ resourceManager });
-    app = new Koa({ silent: true });
+    app = new Koa();
+    app.silent = true;
     app.context.db = db;
     app.use(resourceManager.middleware());
   });
