@@ -15,6 +15,7 @@ import { NormalizeShipmentNumericFields } from '../../application/logistics/Norm
 import { RecordLogisticsCreated } from '../../application/logistics/RecordLogisticsCreated';
 import { RecordLogisticsFieldChanges } from '../../application/logistics/RecordLogisticsFieldChanges';
 import { RecordLogisticsRelationChange } from '../../application/logistics/RecordLogisticsRelationChange';
+import { assertDistinctEmployees, type EmployeeRole } from '../../domain/logistics/RunEmployees';
 import { requireTransportType } from '../../domain/logistics/TransportType';
 import { assertContractLinkRemovable } from '../../domain/logistics/ShipmentContractPolicy';
 import { ResolveRunVehicle } from '../../application/logistics/ResolveRunVehicle';
@@ -108,7 +109,7 @@ const RELATIONS: RelationDescriptor[] = [
     addedEvent: 'manager_added',
     removedEvent: 'manager_removed',
     fieldName: 'managers',
-    fieldLabel: 'Менеджеры',
+    fieldLabel: 'Дополнительный менеджер',
   },
   {
     collection: LOGISTICS_COLLECTIONS.runDeclarants,
@@ -118,7 +119,7 @@ const RELATIONS: RelationDescriptor[] = [
     addedEvent: 'declarant_added',
     removedEvent: 'declarant_removed',
     fieldName: 'declarants',
-    fieldLabel: 'Декларанты',
+    fieldLabel: 'Дополнительный декларант',
   },
   {
     collection: LOGISTICS_COLLECTIONS.runShipments,
@@ -146,10 +147,58 @@ export class LogisticsHooks {
     this.registerRunReadProjection();
     this.registerEntityHooks('run', LOGISTICS_COLLECTIONS.runs, 'run_number');
     this.registerEntityHooks('shipment', LOGISTICS_COLLECTIONS.shipments, 'shipment_number');
+    this.registerEmployeeValidation();
     this.registerNestedShipmentCompletion();
     this.registerRelationHooks();
     this.registerContractLinks();
     this.registerHistoryGuards();
+  }
+
+  private registerEmployeeValidation() {
+    const check = async (
+      role: EmployeeRole,
+      vehicle: unknown,
+      user: unknown,
+      assignment: 'primary' | 'additional',
+      options: HookOptions,
+    ) => {
+      const id = extractIdentifier(vehicle);
+      const employee = extractIdentifier(user);
+      if (id === null || employee === null) return;
+      await this.mapDomainErrors(async () => {
+        assertDistinctEmployees(
+          role,
+          await this.repository.hasRunEmployee(id, role, employee, assignment, options.transaction),
+        );
+      });
+    };
+    for (const role of ['manager', 'declarant'] as const) {
+      const collection = role === 'manager' ? LOGISTICS_COLLECTIONS.runManagers : LOGISTICS_COLLECTIONS.runDeclarants;
+      this.plugin.db.on(
+        collection + '.beforeBulkCreate',
+        (_rows: NocoBaseModel[], options: { individualHooks?: boolean }) => {
+          options.individualHooks = true;
+        },
+      );
+      this.plugin.db.on(collection + '.beforeBulkUpdate', (options: { individualHooks?: boolean }) => {
+        options.individualHooks = true;
+      });
+      for (const event of ['beforeCreate', 'beforeUpdate']) {
+        this.plugin.db.on(collection + '.' + event, (link: NocoBaseModel, options: HookOptions) =>
+          check(role, link.get('transport_run_id'), link.get('user_id'), 'primary', options),
+        );
+      }
+      const key = role + '_id';
+      // A single save may swap the two employees. Check the resulting links after the replacement.
+      this.plugin.db.on('transport_runs.afterUpdate', (run: NocoBaseModel, options: HookOptions) => {
+        if (sameIdentifier(run.previous?.(key), run.get(key)) || role + 's' in asRecord(options.values)) return;
+        return check(role, run.get('id'), run.get(key), 'additional', options);
+      });
+      this.plugin.db.on('transport_runs.afterSaveWithAssociations', (run: NocoBaseModel, options: HookOptions) => {
+        if (!(role + 's' in asRecord(options.values))) return;
+        return check(role, run.get('id'), run.get(key), 'additional', options);
+      });
+    }
   }
 
   private registerContractLinks(): void {

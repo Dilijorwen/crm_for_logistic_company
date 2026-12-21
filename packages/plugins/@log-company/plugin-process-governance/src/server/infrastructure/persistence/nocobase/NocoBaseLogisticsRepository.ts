@@ -9,9 +9,10 @@
 
 import type { CreateOptions, Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
+import type { EmployeeRole } from '../../../domain/logistics/RunEmployees';
 import type { LogisticsEntityKind, LogisticsHistoryEntry } from '../../../domain/logistics/LogisticsHistory';
 import { formatLogisticsHistoryValue } from '../../../domain/logistics/LogisticsHistory';
-import type { EntityId } from '../../../domain/shared/Identifiers';
+import { sameIdentifier, type EntityId } from '../../../domain/shared/Identifiers';
 import type {
   LogisticsRepository,
   LogisticsTransaction,
@@ -85,6 +86,33 @@ export class NocoBaseLogisticsRepository implements LogisticsRepository {
 
   async lockRunParentGraph(transaction?: LogisticsTransaction): Promise<void> {
     await lockTransactionKey(this.plugin.db, RUN_PARENT_GRAPH_LOCK, this.asTransaction(transaction));
+  }
+
+  async hasRunEmployee(
+    runId: EntityId,
+    role: EmployeeRole,
+    employeeId: EntityId,
+    assignment: 'primary' | 'additional',
+    transaction?: LogisticsTransaction,
+  ) {
+    const tx = this.asTransaction(transaction);
+    if (assignment === 'primary') {
+      // Serialize additions with concurrent changes to the primary employee on the same vehicle.
+      const key = role + '_id';
+      const run = await this.plugin.db.getModel(LOGISTICS_COLLECTIONS.runs).findOne({
+        where: { id: runId },
+        attributes: [key],
+        transaction: tx,
+        lock: tx?.LOCK.UPDATE,
+      });
+      return sameIdentifier(run?.get(key), employeeId);
+    }
+    const collection = role === 'manager' ? LOGISTICS_COLLECTIONS.runManagers : LOGISTICS_COLLECTIONS.runDeclarants;
+    return !!(await this.plugin.db.getModel(collection).findOne({
+      attributes: ['user_id'],
+      where: { transport_run_id: runId, user_id: employeeId },
+      transaction: tx,
+    }));
   }
 
   async getRunParentIds(runId: EntityId, transaction?: LogisticsTransaction): Promise<EntityId[]> {

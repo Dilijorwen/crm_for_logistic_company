@@ -254,6 +254,8 @@ async function createCollectionActions(createNode: (node: FlowNode) => Promise<v
         searchableFieldNames: [
           'run_number',
           'registration_number',
+          'manager_name',
+          'declarant_name',
           'manager_names',
           'declarant_names',
           'shipment_number',

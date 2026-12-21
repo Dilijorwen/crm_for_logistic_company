@@ -14,6 +14,7 @@ import {
   workspaceSourceForm,
   type WorkspaceFlowTree,
 } from './LogisticsWorkspaceNativeModels';
+import { configureWorkspaceEmployees } from './WorkspaceEmployees';
 
 const INITIAL_SHIPMENT_FIELDS = [
   'status',
@@ -28,6 +29,7 @@ const IMPORTER_SETTING = { label: { label: 'Импортер' } };
 
 export function configureUnifiedRunForm(form: WorkspaceFlowTree, isNew: boolean): WorkspaceFlowTree {
   const grid = form.subModels?.grid as WorkspaceFlowTree;
+  configureWorkspaceEmployees(grid);
   const originalItems = (grid.subModels?.items || []) as WorkspaceFlowTree[];
   const shipmentUid = `${form.uid}unifiedshipment`;
   const runItems = originalItems.filter((item) => item.uid !== shipmentUid);

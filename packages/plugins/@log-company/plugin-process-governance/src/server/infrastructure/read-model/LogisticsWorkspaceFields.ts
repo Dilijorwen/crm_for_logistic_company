@@ -18,6 +18,8 @@ const RUN_FIELDS: Record<string, string> = {
   run_number: 'run_number',
   registration_number: 'registration_number_input',
   departure_city_name: 'departure_city',
+  manager_name: 'manager',
+  declarant_name: 'declarant',
   manager_names: 'managers',
   declarant_names: 'declarants',
 };

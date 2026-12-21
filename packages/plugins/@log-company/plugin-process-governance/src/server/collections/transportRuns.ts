@@ -7,9 +7,32 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { defineCollection } from '@nocobase/database';
+import { defineCollection, type FieldOptions } from '@nocobase/database';
 import { idField } from './logisticsCollectionFields';
 import { TRANSPORT_TYPES, TRANSPORT_TYPE_LABELS } from '../../shared/transport';
+
+function primaryEmployee(name: 'manager' | 'declarant', title: string): FieldOptions[] {
+  const foreignKey = name + '_id';
+  return [
+    { type: 'bigInt', name: foreignKey, interface: 'integer', isForeignKey: true, allowNull: true },
+    {
+      type: 'belongsTo',
+      name,
+      interface: 'm2o',
+      target: 'users',
+      targetKey: 'id',
+      foreignKey,
+      onDelete: 'SET NULL',
+      allowNull: true,
+      uiSchema: {
+        type: 'object',
+        title,
+        'x-component': 'AssociationField',
+        'x-component-props': { multiple: false, fieldNames: { value: 'id', label: 'nickname' } },
+      },
+    },
+  ];
+}
 
 export default defineCollection({
   name: 'transport_runs',
@@ -30,6 +53,8 @@ export default defineCollection({
     { name: 'transport_runs_type_number_idx', fields: ['transport_type', 'run_number'] },
     { name: 'transport_runs_run_number_unique', unique: true, fields: ['run_number'] },
     { name: 'transport_runs_vehicle_id_idx', fields: ['vehicle_id'] },
+    { name: 'transport_runs_manager_id_idx', fields: ['manager_id'] },
+    { name: 'transport_runs_declarant_id_idx', fields: ['declarant_id'] },
     { name: 'transport_runs_departure_city_id_idx', fields: ['departure_city_id'] },
   ],
   fields: [
@@ -93,6 +118,8 @@ export default defineCollection({
         required: true,
       },
     },
+    ...primaryEmployee('manager', 'Менеджер'),
+    ...primaryEmployee('declarant', 'Декларант'),
     { type: 'bigInt', name: 'departure_city_id', interface: 'integer', isForeignKey: true, allowNull: true },
     {
       type: 'belongsToMany',
@@ -107,7 +134,7 @@ export default defineCollection({
       onDelete: 'CASCADE',
       uiSchema: {
         type: 'array',
-        title: 'Менеджеры',
+        title: 'Дополнительный менеджер',
         'x-component': 'AssociationField',
         'x-component-props': { multiple: true, fieldNames: { value: 'id', label: 'nickname' } },
       },
@@ -125,7 +152,7 @@ export default defineCollection({
       onDelete: 'CASCADE',
       uiSchema: {
         type: 'array',
-        title: 'Декларанты',
+        title: 'Дополнительный декларант',
         'x-component': 'AssociationField',
         'x-component-props': { multiple: true, fieldNames: { value: 'id', label: 'nickname' } },
       },

@@ -8,6 +8,7 @@
  */
 
 import type { TrackedField as TrackedLogisticsField } from '../../ports/TrackedField';
+import type { EmployeeRole } from '../../../domain/logistics/RunEmployees';
 import type { LogisticsEntityKind, LogisticsHistoryEntry } from '../../../domain/logistics/LogisticsHistory';
 import type { EntityId } from '../../../domain/shared/Identifiers';
 
@@ -20,6 +21,13 @@ export interface LogisticsRepository {
   nextNumber(entityKind: LogisticsEntityKind, transaction?: LogisticsTransaction): Promise<number>;
   findOrCreateVehicle(registrationNumber: string, transaction?: LogisticsTransaction): Promise<EntityId>;
   lockRunParentGraph(transaction?: LogisticsTransaction): Promise<void>;
+  hasRunEmployee(
+    runId: EntityId,
+    role: EmployeeRole,
+    employeeId: EntityId,
+    assignment: 'primary' | 'additional',
+    transaction?: LogisticsTransaction,
+  ): Promise<boolean>;
   getRunParentIds(runId: EntityId, transaction?: LogisticsTransaction): Promise<EntityId[]>;
   runParentSelectionCreatesCycle(
     runId: EntityId,

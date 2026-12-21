@@ -187,6 +187,8 @@ export async function installWorkspacePresentation(db: Database): Promise<void> 
         searchableFieldNames: [
           'run_number',
           'registration_number',
+          'manager_name',
+          'declarant_name',
           'manager_names',
           'declarant_names',
           'shipment_number',

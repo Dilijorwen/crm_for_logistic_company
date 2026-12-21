@@ -126,5 +126,14 @@ export const WORKSPACE_PROCESS_CARD_JOIN_SQL = `
   LEFT JOIN logistics_trip_memberships membership ON membership.transport_run_id = run.id
   LEFT JOIN logistics_process_cards card ON card.trip_number = membership.trip_number AND card.shipment_id = link.shipment_id`;
 
-export const LOGISTICS_WORKSPACE_VIEW_WITH_CARD_NUMBERS_SQL = `${WORKSPACE_SELECT_WITH_COMMENTS},
-    COALESCE(card.card_number, shipment.shipment_number) AS process_card_number${WORKSPACE_FROM_MULTIPLE_CLIENTS}${WORKSPACE_PROCESS_CARD_JOIN_SQL}`;
+const WORKSPACE_SELECT_WITH_CARD_NUMBERS = `${WORKSPACE_SELECT_WITH_COMMENTS},
+    COALESCE(card.card_number, shipment.shipment_number) AS process_card_number`;
+
+export const LOGISTICS_WORKSPACE_VIEW_WITH_CARD_NUMBERS_SQL = `${WORKSPACE_SELECT_WITH_CARD_NUMBERS}${WORKSPACE_FROM_MULTIPLE_CLIENTS}${WORKSPACE_PROCESS_CARD_JOIN_SQL}`;
+
+export const LOGISTICS_WORKSPACE_VIEW_WITH_EMPLOYEES_SQL = `${WORKSPACE_SELECT_WITH_CARD_NUMBERS},
+    COALESCE(NULLIF(primary_manager.nickname, ''), primary_manager.username)::text AS manager_name,
+    COALESCE(NULLIF(primary_declarant.nickname, ''), primary_declarant.username)::text AS declarant_name
+    ${WORKSPACE_FROM_MULTIPLE_CLIENTS}${WORKSPACE_PROCESS_CARD_JOIN_SQL}
+    LEFT JOIN users primary_manager ON primary_manager.id = run.manager_id
+    LEFT JOIN users primary_declarant ON primary_declarant.id = run.declarant_id`;

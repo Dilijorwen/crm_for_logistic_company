@@ -81,8 +81,10 @@ export default defineCollection({
     field('integer', 'run_number', 'Номер ТС в CRM', 'integer'),
     field('string', 'registration_number', 'Номер ТС'),
     field('string', 'departure_city_name', 'Город отправления'),
-    field('text', 'manager_names', 'Менеджеры', 'textarea'),
-    field('text', 'declarant_names', 'Декларанты', 'textarea'),
+    field('text', 'manager_name', 'Менеджер', 'textarea'),
+    field('text', 'manager_names', 'Дополнительный менеджер', 'textarea'),
+    field('text', 'declarant_name', 'Декларант', 'textarea'),
+    field('text', 'declarant_names', 'Дополнительный декларант', 'textarea'),
     field('integer', 'shipment_number', 'Карточка ДТ', 'integer'),
     {
       type: 'date',

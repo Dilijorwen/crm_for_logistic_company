@@ -10,6 +10,7 @@
 import {
   createMockDatabase,
   type BelongsToManyRepository,
+  type BelongsToRepository,
   type Model,
   type Database,
   type Filter,
@@ -91,7 +92,9 @@ function registerCollections(db: Database): void {
   db.collection({
     name: 'transport_runs',
     fields: [
-      ...transportRuns.fields.filter(({ name }) => name === 'managers' || name === 'declarants'),
+      ...transportRuns.fields.filter(({ name }) =>
+        ['manager_id', 'manager', 'managers', 'declarant_id', 'declarant', 'declarants'].includes(name),
+      ),
       { type: 'integer', name: 'run_number' },
       { type: 'string', name: 'transport_type' },
       { type: 'integer', name: 'vehicle_id', isForeignKey: true },
@@ -217,6 +220,75 @@ describe('Logistics history database integration', () => {
       new SynchronizeShipmentChineseClients(new NocoBaseShipmentChineseClientsRepository(db)),
     ).register();
   }
+
+  it('stores one primary per role independently of additional users, including explicit clears', async () => {
+    await registerHistoryHooks();
+    const users = db.getRepository('users');
+    const runs = db.getRepository('transport_runs');
+    const ids = [];
+    for (const nickname of ['Первый', 'Второй', 'Третий'])
+      ids.push((await users.create({ values: { nickname } })).get('id'));
+    const [one, two, three] = ids;
+    const run = await runs.create({
+      values: {
+        registration_number_input: 'AB124CD',
+        transport_type: 'road',
+        manager: { id: one },
+        declarant: { id: two },
+        managers: [two, three],
+        declarants: [one, three],
+      },
+    });
+    const filterByTk = run.get('id');
+    const read = async () =>
+      (await runs.findOne({ filterByTk, appends: ['manager', 'managers', 'declarant', 'declarants'] })).toJSON();
+    expect(await read()).toMatchObject({
+      manager: { id: one },
+      declarant: { id: two },
+      managers: expect.arrayContaining([expect.objectContaining({ id: two }), expect.objectContaining({ id: three })]),
+      declarants: expect.arrayContaining([expect.objectContaining({ id: three })]),
+    });
+    await runs.update({ filterByTk, values: { manager: null, declarant: { id: one }, declarants: [three] } });
+    const updated = await read();
+    expect(updated).toMatchObject({ manager: null, declarant: { id: one }, declarants: [{ id: three }] });
+    expect(updated.managers).toHaveLength(2);
+    const history = await historyRows(db, 'transport_run_history', { transport_run_id: filterByTk });
+    expect(history).toContainEqual(expect.objectContaining({ field_name: 'declarant', new_value: 'Первый' }));
+  });
+
+  it.each(['manager', 'declarant'] as const)(
+    'rejects duplicate %s assignments through either field and direct links',
+    async (role) => {
+      await registerHistoryHooks();
+      const users = db.getRepository('users');
+      const runs = db.getRepository('transport_runs');
+      const one = (await users.create({ values: { nickname: 'Первый' } })).get('id');
+      const two = (await users.create({ values: { nickname: 'Второй' } })).get('id');
+      const base = { registration_number_input: 'AB124CD', transport_type: 'road' };
+      const extra = role + 's';
+      const message =
+        role === 'manager' ? /основным и дополнительным менеджером/ : /основным и дополнительным декларантом/;
+      await expect(runs.create({ values: { ...base, [role]: { id: one }, [extra]: [String(one)] } })).rejects.toThrow(
+        message,
+      );
+      expect(await runs.count()).toBe(0);
+      const run = await runs.create({ values: { ...base, [role]: { id: one }, [extra]: [two] } });
+      const id = run.get('id');
+      const update = (values: Record<string, unknown>) => runs.update({ filterByTk: id, values });
+      await expect(update({ [role]: { id: two } })).rejects.toThrow(message);
+      await expect(update({ [extra]: [two, one] })).rejects.toThrow(message);
+      const links = db.getRepository<BelongsToManyRepository>('transport_runs.' + extra, id);
+      await expect(links.add(one)).rejects.toThrow(message);
+      const primary = db.getRepository<BelongsToRepository>('transport_runs.' + role, id);
+      await expect(primary.set(two)).rejects.toThrow(message);
+      const read = async () => (await runs.findOne({ filterByTk: id, appends: [role, extra] })).toJSON();
+      expect(await read()).toMatchObject({ [role]: { id: one }, [extra]: [{ id: two }] });
+      await update({ [role]: { id: two }, [extra]: [one] });
+      expect(await read()).toMatchObject({ [role]: { id: two }, [extra]: [{ id: one }] });
+      await update({ [role]: null, [extra]: [one, two] });
+      expect((await read())[extra]).toHaveLength(2);
+    },
+  );
 
   it('keeps declarations, surviving assignments and history when an employee leaves', async () => {
     await registerHistoryHooks();

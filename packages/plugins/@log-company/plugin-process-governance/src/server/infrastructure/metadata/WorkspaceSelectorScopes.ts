@@ -15,7 +15,7 @@ const scopedSelectModel = 'LogisticsWorkspaceScopedSelectFieldModel';
 function scopeRules(item: WorkspaceFlowTree) {
   const init = (item.stepParams?.fieldSettings as { init?: { collectionName?: string; fieldPath?: string } })?.init;
   if (!init?.fieldPath) return [];
-  if (init.collectionName === 'transport_runs' && init.fieldPath === 'declarants')
+  if (init.collectionName === 'transport_runs' && ['declarant', 'declarants'].includes(init.fieldPath))
     return [{ path: 'roles.title', operator: '$eq', value: 'Декларант', noValue: false }];
 
   const nested = init.collectionName === 'transport_runs' && init.fieldPath.startsWith('shipments.');

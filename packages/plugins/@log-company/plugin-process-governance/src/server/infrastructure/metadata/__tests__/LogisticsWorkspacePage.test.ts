@@ -25,6 +25,7 @@ import RegisterDeclarantComment from '../../../migrations/20261118030000-registe
 import RefineUnifiedShipmentForm from '../../../migrations/20261118040000-refine-unified-shipment-form';
 import ConsolidateRunEditor from '../../../migrations/20261118050000-consolidate-run-editor';
 import UseUnifiedDocumentsForRuns from '../../../migrations/20261118060000-use-unified-documents-for-runs';
+import TransportResponsibleStaff from '../../../migrations/20261221010000-transport-responsible-staff';
 import ConfigureWorkspaceSelectorScopes from '../../../migrations/20261119020000-configure-workspace-selector-scopes';
 import ScopeWorkspaceCustomsWarehouses from '../../../migrations/20261119021000-scope-workspace-customs-warehouses';
 import UseCombinedWorkspaceHistory from '../../../migrations/20261121020000-use-combined-workspace-history';
@@ -190,6 +191,52 @@ describe('logistics workspace with the real FlowModelRepository', () => {
     beforeEach(async () => {
       await installWorkspacePresentation(db);
       await new ConfigureUnifiedWorkspace(migrationContext(db)).up();
+    });
+
+    it('adds single employees next to each original selector in both saved forms without resetting scopes or widths', async () => {
+      const other = { path: 'nickname', operator: '$ne', value: 'Скрыто' };
+      const forms = ['lcwscreaterun', 'lcwsrunform'];
+      for (const uid of forms) {
+        const grid = await fullModel(uid + 'grid');
+        const layout = grid.stepParams.gridSettings.grid;
+        layout.sizes.details = [11, 13];
+        const removed = [uid + 'gridmanager', uid + 'griddeclarant'];
+        for (const id of removed) await models.remove(id);
+        layout.rows.details[0] = layout.rows.details[0].filter((id: string) => !removed.includes(id));
+        await models.upsertModel({ uid: grid.uid, stepParams: grid.stepParams });
+        await models.upsertModel({ uid: uid + 'f4input', use: 'RecordSelectFieldModel' });
+        await models.upsertModel({
+          uid: uid + 'f5input',
+          stepParams: { selectSettings: { dataScope: { filter: { logic: '$and', items: [other] } } } },
+        });
+      }
+      const migration = new TransportResponsibleStaff(migrationContext(db));
+      await migration.up();
+      await migration.up();
+      for (const uid of forms) {
+        const grid = await fullModel(uid + 'grid');
+        const layout = grid.stepParams.gridSettings.grid;
+        expect(layout.sizes.details).toEqual([11, 13]);
+        const column = layout.rows.details[0];
+        expect(column.slice(column.indexOf(uid + 'f4') - 1, column.indexOf(uid + 'f5') + 1)).toEqual([
+          uid + 'gridmanager',
+          uid + 'f4',
+          uid + 'griddeclarant',
+          uid + 'f5',
+        ]);
+        expect(new Set(column).size).toBe(column.length);
+        for (const role of ['manager', 'declarant']) {
+          const item = await fullModel(uid + 'grid' + role);
+          expect(item.stepParams.fieldSettings.init.fieldPath).toBe(role);
+          expect(item.subModels.field.use).toBe('LogisticsWorkspaceScopedSelectFieldModel');
+        }
+        expect((await fullModel(uid + 'f4input')).use).toBe('LogisticsWorkspaceScopedSelectFieldModel');
+        const field = await fullModel(uid + 'griddeclarantinput');
+        expect(field.stepParams.selectSettings.dataScope.filter.items).toMatchObject([
+          { path: 'roles.title', value: 'Декларант' },
+          other,
+        ]);
+      }
     });
 
     it('scopes native selectors across run and shipment forms while preserving other field settings', async () => {

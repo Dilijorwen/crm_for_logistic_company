@@ -11,7 +11,7 @@ import type { WorkspaceFlowTree } from './LogisticsWorkspaceNativeModels';
 
 const SECTIONS = [
   { title: 'Основные данные', fields: ['transport_type', 'registration_number_input', 'departure_city'] },
-  { title: 'Ответственные', fields: ['managers', 'declarants'] },
+  { title: 'Ответственные', fields: ['manager', 'managers', 'declarant', 'declarants'] },
   { title: 'Реэкспорт', fields: ['parent_runs'] },
 ];
 
