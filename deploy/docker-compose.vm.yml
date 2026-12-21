@@ -39,6 +39,7 @@ services:
       INIT_ROOT_NICKNAME: ${INIT_ROOT_NICKNAME:-Administrator}
       INIT_ROOT_PASSWORD: ${INIT_ROOT_PASSWORD:?Set INIT_ROOT_PASSWORD in .env.production}
       PLUGIN_PACKAGE_PREFIX: '@nocobase/plugin-,@nocobase/preset-,@log-company/plugin-'
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       FILE_STORAGE_ENDPOINT: http://minio:9000
       FILE_STORAGE_REGION: ${FILE_STORAGE_REGION:-us-east-1}
       FILE_STORAGE_BUCKET: ${FILE_STORAGE_BUCKET:-log-company-files}
