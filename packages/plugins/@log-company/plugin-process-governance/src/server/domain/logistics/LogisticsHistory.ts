@@ -37,14 +37,6 @@ export interface LogisticsHistoryEntry {
 }
 
 export function formatLogisticsHistoryValue(value: unknown): string {
-  if (value === undefined || value === null || value === '') {
-    return '';
-  }
-  if (typeof value === 'boolean') {
-    return value ? 'true' : 'false';
-  }
-  if (value instanceof Date) {
-    return value.toISOString();
-  }
-  return String(value);
+  if (value == null) return '';
+  return value instanceof Date ? value.toISOString() : String(value);
 }

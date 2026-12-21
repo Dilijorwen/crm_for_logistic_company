@@ -24,6 +24,18 @@ describe('LogisticsSnapshotStore', () => {
     });
   });
 
+  it('keeps runs, shipments and concurrent operations with matching identifiers separate', () => {
+    const store = new LogisticsSnapshotStore();
+    const scope = {};
+    store.save('run', 1, { status: 'queue' }, scope);
+    store.save('shipment', 1, { invoice_number: 'INV' }, scope);
+    store.save('run', 1, { status: 'in_work' });
+
+    expect(store.take('run', '1', scope)).toEqual({ status: 'queue' });
+    expect(store.take('shipment', 1, scope)).toEqual({ invoice_number: 'INV' });
+    expect(store.take('run', 1)).toEqual({ status: 'in_work' });
+  });
+
   it('accepts a new snapshot after the completed update consumes the previous one', () => {
     const store = new LogisticsSnapshotStore();
 

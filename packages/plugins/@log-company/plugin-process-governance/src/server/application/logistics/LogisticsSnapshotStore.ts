@@ -10,51 +10,20 @@
 import type { LogisticsEntityKind } from '../../domain/logistics/LogisticsHistory';
 import type { EntityId } from '../../domain/shared/Identifiers';
 import type { LogisticsValuesSnapshot } from './ports/LogisticsRepository';
-
-const MAX_FALLBACK_SNAPSHOTS = 1_000;
+import { ScopedSnapshots } from '../ScopedSnapshots';
 
 export class LogisticsSnapshotStore {
-  private readonly fallbackSnapshots = new Map<string, LogisticsValuesSnapshot>();
-  private readonly scopedSnapshots = new WeakMap<object, Map<string, LogisticsValuesSnapshot>>();
+  private readonly snapshots = new ScopedSnapshots<LogisticsValuesSnapshot>('first');
 
   save(entityKind: LogisticsEntityKind, entityId: EntityId, snapshot: LogisticsValuesSnapshot, scope?: unknown): void {
-    const snapshots = this.snapshotsFor(scope);
-    const key = this.key(entityKind, entityId);
-    if (snapshots.has(key)) {
-      return;
-    }
-    snapshots.set(key, snapshot);
-    if (snapshots === this.fallbackSnapshots && snapshots.size > MAX_FALLBACK_SNAPSHOTS) {
-      const oldestKey = snapshots.keys().next().value;
-      if (oldestKey) {
-        snapshots.delete(oldestKey);
-      }
-    }
+    this.snapshots.save(this.key(entityKind, entityId), snapshot, scope);
   }
 
   take(entityKind: LogisticsEntityKind, entityId: EntityId, scope?: unknown): LogisticsValuesSnapshot | null {
-    const snapshots = this.snapshotsFor(scope);
-    const key = this.key(entityKind, entityId);
-    const snapshot = snapshots.get(key) ?? null;
-    snapshots.delete(key);
-    return snapshot;
+    return this.snapshots.take(this.key(entityKind, entityId), scope);
   }
 
   private key(entityKind: LogisticsEntityKind, entityId: EntityId): string {
     return `${entityKind}:${String(entityId)}`;
-  }
-
-  private snapshotsFor(scope?: unknown): Map<string, LogisticsValuesSnapshot> {
-    if ((typeof scope !== 'object' || scope === null) && typeof scope !== 'function') {
-      return this.fallbackSnapshots;
-    }
-    const objectScope = scope as object;
-    const existing = this.scopedSnapshots.get(objectScope);
-    if (existing) {
-      return existing;
-    }
-    const snapshots = new Map<string, LogisticsValuesSnapshot>();
-    this.scopedSnapshots.set(objectScope, snapshots);
-    return snapshots;
   }
 }
