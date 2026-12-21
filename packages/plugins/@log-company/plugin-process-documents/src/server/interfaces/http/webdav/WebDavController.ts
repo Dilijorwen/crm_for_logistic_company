@@ -21,7 +21,7 @@ import { documentTransfer, temporarySpace } from '../../../infrastructure/storag
 import { DocumentDrive, type DriveEntry, type DriveFile } from '../../../application/DocumentDrive';
 import type { DocumentActor } from '../../../application/ports/ProcessDocumentsRepository';
 import type { UploadedDocumentFile } from '../../../application/UploadProcessDocuments';
-import type { ProcessDocumentsActions } from '../ProcessDocumentsController';
+import type { ProcessDocumentsActions } from '../ProcessDocumentsActions';
 import { DavError, drivePath, locate } from './DrivePath';
 import { etag, propfind } from './Properties';
 import { proppatch } from './PropertyUpdate';

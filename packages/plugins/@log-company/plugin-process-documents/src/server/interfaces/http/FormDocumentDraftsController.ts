@@ -12,12 +12,7 @@ import { documentRoles } from '../documentRoles';
 import type { Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { koaMulter as multer } from '@nocobase/utils';
-import {
-  InvalidUploadError,
-  inspectUpload,
-  processDocumentUpload,
-  validateUploadBatch,
-} from '@log-company/plugin-file-storage';
+import { InvalidUploadError, processDocumentUpload } from '@log-company/plugin-file-storage';
 import {
   FORM_DOCUMENT_DRAFT_HEADER,
   FORM_DOCUMENT_DRAFT_PENDING,
@@ -30,7 +25,7 @@ import type { DocumentActor } from '../../application/ports/ProcessDocumentsRepo
 import type { FormDocumentReceipts } from '../../application/ports/FormDocumentReceipts';
 import type { DocumentScopeService } from '../../application/DocumentScopeService';
 import type { PublishFormDocuments } from '../../application/PublishFormDocuments';
-import type { UploadedDocumentFile } from '../../application/UploadProcessDocuments';
+import { inspectDocumentUploads, type UploadedFile } from './documentUploads';
 import { assertSafeUploadName } from '../../domain/documents/DocumentName';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import type { TemporaryDocumentDrafts } from '../../infrastructure/storage/TemporaryDocumentDrafts';
@@ -38,12 +33,11 @@ import {
   documentUploadFieldBytes,
   documentUploadRequestBytes,
   parseUploadedEmptyFolders,
-  resolveUploadedFilePaths,
 } from './UploadedDocumentName';
 
 const RESOURCE = 'processDocumentDrafts';
 const tokenPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-type UploadContext = Context & { files?: { path: string; originalname: string; size: number }[] };
+type UploadContext = Context & { files?: UploadedFile[] };
 type HookTransaction = Transaction & { id: string };
 const captureWorkspaceShipment = Symbol('captureWorkspaceShipment');
 const permitDraft = Symbol.for('log-company.permit-documents.verified-draft');
@@ -197,22 +191,12 @@ export class FormDocumentDraftsController {
             body && typeof body === 'object' && 'emptyFolders' in body ? body.emptyFolders : undefined,
           );
           emptyFolders?.forEach(assertSafeUploadName);
-          validateUploadBatch(files, processDocumentUpload);
-          const filePaths = resolveUploadedFilePaths(
-            body && typeof body === 'object' && 'filePaths' in body ? body.filePaths : undefined,
+          const verified = await inspectDocumentUploads(
             files,
+            body && typeof body === 'object' && 'filePaths' in body ? body.filePaths : undefined,
+            policy,
+            assertSafeUploadName,
           );
-          const verified: UploadedDocumentFile[] = [];
-          for (const [index, file] of files.entries()) {
-            const originalName = filePaths[index];
-            assertSafeUploadName(originalName);
-            verified.push({
-              path: file.path,
-              originalName,
-              size: file.size,
-              mimeType: await inspectUpload({ path: file.path, originalName, size: file.size }, policy),
-            });
-          }
           return { files: verified, emptyFolders };
         },
         typeof folderId === 'string' ? folderId : undefined,

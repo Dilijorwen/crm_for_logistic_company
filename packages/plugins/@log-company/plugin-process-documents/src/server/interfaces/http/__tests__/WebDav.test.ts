@@ -14,6 +14,7 @@ import { createServer } from 'node:http';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'node:http';
+import { ProcessDocumentsError } from '../../../domain/documents/DocumentErrors';
 import { DocumentIntegrity } from '../../../application/DocumentIntegrity';
 import { DocumentArchiveTickets } from '../DocumentArchiveTickets';
 import { ProcessDocumentsController } from '../ProcessDocumentsController';
@@ -83,6 +84,7 @@ async function setup() {
   const uploadFiles = {
     execute: vi.fn(async ({ files }: UploadProcessDocumentsInput) => {
       if (files.length) expect(await readFile(files[0].path, 'utf8')).toBe('test');
+      return { folders: [], files: [] };
     }),
     replaceShared: vi.fn(),
     updateSharedProperties: vi.fn(),
@@ -160,6 +162,28 @@ it('принимает проверенную копию через форму �
     file: expect.objectContaining({ originalName: 'Копия.txt', size: 3, mimeType: 'text/plain' }),
   });
   await expect(readFile(actions.integrity.repair.mock.calls[0][3].file.path)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('очищает временные файлы загрузки после сохранения и отказа в доступе', async () => {
+  const { client, actions } = await setup();
+  const send = () =>
+    client
+      .post('/api/processDocuments:uploadFiles')
+      .set('Authorization', 'Bearer ' + example)
+      .field('draft_token', '0123456789abcdef')
+      .field('filePaths', JSON.stringify(['Копия.txt']))
+      .attach('files', Buffer.from('test'), 'upload');
+  await send().expect(200);
+  actions.uploadFiles.execute.mockRejectedValueOnce(
+    new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа.'),
+  );
+  await send().expect(403);
+  expect(actions.uploadFiles.execute).toHaveBeenCalledTimes(2);
+  for (const [input] of actions.uploadFiles.execute.mock.calls) {
+    expect(input.draftToken).toBe('0123456789abcdef');
+    expect(input.files[0]).toMatchObject({ originalName: 'Копия.txt', size: 4, mimeType: 'text/plain' });
+    await expect(readFile(input.files[0].path)).rejects.toMatchObject({ code: 'ENOENT' });
+  }
 });
 
 describe('WebDAV раздела «Файлы»', () => {
@@ -445,6 +469,7 @@ describe('Блокировки WebDAV в Проводнике', () => {
       expect(files[0]).toMatchObject({ originalName: title, size: 0, mimeType: 'text/plain' });
       expect(await readFile(files[0].path, 'utf8')).toBe('');
       directory.files.push({ id: '98', title, fileSize: 0, updatedAt: new Date(5000) });
+      return { folders: [], files: [] };
     });
     await dav('PROPFIND', path).set('Depth', '0').expect(404);
     await dav('PUT', path).set('If-None-Match', '*').set('Content-Length', '0').expect(201);
@@ -542,6 +567,7 @@ describe('Блокировки WebDAV в Проводнике', () => {
     const attempts = await Promise.all([dav('LOCK', path).send(lockBody), dav('LOCK', path).send(lockBody)]);
     expect(attempts.map(({ status }) => status).sort()).toEqual([200, 423]);
     const token = attempts.find(({ status }) => status === 200)?.headers['lock-token'];
+    if (!token) throw new Error('В успешном ответе LOCK отсутствует заголовок Lock-Token.');
     await dav('DELETE', parent).expect(423);
     await dav('MOVE', parent)
       .set('Destination', encodeURI(company + '/Новое'))

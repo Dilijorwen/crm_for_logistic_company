@@ -50,8 +50,83 @@ function fixture() {
     } as unknown as Context;
     return actions[action](context, vi.fn());
   };
-  return { call, editor, integrity };
+  return { call, editor, integrity, actions, allow: plugin.app.acl.allow };
 }
+
+it('сохраняет набор действий без WebDAV и требует вход для каждого из них', async () => {
+  const { call, actions, allow } = fixture();
+  const names = [
+    'list',
+    'checkIntegrity',
+    'documentEvents',
+    'forgetMissing',
+    'restoreMissing',
+    'catalogList',
+    'catalogRunFolders',
+    'openCatalogAttachment',
+    'permitCatalogFolders',
+    'permitCatalogFiles',
+    'openPermitCatalogFile',
+    'search',
+    'archiveContents',
+    'prepareArchive',
+    'prepareDownload',
+    'downloadStatus',
+    'downloadArchive',
+    'createFolder',
+    'uploadFiles',
+    'download',
+    'preview',
+    'deleteFile',
+    'deleteAttachment',
+    'folderDeleteSummary',
+    'deleteFolder',
+    'getFolderPatternAccess',
+    'accessJournal',
+    'setFolderPatternAccess',
+    'saveAccessChanges',
+    'listCompanyFolderPatterns',
+    'setFolderAccess',
+    'getFolderConstraints',
+    'renameEntry',
+    'sectionPermissions',
+    'attachmentPermissions',
+    'getSectionAccess',
+    'setSectionAccess',
+  ];
+  expect(Object.keys(actions).sort()).toEqual([...names].sort());
+  expect(allow).toHaveBeenCalledTimes(names.length);
+  for (const name of names) {
+    expect(allow).toHaveBeenCalledWith('processDocuments', name, 'loggedIn');
+    await expect(call(name, {}, '')).rejects.toMatchObject({ status: 401 });
+  }
+});
+
+it('проверяет пользователей и роли одинаково для уровней папок и отдельных разрешений', async () => {
+  const { call, editor } = fixture();
+  const folder = { kind: 'folder', folderId: '4', expectedGrants: null };
+  const submit = (grants: unknown) => call('saveAccessChanges', { changes: [{ ...folder, grants }] });
+  for (const subject of [
+    { kind: 'user', subject: '0' },
+    { kind: 'user', subject: 4 },
+    { kind: 'role', subject: 'role with spaces' },
+    { kind: 'unknown', subject: '1' },
+  ]) {
+    await expect(submit([{ ...subject, level: 'read' }])).rejects.toMatchObject({ status: 400 });
+    await expect(submit({ rules: [{ ...subject, rights: { read: true } }] })).rejects.toMatchObject({ status: 400 });
+  }
+  expect(editor.save).not.toHaveBeenCalled();
+  const grants = [{ kind: 'user', subject: '4', level: 'read' }];
+  const rules = [{ kind: 'role', subject: 'manager.team', rights: { read: true } }];
+  await submit(grants);
+  await submit({ rules, defaultAllow: false });
+  expect(editor.save).toHaveBeenNthCalledWith(1, [{ ...folder, grants }], expect.anything());
+  expect(editor.save).toHaveBeenNthCalledWith(
+    2,
+    [{ ...folder, grants: { rules, defaultAllow: false } }],
+    expect.anything(),
+  );
+});
 
 it('закрывает подбор совпадений, список и общее изменение до проверки папки для рядовой роли', async () => {
   const { call, editor } = fixture();

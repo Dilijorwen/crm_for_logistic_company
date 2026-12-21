@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { Context, Next } from '@nocobase/actions';
-import { Database, type MultipleRelationRepository } from '@nocobase/database';
+import { Database, type BelongsToManyRepository, type Model } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DocumentScopeService } from '../../../application/DocumentScopeService';
@@ -181,13 +181,13 @@ describe('Сохранение записи с временными докуме
     upload.execute.mockImplementation(async ({ recordId }, { transaction }) => {
       const stored = await db.getRepository('published_documents').create({ values: { title: 'СС' }, transaction });
       await db
-        .getRepository<MultipleRelationRepository>('permit_documents.documents', recordId)
+        .getRepository<BelongsToManyRepository>('permit_documents.documents', recordId)
         .add({ tk: [stored.get('id')], transaction });
     });
     await submit(batch.token);
     expect(await permit.count()).toBe(1);
     const recordId = String((await permit.findOne()).get('id'));
-    const links = db.getRepository<MultipleRelationRepository>('permit_documents.documents', recordId);
+    const links = db.getRepository<BelongsToManyRepository>('permit_documents.documents', recordId);
     const old = await links.findOne();
     const replacement = await stagePermit(recordId);
     await expect(submit(replacement.token, 1, '999')).rejects.toMatchObject({ status: 403 });
@@ -381,7 +381,7 @@ describe('Сохранение записи с временными докуме
       });
     });
 
-    const shipments = await db.getRepository('shipments').find({ sort: ['id'] });
+    const shipments: Model[] = await db.getRepository('shipments').find({ sort: ['id'] });
     expect(shipments).toHaveLength(2);
     expect(upload.execute.mock.calls.map(([input]) => input.recordId)).toEqual(
       shipments.map((row) => String(row.get('id'))),
