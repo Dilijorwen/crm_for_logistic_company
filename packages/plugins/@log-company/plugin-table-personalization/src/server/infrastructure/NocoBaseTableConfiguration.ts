@@ -24,6 +24,8 @@ const PROCESS_DETAILS = new Set([
   'run_number',
   'registration_number',
   'departure_city_name',
+  'manager_name',
+  'declarant_name',
   'manager_names',
   'declarant_names',
   'process_card_number',

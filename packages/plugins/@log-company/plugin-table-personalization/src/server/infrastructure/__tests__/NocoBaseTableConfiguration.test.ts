@@ -136,7 +136,16 @@ describe('personal column catalog identifiers', () => {
 
   it('offers only accessible data fields in the process table and allows resizing projected headers', async () => {
     const business = ['application_number', 'status', 'declaration_number', 'declarant_comment'];
-    const reserved = ['run_number', 'registration_number', 'manager_names', 'process_card_number', 'shipment_number'];
+    const reserved = [
+      'run_number',
+      'registration_number',
+      'manager_name',
+      'manager_names',
+      'declarant_name',
+      'declarant_names',
+      'process_card_number',
+      'shipment_number',
+    ];
     db.collection({
       name: 'logistics_work_items',
       autoGenId: false,
