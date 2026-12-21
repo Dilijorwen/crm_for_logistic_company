@@ -62,6 +62,9 @@ export function useOrganizationPermissions(): OrganizationPermissions {
     [allowAll, parseAction],
   );
 
+  const canChangeMembership = (employeeId: Identifier) =>
+    hasDepartmentsSettingsAccess || hasFieldAction('users:update', 'departments', employeeId);
+
   return {
     canViewDepartments: hasDepartmentsSettingsAccess || hasAction('departments:list'),
     canViewUsers: hasDepartmentsSettingsAccess || hasUsersSettingsAccess || hasAction('users:list'),
@@ -81,12 +84,9 @@ export function useOrganizationPermissions(): OrganizationPermissions {
       hasDepartmentsSettingsAccess || hasFieldAction('departments:update', 'parent', departmentId),
     canDeleteDepartment: (departmentId) =>
       hasDepartmentsSettingsAccess || hasAction('departments:destroy', departmentId),
-    canAssignEmployee: (employeeId) =>
-      hasDepartmentsSettingsAccess || hasFieldAction('users:update', 'departments', employeeId),
-    canMoveEmployee: (employeeId) =>
-      hasDepartmentsSettingsAccess || hasFieldAction('users:update', 'departments', employeeId),
-    canRemoveEmployee: (employeeId) =>
-      hasDepartmentsSettingsAccess || hasFieldAction('users:update', 'departments', employeeId),
+    canAssignEmployee: canChangeMembership,
+    canMoveEmployee: canChangeMembership,
+    canRemoveEmployee: canChangeMembership,
     canTerminateEmployee: (employeeId) =>
       employeeId !== '1' && (hasUsersSettingsAccess || hasAction('users:destroy', employeeId)),
     canEditEmployeeRoles: (employeeId) =>

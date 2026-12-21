@@ -243,6 +243,22 @@ describe('organization structure DTO normalization', () => {
     ]);
   });
 
+  it('distinguishes keeping, removing and replacing a manager when editing a department', async () => {
+    const api = new FakeApiClient();
+    const service = new OrganizationStructureService(api as unknown as APIClient);
+    await service.updateDepartment('10', '  Отдел  ', undefined);
+    await service.updateDepartment('10', 'Отдел', null);
+    await service.updateDepartment('10', 'Отдел', '11');
+    await service.removeManagers('10');
+    expect(api.calls.map(({ options }) => options)).toEqual([
+      { filterByTk: '10', values: { title: 'Отдел' } },
+      { filterByTk: '10', values: { title: 'Отдел', owners: [] } },
+      { values: ['11'] },
+      { filterByTk: '10', values: { title: 'Отдел', owners: [{ id: '11' }] } },
+      { filterByTk: '10', values: { owners: [] } },
+    ]);
+  });
+
   it('deletes an employee through the stock users destroy action', async () => {
     const api = new FakeApiClient();
     const service = new OrganizationStructureService(api as unknown as APIClient);
@@ -280,6 +296,23 @@ describe('organization structure DTO normalization', () => {
     const service = new OrganizationStructureService(api as unknown as APIClient);
     await expect(service.getChatOwnershipTransfers('2')).rejects.toBe(denied);
     expect(api.calls).toEqual([]);
+  });
+
+  it.each([{ candidates: null }, { candidates: [null] }, { candidates: [{ name: 'Иван' }] }])(
+    'rejects malformed candidate lists before dismissal',
+    async ({ candidates }) => {
+      const groups = [{ chatId: '10', title: 'Отдел', candidates }];
+      const api = new FakeApiClient([], [{ data: { data: groups } }]);
+      const service = new OrganizationStructureService(api as unknown as APIClient);
+      await expect(service.getChatOwnershipTransfers('2')).rejects.toThrow('Не удалось получить группы');
+    },
+  );
+
+  it('preserves groups without a successor so dismissal stays blocked', async () => {
+    const groups = [{ chatId: '10', title: 'Отдел', candidates: [] }];
+    const api = new FakeApiClient([], [{ data: { data: groups } }]);
+    const service = new OrganizationStructureService(api as unknown as APIClient);
+    await expect(service.getChatOwnershipTransfers('2')).resolves.toEqual(groups);
   });
 
   it('allows the stock workflow if no chat endpoint is registered', async () => {

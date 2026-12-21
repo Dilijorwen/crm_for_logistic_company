@@ -11,49 +11,35 @@ import { App, Flex, Result, Skeleton, Typography, theme } from 'antd';
 import React, { useState } from 'react';
 import { useOrganizationTranslation } from '../../../shared/lib';
 import { apiErrorMessage } from '../api/apiResponse';
-import { DepartmentManagerAssignmentError } from '../api/organizationStructureService';
+import { useOrganizationDialogs } from '../model/useOrganizationDialogs';
 import { useOrganizationPermissions } from '../model/useOrganizationPermissions';
 import { useOrganizationStructure } from '../model/useOrganizationStructure';
 import type { FocusTarget, Identifier, OrganizationDepartment, OrganizationEmployee } from '../model/types';
-import { AssignEmployeeModal } from './AssignEmployeeModal';
-import { CreateEmployeeModal } from './CreateEmployeeModal';
-import { DepartmentFormModal } from './DepartmentFormModal';
 import { DepartmentSidebar } from './DepartmentSidebar';
-import { DepartmentMembersModal, UserDetailsModal } from './DetailsModals';
-import { EditEmployeeRolesModal } from './EditEmployeeRolesModal';
+import { DepartmentMembersModal } from './DetailsModals';
 import { EmployeeSidebar } from './EmployeeSidebar';
-import { AddEmployeesModal, ManagerModal } from './ManageEmployeesModal';
-import { MoveDepartmentModal } from './MoveDepartmentModal';
 import { OrganizationCanvas } from './OrganizationCanvas';
-import { TerminateEmployeeModal } from './TerminateEmployeeModal';
+import { OrganizationDialogs } from './OrganizationDialogs';
 import './styles.less';
-
-interface DepartmentFormState {
-  department?: OrganizationDepartment;
-  initialParentId: Identifier | null;
-}
 
 export function OrganizationStructurePage() {
   const { t } = useOrganizationTranslation();
   const { message, modal } = App.useApp();
   const { token } = theme.useToken();
-  const state = useOrganizationStructure();
   const permissions = useOrganizationPermissions();
+  const state = useOrganizationStructure(permissions);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<Identifier | null>(null);
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
-  const [departmentForm, setDepartmentForm] = useState<DepartmentFormState | null>(null);
-  const [moveDepartment, setMoveDepartment] = useState<OrganizationDepartment | null>(null);
-  const [assignEmployee, setAssignEmployee] = useState<OrganizationEmployee | null>(null);
-  const [createEmployeeOpen, setCreateEmployeeOpen] = useState(false);
-  const [addEmployeesDepartment, setAddEmployeesDepartment] = useState<OrganizationDepartment | null>(null);
-  const [managerDepartment, setManagerDepartment] = useState<OrganizationDepartment | null>(null);
-  const [membersDepartmentId, setMembersDepartmentId] = useState<Identifier | null>(null);
-  const [userDetails, setUserDetails] = useState<OrganizationEmployee | null>(null);
-  const [employeeToEditRoles, setEmployeeToEditRoles] = useState<OrganizationEmployee | null>(null);
-  const [employeeToTerminate, setEmployeeToTerminate] = useState<OrganizationEmployee | null>(null);
-  const membersDepartment = state.departments.find(({ id }) => id === membersDepartmentId) ?? null;
+  const dialogs = useOrganizationDialogs();
+  const membersDepartment = state.departments.find(({ id }) => id === dialogs.members.target) ?? null;
+  const employeeActions = {
+    onOpenEmployee: dialogs.userDetails.open,
+    onEditEmployeeRoles: dialogs.editRoles.open,
+    onMoveEmployee: dialogs.assignEmployee.open,
+    onTerminateEmployee: dialogs.terminate.open,
+  };
 
   const showMutationError = (error: unknown): void => {
     message.error(apiErrorMessage(error, t('errors.mutation')));
@@ -64,48 +50,49 @@ export function OrganizationStructurePage() {
     setFocusTarget({ departmentId, employeeId, revision: Date.now() });
   };
 
-  const confirmDeleteDepartment = (department: OrganizationDepartment): void => {
+  const confirmRemoval = (title: string, content: string, okText: string, remove: () => Promise<void>): void => {
     modal.confirm({
-      title: t('departments.delete'),
-      content: t('departments.deleteConfirm', { name: department.title }),
-      okText: t('common.delete'),
+      title,
+      content,
+      okText,
       cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
-          await state.deleteDepartment(department.id);
-          message.success(t('notifications.departmentDeleted'));
-          if (selectedDepartmentId === department.id) {
-            setSelectedDepartmentId(null);
-          }
+          await remove();
         } catch (error) {
           showMutationError(error);
           throw error;
         }
       },
     });
+  };
+
+  const confirmDeleteDepartment = (department: OrganizationDepartment): void => {
+    confirmRemoval(
+      t('departments.delete'),
+      t('departments.deleteConfirm', { name: department.title }),
+      t('common.delete'),
+      async () => {
+        await state.deleteDepartment(department.id);
+        message.success(t('notifications.departmentDeleted'));
+        setSelectedDepartmentId((current) => (current === department.id ? null : current));
+        setFocusTarget((current) => (current?.departmentId === department.id ? null : current));
+      },
+    );
   };
 
   const confirmRemoveEmployee = (employee: OrganizationEmployee, department: OrganizationDepartment): void => {
-    modal.confirm({
-      title: t('employees.remove'),
-      content: t('employees.removeConfirm', { name: employee.nickname }),
-      okText: t('employees.remove'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          await state.removeEmployee(employee.id, department.id);
-          message.success(t('notifications.employeeRemoved'));
-        } catch (error) {
-          showMutationError(error);
-          throw error;
-        }
+    confirmRemoval(
+      t('employees.remove'),
+      t('employees.removeConfirm', { name: employee.nickname }),
+      t('employees.remove'),
+      async () => {
+        await state.removeEmployee(employee.id, department.id);
+        message.success(t('notifications.employeeRemoved'));
       },
-    });
+    );
   };
-
-  const confirmTerminateEmployee = (employee: OrganizationEmployee) => setEmployeeToTerminate(employee);
 
   const assignManagerDirectly = async (
     employee: OrganizationEmployee,
@@ -144,7 +131,7 @@ export function OrganizationStructurePage() {
         <Flex className="lc-org-layout">
           <EmployeeSidebar
             collapsed={leftCollapsed}
-            employees={permissions.canViewUsers ? state.employees : []}
+            employees={state.employees}
             search={state.employeeSearch}
             filter={state.employeeFilter}
             loading={state.employeesLoading}
@@ -156,11 +143,11 @@ export function OrganizationStructurePage() {
             onFilterChange={state.setEmployeeFilter}
             onLoadMore={state.loadMoreEmployees}
             onLocate={locate}
-            onAssign={setAssignEmployee}
-            onOpen={setUserDetails}
-            onEditRoles={setEmployeeToEditRoles}
-            onTerminate={confirmTerminateEmployee}
-            onCreate={() => setCreateEmployeeOpen(true)}
+            onAssign={employeeActions.onMoveEmployee}
+            onOpen={employeeActions.onOpenEmployee}
+            onEditRoles={employeeActions.onEditEmployeeRoles}
+            onTerminate={employeeActions.onTerminateEmployee}
+            onCreate={() => dialogs.createEmployee.open()}
           />
           <OrganizationCanvas
             departments={state.departments}
@@ -168,19 +155,16 @@ export function OrganizationStructurePage() {
             selectedDepartmentId={selectedDepartmentId}
             focusTarget={focusTarget}
             onSelect={locate}
-            onCreateRoot={() => setDepartmentForm({ initialParentId: null })}
-            onCreateChild={(department) => setDepartmentForm({ initialParentId: department.id })}
-            onEdit={(department) => setDepartmentForm({ department, initialParentId: department.parentId })}
-            onMove={setMoveDepartment}
+            onCreateRoot={() => dialogs.departmentForm.open({ initialParentId: null })}
+            onCreateChild={(department) => dialogs.departmentForm.open({ initialParentId: department.id })}
+            onEdit={(department) => dialogs.departmentForm.open({ department, initialParentId: department.parentId })}
+            onMove={dialogs.moveDepartment.open}
             onDelete={confirmDeleteDepartment}
-            onAssignManager={setManagerDepartment}
-            onAddEmployees={setAddEmployeesDepartment}
-            onShowMembers={(department) => setMembersDepartmentId(department.id)}
-            onOpenEmployee={setUserDetails}
-            onEditEmployeeRoles={setEmployeeToEditRoles}
-            onMoveEmployee={setAssignEmployee}
+            onAssignManager={dialogs.manager.open}
+            onAddEmployees={dialogs.addEmployees.open}
+            onShowMembers={(department) => dialogs.members.open(department.id)}
+            {...employeeActions}
             onRemoveEmployee={confirmRemoveEmployee}
-            onTerminateEmployee={confirmTerminateEmployee}
             onMakeManager={assignManagerDirectly}
           />
           <DepartmentSidebar
@@ -193,184 +177,26 @@ export function OrganizationStructurePage() {
         </Flex>
       )}
 
-      {employeeToTerminate && (
-        <TerminateEmployeeModal
-          key={employeeToTerminate.id}
-          employee={employeeToTerminate}
-          service={state.service}
-          onClose={() => setEmployeeToTerminate(null)}
-          onSubmit={async (transfers) => {
-            await state.terminateEmployee(employeeToTerminate.id, transfers);
-            message.success(t('notifications.employeeTerminated'));
-            if (assignEmployee?.id === employeeToTerminate.id) setAssignEmployee(null);
-            if (userDetails?.id === employeeToTerminate.id) setUserDetails(null);
-            if (focusTarget?.employeeId === employeeToTerminate.id) setFocusTarget(null);
-            setMembersDepartmentId(null);
-            setEmployeeToTerminate(null);
-          }}
-        />
-      )}
-      <DepartmentFormModal
-        open={Boolean(departmentForm)}
-        loading={state.mutationLoading}
-        service={state.service}
-        departments={state.departments}
-        department={departmentForm?.department}
-        initialParentId={departmentForm?.initialParentId}
-        canAssignManager={permissions.canAssignManager(departmentForm?.department?.id)}
-        onClose={() => setDepartmentForm(null)}
-        onSubmit={async (input) => {
-          try {
-            if (departmentForm?.department) {
-              await state.updateDepartment(departmentForm.department.id, input.title, input.managerId);
-              message.success(t('notifications.departmentUpdated'));
-              locate(departmentForm.department.id);
-            } else {
-              const departmentId = await state.createDepartment(input);
-              message.success(t('notifications.departmentCreated'));
-              locate(departmentId);
-            }
-            setDepartmentForm(null);
-          } catch (error) {
-            if (error instanceof DepartmentManagerAssignmentError) {
-              locate(error.departmentId);
-              throw error;
-            }
-            showMutationError(error);
-          }
-        }}
-      />
-      <MoveDepartmentModal
-        open={Boolean(moveDepartment)}
-        loading={state.mutationLoading}
-        department={moveDepartment}
-        departments={state.departments}
-        onClose={() => setMoveDepartment(null)}
-        onSubmit={async (parentId) => {
-          if (!moveDepartment) {
-            return;
-          }
-          try {
-            await state.moveDepartment(moveDepartment.id, parentId);
-            message.success(t('notifications.departmentMoved'));
-            locate(moveDepartment.id);
-            setMoveDepartment(null);
-          } catch (error) {
-            showMutationError(error);
-          }
-        }}
-      />
-      <AssignEmployeeModal
-        open={Boolean(assignEmployee)}
-        loading={state.mutationLoading}
-        employee={assignEmployee}
-        departments={state.departments}
-        onClose={() => setAssignEmployee(null)}
-        onSubmit={async (departmentId, move) => {
-          if (!assignEmployee) {
-            return;
-          }
-          try {
-            await state.assignEmployee(assignEmployee.id, departmentId, move);
-            message.success(t(move ? 'notifications.employeeMoved' : 'notifications.employeeAssigned'));
-            locate(departmentId, assignEmployee.id);
-            setAssignEmployee(null);
-          } catch (error) {
-            showMutationError(error);
-          }
-        }}
-      />
-      <CreateEmployeeModal
-        open={createEmployeeOpen}
-        loading={state.mutationLoading}
-        onClose={() => setCreateEmployeeOpen(false)}
-        onSubmit={async (input) => {
-          try {
-            const passwordSetupEmailQueued = await state.createEmployee(input);
-            setCreateEmployeeOpen(false);
-            if (passwordSetupEmailQueued) {
-              message.success(t('notifications.employeeCreated'));
-            } else {
-              message.warning(t('notifications.employeeCreatedEmailFailed'));
-            }
-          } catch (error) {
-            showMutationError(error);
-          }
-        }}
-      />
-      <AddEmployeesModal
-        open={Boolean(addEmployeesDepartment)}
-        loading={state.mutationLoading}
-        service={state.service}
-        department={addEmployeesDepartment}
-        onClose={() => setAddEmployeesDepartment(null)}
-        onSubmit={async (employeeIds) => {
-          if (!addEmployeesDepartment) {
-            return;
-          }
-          try {
-            await state.addEmployees(addEmployeesDepartment.id, employeeIds);
-            message.success(t('notifications.employeesAdded'));
-            setAddEmployeesDepartment(null);
-          } catch (error) {
-            showMutationError(error);
-          }
-        }}
-      />
-      <ManagerModal
-        open={Boolean(managerDepartment)}
-        loading={state.mutationLoading}
-        service={state.service}
-        department={managerDepartment}
-        onClose={() => setManagerDepartment(null)}
-        onSubmit={async (employeeId) => {
-          if (!managerDepartment) {
-            return;
-          }
-          try {
-            await state.assignManager(managerDepartment.id, employeeId);
-            message.success(t('notifications.managerUpdated'));
-            setManagerDepartment(null);
-          } catch (error) {
-            showMutationError(error);
-          }
-        }}
+      <OrganizationDialogs
+        state={state}
+        dialogs={dialogs}
+        permissions={permissions}
+        onLocate={locate}
+        onTerminated={(id) => setFocusTarget((current) => (current?.employeeId === id ? null : current))}
+        onError={showMutationError}
       />
       <DepartmentMembersModal
         department={membersDepartment}
         permissions={permissions}
-        onClose={() => setMembersDepartmentId(null)}
-        onOpenEmployee={setUserDetails}
-        onEditEmployeeRoles={setEmployeeToEditRoles}
-        onMoveEmployee={setAssignEmployee}
+        onClose={dialogs.members.close}
+        {...employeeActions}
         onRemoveEmployee={(employee) => {
-          if (membersDepartment) {
-            confirmRemoveEmployee(employee, membersDepartment);
-          }
+          if (membersDepartment) confirmRemoveEmployee(employee, membersDepartment);
         }}
-        onTerminateEmployee={confirmTerminateEmployee}
         onMakeManager={(employee) => {
-          if (membersDepartment) {
-            assignManagerDirectly(employee, membersDepartment).catch(showMutationError);
-          }
+          if (membersDepartment) return assignManagerDirectly(employee, membersDepartment);
         }}
       />
-      <UserDetailsModal employee={userDetails} onClose={() => setUserDetails(null)} />
-      {employeeToEditRoles && (
-        <EditEmployeeRolesModal
-          key={employeeToEditRoles.id}
-          employeeId={employeeToEditRoles.id}
-          employeeName={employeeToEditRoles.nickname}
-          service={state.service}
-          onClose={() => setEmployeeToEditRoles(null)}
-          onSave={async (roleNames) => {
-            await state.service.updateEmployeeRoles(employeeToEditRoles.id, roleNames);
-            await state.refreshAll();
-            setEmployeeToEditRoles(null);
-            message.success('Роли сотрудника обновлены');
-          }}
-        />
-      )}
     </div>
   );
 }

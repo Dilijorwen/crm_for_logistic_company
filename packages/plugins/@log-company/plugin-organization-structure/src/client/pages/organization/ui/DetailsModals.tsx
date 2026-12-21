@@ -10,52 +10,34 @@
 import { Descriptions, Empty, Flex, Modal, Tag, Typography, theme } from 'antd';
 import React from 'react';
 import { useOrganizationTranslation } from '../../../shared/lib';
-import type { OrganizationDepartment, OrganizationEmployee, OrganizationPermissions } from '../model/types';
+import type { OrganizationDepartment, OrganizationEmployee } from '../model/types';
 import { EmployeeListItem } from './EmployeeListItem';
-import { bindEmployeeActions } from '../model/employeeActions';
+import { bindDepartmentMemberActions, type DepartmentMemberActions } from '../model/employeeActions';
 
-interface DepartmentMembersModalProps {
+interface DepartmentMembersModalProps extends DepartmentMemberActions {
   department: OrganizationDepartment | null;
-  permissions: OrganizationPermissions;
   onClose: () => void;
-  onOpenEmployee: (employee: OrganizationEmployee) => void;
-  onEditEmployeeRoles: (employee: OrganizationEmployee) => void;
-  onMoveEmployee: (employee: OrganizationEmployee) => void;
-  onRemoveEmployee: (employee: OrganizationEmployee) => void;
-  onTerminateEmployee: (employee: OrganizationEmployee) => void;
-  onMakeManager: (employee: OrganizationEmployee) => void;
 }
 
 export function DepartmentMembersModal(props: DepartmentMembersModalProps) {
   const { t } = useOrganizationTranslation();
   const { token } = theme.useToken();
+  const { department } = props;
   return (
     <Modal
-      open={Boolean(props.department)}
-      title={props.department ? `${t('employees.members')}: ${props.department.title}` : t('employees.members')}
+      open={Boolean(department)}
+      title={department ? `${t('employees.members')}: ${department.title}` : t('employees.members')}
       footer={null}
       onCancel={props.onClose}
       destroyOnClose
     >
       <Flex vertical gap={token.marginXXS} style={{ maxHeight: '60vh', overflow: 'auto' }}>
-        {props.department?.members.length ? (
-          props.department.members.map((employee) => (
+        {department?.members.length ? (
+          department.members.map((employee) => (
             <EmployeeListItem
               key={employee.id}
               employee={employee}
-              {...bindEmployeeActions(
-                employee,
-                props.permissions,
-                {
-                  onOpen: props.onOpenEmployee,
-                  onEditRoles: props.onEditEmployeeRoles,
-                  onMove: props.onMoveEmployee,
-                  onRemove: props.onRemoveEmployee,
-                  onTerminate: props.onTerminateEmployee,
-                  onMakeManager: props.onMakeManager,
-                },
-                props.department?.id,
-              )}
+              {...bindDepartmentMemberActions(employee, department, props)}
             />
           ))
         ) : (

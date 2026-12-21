@@ -110,6 +110,31 @@ describe('employee action contexts', () => {
     expect(onMakeManager).toHaveBeenCalledWith(member);
   });
 
+  it('only offers manager assignment to non-owners in the full department member dialog', async () => {
+    const coOwner = { ...owner, id: 'other', nickname: 'Заместитель' };
+    const onMakeManager = vi.fn();
+    render(
+      <DepartmentMembersModal
+        department={{ ...department, owners: [coOwner, owner], members: [coOwner, owner, member] }}
+        permissions={permissions}
+        onClose={vi.fn()}
+        onOpenEmployee={vi.fn()}
+        onEditEmployeeRoles={vi.fn()}
+        onMoveEmployee={vi.fn()}
+        onRemoveEmployee={vi.fn()}
+        onTerminateEmployee={vi.fn()}
+        onMakeManager={onMakeManager}
+      />,
+    );
+    const ownerMenu = await openEmployeeMenu(owner);
+    expect(ownerMenu.queryByRole('menuitem', { name: 'employees.makeManager' })).not.toBeInTheDocument();
+    fireEvent.click(ownerMenu.getByRole('menuitem', { name: 'employees.open' }));
+    const memberMenu = await openEmployeeMenu(member);
+    fireEvent.click(memberMenu.getByRole('menuitem', { name: 'employees.makeManager' }));
+    expect(onMakeManager).toHaveBeenCalledOnce();
+    expect(onMakeManager).toHaveBeenCalledWith(member);
+  });
+
   it('keeps denied mutations out of the department member dialog', async () => {
     const onEditEmployeeRoles = vi.fn();
     render(

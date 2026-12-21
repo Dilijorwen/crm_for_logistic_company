@@ -60,6 +60,20 @@ function normalizeRoles(value: unknown): RoleReference[] {
     .filter((role) => role.name);
 }
 
+function isOwnershipGroup(value: unknown): value is ChatOwnershipOptions {
+  const { chatId, title, candidates } = asRecord(value);
+  return (
+    typeof chatId === 'string' &&
+    chatId.length > 0 &&
+    typeof title === 'string' &&
+    Array.isArray(candidates) &&
+    candidates.every((candidate) => {
+      const { memberId, name } = asRecord(candidate);
+      return typeof memberId === 'string' && memberId.length > 0 && typeof name === 'string';
+    })
+  );
+}
+
 export function normalizeEmployee(value: Record<string, unknown>): OrganizationEmployee {
   const departments = asRecordArray(value.departments)
     .map(normalizeDepartmentReference)
@@ -254,19 +268,8 @@ export class OrganizationStructureService {
     return created.id;
   }
 
-  async updateDepartment(
-    departmentId: Identifier,
-    title: string,
-    managerId: Identifier | null | undefined,
-  ): Promise<void> {
-    if (managerId) {
-      await this.api.resource('departments.members', departmentId).add({ values: [managerId] });
-    }
-    const values: Record<string, unknown> = { title: title.trim() };
-    if (managerId !== undefined) {
-      values.owners = managerId ? [{ id: managerId }] : [];
-    }
-    await this.api.resource('departments').update({ filterByTk: departmentId, values });
+  updateDepartment(departmentId: Identifier, title: string, managerId: Identifier | null | undefined): Promise<void> {
+    return this.updateDepartmentFields(departmentId, managerId, title);
   }
 
   async moveDepartment(departmentId: Identifier, parentId: Identifier | null): Promise<void> {
@@ -301,7 +304,9 @@ export class OrganizationStructureService {
         skipNotify: true,
       });
       const groups = responseData(response);
-      if (!Array.isArray(groups)) throw new Error('Не удалось получить группы сотрудника.');
+      if (!Array.isArray(groups) || !groups.every(isOwnershipGroup)) {
+        throw new Error('Не удалось получить группы сотрудника.');
+      }
       return groups;
     } catch (error) {
       if (asRecord(asRecord(error).response).status === 404) return [];
@@ -325,15 +330,23 @@ export class OrganizationStructureService {
     await this.api.resource('departments.members', departmentId).add({ values: employeeIds });
   }
 
-  async assignManager(departmentId: Identifier, employeeId: Identifier): Promise<void> {
-    await this.api.resource('departments.members', departmentId).add({ values: [employeeId] });
-    await this.api.resource('departments').update({
-      filterByTk: departmentId,
-      values: { owners: [{ id: employeeId }] },
-    });
+  assignManager(departmentId: Identifier, employeeId: Identifier): Promise<void> {
+    return this.updateDepartmentFields(departmentId, employeeId);
   }
 
-  async removeManagers(departmentId: Identifier): Promise<void> {
-    await this.api.resource('departments').update({ filterByTk: departmentId, values: { owners: [] } });
+  removeManagers(departmentId: Identifier): Promise<void> {
+    return this.updateDepartmentFields(departmentId, null);
+  }
+
+  private async updateDepartmentFields(
+    departmentId: Identifier,
+    managerId: Identifier | null | undefined,
+    title?: string,
+  ): Promise<void> {
+    if (managerId) await this.addEmployees(departmentId, [managerId]);
+    const values: { title?: string; owners?: { id: Identifier }[] } = {};
+    if (title !== undefined) values.title = title.trim();
+    if (managerId !== undefined) values.owners = managerId ? [{ id: managerId }] : [];
+    await this.api.resource('departments').update({ filterByTk: departmentId, values });
   }
 }

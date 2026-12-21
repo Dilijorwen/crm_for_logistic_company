@@ -7,7 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { Identifier, OrganizationEmployee, OrganizationPermissions } from './types';
+import { isDepartmentManager } from '../lib/departmentMembers';
+import type { Identifier, OrganizationDepartment, OrganizationEmployee, OrganizationPermissions } from './types';
 
 type EmployeeAction = (employee: OrganizationEmployee) => void;
 export interface EmployeeActionHandlers {
@@ -18,6 +19,37 @@ export interface EmployeeActionHandlers {
   onRemove?: EmployeeAction;
   onTerminate?: EmployeeAction;
   onMakeManager?: EmployeeAction;
+}
+
+export interface DepartmentMemberActions {
+  permissions: OrganizationPermissions;
+  onOpenEmployee: EmployeeAction;
+  onEditEmployeeRoles: EmployeeAction;
+  onMoveEmployee: EmployeeAction;
+  onRemoveEmployee: EmployeeAction;
+  onTerminateEmployee: EmployeeAction;
+  onMakeManager: EmployeeAction;
+}
+
+export function bindDepartmentMemberActions(
+  employee: OrganizationEmployee,
+  department: OrganizationDepartment,
+  actions: DepartmentMemberActions,
+) {
+  const isManager = isDepartmentManager(department, employee.id);
+  return bindEmployeeActions(
+    employee,
+    actions.permissions,
+    {
+      onOpen: actions.onOpenEmployee,
+      onEditRoles: actions.onEditEmployeeRoles,
+      onMove: actions.onMoveEmployee,
+      onRemove: actions.onRemoveEmployee,
+      onTerminate: actions.onTerminateEmployee,
+      onMakeManager: isManager ? undefined : actions.onMakeManager,
+    },
+    department.id,
+  );
 }
 
 export function bindEmployeeActions(

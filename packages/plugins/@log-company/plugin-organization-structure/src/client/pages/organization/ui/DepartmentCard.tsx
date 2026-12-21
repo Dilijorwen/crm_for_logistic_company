@@ -13,13 +13,12 @@ import type { MenuProps } from 'antd';
 import React, { useMemo } from 'react';
 import { useOrganizationTranslation } from '../../../shared/lib';
 import { buildDepartmentMemberPreview } from '../lib/departmentMembers';
-import type { Identifier, OrganizationDepartment, OrganizationEmployee, OrganizationPermissions } from '../model/types';
+import type { Identifier, OrganizationDepartment, OrganizationEmployee } from '../model/types';
 import { EmployeeListItem } from './EmployeeListItem';
-import { bindEmployeeActions } from '../model/employeeActions';
+import { bindDepartmentMemberActions, type DepartmentMemberActions } from '../model/employeeActions';
 
-interface DepartmentCardProps {
+interface DepartmentCardProps extends DepartmentMemberActions {
   department: OrganizationDepartment;
-  permissions: OrganizationPermissions;
   selected: boolean;
   highlightedEmployeeId?: Identifier;
   branchExpanded: boolean;
@@ -34,12 +33,6 @@ interface DepartmentCardProps {
   onAssignManager: () => void;
   onAddEmployees: () => void;
   onShowMembers: () => void;
-  onOpenEmployee: (employee: OrganizationEmployee) => void;
-  onEditEmployeeRoles: (employee: OrganizationEmployee) => void;
-  onMoveEmployee: (employee: OrganizationEmployee) => void;
-  onRemoveEmployee: (employee: OrganizationEmployee) => void;
-  onTerminateEmployee: (employee: OrganizationEmployee) => void;
-  onMakeManager: (employee: OrganizationEmployee) => void;
 }
 
 export function DepartmentCard(props: DepartmentCardProps) {
@@ -48,6 +41,15 @@ export function DepartmentCard(props: DepartmentCardProps) {
   const { visibleMembers, hiddenMemberCount } = useMemo(
     () => buildDepartmentMemberPreview(props.department),
     [props.department],
+  );
+  const renderEmployee = (employee: OrganizationEmployee) => (
+    <EmployeeListItem
+      key={employee.id}
+      employee={employee}
+      compact
+      highlighted={props.highlightedEmployeeId === employee.id}
+      {...bindDepartmentMemberActions(employee, props.department, props)}
+    />
   );
   const canUpdate = props.permissions.canUpdateDepartment(props.department.id);
   const canMove = props.permissions.canMoveDepartment(props.department.id);
@@ -118,26 +120,7 @@ export function DepartmentCard(props: DepartmentCardProps) {
             {t('departments.manager')}
           </Typography.Text>
           {props.department.owners.length > 0 ? (
-            props.department.owners.map((owner) => (
-              <EmployeeListItem
-                key={owner.id}
-                employee={owner}
-                compact
-                highlighted={props.highlightedEmployeeId === owner.id}
-                {...bindEmployeeActions(
-                  owner,
-                  props.permissions,
-                  {
-                    onOpen: props.onOpenEmployee,
-                    onEditRoles: props.onEditEmployeeRoles,
-                    onMove: props.onMoveEmployee,
-                    onRemove: props.onRemoveEmployee,
-                    onTerminate: props.onTerminateEmployee,
-                  },
-                  props.department.id,
-                )}
-              />
-            ))
+            props.department.owners.map(renderEmployee)
           ) : (
             <Typography.Text type="secondary" italic>
               {t('departments.noManager')}
@@ -150,27 +133,7 @@ export function DepartmentCard(props: DepartmentCardProps) {
             {t('departments.members')}
           </Typography.Text>
           {visibleMembers.length > 0 ? (
-            visibleMembers.map((member) => (
-              <EmployeeListItem
-                key={member.id}
-                employee={member}
-                compact
-                highlighted={props.highlightedEmployeeId === member.id}
-                {...bindEmployeeActions(
-                  member,
-                  props.permissions,
-                  {
-                    onOpen: props.onOpenEmployee,
-                    onEditRoles: props.onEditEmployeeRoles,
-                    onMove: props.onMoveEmployee,
-                    onRemove: props.onRemoveEmployee,
-                    onTerminate: props.onTerminateEmployee,
-                    onMakeManager: props.onMakeManager,
-                  },
-                  props.department.id,
-                )}
-              />
-            ))
+            visibleMembers.map(renderEmployee)
           ) : (
             <Typography.Text type="secondary">{t('common.notSpecified')}</Typography.Text>
           )}

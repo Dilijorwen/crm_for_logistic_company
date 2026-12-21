@@ -7,9 +7,13 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { OrganizationDepartment, OrganizationEmployee } from '../model/types';
+import type { Identifier, OrganizationDepartment, OrganizationEmployee } from '../model/types';
 
 export const VISIBLE_DEPARTMENT_MEMBER_COUNT = 6;
+
+export function isDepartmentManager(department: OrganizationDepartment | undefined, employeeId: Identifier): boolean {
+  return department?.owners.some((owner) => owner.id === employeeId) ?? false;
+}
 
 export interface DepartmentMemberPreview {
   visibleMembers: OrganizationEmployee[];
