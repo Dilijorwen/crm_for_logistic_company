@@ -12,20 +12,28 @@ import type { WhereOptions } from 'sequelize';
 import {
   type DependentSourceRecord,
   NocoBaseSearchIndexRepository,
-  serializeRecordKey,
   isSearchStorage,
 } from '../../infrastructure/persistence/nocobase/NocoBaseSearchIndexRepository';
 
+import { dependentRecordKey } from '../../infrastructure/persistence/nocobase/searchIndexRecords';
+
 interface ModelEventOptions {
   transaction?: Transaction;
-  collectionSearchDependents?: DependentSourceRecord[];
+  collectionSearchDependents?: Map<string, DependentSourceRecord>;
 }
 
 interface BulkModelEventOptions extends ModelEventOptions {
   model?: typeof Model;
   where?: WhereOptions;
   individualHooks?: boolean;
-  collectionSearchDeletedModels?: Model[];
+  attributes?: Record<string, unknown>;
+}
+
+interface IndexBatch {
+  collection: Collection;
+  change: 'upsert' | 'remove';
+  models: Model[];
+  previous: DependentSourceRecord[];
 }
 
 interface SearchDataSource {
@@ -52,151 +60,105 @@ export class CollectionSearchIndexSubscriber {
     if (!database) {
       return;
     }
-    database.on('beforeUpdate', async (model: Model, options: ModelEventOptions) => {
+    const { name } = this.dataSource;
+    // Sequelize shares options across all parallel row hooks in a bulk operation.
+    const batches = new WeakMap<ModelEventOptions, IndexBatch>();
+
+    const rememberDependents = async (model: Model, options: ModelEventOptions) => {
+      if (batches.has(options)) return;
       const collection = sourceCollection(database, model);
-      if (collection) {
-        options.collectionSearchDependents = await this.indexRepository.collectDependentSourceRecords(
-          this.dataSource.name,
-          collection,
-          model,
-          options,
-        );
+      if (!collection) return;
+      const fields = this.indexRepository.mutationFields(name, collection);
+      if (!fields.length) return;
+      const before = fields.some((field) => model.changed(field))
+        ? collection.model.build(Object.fromEntries(fields.map((field) => [field, model.previous(field)])), {
+            raw: true,
+            isNewRecord: false,
+          })
+        : model;
+      const records = await this.indexRepository.collectDependentSourceRecords(name, collection, before, options);
+      // Row hooks may run without bulk hooks. Keep every old owner even if RETURNING replaces the model instances.
+      const previous = (options.collectionSearchDependents ??= new Map());
+      for (const record of records) previous.set(dependentRecordKey(record), record);
+    };
+    const refreshIndex = async ({ collection, change, models, previous }: IndexBatch, options: ModelEventOptions) => {
+      for (const model of models) {
+        if (change === 'remove') await this.indexRepository.removeSourceModel(name, collection, model, options);
+        else await this.indexRepository.upsertSourceModel(name, collection, model, options);
       }
-    });
-    database.on('beforeDestroy', async (model: Model, options: ModelEventOptions) => {
+      const current =
+        change === 'remove'
+          ? []
+          : await this.indexRepository.collectDependentSourceRecords(name, collection, models, options);
+      await this.indexRepository.refreshDependentSourceRecords(name, this.mergeDependents(previous, current), options);
+    };
+    const refreshRow = (change: IndexBatch['change']) => async (model: Model, options: ModelEventOptions) => {
+      const batch = batches.get(options);
+      if (batch) {
+        if (change === 'upsert') batch.models.push(model);
+        return;
+      }
       const collection = sourceCollection(database, model);
-      if (collection) {
-        options.collectionSearchDependents = await this.indexRepository.collectDependentSourceRecords(
-          this.dataSource.name,
-          collection,
-          model,
-          options,
-        );
-      }
-    });
-    database.on('afterCreate', async (model: Model, options: ModelEventOptions) => {
-      const collection = sourceCollection(database, model);
-      if (collection) {
-        await this.indexRepository.upsertSourceModel(this.dataSource.name, collection, model, options);
-        await this.indexRepository.refreshDependentsOfChangedModel(this.dataSource.name, collection, model, options);
-      }
-    });
-    database.on('afterUpdate', async (model: Model, options: ModelEventOptions) => {
-      const collection = sourceCollection(database, model);
-      if (collection) {
-        await this.indexRepository.upsertSourceModel(this.dataSource.name, collection, model, options);
-        const currentDependents = await this.indexRepository.collectDependentSourceRecords(
-          this.dataSource.name,
-          collection,
-          model,
-          options,
-        );
-        await this.indexRepository.refreshDependentSourceRecords(
-          this.dataSource.name,
-          this.mergeDependents(options.collectionSearchDependents, currentDependents),
-          options,
-        );
-      }
-    });
-    database.on('afterDestroy', async (model: Model, options: ModelEventOptions) => {
-      const collection = sourceCollection(database, model);
-      if (collection) {
-        await this.indexRepository.removeSourceModel(this.dataSource.name, collection, model, options);
-        const currentDependents = await this.indexRepository.collectDependentSourceRecords(
-          this.dataSource.name,
-          collection,
-          model,
-          options,
-        );
-        await this.indexRepository.refreshDependentSourceRecords(
-          this.dataSource.name,
-          this.mergeDependents(options.collectionSearchDependents, currentDependents),
-          options,
-        );
-      }
-    });
+      if (!collection) return;
+      const previous = Array.from(options.collectionSearchDependents?.values() ?? []);
+      delete options.collectionSearchDependents;
+      await refreshIndex({ collection, change, models: [model], previous }, options);
+    };
+    database.on('beforeUpdate', rememberDependents);
+    database.on('beforeDestroy', rememberDependents);
+    database.on('afterCreate', refreshRow('upsert'));
+    database.on('afterUpdate', refreshRow('upsert'));
+    database.on('afterDestroy', refreshRow('remove'));
     database.on('afterBulkCreate', async (models: Model[], options: BulkModelEventOptions) => {
       const collection = models[0] ? sourceCollection(database, models[0]) : undefined;
       if (!collection || options.individualHooks) return;
-      for (const model of models) {
-        await this.indexRepository.upsertSourceModel(this.dataSource.name, collection, model, options);
-      }
-      await this.refreshDependentsForModels(collection, models, options);
+      await refreshIndex({ collection, change: 'upsert', models, previous: [] }, options);
     });
-    database.on('beforeBulkUpdate', (options: BulkModelEventOptions) => {
+    const prepareBatch = (change: IndexBatch['change']) => async (options: BulkModelEventOptions) => {
       const collection = options.model ? database.getCollection(options.model.name) : undefined;
-      if (
-        collection &&
-        !isSearchStorage(collection.name) &&
-        this.indexRepository.mutationFields(this.dataSource.name, collection).length
-      ) {
-        options.individualHooks = true;
-      }
-    });
-    database.on('beforeBulkDestroy', async (options: BulkModelEventOptions) => {
-      const collection = options.model ? database.getCollection(options.model.name) : undefined;
-      if (!collection || isSearchStorage(collection.name) || !options.where || options.individualHooks) {
-        return;
-      }
-      const attributes = this.indexRepository.mutationFields(this.dataSource.name, collection);
+      if (!collection || isSearchStorage(collection.name) || !options.where) return;
+      const attributes = this.indexRepository.mutationFields(name, collection);
       if (!attributes.length) return;
+      const batch: IndexBatch = { collection, change, models: [], previous: [] };
+      batches.set(options, batch);
+      if (change === 'upsert') {
+        options.individualHooks = true;
+        // Row hooks already see the updated values. Capture old links only when their keys can change.
+        if (
+          options.attributes &&
+          !attributes.some((field) => Object.prototype.hasOwnProperty.call(options.attributes, field))
+        )
+          return;
+      }
       const models = await collection.model.findAll({
         attributes,
         where: options.where,
         transaction: options.transaction,
       });
-      options.collectionSearchDeletedModels = models;
-      options.collectionSearchDependents = await this.collectDependentsForModels(collection, models, options);
-    });
-    database.on('afterBulkDestroy', async (options: BulkModelEventOptions) => {
-      const collection = options.model ? database.getCollection(options.model.name) : undefined;
-      if (collection) {
-        for (const model of options.collectionSearchDeletedModels ?? []) {
-          await this.indexRepository.removeSourceModel(this.dataSource.name, collection, model, options);
-        }
-      }
-      await this.indexRepository.refreshDependentSourceRecords(
-        this.dataSource.name,
-        options.collectionSearchDependents || [],
-        options,
-      );
-    });
-  }
-
-  private async collectDependentsForModels(
-    collection: Collection,
-    models: Model[],
-    options: ModelEventOptions,
-  ): Promise<DependentSourceRecord[]> {
-    let records: DependentSourceRecord[] = [];
-    for (const model of models) {
-      const current = await this.indexRepository.collectDependentSourceRecords(
-        this.dataSource.name,
-        collection,
-        model,
-        options,
-      );
-      records = this.mergeDependents(records, current);
-    }
-    return records;
-  }
-
-  private async refreshDependentsForModels(
-    collection: Collection,
-    models: Model[],
-    options: ModelEventOptions,
-  ): Promise<void> {
-    const records = await this.collectDependentsForModels(collection, models, options);
-    await this.indexRepository.refreshDependentSourceRecords(this.dataSource.name, records, options);
+      if (change === 'remove') batch.models = models;
+      batch.previous = await this.indexRepository.collectDependentSourceRecords(name, collection, models, options);
+    };
+    const finishBatch = async (options: BulkModelEventOptions) => {
+      const batch = batches.get(options);
+      if (!batch) return;
+      batches.delete(options);
+      await refreshIndex(batch, options);
+    };
+    database.on('beforeBulkUpdate', prepareBatch('upsert'));
+    database.on('beforeBulkDestroy', prepareBatch('remove'));
+    database.on('afterBulkUpdate', finishBatch);
+    database.on('afterBulkDestroy', finishBatch);
   }
 
   private mergeDependents(
-    previous: DependentSourceRecord[] | undefined,
+    previous: DependentSourceRecord[],
     current: DependentSourceRecord[],
   ): DependentSourceRecord[] {
+    if (!previous.length) return current;
+    if (!current.length) return previous;
     const merged = new Map<string, DependentSourceRecord>();
-    for (const record of [...(previous || []), ...current]) {
-      merged.set(`${record.collectionName}:${serializeRecordKey(record.keyValues)}`, record);
+    for (const record of [...previous, ...current]) {
+      merged.set(dependentRecordKey(record), record);
     }
     return Array.from(merged.values());
   }

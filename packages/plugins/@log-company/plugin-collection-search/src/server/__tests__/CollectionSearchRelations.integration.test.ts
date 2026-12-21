@@ -95,6 +95,101 @@ describe('collection search relation indexing', () => {
     ).resolves.toHaveLength(1);
   });
 
+  it('updates and removes only matching source documents across bulk operations', async () => {
+    const runs = await indexRuns();
+    const first = await runs.repository.create({ values: { run_number: 641 } });
+    const second = await runs.repository.create({ values: { run_number: 642 } });
+    const other = await runs.repository.create({ values: { run_number: 643 } });
+    const where = { id: [first.get('id'), second.get('id')] };
+    const documents = database.getRepository('lc_collection_search_documents');
+    const indexed = () => documents.find({ filter: { collectionName: runs.name } });
+    await expect(indexed()).resolves.toHaveLength(3);
+
+    await runs.model.update({ run_number: 644 }, { where });
+    const changed = await documents.find({ filter: { collectionName: runs.name, 'searchText.$includes': '644' } });
+    expect(changed.map((document: Model) => document.get('keyValues'))).toEqual(
+      expect.arrayContaining([{ id: first.get('id') }, { id: second.get('id') }]),
+    );
+    expect(changed).toHaveLength(2);
+
+    await runs.model.destroy({ where, individualHooks: true });
+    const remaining = await indexed();
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0].get('keyValues')).toEqual({ id: other.get('id') });
+    expect(remaining[0].get('searchText')).toContain('643');
+  });
+
+  it.each([
+    { hooks: true, individualHooks: false },
+    { hooks: true, individualHooks: true },
+    { hooks: false, individualHooks: true },
+  ])(
+    'refreshes all linked rows after bulk deletion (hooks: $hooks, individualHooks: $individualHooks)',
+    async ({ hooks, individualHooks }) => {
+      const vehicles = database.getCollection('search_test_vehicles');
+      const first = await vehicles.repository.create({ values: { registration_number: 'TRUCK-10' } });
+      const second = await vehicles.repository.create({ values: { registration_number: 'TRUCK-11' } });
+      const remaining = await vehicles.repository.create({ values: { registration_number: 'TRUCK-12' } });
+      const runs = database.getCollection('search_test_runs');
+      for (const [index, vehicle] of [first, second, remaining].entries()) {
+        await runs.repository.create({ values: { run_number: index + 10, vehicle_id: vehicle.get('id') } });
+      }
+      await indexRuns();
+      const matching = () =>
+        database.getRepository('lc_collection_search_documents').find({
+          filter: { collectionName: runs.name, 'searchText.$includes': 'truck-' },
+        });
+      await expect(matching()).resolves.toHaveLength(3);
+      const find = vi.spyOn(runs.repository, 'find');
+      try {
+        await vehicles.model.destroy({ where: { id: [first.get('id'), second.get('id')] }, hooks, individualHooks });
+        const documents = await matching();
+        expect(documents).toHaveLength(1);
+        expect(documents[0].get('searchText')).toContain('TRUCK-12');
+        const queries = find.mock.calls.filter(([options]) => options?.filter && 'vehicle.id' in options.filter);
+        if (hooks) expect(queries).toHaveLength(1);
+      } finally {
+        find.mockRestore();
+      }
+    },
+  );
+
+  it.each([true, false])(
+    'refreshes previous owners and the new owner after moving links in bulk (hooks: %s)',
+    async (hooks) => {
+      const runs = database.getCollection('search_test_runs');
+      const managers = database.getCollection('search_test_users');
+      const first = await runs.repository.create({ values: { run_number: 31 } });
+      const second = await runs.repository.create({ values: { run_number: 32 } });
+      const target = await runs.repository.create({ values: { run_number: 33 } });
+      for (const [run, nickname] of [
+        [first, 'Анна'],
+        [second, 'Ирина'],
+      ] as const) {
+        const manager = await managers.repository.create({ values: { nickname } });
+        await new BelongsToManyRepository(runs, 'managers', run.get('id')).add(manager.get('id'));
+      }
+      await indexRuns();
+      const owners = async (term: string) => {
+        const documents = await database.getRepository('lc_collection_search_documents').find({
+          filter: { collectionName: runs.name, 'searchText.$includes': term },
+        });
+        return documents.map((document: Model) => document.get('keyValues'));
+      };
+      await expect(owners('Анна')).resolves.toEqual([{ id: first.get('id') }]);
+      await expect(owners('Ирина')).resolves.toEqual([{ id: second.get('id') }]);
+
+      await database
+        .getCollection('search_test_run_managers')
+        .model.update(
+          { run_id: target.get('id') },
+          { where: { run_id: [first.get('id'), second.get('id')] }, hooks, individualHooks: true },
+        );
+      await expect(owners('Анна')).resolves.toEqual([{ id: target.get('id') }]);
+      await expect(owners('Ирина')).resolves.toEqual([{ id: target.get('id') }]);
+    },
+  );
+
   it('does not read entire records when deleting index documents or rows without indexed dependents', async () => {
     const collection = await indexRuns();
     const unrelated = database.collection({
