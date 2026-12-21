@@ -7,11 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord } from '../../../../shared/record';
 export type FlowModelPopupCollectionMode = 'create' | 'record';
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 
 function callGetModel(flowEngine: unknown, parentId: unknown) {
   const getModel = asRecord(flowEngine).getModel;

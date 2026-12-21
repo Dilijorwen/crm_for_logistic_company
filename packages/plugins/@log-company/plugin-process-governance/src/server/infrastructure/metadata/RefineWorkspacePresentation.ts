@@ -7,13 +7,10 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as object } from '../../../shared/record';
 import type { Database, Transaction } from '@nocobase/database';
 import { workspaceRunFormSections } from './WorkspaceRunFormSections';
 import { assignWorkspaceParents, workspaceColumn, type WorkspaceFlowTree } from './LogisticsWorkspaceNativeModels';
-
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 
 /** Narrow upgrade: preserve field UIDs, actions, column settings and route grants. */
 export async function refineWorkspacePresentation(db: Database, existingTransaction?: Transaction): Promise<void> {

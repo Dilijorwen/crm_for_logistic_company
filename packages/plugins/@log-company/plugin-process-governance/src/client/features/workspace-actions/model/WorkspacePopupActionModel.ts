@@ -7,15 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as object } from '../../../../shared/record';
 import { FlowPage, PopupActionModel, openViewFlow } from '@nocobase/client';
 import React from 'react';
 import { WORKSPACE_RUN_VIEW_UID, WORKSPACE_CREATE_SHIPMENT_VIEW_UID } from '../../../../shared/workspace';
 import { workspaceAnchors } from '../../../shared/lib';
 import { WorkspaceFlowPage } from '../ui/WorkspaceFlowPage';
-
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 
 /** Use the same page container for process creation and editing, keeping NocoBase's view lifecycle. */
 export const workspacePageFlow: typeof openViewFlow = {

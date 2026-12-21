@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as object } from '../../../shared/record';
 import type { Database, Transaction } from '@nocobase/database';
 import { WORKSPACE_SHIPMENT_VIEW_UID } from '../../../shared/workspace';
 import { ensureLogisticsWorkspacePage, LOGISTICS_WORKSPACE_ROUTE_UID } from './LogisticsWorkspacePage';
@@ -44,9 +45,6 @@ interface Models {
     target: { parentId: string; subKey: string; subType: 'array' | 'object'; position: 'last' },
     options: { transaction: Transaction },
   ): Promise<unknown>;
-}
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 const DEFAULT_COLUMNS = [

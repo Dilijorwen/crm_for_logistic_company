@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as object } from '../../../shared/record';
 import type { Database, Transaction } from '@nocobase/database';
 import { assignWorkspaceParents, type WorkspaceFlowTree } from './LogisticsWorkspaceNativeModels';
 import { shipmentCreationSections } from './WorkspaceShipmentFormSections';
@@ -26,10 +27,6 @@ const VIEW_BOUNDARIES = [
   'lcwsshipmentfullgrid',
   'lcwsrsassoselectgrid',
 ];
-
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 
 /** Persist native lazy boundaries, so view-dependent children are born inside their own popup. */
 export async function configureWorkspaceViewLoading(db: Database, existingTransaction?: Transaction): Promise<void> {

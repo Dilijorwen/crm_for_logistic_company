@@ -7,16 +7,13 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as object } from '../../../shared/record';
 import type { Database, Transaction } from '@nocobase/database';
 import {
   WORKSPACE_RUN_VIEW_UID,
   WORKSPACE_SHIPMENT_VIEW_UID,
   WORKSPACE_CREATE_SHIPMENT_VIEW_UID,
 } from '../../../shared/workspace';
-
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 
 /** Repair only affected ownership and view settings, retaining designer fields and personal layouts. */
 export async function repairWorkspacePresentation(db: Database, existingTransaction?: Transaction): Promise<void> {

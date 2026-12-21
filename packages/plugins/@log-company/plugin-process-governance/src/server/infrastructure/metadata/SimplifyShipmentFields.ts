@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as object } from '../../../shared/record';
 import { createHash } from 'node:crypto';
 import type { Database, Model, Transaction } from '@nocobase/database';
 
@@ -17,9 +18,6 @@ export const ARCHIVED_SHIPMENT_FIELDS = new Set([
 ]);
 const COLLECTIONS = ['shipments', 'logistics_work_items'];
 
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 function withoutNtm(title: string): string {
   return title.replace(/^НТМ\s*:\s*/u, '').replace(/\s+НТМ$/u, '');
 }

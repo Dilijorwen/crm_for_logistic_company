@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord } from '../../../shared/record';
 import {
   WORKSPACE_DELETION_LIMIT,
   type WorkspaceDeletionAvailability,
@@ -94,7 +95,7 @@ export class DeleteWorkspaceShipments {
   constructor(private readonly unitOfWork: WorkspaceDeletionUnitOfWork) {}
 
   async selectionAvailability(value: unknown): Promise<WorkspaceDeletionAvailability> {
-    const selection = this.parseSelection(this.input(value), true);
+    const selection = this.parseSelection(asRecord(value), true);
     return this.unitOfWork.run(async (session) => {
       const { availability } = await this.inspectCandidates(session, selection);
       if (!selection.processNumbers) return availability;
@@ -122,7 +123,7 @@ export class DeleteWorkspaceShipments {
   }
 
   async previewSelection(value: unknown): Promise<WorkspaceDeletionPreview> {
-    const selection = this.parseSelection(this.input(value), true);
+    const selection = this.parseSelection(asRecord(value), true);
     this.assertNonEmpty(selection);
     return this.unitOfWork.run(async (session) => {
       const expanded = await this.expand(session, selection);
@@ -131,7 +132,7 @@ export class DeleteWorkspaceShipments {
   }
 
   async executeSelection(value: unknown): Promise<WorkspaceDeletionSelection> {
-    const input = this.input(value);
+    const input = asRecord(value);
     const revision = input.expectedRevision;
     if (revision !== undefined && (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision))) {
       throw new WorkspaceDeletionError('INVALID_SELECTION', 'Повторно проверьте выбранные записи перед удалением.');
@@ -297,10 +298,6 @@ export class DeleteWorkspaceShipments {
       .map(({ runId, shipmentId }) => `${runId}:${shipmentId}`)
       .sort();
     return { ...impact, revision: session.revision(JSON.stringify({ impact, selectedLinks, processes })) };
-  }
-
-  private input(value: unknown): Record<string, unknown> {
-    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   }
 
   private parseSelection(input: Record<string, unknown>, hasLimit: boolean): WorkspaceDeletionSelection {

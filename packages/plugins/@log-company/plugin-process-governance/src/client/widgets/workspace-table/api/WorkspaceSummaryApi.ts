@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as object } from '../../../../shared/record';
 import type { FlowModel } from '@nocobase/flow-engine';
 
 export interface SummaryPerson {
@@ -34,9 +35,6 @@ export interface RunSummary {
   shipments: SummaryShipment[];
 }
 
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 function label(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '—';
 }

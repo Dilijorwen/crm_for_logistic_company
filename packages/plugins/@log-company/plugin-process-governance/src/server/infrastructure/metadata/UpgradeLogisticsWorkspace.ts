@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as record } from '../../../shared/record';
 import { ensureTransportTypeForms } from './EnsureTransportTypeForms';
 import type { Database, Transaction } from '@nocobase/database';
 import {
@@ -30,9 +31,6 @@ interface FlowRepository {
     target: { parentId: string; subKey: string; subType: 'array' | 'object'; position: 'last' },
     options: { transaction: Transaction },
   ): Promise<unknown>;
-}
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 export async function upgradeLogisticsWorkspace(db: Database, transaction?: Transaction): Promise<void> {

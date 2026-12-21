@@ -29,8 +29,11 @@ function setup(emptyRuns: string[] = []) {
     destroyShipments: vi.fn(async () => undefined),
     destroyRuns: vi.fn(async () => undefined),
   };
-  const run = vi.fn(async <T>(work: (value: WorkspaceDeletionSession) => Promise<T>): Promise<T> => work(session));
-  return { useCase: new DeleteWorkspaceShipments({ run }), session, run };
+  const transaction = {
+    run: <T>(work: (value: WorkspaceDeletionSession) => Promise<T>) => work(session),
+  };
+  const run = vi.spyOn(transaction, 'run');
+  return { useCase: new DeleteWorkspaceShipments(transaction), session, run };
 }
 
 describe('DeleteWorkspaceShipments', () => {

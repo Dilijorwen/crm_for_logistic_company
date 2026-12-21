@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord } from '../../../../shared/record';
 type ProcessResourceKey = string | number;
 
 export type ProcessModelContext = {
@@ -25,9 +26,7 @@ export function isEmptyResourceKey(value: unknown): value is null | undefined | 
   return value === undefined || value === null || value === '';
 }
 
-export function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
+export { asRecord };
 
 function callMethod(target: unknown, methodName: string, ...args: unknown[]): unknown {
   const method = asRecord(target)[methodName];

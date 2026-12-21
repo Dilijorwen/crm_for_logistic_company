@@ -7,10 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
-
+import { asRecord } from '../../../../shared/record';
 export function responseData(response: unknown): unknown {
   const responseRecord = asRecord(response);
   const payload = asRecord(responseRecord.data);
@@ -33,9 +30,7 @@ export function identifier(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint' ? String(value) : '';
 }
 
-export function stringValue(value: unknown): string {
-  return typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint' ? String(value) : '';
-}
+export { identifier as stringValue };
 
 export function numberValue(value: unknown): number | null {
   if (value === undefined || value === null || value === '') {

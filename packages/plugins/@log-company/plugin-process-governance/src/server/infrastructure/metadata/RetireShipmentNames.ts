@@ -7,14 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as record } from '../../../shared/record';
 import type { Database, Transaction, Model } from '@nocobase/database';
 import transportRuns from '../../collections/transportRuns';
 import workItems from '../../collections/logisticsWorkItems';
 import { LOGISTICS_WORKSPACE_VIEW_SQL } from '../read-model/LogisticsWorkspaceViewSql';
 
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 function replaceNames(value: unknown): unknown {
   if (typeof value === 'string')
     return value === 'Название поставки'

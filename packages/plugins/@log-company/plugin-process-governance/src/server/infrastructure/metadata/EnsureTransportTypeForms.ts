@@ -7,11 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as record } from '../../../shared/record';
 import type { Database, Model, Transaction } from '@nocobase/database';
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 
 /** Adding a FormItem alone does not display it in a designer grid with an explicit layout. */
 export async function ensureTransportTypeForms(db: Database, transaction: Transaction): Promise<void> {

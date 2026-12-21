@@ -7,12 +7,9 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { asRecord as object } from '../../../shared/record';
 import type { Database, Transaction } from '@nocobase/database';
 import { LOGISTICS_WORKSPACE_FIELD_SOURCES } from '../read-model/LogisticsWorkspaceFields';
-
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
 
 /** Copy presentation semantics from real collection metadata, never touch shipment values. */
 export async function synchronizeWorkspaceFieldPresentation(db: Database, transaction: Transaction): Promise<void> {
