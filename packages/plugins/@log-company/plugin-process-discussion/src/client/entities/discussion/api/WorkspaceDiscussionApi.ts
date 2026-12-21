@@ -67,6 +67,33 @@ export class WorkspaceDiscussionApi {
     };
   }
 
+  async shipmentComments(keys: Id[], limit: number): Promise<MessagePage> {
+    if (!keys.length) return { data: [], meta: { count: 0 } };
+    const multiple = keys.length > 1;
+    const resource = multiple
+      ? this.api.resource('shipment_comments')
+      : this.api.resource('shipments.comments', keys[0]);
+    const { data: page } = await resource.list(
+      {
+        page: 1,
+        pageSize: limit,
+        sort: ['-createdAt', '-id'],
+        appends: ['createdBy', 'attachment'],
+        ...(multiple && { filter: { shipment_id: { $in: keys } } }),
+      },
+      { skipNotify: true },
+    );
+    const allowed = page?.meta?.allowedActions?.destroy;
+    const destroy = allowed ? new Set(allowed.map(String)) : undefined;
+    return {
+      data: (page?.data ?? []).map((item: WorkspaceDiscussionMessage) => ({
+        ...item,
+        canDestroy: destroy?.has(String(item.id)),
+      })),
+      meta: page?.meta,
+    };
+  }
+
   async remove(comment: WorkspaceDiscussionMessage): Promise<void> {
     if (comment.runId != null) {
       await this.api.request({
@@ -106,21 +133,7 @@ export class WorkspaceDiscussionApi {
           });
           return data;
         }
-        const multiple = keys.length > 1;
-        const resource = multiple
-          ? this.api.resource('shipment_comments')
-          : this.api.resource('shipments.comments', first);
-        const { data } = await resource.list(
-          {
-            page: 1,
-            pageSize: limit,
-            sort: ['-createdAt', '-id'],
-            appends: ['createdBy', 'attachment'],
-            ...(multiple && { filter: { shipment_id: { $in: keys } } }),
-          },
-          { skipNotify: true },
-        );
-        return data as MessagePage;
+        return this.shipmentComments(keys, limit);
       };
       const load = async (keys: string[]) => {
         const response = await available(() => fetch(keys));
@@ -140,10 +153,7 @@ export class WorkspaceDiscussionApi {
             return {
               ...message,
               runId: type === 'run' ? id : undefined,
-              canDestroy:
-                type === 'run'
-                  ? message.canDestroy === true
-                  : response.meta?.allowedActions?.destroy?.some((key) => String(key) === String(message.id)),
+              canDestroy: type === 'run' ? message.canDestroy === true : message.canDestroy,
               messageKey: type + ':' + message.id,
               source: message.processNumber ? 'Процесс №' + message.processNumber : label,
             };

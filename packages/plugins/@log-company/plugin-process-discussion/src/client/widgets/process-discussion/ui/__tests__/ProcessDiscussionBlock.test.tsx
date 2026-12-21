@@ -48,7 +48,7 @@ beforeEach(() => {
   state.list.mockReset().mockResolvedValue({ data: { data: [], meta: { count: 0 } } });
   state.resource.mockReset().mockReturnValue({ list: state.list });
   window.history.replaceState(null, '', '/admin');
-  Element.prototype.scrollTo = vi.fn();
+  Element.prototype.scrollTo = vi.fn((_optionsOrX?: ScrollToOptions | number, _y?: number) => undefined);
 });
 
 afterEach(() => {
@@ -76,6 +76,25 @@ describe('discussion block shipment context', () => {
     render(<ProcessDiscussionBlock processId="one" />);
     await screen.findByText('Чужой комментарий');
     expect(screen.queryByRole('button', { name: 'Удалить комментарий' })).toBeNull();
+  });
+
+  it('не опрашивает сервер в скрытой вкладке и после закрытия обсуждения', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      const { unmount } = render(<ProcessDiscussionBlock processId="one" />);
+      await act(async () => vi.advanceTimersByTimeAsync(15000));
+      expect(state.list).toHaveBeenCalledOnce();
+      visibility.mockReturnValue('visible');
+      fireEvent(document, new Event('visibilitychange'));
+      await act(async () => vi.advanceTimersByTimeAsync(15000));
+      expect(state.list).toHaveBeenCalledTimes(2);
+      unmount();
+      await act(async () => vi.advanceTimersByTimeAsync(15000));
+      expect(state.list).toHaveBeenCalledTimes(2);
+    } finally {
+      visibility.mockRestore();
+    }
   });
 
   it('после удаления в другой вкладке сохраняет доступ к старым сообщениям и обновляет все загруженные страницы', async () => {

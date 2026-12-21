@@ -42,7 +42,11 @@ function fixture(deniedRun?: string, reexport = false, processNumber?: number) {
     resource: vi.fn((name: string, id?: string) => ({
       create,
       get: async ({ filterByTk }: { filterByTk: string }) =>
-        response((name === 'transport_runs' ? runs : shipments).find((row) => row.id === filterByTk)),
+        response(
+          name === 'transport_runs'
+            ? runs.find((row) => row.id === filterByTk)
+            : shipments.find((row) => row.id === filterByTk),
+        ),
       list: async () => {
         if (name === 'logistics_work_items') {
           const vehicles = (reexport ? runs : runs.slice(0, 2)).map((row) => ({
@@ -85,8 +89,39 @@ describe('Общее обсуждение связанных машин и по�
       { messageKey: 'run:2', source: 'ТС А102ВС' },
       { messageKey: 'run:1', source: 'ТС А101ВС' },
     ]);
+    expect(first.scopeKey).toBe(
+      JSON.stringify([
+        JSON.stringify([
+          ['11', '22'],
+          ['41', '42'],
+        ]),
+        ['run:11', 'run:22', 'shipment:41', 'shipment:42'],
+      ]),
+    );
     expect(second).toEqual(first);
     expect(shipment).toEqual(first);
+  });
+
+  it('учитывает права удаления и в отдельной карточке, и в нескольких карточках ДТ', async () => {
+    const list = vi.fn().mockResolvedValue({
+      data: {
+        data: [{ id: '42' }, { id: '43', canDestroy: true }],
+        meta: { count: 2, allowedActions: { destroy: [42] } },
+      },
+    });
+    const resource = vi.fn(() => ({ list }));
+    const discussion = new WorkspaceDiscussionApi({ resource } as unknown as APIClient);
+    for (const keys of [['41'], ['41', '42']]) {
+      const result = await discussion.shipmentComments(keys, 50);
+      expect(result.data.map((item) => item.canDestroy)).toEqual([true, false]);
+    }
+    expect(resource).toHaveBeenNthCalledWith(1, 'shipments.comments', '41');
+    expect(resource).toHaveBeenNthCalledWith(2, 'shipment_comments');
+    expect(list).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ filter: { shipment_id: { $in: ['41', '42'] } } }),
+      { skipNotify: true },
+    );
   });
 
   it('различает одинаковые номера комментариев машины и поставки', async () => {
