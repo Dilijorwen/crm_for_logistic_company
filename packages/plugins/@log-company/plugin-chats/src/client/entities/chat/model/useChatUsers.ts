@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { searchChatUsers } from '../api/chatsApi';
 import type { ChatUser } from './types';
 
-export function useChatUsers(query = '') {
+export function useChatUsers(query = '', enabled = true) {
   const api = useAPIClient();
   const [users, setUsers] = useState<ChatUser[]>([]);
   const [loading, setLoading] = useState(false);
@@ -20,8 +20,8 @@ export function useChatUsers(query = '') {
   const requestId = useRef(0);
 
   const refresh = useCallback(async () => {
-    const currentRequest = requestId.current + 1;
-    requestId.current = currentRequest;
+    if (!enabled) return;
+    const currentRequest = ++requestId.current;
     setLoading(true);
     try {
       const result = await searchChatUsers(api, query);
@@ -39,14 +39,20 @@ export function useChatUsers(query = '') {
         setLoading(false);
       }
     }
-  }, [api, query]);
+  }, [api, enabled, query]);
 
   useEffect(() => {
+    if (!enabled) {
+      setUsers([]);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     refresh();
     return () => {
       requestId.current += 1;
     };
-  }, [refresh]);
+  }, [enabled, refresh]);
 
   return { users, loading, error, refresh };
 }

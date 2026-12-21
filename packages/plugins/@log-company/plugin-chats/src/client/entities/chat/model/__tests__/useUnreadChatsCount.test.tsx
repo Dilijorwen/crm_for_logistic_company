@@ -31,6 +31,39 @@ describe('useUnreadChatsCount', () => {
     session.user = null;
   });
 
+  it.each([
+    { event: false, unsubscribe: false, requests: 1, count: 4 },
+    { event: true, unsubscribe: false, requests: 2, count: 1 },
+    { event: true, unsubscribe: true, requests: 1, count: 0 },
+  ])(
+    'handles a slow badge request with event=$event, unsubscribe=$unsubscribe',
+    async ({ event, unsubscribe, requests, count }) => {
+      vi.useFakeTimers();
+      api.auth.token = 'first';
+      session.user = { id: '1' };
+      let finish: ((response: unknown) => void) | undefined;
+      api.request
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+        )
+        .mockResolvedValue({ data: { data: { count: 1 } } });
+      const { result, unmount } = renderHook(useUnreadChatsCount);
+      await vi.advanceTimersByTimeAsync(CHAT_LIMITS.pollingIntervalMilliseconds);
+      if (event) {
+        dispatchChatRefresh();
+        dispatchChatRefresh();
+      }
+      expect(api.request).toHaveBeenCalledOnce();
+      if (unsubscribe) unmount();
+      await act(async () => finish?.({ data: { data: { count: 4 } } }));
+      expect(api.request).toHaveBeenCalledTimes(requests);
+      expect(result.current.unreadCount).toBe(count);
+      if (!unsubscribe) unmount();
+    },
+  );
+
   it('only polls for the signed-in user and forgets the count on sign-out', async () => {
     vi.useFakeTimers();
     api.request.mockResolvedValue({ data: { data: { count: 4 } } });

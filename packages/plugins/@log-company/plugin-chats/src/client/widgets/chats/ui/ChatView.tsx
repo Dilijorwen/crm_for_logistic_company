@@ -12,11 +12,14 @@ import { App, Empty, Input, Modal, Result, Spin, theme } from 'antd';
 import React, { useState } from 'react';
 import { CHAT_LIMITS } from '../../../../shared/chatLimits';
 import { useChatTranslation } from '../../../shared/lib';
-import { deleteChat, updateGroupChat } from '../../../entities/chat';
-import { errorMessage } from '../../../entities/chat';
-import { useChatDetails } from '../../../entities/chat';
-import { useChatMessages } from '../../../entities/chat';
-import { dispatchChatRefresh } from '../../../entities/chat';
+import {
+  deleteChat,
+  dispatchChatRefresh,
+  errorMessage,
+  updateGroupChat,
+  useChatDetails,
+  useChatMessages,
+} from '../../../entities/chat';
 import { ChatHeader } from './ChatHeader';
 import { ManageMembersModal } from '../../../features/manage-chat-members';
 import { MessageComposer } from './MessageComposer';
@@ -74,7 +77,6 @@ export function ChatView({ chatId, showBack, onBack, onLeft }: ChatViewProps) {
     setDeleting(true);
     try {
       await deleteChat(api, details.id);
-      dispatchChatRefresh();
       onLeft();
       message.success('Чат удалён');
     } catch (requestError) {

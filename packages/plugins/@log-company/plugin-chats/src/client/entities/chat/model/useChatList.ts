@@ -9,10 +9,9 @@
 
 import { useAPIClient } from '@nocobase/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CHAT_LIMITS } from '../../../../shared/chatLimits';
 import { listChats } from '../api/chatsApi';
 import type { ChatListItem } from './types';
-import { CHAT_REFRESH_EVENT } from '../lib/chatEvents';
+import { subscribeToChatRefresh } from '../lib/chatEvents';
 
 export function useChatList() {
   const api = useAPIClient();
@@ -20,10 +19,11 @@ export function useChatList() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const requestId = useRef(0);
+  const refreshing = useRef(false);
 
   const refresh = useCallback(async () => {
-    const currentRequest = requestId.current + 1;
-    requestId.current = currentRequest;
+    const currentRequest = ++requestId.current;
+    refreshing.current = true;
     try {
       const nextItems = await listChats(api);
       if (requestId.current === currentRequest) {
@@ -37,6 +37,7 @@ export function useChatList() {
       return false;
     } finally {
       if (requestId.current === currentRequest) {
+        refreshing.current = false;
         setLoading(false);
       }
     }
@@ -44,23 +45,13 @@ export function useChatList() {
   }, [api]);
 
   useEffect(() => {
-    let active = true;
-    const runRefresh = () => {
-      if (active) refresh();
-    };
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') runRefresh();
-    };
-    runRefresh();
-    const interval = window.setInterval(runRefresh, CHAT_LIMITS.pollingIntervalMilliseconds);
-    window.addEventListener(CHAT_REFRESH_EVENT, runRefresh);
-    document.addEventListener('visibilitychange', handleVisibility);
+    refresh();
+    const unsubscribe = subscribeToChatRefresh(refresh, () => {
+      if (!refreshing.current) refresh();
+    });
     return () => {
-      active = false;
       requestId.current += 1;
-      window.clearInterval(interval);
-      window.removeEventListener(CHAT_REFRESH_EVENT, runRefresh);
-      document.removeEventListener('visibilitychange', handleVisibility);
+      unsubscribe();
     };
   }, [refresh]);
 

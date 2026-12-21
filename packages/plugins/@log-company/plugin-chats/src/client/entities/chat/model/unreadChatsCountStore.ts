@@ -14,7 +14,7 @@ export interface UnreadChatsCountSnapshot {
 
 type SnapshotListener = () => void;
 type LoadUnreadCount = () => Promise<number>;
-type AttachPolling = (refresh: () => void) => () => void;
+type AttachPolling = (onChange: () => void, poll: () => void) => () => void;
 
 export class UnreadChatsCountStore {
   private snapshot: UnreadChatsCountSnapshot = {
@@ -24,6 +24,7 @@ export class UnreadChatsCountStore {
   private readonly listeners = new Set<SnapshotListener>();
   private stopPolling: (() => void) | undefined;
   private pendingRefresh: Promise<boolean> | undefined;
+  private refreshQueued = false;
   private generation = 0;
 
   constructor(
@@ -71,6 +72,10 @@ export class UnreadChatsCountStore {
       .finally(() => {
         if (this.pendingRefresh === request) {
           this.pendingRefresh = undefined;
+          if (this.refreshQueued) {
+            this.refreshQueued = false;
+            this.refresh();
+          }
         }
       });
 
@@ -78,14 +83,19 @@ export class UnreadChatsCountStore {
     return request;
   };
 
-  private readonly runRefresh = (): void => {
+  private readonly onChange = (): void => {
+    // A read receipt or membership change may commit after the current query took its snapshot.
+    if (this.pendingRefresh) {
+      this.refreshQueued = true;
+      return;
+    }
     this.refresh();
   };
 
   private startPolling(): void {
     this.generation += 1;
-    this.stopPolling = this.attachPolling(this.runRefresh);
-    this.runRefresh();
+    this.stopPolling = this.attachPolling(this.onChange, this.refresh);
+    this.refresh();
   }
 
   private stopPollingAndInvalidateRequests(): void {
@@ -94,6 +104,7 @@ export class UnreadChatsCountStore {
     this.stopPolling?.();
     this.stopPolling = undefined;
     this.pendingRefresh = undefined;
+    this.refreshQueued = false;
   }
 
   private setSnapshot(nextSnapshot: UnreadChatsCountSnapshot): void {

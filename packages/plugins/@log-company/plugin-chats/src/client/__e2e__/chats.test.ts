@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@nocobase/test/e2e';
 
 interface UserRecord {
@@ -27,17 +28,19 @@ function responseId(value: unknown): string {
 }
 
 async function createUsers(
-  mockRecords: <T>(collectionName: string, values: unknown[]) => Promise<T[]>,
+  mockRecords: <T>(collectionName: string, values: unknown[], maxDepth?: number) => Promise<T[]>,
   names: string[],
 ): Promise<UserRecord[]> {
   const token = Math.random().toString(36).slice(2, 10);
   return mockRecords<UserRecord>(
     'users',
     names.map((nickname, index) => ({
+      mainDepartmentId: null,
       nickname: `${nickname} ${token}-${index}`,
       username: `chat-e2e-${token}-${index}`,
       password: 'ChatE2ePassword123!',
     })),
+    0,
   );
 }
 
@@ -106,16 +109,19 @@ test.describe('CRM chats', () => {
     await page.goto('/admin/chats');
     await createDirectChat(page, participant.nickname);
 
+    const contents = Buffer.from('shipping note from Playwright', 'utf8');
     await page.locator('input[type="file"]').setInputFiles({
       name: 'shipping-note.txt',
       mimeType: 'text/plain',
-      buffer: Buffer.from('shipping note from Playwright', 'utf8'),
+      buffer: contents,
     });
     await page.getByRole('button', { name: 'Send' }).click();
-    const downloadPromise = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Download shipping-note.txt' }).click();
-    const download = await downloadPromise;
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Скачать shipping-note.txt' }).click(),
+    ]);
     expect(download.suggestedFilename()).toBe('shipping-note.txt');
+    expect(await readFile(await download.path())).toEqual(contents);
   });
 
   test('shows unread state, forbids deleting another author message, and handles a deleted user', async ({
@@ -134,26 +140,30 @@ test.describe('CRM chats', () => {
     expect(messageId).not.toBe('');
 
     const participantContext = await browser.newContext({ storageState: { cookies: [], origins: [] } });
-    const participantPage = await participantContext.newPage();
-    await participantPage.goto('/');
-    await participantPage.getByPlaceholder('Username/Email').fill(participant.username);
-    await participantPage.getByPlaceholder('Password').fill('ChatE2ePassword123!');
-    await participantPage.getByRole('button', { name: 'Sign in' }).click();
-    await expect(participantPage.getByTestId('user-center-button')).toBeVisible();
-    await participantPage.goto('/admin/chats');
-    const rootChat = participantPage.getByRole('button', { name: 'Open chat Super Admin' });
-    await expect(rootChat.locator('.ant-badge-count')).toHaveText('1');
-    await rootChat.click();
-    await expect(participantPage.getByText('Unread foreign message')).toBeVisible();
-    await expect(participantPage.getByRole('button', { name: 'Delete message' })).toHaveCount(0);
+    try {
+      const participantPage = await participantContext.newPage();
+      await participantPage.goto('/');
+      await participantPage.getByPlaceholder('Username/Email').fill(participant.username);
+      await participantPage.getByPlaceholder('Password').fill('ChatE2ePassword123!');
+      await participantPage.getByRole('button', { name: 'Sign in' }).click();
+      await expect(participantPage.getByTestId('user-center-button')).toBeVisible();
+      await participantPage.goto('/admin/chats');
+      const rootChat = participantPage.getByRole('button', { name: 'Open chat Super Admin' });
+      await expect(rootChat.locator('.ant-badge-count')).toHaveText('1');
+      await expect(participantPage.getByRole('button', { name: /^Open chat / })).toHaveCount(1);
+      await rootChat.click();
+      await expect(participantPage.getByText('Unread foreign message')).toBeVisible();
+      await expect(participantPage.getByRole('button', { name: 'Delete message' })).toHaveCount(0);
 
-    const participantToken = await participantPage.evaluate(() => window.localStorage.getItem('NOCOBASE_TOKEN'));
-    const forbiddenDelete = await participantPage.request.post('/api/chatMessages:delete', {
-      headers: { Authorization: `Bearer ${participantToken}` },
-      data: { messageId },
-    });
-    expect(forbiddenDelete.status()).toBe(403);
-    await participantContext.close();
+      const participantToken = await participantPage.evaluate(() => window.localStorage.getItem('NOCOBASE_TOKEN'));
+      const forbiddenDelete = await participantPage.request.post('/api/chatMessages:delete', {
+        headers: { Authorization: `Bearer ${participantToken}` },
+        data: { messageId },
+      });
+      expect(forbiddenDelete.status()).toBe(403);
+    } finally {
+      await participantContext.close();
+    }
 
     const rootToken = await page.evaluate(() => window.localStorage.getItem('NOCOBASE_TOKEN'));
     const deleteUserResponse = await page.request.delete(`/api/users:destroy?filterByTk=${participant.id}`, {

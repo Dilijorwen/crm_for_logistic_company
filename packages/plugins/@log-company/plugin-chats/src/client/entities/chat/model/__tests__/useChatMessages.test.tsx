@@ -29,9 +29,69 @@ beforeEach(() => {
   api.request.mockReset();
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('useChatMessages', () => {
+  it('sorts equal dates like the numeric server cursor without rounding large identifiers', async () => {
+    const ids = ['10000000000000001', '10000000000000000', '9999999999999999', '10', '9'];
+    const items = ids.map((id) => ({ id, createdAt: new Date(0).toISOString() }));
+    api.request.mockResolvedValueOnce({ data: { items, nextCursor: null } }).mockResolvedValueOnce({});
+    const { result } = renderHook(() => useChatMessages('100'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.messages.map(({ id }) => id)).toEqual([...ids].reverse());
+  });
+
+  it('keeps a confirmed deletion when an earlier request returns the old text and attachments', async () => {
+    const item = { ...page(1, 1).data.items[0], text: 'Текст', attachments: [{ id: '5' }], canDelete: true };
+    const response = { data: { items: [item], nextCursor: null } };
+    api.request.mockResolvedValueOnce(response).mockResolvedValueOnce({});
+    const { result } = renderHook(() => useChatMessages('100'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let complete: ((value: typeof response) => void) | undefined;
+    api.request
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({});
+    const refresh = result.current.refreshLatest();
+    await act(async () => result.current.remove('1'));
+    await act(async () => {
+      complete?.(response);
+      await refresh;
+    });
+    expect(result.current.messages[0]).toMatchObject({
+      deletedAt: expect.any(String),
+      text: null,
+      attachments: [],
+      canDelete: false,
+    });
+  });
+
+  it('retries a failed acknowledgement but does not rewrite it on every poll', async () => {
+    api.request.mockResolvedValueOnce(page(8, 1)).mockRejectedValueOnce(new Error('offline'));
+    const { result } = renderHook(() => useChatMessages('100'));
+    await waitFor(() => expect(result.current.error).toBeInstanceOf(Error));
+    api.request.mockResolvedValueOnce(page(8, 1)).mockResolvedValueOnce({});
+    await act(async () => {
+      await result.current.refreshLatest();
+    });
+    expect(result.current.error).toBeNull();
+    api.request.mockResolvedValueOnce(page(8, 1));
+    await act(async () => {
+      await result.current.refreshLatest();
+    });
+    expect(readRequests()).toHaveLength(2);
+    api.request.mockResolvedValueOnce(page(9, 2)).mockResolvedValueOnce({});
+    await act(async () => {
+      await result.current.refreshLatest();
+    });
+    expect(readRequests().at(-1)?.[0].data).toEqual({ chatId: '100', messageId: '9' });
+  });
+
   it('loads the whole gap on visibility change before marking the newest received message read', async () => {
     api.request.mockResolvedValueOnce(page(50, 50, 'older')).mockResolvedValueOnce({});
     const { result } = renderHook(() => useChatMessages('100'));

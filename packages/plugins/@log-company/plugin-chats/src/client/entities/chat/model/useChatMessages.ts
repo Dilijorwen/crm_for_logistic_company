@@ -9,18 +9,22 @@
 
 import { useAPIClient } from '@nocobase/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CHAT_LIMITS } from '../../../../shared/chatLimits';
+import { compareIdentifiers } from '../../../../shared/compareIdentifiers';
 import { uploadChatAttachments } from '../api/attachmentsApi';
 import { deleteChatMessage, listChatMessages, markChatAsRead, sendChatMessage } from '../api/messagesApi';
-import { dispatchChatRefresh } from '../lib/chatEvents';
+import { dispatchChatRefresh, subscribeToChatPoll } from '../lib/chatEvents';
 import type { ChatMessage } from './types';
 
 function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
   const byId = new Map(current.map((message) => [message.id, message]));
-  incoming.forEach((message) => byId.set(message.id, message));
+  for (const message of incoming) {
+    // A poll started before a successful delete may still contain the text and files.
+    if (!message.deletedAt && byId.get(message.id)?.deletedAt) continue;
+    byId.set(message.id, message);
+  }
   return Array.from(byId.values()).sort((left, right) => {
     const dateComparison = Date.parse(left.createdAt) - Date.parse(right.createdAt);
-    return dateComparison || left.id.localeCompare(right.id);
+    return dateComparison || compareIdentifiers(left.id, right.id);
   });
 }
 
@@ -37,6 +41,7 @@ export function useChatMessages(chatId: string | null) {
   activeChatId.current = chatId;
 
   const latestId = useRef<string | null | undefined>(undefined);
+  const acknowledgedId = useRef<string | null>(null);
   const refreshing = useRef(false);
 
   const refreshLatest = useCallback(async () => {
@@ -59,12 +64,15 @@ export function useChatMessages(chatId: string | null) {
         incoming.push(...page.items);
       }
       if (requestId.current !== currentRequest) return false;
-      latestId.current = first.items[0]?.id ?? null;
+      const newestId = first.items[0]?.id ?? null;
+      latestId.current = newestId;
       setMessages((current) => mergeMessages(current, incoming));
       if (initial) setNextCursor(first.nextCursor);
       setError(null);
-      if (latestId.current && document.visibilityState === 'visible') {
-        await markChatAsRead(api, chatId, latestId.current);
+      if (newestId && newestId !== acknowledgedId.current && document.visibilityState === 'visible') {
+        await markChatAsRead(api, chatId, newestId);
+        if (requestId.current !== currentRequest) return false;
+        acknowledgedId.current = newestId;
         dispatchChatRefresh();
       }
       return true;
@@ -137,6 +145,7 @@ export function useChatMessages(chatId: string | null) {
 
   useEffect(() => {
     latestId.current = undefined;
+    acknowledgedId.current = null;
     refreshing.current = false;
     setMessages([]);
     setNextCursor(null);
@@ -150,17 +159,7 @@ export function useChatMessages(chatId: string | null) {
     };
   }, [refreshLatest]);
 
-  useEffect(() => {
-    const runRefresh = () => {
-      if (document.visibilityState === 'visible') refreshLatest();
-    };
-    const interval = window.setInterval(runRefresh, CHAT_LIMITS.pollingIntervalMilliseconds);
-    document.addEventListener('visibilitychange', runRefresh);
-    return () => {
-      window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', runRefresh);
-    };
-  }, [refreshLatest]);
+  useEffect(() => (chatId ? subscribeToChatPoll(refreshLatest) : undefined), [chatId, refreshLatest]);
 
   return {
     messages,

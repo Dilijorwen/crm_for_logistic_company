@@ -43,7 +43,9 @@ function chat(id: string): ChatDetails {
   };
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 describe('useChatDetails', () => {
   it('ignores a member change callback invoked after switching chats', async () => {
@@ -61,8 +63,8 @@ describe('useChatDetails', () => {
     const request = deferredChat();
     vi.mocked(getChat).mockReturnValue(request.promise);
     const renders: ReturnType<typeof useChatDetails>[] = [];
-    const { result, rerender } = renderHook(
-      ({ id }: { id: string | null }) => {
+    const { result, rerender } = renderHook<ReturnType<typeof useChatDetails>, { id: string | null }>(
+      ({ id }) => {
         const state = useChatDetails(id);
         renders.push(state);
         return state;

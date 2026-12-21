@@ -34,7 +34,7 @@ export function ManageMembersModal({ open, chat, currentUserId, onClose, onChang
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const { users, loading, error: usersError } = useChatUsers(query);
+  const { users, loading, error: usersError } = useChatUsers(query, open && chat.canManageMembers);
   const activeIds = new Set(chat.members.flatMap((member) => (!member.leftAt && member.userId ? [member.userId] : [])));
   const availableParticipantSlots = Math.max(0, CHAT_LIMITS.maximumGroupParticipants - activeIds.size);
 

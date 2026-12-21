@@ -31,7 +31,7 @@ export function CreateChatModal({ open, onClose, onCreated }: CreateChatModalPro
   const [type, setType] = useState<ChatType>('direct');
   const [query, setQuery] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const { users, loading, error: usersError } = useChatUsers(query);
+  const { users, loading, error: usersError } = useChatUsers(query, open);
 
   useEffect(() => {
     if (!open) {
