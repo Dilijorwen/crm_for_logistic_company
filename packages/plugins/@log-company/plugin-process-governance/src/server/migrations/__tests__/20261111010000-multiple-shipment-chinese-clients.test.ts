@@ -9,10 +9,8 @@
 
 import { createMockDatabase, type Database } from '@nocobase/database';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import flowModels from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModels';
-import flowModelTreePath from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModelTreePath';
-import { FlowSchemaModel } from '../../../../../../@nocobase/plugin-flow-engine/src/server/model';
-import FlowModelRepository from '../../../../../../@nocobase/plugin-flow-engine/src/server/repository';
+import { migrationContext } from './migrationContext';
+import { registerFlowModels, type FlowModelRepository } from '../../../../../__tests__/flowModels';
 import shipments from '../../collections/shipments';
 import shipmentChineseClients from '../../collections/shipmentChineseClients';
 import { LOGISTICS_WORKSPACE_VIEW_WITH_60_DAY_DEADLINE_SQL } from '../../infrastructure/read-model/LogisticsWorkspaceViewSql';
@@ -24,10 +22,7 @@ describe.runIf(run)('multiple shipment clients upgrade', () => {
   let models: FlowModelRepository;
   beforeAll(async () => {
     db = await createMockDatabase();
-    db.registerModels({ FlowSchemaModel });
-    db.registerRepositories({ FlowModelRepository });
-    db.collection(flowModels);
-    db.collection(flowModelTreePath);
+    registerFlowModels(db);
     db.collection({
       name: 'fields',
       autoGenId: false,
@@ -130,11 +125,7 @@ describe.runIf(run)('multiple shipment clients upgrade', () => {
         },
       },
     });
-    const migration = new MultipleShipmentChineseClients({
-      db,
-      queryInterface: db.sequelize.getQueryInterface(),
-      sequelize: db.sequelize,
-    });
+    const migration = new MultipleShipmentChineseClients(migrationContext(db));
     await migration.up();
     expect(
       (await db.sequelize.query('SELECT shipment_id, chinese_client_id FROM shipment_chinese_clients'))[0],

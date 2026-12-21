@@ -9,10 +9,8 @@
 
 import { createMockDatabase, type Database } from '@nocobase/database';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import flowModels from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModels';
-import flowModelTreePath from '../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModelTreePath';
-import { FlowSchemaModel } from '../../../../../../@nocobase/plugin-flow-engine/src/server/model';
-import FlowModelRepository from '../../../../../../@nocobase/plugin-flow-engine/src/server/repository';
+import { migrationContext } from './migrationContext';
+import { registerFlowModels, type FlowModelRepository } from '../../../../../__tests__/flowModels';
 import { SHIPMENT_CUSTOMS_FIELD_LABELS } from '../../../shared/logistics';
 import shipments from '../../collections/shipments';
 import {
@@ -32,10 +30,7 @@ describe.runIf(run)('shipment check deadlines upgrade', () => {
 
   beforeAll(async () => {
     db = await createMockDatabase();
-    db.registerModels({ FlowSchemaModel });
-    db.registerRepositories({ FlowModelRepository });
-    db.collection(flowModels);
-    db.collection(flowModelTreePath);
+    registerFlowModels(db);
     db.collection({
       name: 'fields',
       autoGenId: false,
@@ -158,11 +153,7 @@ describe.runIf(run)('shipment check deadlines upgrade', () => {
     });
     const restricted = await actions.create({ values: { rolesResourceId: main.get('id'), fields: ['ktc_amount'] } });
     const externalAction = await actions.create({ values: { rolesResourceId: external.get('id'), fields: [tenDays] } });
-    const migration = new SplitShipmentCheckDeadlines({
-      db,
-      queryInterface: db.sequelize.getQueryInterface(),
-      sequelize: db.sequelize,
-    });
+    const migration = new SplitShipmentCheckDeadlines(migrationContext(db));
     const selectDates = `SELECT ktc_amount, ${tenDays}, ${sixtyDays} FROM logistics_work_items WHERE ${tenDays} = '2026-11-20'`;
 
     await migration.up();

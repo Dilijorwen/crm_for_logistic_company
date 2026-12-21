@@ -11,10 +11,7 @@ import { createHash } from 'node:crypto';
 import { createMockDatabase } from '@nocobase/database';
 import type { Database } from '@nocobase/database';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import flowModels from '../../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModels';
-import flowModelTreePath from '../../../../../../../@nocobase/plugin-flow-engine/src/server/collections/flowModelTreePath';
-import { FlowSchemaModel } from '../../../../../../../@nocobase/plugin-flow-engine/src/server/model';
-import FlowModelRepository from '../../../../../../../@nocobase/plugin-flow-engine/src/server/repository';
+import { registerFlowModels, type FlowModelRepository } from '../../../../../../__tests__/flowModels';
 import personalizations from '../../../../../../plugin-table-personalization/src/server/collections/tablePersonalizations';
 import templates from '../../../../../../plugin-table-personalization/src/server/collections/tableFilterTemplates';
 import shipments from '../../../collections/shipments';
@@ -29,10 +26,7 @@ describe('shipment field presentation upgrade', () => {
   let models: FlowModelRepository;
   beforeEach(async () => {
     db = await createMockDatabase({ dialect: 'sqlite', storage: ':memory:' });
-    db.registerModels({ FlowSchemaModel });
-    db.registerRepositories({ FlowModelRepository });
-    db.collection(flowModels);
-    db.collection(flowModelTreePath);
+    registerFlowModels(db);
     db.collection(personalizations);
     db.collection(templates);
     db.collection({
