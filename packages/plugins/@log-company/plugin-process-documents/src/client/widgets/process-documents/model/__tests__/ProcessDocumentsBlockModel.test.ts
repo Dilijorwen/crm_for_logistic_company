@@ -66,7 +66,7 @@ function renderModel(
   context: unknown,
   options?: { parent?: unknown; props?: object; models?: unknown[] },
 ): DocumentsElementProps {
-  const instance = Object.assign(new ProcessDocumentsBlockModel(), {
+  const instance = Object.assign(new ProcessDocumentsBlockModel({ use: 'ProcessDocumentsBlockModel' }), {
     context,
     parent: options?.parent,
     props: options?.props,
@@ -132,7 +132,7 @@ describe('ProcessDocumentsBlockModel', () => {
 
   it('размещает заказы рядом с карточкой документов только у сохранённой поставки основного источника', () => {
     const inputArgs = { workspaceShipmentId: '42', dataSourceKey: 'main' };
-    const documents = Object.assign(new ProcessDocumentsBlockModel(), {
+    const documents = Object.assign(new ProcessDocumentsBlockModel({ use: 'ProcessDocumentsBlockModel' }), {
       context: { view: { type: 'block', inputArgs } },
     });
     const block = documents.render() as React.ReactElement<DocumentsElementProps>;
@@ -146,7 +146,7 @@ describe('ProcessDocumentsBlockModel', () => {
   });
 
   it('откладывает документы ТС в фоновой вкладке редактора', () => {
-    const documents = Object.assign(new ProcessDocumentsBlockModel(), {
+    const documents = Object.assign(new ProcessDocumentsBlockModel({ use: 'ProcessDocumentsBlockModel' }), {
       context: { view: { type: 'block', inputArgs: { collectionName: 'transport_runs', workspaceRunId: '24' } } },
     });
     const panel = documents.render() as React.ReactElement<DocumentsElementProps>;

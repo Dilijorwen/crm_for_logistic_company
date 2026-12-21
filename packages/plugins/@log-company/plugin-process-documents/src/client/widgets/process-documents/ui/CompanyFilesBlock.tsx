@@ -9,12 +9,14 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAPIClient } from '@nocobase/client';
-import { Alert, Button, Input, Modal, Space, Spin, Typography, message } from 'antd';
-import { ArrowLeftOutlined, FolderOutlined, LockOutlined, SearchOutlined } from '@ant-design/icons';
+import { useDocumentAccess } from '../model/useDocumentAccess';
+import { Alert, Button, Modal, Space, Spin, Typography, message } from 'antd';
+import { ArrowLeftOutlined, FolderOutlined, LockOutlined } from '@ant-design/icons';
 import {
   DocumentsCatalogApi,
   ProcessDocumentsApi,
-  RecordAttachmentsApi,
+  catalogAttachmentTarget,
+  recordAttachmentTarget,
   getDocumentErrorText,
 } from '../../../entities/process-document';
 import type { CatalogFolder, CatalogItem, CatalogQuery } from '../../../entities/process-document';
@@ -25,17 +27,16 @@ import { CatalogRows, DocumentsCatalogList } from './DocumentsCatalogList';
 import { RunDocuments } from './RunDocuments';
 import { ScopedDocuments } from './ScopedDocuments';
 import { CompanyRequestDocuments } from './CompanyRequestDocuments';
-import { documentActions, openDocumentTab, DocumentPreviewDialog, downloadDocument } from './DocumentPreviewDialog';
+import { openDocumentTab, DocumentPreviewDialog, downloadWithFeedback } from './DocumentPreviewDialog';
 import { useDocumentArchive } from './DocumentArchiveDialog';
 import type { DocumentPreviewTarget } from './DocumentPreviewDialog';
 import { CompanyFileWindows, CompanyWindowContext } from './CompanyFileWindows';
 import type { ExtraDocumentFolder } from './DocumentsList';
-import { CatalogFileSearchResults, searchLocation } from './CatalogFileSearchResults';
+import { CatalogFileSearchResults, CatalogSearchInput } from './CatalogFileSearchResults';
+import { useCatalogSearchNavigation } from '../model/useCatalogSearchNavigation';
 import {
   catalogNodeKey,
   catalogNodeTitle as title,
-  catalogSearchMaxLength,
-  catalogSearchMinLength,
   type CatalogNode,
   type CatalogSearchHit,
 } from '../../../../contracts/documentCatalog';
@@ -383,46 +384,22 @@ function CatalogAttachments({
   const client = useAPIClient();
   const [preview, setPreview] = useState<DocumentPreviewTarget>();
   function target(file: CatalogItem): DocumentPreviewTarget | undefined {
+    if (query.kind === 'attachments') {
+      return recordAttachmentTarget(client, file, { collection: 'permit_documents', recordId: query.permitId });
+    }
     if (query.kind === 'contractAttachments') {
-      const owner = { companyId: query.companyId, contractId: query.contractId };
-      return {
-        name: file.title,
-        size: file.file_size,
-        ...documentActions(client, file, {
-          collection: 'contracts',
-          companyId: owner.companyId,
-          recordId: owner.contractId,
-          attachmentId: file.id,
-        }),
-        load: (signal) => api.openCatalogAttachment(owner, file.id, signal),
-      };
+      return catalogAttachmentTarget(client, api, file, {
+        collection: 'contracts',
+        companyId: query.companyId,
+        recordId: query.contractId,
+      });
     }
-    if (query.kind === 'permitAttachments') {
-      const owner = file.attachmentOwnerId;
-      if (owner === undefined) return;
-      return {
-        name: file.title,
-        size: file.file_size,
-        ...documentActions(client, file, {
-          collection: 'permit_documents',
-          companyId: query.companyId,
-          recordId: owner,
-          attachmentId: file.id,
-        }),
-        load: (signal) => api.openPermitCatalogFile(query.companyId, owner, file.id, signal),
-      };
-    }
-    const files = new RecordAttachmentsApi(client, 'permit_documents', query.permitId, 'documents', true, 'main');
-    return {
-      ...documentActions(client, file, {
-        collection: 'permit_documents',
-        recordId: query.permitId,
-        attachmentId: file.id,
-      }),
-      name: file.title,
-      size: file.file_size,
-      load: (signal) => files.open(file.id, signal),
-    };
+    if (file.attachmentOwnerId === undefined) return;
+    return catalogAttachmentTarget(client, api, file, {
+      collection: 'permit_documents',
+      companyId: query.companyId,
+      recordId: file.attachmentOwnerId,
+    });
   }
   return (
     <>
@@ -435,14 +412,7 @@ function CatalogAttachments({
           const source = target(file);
           if (source && !openDocumentTab(source)) setPreview(source);
         }}
-        download={async (file) => {
-          try {
-            const source = target(file);
-            if (source) await downloadDocument(source);
-          } catch (reason) {
-            message.error(getDocumentErrorText(reason, 'Не удалось скачать документ.'));
-          }
-        }}
+        download={(file) => downloadWithFeedback(target(file))}
       />
       {preview && <DocumentPreviewDialog file={preview} onClose={() => setPreview(undefined)} />}
     </>
@@ -508,15 +478,16 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
   const [initialFolderId, setInitialFolderId] = useState<string | undefined>(panel?.location?.folderId);
   const [locationChange, setLocationChange] = useState(0);
   const [folder, setFolder] = useState<CatalogFolderLocation>();
-  const navigation = React.useRef(0);
+  const navigation = useCatalogSearchNavigation(api, (text) => message.error(text));
   const showSearch = searchText.trim().length > 0;
-  const [access, setAccess] = useState<{ key: string; permissions?: SectionPermissions; error?: string }>();
   const node = path[path.length - 1];
   const companyId =
     panel && root.type === 'company' ? root.company.id : node.type === 'company' ? node.company.id : undefined;
   const settingsAvailable = node.type === 'catalog' || node.type === 'company';
   const accessKey = `${companyId ?? 'all'}:${revision}`;
   const sections = panel && root.type === 'company' ? root.company.visibleSections : undefined;
+  const loadAccess = React.useCallback(() => documentsApi.sectionPermissions(companyId), [documentsApi, companyId]);
+  const access = useDocumentAccess(sections ? undefined : accessKey, loadAccess);
   const currentAccess =
     sections && panel
       ? {
@@ -526,25 +497,7 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
           },
           error: undefined,
         }
-      : access?.key === accessKey
-        ? access
-        : undefined;
-
-  useEffect(() => {
-    if (sections) return;
-    let active = true;
-    documentsApi
-      .sectionPermissions(companyId)
-      .then((permissions) => {
-        if (active) setAccess({ key: accessKey, permissions });
-      })
-      .catch((reason) => {
-        if (active) setAccess({ key: accessKey, error: getDocumentErrorText(reason, 'Не удалось проверить доступ.') });
-      });
-    return () => {
-      active = false;
-    };
-  }, [documentsApi, companyId, accessKey, sections]);
+      : access;
 
   const refreshSearch = React.useCallback(() => setFilesRevision((previous) => previous + 1), []);
   const refreshAccess = React.useCallback(() => {
@@ -555,26 +508,22 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
     }
   }, [panel, refreshSearch]);
 
+  function changeQuery(value: string) {
+    navigation.cancel();
+    setSearchText(value);
+  }
+
   function navigate(nextPath: CatalogNode[], folderId?: string) {
-    navigation.current += 1;
+    changeQuery('');
     setCompanyAtRoot(!folderId);
     setFolder(undefined);
     setInitialFolderId(folderId);
     setLocationChange((previous) => previous + 1);
-    setSearchText('');
     setPath(nextPath);
   }
 
-  async function openSearchFolder(file: CatalogSearchHit) {
-    const currentNavigation = ++navigation.current;
-    try {
-      const location = await searchLocation(api, root, file);
-      if (currentNavigation === navigation.current) navigate(location.path, location.folderId);
-    } catch (reason) {
-      if (currentNavigation === navigation.current) {
-        message.error(getDocumentErrorText(reason, 'Не удалось открыть папку.'));
-      }
-    }
+  function openSearchFolder(file: CatalogSearchHit) {
+    return navigation.open(root, file, (location) => navigate(location.path, location.folderId));
   }
 
   const searchRequest = {
@@ -593,7 +542,7 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
     ...(folder?.breadcrumbs ?? []),
   ];
 
-  const backRef = useFolderBack(showSearch ? () => setSearchText('') : breadcrumbs.at(-2)?.open);
+  const backRef = useFolderBack(showSearch ? () => changeQuery('') : breadcrumbs.at(-2)?.open);
   return (
     <div ref={backRef} className={panel ? 'company-browser' : undefined}>
       {archive.dialog}
@@ -646,26 +595,12 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
                 marginInlineStart: 'auto',
               }}
             >
-              <Input
-                prefix={<SearchOutlined />}
-                aria-label="Поиск по файлам"
+              <CatalogSearchInput
                 placeholder={folder?.isCargoOrder ? 'В заказе поиск недоступен' : 'Поиск по файлам'}
                 disabled={folder?.isCargoOrder}
                 value={searchText}
-                style={{ width: 220, maxWidth: '100%' }}
-                maxLength={catalogSearchMaxLength}
-                allowClear
-                onChange={(event) => {
-                  navigation.current += 1;
-                  setSearchText(event.target.value);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    event.stopPropagation();
-                    navigation.current += 1;
-                    setSearchText('');
-                  }
-                }}
+                width={220}
+                onChange={changeQuery}
               />
               {currentAccess?.permissions?.canManageAccess &&
                 !readOnly &&
@@ -743,20 +678,17 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
             </DocumentCatalogContext.Provider>
           </div>
         )}
-        {showSearch &&
-          (searchRequest.query.length < catalogSearchMinLength ? (
-            <Typography.Text type="secondary">Введите хотя бы {catalogSearchMinLength} символа.</Typography.Text>
-          ) : (
-            <CatalogFileSearchResults
-              key={JSON.stringify([searchRequest, folder?.isVirtual, revision, filesRevision])}
-              api={documentsApi}
-              catalog={api}
-              request={searchRequest}
-              isVirtual={folder?.isVirtual === true}
-              openArchive={openArchive}
-              openFolder={openSearchFolder}
-            />
-          ))}
+        {showSearch && (
+          <CatalogFileSearchResults
+            key={JSON.stringify([searchRequest, folder?.isVirtual, revision, filesRevision])}
+            api={documentsApi}
+            catalog={api}
+            request={searchRequest}
+            isVirtual={folder?.isVirtual === true}
+            openArchive={openArchive}
+            openFolder={openSearchFolder}
+          />
+        )}
       </div>
     </div>
   );

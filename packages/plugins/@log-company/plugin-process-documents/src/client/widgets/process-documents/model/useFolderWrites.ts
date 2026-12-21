@@ -97,5 +97,5 @@ export function useFolderWrites({
         }),
     };
   }
-  return { busy, target };
+  return { busy, target, destinationKey: key };
 }

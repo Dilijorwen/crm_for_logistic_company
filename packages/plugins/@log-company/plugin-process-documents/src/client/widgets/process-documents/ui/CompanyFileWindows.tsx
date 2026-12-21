@@ -8,9 +8,9 @@
  */
 
 import { DocumentIntegrityDialog } from './DocumentIntegrityDialog';
-import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Dropdown, Empty, Input, Spin, Typography, message } from 'antd';
-import { ArrowLeftOutlined, DownOutlined, LockOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
+import React, { createContext, useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Dropdown, Empty, Spin, Typography, message } from 'antd';
+import { ArrowLeftOutlined, DownOutlined, LockOutlined, RightOutlined } from '@ant-design/icons';
 import { useAPIClient } from '@nocobase/client';
 import {
   catalogPageSize,
@@ -19,29 +19,18 @@ import {
   getDocumentErrorText,
   type CatalogItem,
 } from '../../../entities/process-document';
-import {
-  catalogNodeKey,
-  catalogSearchMaxLength,
-  catalogSearchMinLength,
-  type CatalogNode,
-  type CatalogSearchHit,
-} from '../../../../contracts/documentCatalog';
+import { catalogNodeKey, type CatalogSearchHit } from '../../../../contracts/documentCatalog';
 import { DocumentSectionAccessDialog } from './DocumentSectionAccessDialog';
-import { CatalogFileSearchResults, searchLocation } from './CatalogFileSearchResults';
+import { CatalogFileSearchResults, CatalogSearchInput } from './CatalogFileSearchResults';
+import { useCatalogSearchNavigation, type CatalogSearchLocation } from '../model/useCatalogSearchNavigation';
 import { CompanyStatus } from './CompanySearchResults';
 import { CompanyDownloadButton, companyActionsMenu } from './DocumentActionsButton';
 import { useDocumentArchive } from './DocumentArchiveDialog';
 import { companyWindowsClass } from './companyWindowsStyles';
 import { useDocumentsTheme } from './styles';
 
-interface WindowLocation {
-  path: CatalogNode[];
-  folderId?: string;
-  revision: number;
-}
-
 export const CompanyWindowContext = createContext<{
-  location?: WindowLocation;
+  location?: CatalogSearchLocation;
   toolbar: HTMLElement | null;
   canManage: boolean;
   openArchive: (path: string[]) => void;
@@ -60,7 +49,7 @@ function CompanyWindow({
   fromSearch: boolean;
   openArchive: (path: string[]) => void;
   edit?: () => void;
-  location?: WindowLocation;
+  location?: CatalogSearchLocation;
   onAccessChanged: () => void;
   onDocumentsChanged: () => void;
   children: React.ReactNode;
@@ -137,11 +126,11 @@ export function CompanyFileWindows({
   const [filesRevision, setFilesRevision] = useState(0);
   const [opened, setOpened] = useState({ active: true, inactive: false });
   const [visitedInactive, setVisitedInactive] = useState(false);
-  const [locations, setLocations] = useState<Record<string, WindowLocation>>({});
+  const [locations, setLocations] = useState<Record<string, CatalogSearchLocation>>({});
   const [text, setText] = useState('');
   const [visitedCompany, setVisitedCompany] = useState<string>();
   const visiting = !!visitedCompany;
-  const navigation = useRef(0);
+  const navigation = useCatalogSearchNavigation(catalog, (text) => message.error(text));
   const query = text.trim();
   const searching = !!query && !visiting;
   const onAccessChanged = useCallback(() => setRevision((value) => value + 1), []);
@@ -186,15 +175,8 @@ export function CompanyFileWindows({
     };
   }, [catalog, documents, revision, readOnly]);
 
-  useEffect(
-    () => () => {
-      navigation.current++;
-    },
-    [],
-  );
-
   function changeQuery(value: string) {
-    navigation.current++;
+    navigation.cancel();
     setText(value);
     setVisitedCompany(undefined);
   }
@@ -203,15 +185,10 @@ export function CompanyFileWindows({
     const home = file.nodes[0];
     if (home?.type !== 'company') return;
     const id = String(home.company.id);
-    const request = ++navigation.current;
-    try {
-      const location = await searchLocation(catalog, home, file);
-      if (navigation.current !== request) return;
-      setLocations((previous) => ({ ...previous, [id]: { ...location, revision: request } }));
+    await navigation.open(home, file, (location) => {
+      setLocations((previous) => ({ ...previous, [id]: location }));
       setVisitedCompany(id);
-    } catch (reason) {
-      if (navigation.current === request) message.error(getDocumentErrorText(reason, 'Не удалось открыть папку.'));
-    }
+    });
   }
 
   const focused = companies?.find((company) => String(company.id) === visitedCompany);
@@ -274,21 +251,11 @@ export function CompanyFileWindows({
             К результатам поиска
           </Button>
         )}
-        <Input
-          prefix={<SearchOutlined aria-hidden="true" />}
-          aria-label="Поиск по файлам"
+        <CatalogSearchInput
           placeholder="Поиск по файлам, папкам и компаниям"
           value={text}
-          allowClear
-          style={{ width: 340, maxWidth: '100%' }}
-          maxLength={catalogSearchMaxLength}
-          onChange={(event) => changeQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.stopPropagation();
-              changeQuery('');
-            }
-          }}
+          width={340}
+          onChange={changeQuery}
         />
         {canManage && <Button onClick={() => setChecking(true)}>Проверка документов</Button>}
         {canManage && (
@@ -330,20 +297,16 @@ export function CompanyFileWindows({
           </div>
           {!!query && (
             <div hidden={!searching}>
-              {query.length < catalogSearchMinLength ? (
-                <Typography.Text type="secondary">Введите хотя бы {catalogSearchMinLength} символа.</Typography.Text>
-              ) : (
-                <CatalogFileSearchResults
-                  key={JSON.stringify([query, revision, filesRevision])}
-                  request={{ query, path: [], includeFolders: true }}
-                  companies={companies}
-                  api={documents}
-                  catalog={catalog}
-                  isVirtual={false}
-                  openArchive={archive.open}
-                  openFolder={openLocation}
-                />
-              )}
+              <CatalogFileSearchResults
+                key={JSON.stringify([query, revision, filesRevision])}
+                request={{ query, path: [], includeFolders: true }}
+                companies={companies}
+                api={documents}
+                catalog={catalog}
+                isVirtual={false}
+                openArchive={archive.open}
+                openFolder={openLocation}
+              />
             </div>
           )}
         </>

@@ -301,7 +301,7 @@ describe('Режимы документов в компании', () => {
     fireEvent.change(input, { target: { files: [file] } });
     fireEvent.click(await screen.findByRole('button', { name: 'Транспортное средство' }));
     fireEvent.click(screen.getByRole('button', { name: 'Документы' }));
-    expect(screen.queryByRole('button', { name: '..', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '..' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Транспортное средство' }));
     fireEvent.click(screen.getByRole('button', { name: 'Документы' }));
     expect(screen.getByText('Договор.txt')).toBeVisible();
@@ -544,7 +544,11 @@ describe('Режимы документов в компании', () => {
         await waitFor(() => expect(within(dialog).getByText(folder.title)).toBeVisible());
         destination = within(dialog).getByRole('region', { name: 'Зона загрузки' });
       }
-      const entry = { name: 'Пустая', isDirectory: true, createReader: () => ({ readEntries: (load) => load([]) }) };
+      const entry = {
+        name: 'Пустая',
+        isDirectory: true,
+        createReader: () => ({ readEntries: (load: (entries: []) => void) => load([]) }),
+      };
       const file = new File(['test'], 'Файл.txt');
       fireEvent.drop(destination, {
         dataTransfer: {
@@ -633,5 +637,111 @@ describe('Режимы документов в компании', () => {
       expect(JSON.parse(config?.data.get('filePaths'))).toEqual(['Менеджеры/Договор.txt']);
       expect(config.params).toEqual({ resource: 'shipments', recordId: null, companyId: '10' });
     });
+  });
+
+  it.each(['только чтение', 'ошибка проверки'])(
+    'позволяет очистить черновик после смены компании в ДТ, если доступно %s',
+    async (mode) => {
+      const setTokens = vi.fn();
+      const binding = { form: {} as ShipmentDocumentDraftBinding['form'], companyPath: () => ['company'], setTokens };
+      const requestDefault = request.getMockImplementation();
+      request.mockImplementation(async (config) => {
+        if (config.url === 'processDocumentDrafts:shipmentPermissions' && config.params.companyId === '20') {
+          if (mode === 'ошибка проверки') throw new Error('offline');
+          return { data: { data: { canRead: true, canWrite: false } } };
+        }
+        return requestDefault?.(config);
+      });
+      const { rerender } = render(<FormFolderUpload resource="shipments" shipmentDraft={binding} draftCompany="10" />);
+      fireEvent.drop(await screen.findByRole('button', { name: 'Менеджеры' }), {
+        dataTransfer: { items: [], types: ['Files'], files: [new File(['test'], 'Договор.txt')] },
+      });
+      await waitFor(() => expect(setTokens).toHaveBeenLastCalledWith(['batch']));
+      rerender(<FormFolderUpload resource="shipments" shipmentDraft={binding} draftCompany="20" />);
+      await screen.findByRole('alert');
+      expect(setTokens).toHaveBeenLastCalledWith(['batch']);
+      expect(screen.queryByRole('button', { name: 'Загрузить' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Очистить черновик' }));
+      await waitFor(() => expect(setTokens).toHaveBeenLastCalledWith([]));
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: 'processDocumentDrafts:discard',
+          data: { tokens: ['batch'] },
+        }),
+      );
+    },
+  );
+
+  it('позволяет загрузку в новой ДТ, пока завершается запрос закрытого черновика', async () => {
+    const first = {
+      form: {} as ShipmentDocumentDraftBinding['form'],
+      companyPath: () => ['company'],
+      setTokens: vi.fn(),
+    };
+    const second = { ...first, setTokens: vi.fn() };
+    const requestDefault = request.getMockImplementation();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    request.mockImplementation(async (config) => {
+      if (config.url !== 'processDocumentDrafts:stage' || config.params.companyId !== '10')
+        return requestDefault?.(config);
+      await pending;
+      return { data: { data: { token: 'old', files: [{ id: 'old', name: 'Менеджеры/Старый.txt', size: 4 }] } } };
+    });
+    const drop = async () =>
+      fireEvent.drop(await screen.findByRole('button', { name: 'Менеджеры' }), {
+        dataTransfer: { items: [], types: ['Files'], files: [new File(['test'], 'Договор.txt')] },
+      });
+    const { rerender } = render(<FormFolderUpload resource="shipments" shipmentDraft={first} draftCompany="10" />);
+    await drop();
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocumentDrafts:stage' })),
+    );
+    rerender(<FormFolderUpload resource="shipments" shipmentDraft={second} draftCompany="20" />);
+    await drop();
+    await waitFor(() => expect(second.setTokens).toHaveBeenCalledWith(['batch']));
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: 'processDocumentDrafts:discard',
+          data: { tokens: ['old'] },
+        }),
+      ),
+    );
+    expect(second.setTokens).toHaveBeenLastCalledWith(['batch']);
+    expect(first.setTokens).toHaveBeenLastCalledWith([]);
+  });
+
+  it('после сброса формы ТС игнорирует запоздалую ошибку и не снимает заголовок новой загрузки', async () => {
+    const resource = new SingleRecordResource(new FlowContext()).setResourceName('transport_runs');
+    resource.isNewRecord = true;
+    const header = vi.spyOn(resource, 'addRequestHeader');
+    const on = vi.fn();
+    const form = { resource, model: { emitter: { on, off: vi.fn() } } };
+    const requestDefault = request.getMockImplementation();
+    let fail!: (error: Error) => void;
+    const pending = new Promise<never>((_resolve, reject) => {
+      fail = reject;
+    });
+    let count = 0;
+    request.mockImplementation((config) =>
+      config.url === 'processDocumentDrafts:stage' && ++count === 1 ? pending : requestDefault?.(config),
+    );
+    render(<FormFolderUpload resource="transport_runs" findForm={() => form as unknown as DocumentFormBinding} />);
+    const list = await screen.findByRole('region', { name: 'Список документов' });
+    const dataTransfer = { items: [], types: ['Files'], files: [new File(['test'], 'Договор.txt')] };
+    fireEvent.drop(list, { dataTransfer });
+    await waitFor(() => expect(count).toBe(1));
+    const reset = on.mock.calls.find(([event]) => event === 'onFieldReset')?.[1];
+    act(() => reset());
+    fireEvent.drop(list, { dataTransfer });
+    await waitFor(() => expect(header).toHaveBeenCalledWith('X-Log-Company-Form-Documents', 'batch'));
+    await act(async () => fail(new Error('Ошибка предыдущего черновика')));
+    expect(header).toHaveBeenLastCalledWith('X-Log-Company-Form-Documents', 'batch');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Договор.txt' })).toBeVisible();
   });
 });

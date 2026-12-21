@@ -54,11 +54,11 @@ it('меняет просмотр для всех страниц справоч�
     ...Array.from({ length: 102 }, (_, index) => ({ name: 'role' + index, title: 'Роль ' + index })),
   ];
   client.resource.mockReturnValue({
-    list: async ({ page, pageSize }) => ({
+    list: async ({ page, pageSize }: { page: number; pageSize: number }) => ({
       data: { data: roles.slice((page - 1) * pageSize, page * pageSize), meta: { count: roles.length } },
     }),
   });
-  const change = vi.fn();
+  const change = vi.fn<[key: string, rules: DocumentAccessRule[]], void>();
   const constraints = [
     {
       type: 'section' as const,

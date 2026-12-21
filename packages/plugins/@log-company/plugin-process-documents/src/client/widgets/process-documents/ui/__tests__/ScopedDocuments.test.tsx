@@ -544,12 +544,18 @@ describe('Доступ к открытой папке', () => {
     await screen.findByRole('button', { name: folder.title });
     const file = new File(['копия'], 'Акт.txt');
     const fileEntry = { name: file.name, isFile: true, file: (load: (file: File) => void) => load(file) };
-    const empty = { name: 'Архив', isDirectory: true, createReader: () => ({ readEntries: (load) => load([]) }) };
+    const empty = {
+      name: 'Архив',
+      isDirectory: true,
+      createReader: () => ({ readEntries: (load: (entries: []) => void) => load([]) }),
+    };
     const pages = [[fileEntry, empty], []];
     const directory = {
       name: 'Сканы',
       isDirectory: true,
-      createReader: () => ({ readEntries: (load) => load(pages.shift() ?? []) }),
+      createReader: () => ({
+        readEntries: (load: (entries: (typeof pages)[number]) => void) => load(pages.shift() ?? []),
+      }),
     };
     fireEvent.drop(list, {
       dataTransfer: { types: ['Files'], files: [], items: [{ webkitGetAsEntry: () => directory }] },
@@ -670,6 +676,67 @@ describe('Доступ к открытой папке', () => {
     },
   );
 
+  it('переименовывает документ без разрешения на скачивание, сохраняя расширение и область черновика', async () => {
+    const draftToken = '0123456789abcdef';
+    let title = 'Справка.pdf';
+    request.mockImplementation(async ({ url, data }) => {
+      if (url === 'processDocuments:renameEntry') {
+        title = data.title + '.pdf';
+        return { data: true };
+      }
+      return {
+        data: {
+          breadcrumbs: [],
+          folders: [],
+          files: [{ id: '18', title, original_filename: 'Справка.pdf', canDownload: false }],
+          permissions: { canWrite: false, canDelete: false, canRename: true, canDownload: false },
+        },
+      };
+    });
+    render(<ScopedDocuments requestScope={{ draftToken }} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Действия: Справка.pdf' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: 'Скачать' })).toBeNull();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Переименовать' }));
+    const modal = within(await screen.findByRole('dialog'));
+    expect(modal.getByLabelText('Новое имя')).toHaveValue('Справка');
+    fireEvent.change(modal.getByLabelText('Новое имя'), { target: { value: 'Счёт' } });
+    fireEvent.click(modal.getByRole('button', { name: 'Сохранить' }));
+    await screen.findByRole('button', { name: 'Счёт.pdf' });
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'processDocuments:renameEntry',
+        data: { kind: 'file', id: '18', title: 'Счёт', draftToken },
+      }),
+    );
+  });
+
+  it('запрашивает состав папки и удаляет её только после подтверждения', async () => {
+    let folders = [{ id: '46', title: 'Отчёты' }];
+    request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:folderDeleteSummary') return { data: { folders: 2, files: 3 } };
+      if (url === 'processDocuments:deleteFolder') {
+        folders = [];
+        return { data: true };
+      }
+      return { data: { breadcrumbs: [], folders, files: [], permissions: { canWrite: true, canDelete: true } } };
+    });
+    render(<ScopedDocuments requestScope={scope} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Действия: Отчёты' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Удалить' }));
+    const modal = within(await screen.findByRole('dialog'));
+    expect(modal.getByText(/2 вложенных папок и 3 файлов/)).toBeInTheDocument();
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:deleteFolder' }));
+    fireEvent.click(modal.getByRole('button', { name: 'Удалить папку' }));
+    await screen.findByText('Папка пуста');
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'processDocuments:deleteFolder',
+        data: expect.objectContaining({ folderId: '46' }),
+      }),
+    );
+  });
+
   it('открывает пустую ветку «По запросу» из папки компании до загрузки файлов', async () => {
     request.mockResolvedValue({
       data: {
@@ -687,6 +754,55 @@ describe('Доступ к открытой папке', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Учредительные документы' }));
     expect(screen.getByText('Учредительные документы')).toBeVisible();
     expect(screen.getByText('Папка пуста')).toBeVisible();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('сбрасывает виртуальную папку при переходе к другой компании', async () => {
+    request.mockImplementation(async ({ data }) => ({
+      data: {
+        breadcrumbs: [],
+        folders: [],
+        files: data.companyId === '20' ? [{ id: '98', title: 'Документ другой компании.pdf' }] : [],
+        permissions: { canWrite: false, canDelete: false },
+        emptyRequestFolders: ['По запросу'],
+      },
+    }));
+    const { rerender } = render(
+      <ScopedDocuments requestScope={{ companyId: '10', companyArea: 'company' }} showRequestFolders />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'По запросу' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Учредительные документы' }));
+    rerender(<ScopedDocuments requestScope={{ companyId: '20', companyArea: 'company' }} showRequestFolders />);
+    expect(await screen.findByRole('button', { name: 'Документ другой компании.pdf' })).toBeVisible();
+    expect(screen.queryByText('Учредительные документы')).toBeNull();
+  });
+
+  it('учитывает запрет записи виртуальной папки при перетаскивании и открытии', async () => {
+    request.mockResolvedValue({
+      data: {
+        breadcrumbs: [],
+        folders: [],
+        files: [],
+        permissions: { canWrite: true, canDelete: false },
+        emptyRequestFolders: ['По запросу'],
+        virtualFolderWrite: { 'По запросу': true, 'Учредительные документы': false },
+      },
+    });
+    render(<ScopedDocuments requestScope={{ companyId: '10', companyArea: 'company' }} showRequestFolders />);
+    fireEvent.click(await screen.findByRole('button', { name: 'По запросу' }));
+    expect(screen.getByRole('button', { name: /Загрузить/ })).toBeEnabled();
+    const dataTransfer = { types: ['Files'], files: [new File(['test'], 'Акт.txt')], items: [], dropEffect: '' };
+    const list = screen.getByRole('region', { name: 'Список документов' });
+    fireEvent.dragOver(list, { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe('copy');
+
+    const folder = screen.getByRole('button', { name: 'Учредительные документы' });
+    fireEvent.dragOver(folder, { dataTransfer });
+    expect(dataTransfer.dropEffect).toBe('none');
+    fireEvent.drop(folder, { dataTransfer });
+    fireEvent.click(folder);
+    expect(screen.queryByRole('button', { name: /Загрузить/ })).toBeNull();
+    fireEvent.drop(list, { dataTransfer });
     expect(request).toHaveBeenCalledTimes(1);
   });
 

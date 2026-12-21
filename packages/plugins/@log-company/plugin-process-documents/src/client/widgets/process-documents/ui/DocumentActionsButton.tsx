@@ -9,6 +9,10 @@
 
 import React from 'react';
 import {
+  DeleteOutlined,
+  EditOutlined,
+  FileOutlined,
+  FolderOutlined,
   DownloadOutlined,
   EllipsisOutlined,
   FolderAddOutlined,
@@ -38,10 +42,64 @@ export function CompanyDownloadButton({ title, onClick }: { title: string; onCli
   );
 }
 
+function folderAccessAction(onClick: () => void) {
+  return { key: 'access', label: 'Права папки', icon: <LockOutlined aria-hidden="true" />, onClick };
+}
+
+type EntryActions = {
+  download?: () => void;
+  rename?: () => void;
+  remove?: () => void;
+} & (
+  | { kind: 'file'; preview?: () => void; location?: () => void; deleteDisabled?: boolean }
+  | { kind: 'folder'; open: () => void; upload?: MenuProps['items']; editAccess?: () => void }
+);
+
+export function documentEntryMenu(actions: EntryActions): NonNullable<MenuProps['items']> {
+  const items: NonNullable<MenuProps['items']> = [];
+  if (actions.kind === 'folder') {
+    items.push({ key: 'open', label: 'Открыть', icon: <FolderOutlined aria-hidden="true" />, onClick: actions.open });
+  } else {
+    if (actions.preview)
+      items.push({
+        key: 'preview',
+        label: 'Открыть',
+        icon: <FileOutlined aria-hidden="true" />,
+        onClick: actions.preview,
+      });
+    if (actions.location)
+      items.push({
+        key: 'location',
+        label: 'Перейти в папку',
+        icon: <FolderOutlined aria-hidden="true" />,
+        onClick: actions.location,
+      });
+  }
+  if (actions.download) items.push(downloadAction(actions.download));
+  if (actions.kind === 'folder' && actions.upload) items.push(...actions.upload);
+  if (actions.rename)
+    items.push({
+      key: 'rename',
+      label: 'Переименовать',
+      icon: <EditOutlined aria-hidden="true" />,
+      onClick: actions.rename,
+    });
+  if (actions.kind === 'folder' && actions.editAccess) items.push(folderAccessAction(actions.editAccess));
+  if (actions.remove)
+    items.push({
+      key: 'delete',
+      label: 'Удалить',
+      danger: true,
+      disabled: actions.kind === 'file' ? actions.deleteDisabled : undefined,
+      icon: <DeleteOutlined aria-hidden="true" />,
+      onClick: actions.remove,
+    });
+  return items;
+}
+
 export function companyActionsMenu(download: () => void, edit?: () => void): MenuProps {
   const items: NonNullable<MenuProps['items']> = [downloadAction(download)];
-  if (edit)
-    items.push({ key: 'access', label: 'Права папки', icon: <LockOutlined aria-hidden="true" />, onClick: edit });
+  if (edit) items.push(folderAccessAction(edit));
   return { items };
 }
 

@@ -9,15 +9,7 @@
 
 import React, { createContext, useContext, useMemo, useRef, useState } from 'react';
 import { useAPIClient } from '@nocobase/client';
-import {
-  DeleteOutlined,
-  FileOutlined,
-  FolderOutlined,
-  FolderOpenOutlined,
-  LoadingOutlined,
-  LockOutlined,
-  EditOutlined,
-} from '@ant-design/icons';
+import { FileOutlined, FolderOutlined, FolderOpenOutlined, LoadingOutlined } from '@ant-design/icons';
 import { Button, Dropdown, Empty, Modal, Spin, message } from 'antd';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
@@ -31,7 +23,7 @@ import { ProcessDocumentsApi, useDocumentsList } from '../../../entities/process
 import { useFolderWrites } from '../model/useFolderWrites';
 import { formatSize, type DocumentUploadTarget } from '../model/uploadSelection';
 import { DocumentBrowser, openDocumentFolderDialog } from './DocumentBrowser';
-import { DocumentActionsButton, downloadAction, uploadMenu } from './DocumentActionsButton';
+import { DocumentActionsButton, documentEntryMenu, uploadMenu } from './DocumentActionsButton';
 import { DocumentUploadPicker, type UploadPicker } from './DocumentUploadPicker';
 import { DocumentCatalogContext } from './DocumentCatalogContext';
 
@@ -154,6 +146,93 @@ function ExternalFolderList<FileItem extends ProcessDocumentDto>({
   );
 }
 
+type RowEntry =
+  | { kind: 'file'; item: ProcessDocumentDto }
+  | {
+      kind: 'folder';
+      item: FolderItem;
+      index: number;
+      isDropTarget: boolean;
+      system: boolean;
+    };
+
+function DocumentListRow(
+  props: RowEntry & {
+    items: NonNullable<MenuProps['items']>;
+    open?: () => void;
+    location?: { label: string; open: () => void };
+  },
+) {
+  const { item, items, open, location } = props;
+  const folder = props.kind === 'folder' ? props : undefined;
+  const Icon = folder ? FolderOutlined : FileOutlined;
+  const menu = { items };
+  const row = (
+    <div
+      className={`process-documents-row${folder?.isDropTarget ? ' process-documents-row-drop-target' : ''}`}
+      data-document-drop-row={folder?.index}
+      onContextMenu={(event) => event.stopPropagation()}
+    >
+      <button type="button" className="process-documents-name" onClick={open}>
+        <Icon aria-hidden="true" />
+        <span className="process-documents-name-text" title={item.title}>
+          {item.title}
+        </span>
+      </button>
+      {location && (
+        <Button type="link" className="process-documents-file-location" onClick={location.open}>
+          {location.label}
+        </Button>
+      )}
+      <span className="process-documents-meta">
+        {folder ? 'Папка' : item.title.match(/\.([^./]+)$/)?.[1].toUpperCase() ?? 'Файл'}
+      </span>
+      <span className="process-documents-meta">
+        {props.kind === 'folder' ? '—' : props.item.file_size == null ? '' : formatSize(props.item.file_size)}
+      </span>
+      <span className="process-documents-meta">{formatDate(item.createdAt) || (folder ? '—' : '')}</span>
+      <span className="process-documents-meta">{folder?.system ? 'Система' : item.author || (folder ? '—' : '')}</span>
+      <span className="process-documents-actions">
+        {!!items.length && <DocumentActionsButton menu={menu} label={`Действия: ${item.title}`} />}
+      </span>
+    </div>
+  );
+  return items.length ? (
+    <Dropdown menu={menu} trigger={['contextMenu']}>
+      {row}
+    </Dropdown>
+  ) : (
+    row
+  );
+}
+
+function renderFile<Item extends ProcessDocumentDto>(
+  file: Item,
+  { previewFile, renameFile, deleteFile, deleteDisabled, downloadFile, fileLocations, fileKey }: FileActions<Item>,
+) {
+  const open = previewFile && (() => previewFile(file));
+  const openLocation = fileLocations && (() => fileLocations.open(file));
+  const items = documentEntryMenu({
+    kind: 'file',
+    preview: open,
+    location: openLocation,
+    download: downloadFile && file.canDownload !== false ? () => downloadFile(file) : undefined,
+    rename: renameFile && (() => renameFile(file)),
+    remove: deleteFile && (() => deleteFile(file)),
+    deleteDisabled,
+  });
+  return (
+    <DocumentListRow
+      key={`file-${fileKey?.(file) ?? file.id}`}
+      kind="file"
+      item={file}
+      items={items}
+      open={open}
+      location={fileLocations && openLocation ? { label: fileLocations.label(file), open: openLocation } : undefined}
+    />
+  );
+}
+
 function DocumentsListContents<FileItem extends ProcessDocumentDto>({
   loading,
   files,
@@ -181,8 +260,8 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
   const draft = useContext(FormDocumentListContext);
   const draftFiles = draft?.files ?? [];
   const draftFolders = draft?.emptyFolders ?? [];
-  const [isDragging, setDragging] = useState(false);
   const [dropRow, setDropRow] = useState<string>();
+  const hasEntries = !!(folders.length || extraFolders.length || files.length || draftFiles.length);
   const localPicker = useRef<UploadPicker>(null);
   const picker = uploadPicker ?? localPicker;
   const draftUpload = allowDraftDrop ? draft?.uploadTo : undefined;
@@ -222,97 +301,6 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
     return row ? rows[Number(row.dataset.documentDropRow)] : { uploadTarget: current, folder: undefined };
   }
 
-  function withActions(
-    key: string,
-    title: string,
-    items: MenuProps['items'],
-    cells: React.ReactNode,
-    folderIndex?: number,
-  ) {
-    const menu: MenuProps = { items };
-    const hasMenu = !!items?.length;
-    const row = (
-      <div
-        key={key}
-        className={`process-documents-row${dropRow === key ? ' process-documents-row-drop-target' : ''}`}
-        data-document-drop-row={folderIndex}
-        onContextMenu={(event) => event.stopPropagation()}
-      >
-        {cells}
-        <span className="process-documents-actions">
-          {hasMenu && <DocumentActionsButton menu={menu} label={`Действия: ${title}`} />}
-        </span>
-      </div>
-    );
-    return hasMenu ? (
-      <Dropdown key={key} menu={menu} trigger={['contextMenu']}>
-        {row}
-      </Dropdown>
-    ) : (
-      row
-    );
-  }
-
-  function renderFile<Item extends ProcessDocumentDto>(
-    file: Item,
-    { previewFile, renameFile, deleteFile, deleteDisabled, downloadFile, fileLocations, fileKey }: FileActions<Item>,
-  ) {
-    const items: MenuProps['items'] = [];
-    if (previewFile)
-      items.push({
-        key: 'preview',
-        label: 'Открыть',
-        icon: <FileOutlined aria-hidden="true" />,
-        onClick: () => previewFile(file),
-      });
-    if (fileLocations)
-      items.push({
-        key: 'location',
-        label: 'Перейти в папку',
-        icon: <FolderOutlined aria-hidden="true" />,
-        onClick: () => fileLocations.open(file),
-      });
-    if (downloadFile && file.canDownload !== false) items.push(downloadAction(() => downloadFile(file)));
-    if (renameFile)
-      items.push({
-        key: 'rename',
-        label: 'Переименовать',
-        icon: <EditOutlined aria-hidden="true" />,
-        onClick: () => renameFile(file),
-      });
-    if (deleteFile)
-      items.push({
-        key: 'delete',
-        label: 'Удалить',
-        danger: true,
-        icon: <DeleteOutlined aria-hidden="true" />,
-        disabled: deleteDisabled,
-        onClick: () => deleteFile(file),
-      });
-    return withActions(
-      `file-${fileKey?.(file) ?? file.id}`,
-      file.title,
-      items,
-      <>
-        <button type="button" className="process-documents-name" onClick={() => previewFile?.(file)}>
-          <FileOutlined aria-hidden="true" />
-          <span className="process-documents-name-text" title={file.title}>
-            {file.title}
-          </span>
-        </button>
-        {fileLocations && (
-          <Button type="link" className="process-documents-file-location" onClick={() => fileLocations.open(file)}>
-            {fileLocations.label(file)}
-          </Button>
-        )}
-        <span className="process-documents-meta">{file.title.match(/\.([^./]+)$/)?.[1].toUpperCase() ?? 'Файл'}</span>
-        <span className="process-documents-meta">{file.file_size == null ? '' : formatSize(file.file_size)}</span>
-        <span className="process-documents-meta">{formatDate(file.createdAt)}</span>
-        <span className="process-documents-meta">{file.author}</span>
-      </>,
-    );
-  }
-
   return (
     <>
       {!uploadPicker && (current || rows.some((row) => row.uploadTarget)) && (
@@ -321,7 +309,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
       <Dropdown trigger={current ? ['contextMenu'] : []} menu={{ items: current ? uploadMenu(picker, current) : [] }}>
         <section
           className={`process-documents-list${fileLocations ? ' process-documents-list-search' : ''}${
-            isDragging ? ' process-documents-list-dragging' : ''
+            dropRow === 'current' ? ' process-documents-list-dragging' : ''
           }`}
           aria-label="Список документов"
           onDragOver={(event) => {
@@ -332,14 +320,12 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
             const { folder, uploadTarget } = destination(event.target);
             const allowed = !!uploadTarget;
             event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
-            setDragging(allowed && folder === undefined);
-            setDropRow(allowed && folder ? `folder-${folder.id}` : undefined);
+            setDropRow(!allowed ? undefined : folder ? `folder-${folder.id}` : 'current');
           }}
           onDragLeave={
-            isDragging || dropRow
+            dropRow
               ? (event) => {
                   if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
-                    setDragging(false);
                     setDropRow(undefined);
                   }
                 }
@@ -350,7 +336,6 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
             if (!event.dataTransfer.types.includes('Files') && !event.dataTransfer.files.length) return;
             event.preventDefault();
             event.stopPropagation();
-            setDragging(false);
             setDropRow(undefined);
             const { uploadTarget } = destination(event.target);
             if (uploadTarget) return picker.current?.drop(uploadTarget, event.dataTransfer);
@@ -366,12 +351,12 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
             </div>
           )}
           <div className="process-documents-list-rows" role="group" tabIndex={0} aria-label="Содержимое папки">
-            {loading && !rows.length && !files.length && !draftFiles.length ? (
+            {loading && !hasEntries ? (
               <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}>
                 <Spin indicator={<LoadingOutlined spin />} />
               </div>
             ) : null}
-            {rows.length || files.length || draftFiles.length ? (
+            {hasEntries ? (
               <div className="process-documents-row process-documents-columns" aria-hidden="true">
                 <span>Имя</span>
                 {fileLocations && <span>Папка</span>}
@@ -382,12 +367,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
                 <span />
               </div>
             ) : null}
-            {!loading &&
-            !rows.length &&
-            !files.length &&
-            !draftFiles.length &&
-            !draftFolders.length &&
-            !hasOtherEntries ? (
+            {!loading && !hasEntries && !draftFolders.length && !hasOtherEntries ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyDescription} />
             ) : null}
             {showParentRow && folderId && (
@@ -404,62 +384,29 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
             )}
             {rows.map(({ folder, system, open, download, editAccess: editVirtualAccess, uploadTarget }, index) => {
               const canUseActions = !system && !folderNavigation?.hideActions?.(folder);
-              const items: NonNullable<MenuProps['items']> = [
-                { key: 'open', label: 'Открыть', icon: <FolderOutlined aria-hidden="true" />, onClick: open },
-                ...(download ? [downloadAction(download)] : []),
-                ...(uploadTarget ? uploadMenu(picker, uploadTarget) : []),
-              ];
-              if (canUseActions && renameFolder && folder.canRename !== false)
-                items.push({
-                  key: 'rename',
-                  label: 'Переименовать',
-                  icon: <EditOutlined aria-hidden="true" />,
-                  onClick: () => renameFolder(folder),
-                });
-              if (!system && editAccess)
-                items.push({
-                  key: 'access',
-                  label: 'Права папки',
-                  icon: <LockOutlined aria-hidden="true" />,
-                  onClick: () => editAccess(folder),
-                });
-              if (editVirtualAccess)
-                items.push({
-                  key: 'access',
-                  label: 'Права папки',
-                  icon: <LockOutlined aria-hidden="true" />,
-                  onClick: editVirtualAccess,
-                });
-              if (canUseActions && deleteFolder && folder.canDelete !== false)
-                items.push({
-                  key: 'delete',
-                  label: 'Удалить',
-                  danger: true,
-                  icon: <DeleteOutlined aria-hidden="true" />,
-                  onClick: () => deleteFolder(folder),
-                });
-              return withActions(
-                `folder-${folder.id}`,
-                folder.title,
-                items,
-                <>
-                  <button type="button" className="process-documents-name" onClick={open}>
-                    <FolderOutlined aria-hidden="true" />
-                    <span className="process-documents-name-text" title={folder.title}>
-                      {folder.title}
-                    </span>
-                  </button>
-                  {fileLocations?.folderLabel && (
-                    <Button type="link" className="process-documents-file-location" onClick={open}>
-                      {fileLocations.folderLabel(folder)}
-                    </Button>
-                  )}
-                  <span className="process-documents-meta">Папка</span>
-                  <span className="process-documents-meta">—</span>
-                  <span className="process-documents-meta">{formatDate(folder.createdAt) || '—'}</span>
-                  <span className="process-documents-meta">{system ? 'Система' : folder.author || '—'}</span>
-                </>,
-                index,
+              const items = documentEntryMenu({
+                kind: 'folder',
+                open,
+                download,
+                upload: uploadTarget && uploadMenu(picker, uploadTarget),
+                rename:
+                  canUseActions && renameFolder && folder.canRename !== false ? () => renameFolder(folder) : undefined,
+                editAccess: !system && editAccess ? () => editAccess(folder) : editVirtualAccess,
+                remove:
+                  canUseActions && deleteFolder && folder.canDelete !== false ? () => deleteFolder(folder) : undefined,
+              });
+              return (
+                <DocumentListRow
+                  key={`folder-${folder.id}`}
+                  kind="folder"
+                  item={folder}
+                  index={index}
+                  system={system}
+                  isDropTarget={dropRow === `folder-${folder.id}`}
+                  items={items}
+                  open={open}
+                  location={fileLocations?.folderLabel ? { label: fileLocations.folderLabel(folder), open } : undefined}
+                />
               );
             })}
             {files.map((file) =>
