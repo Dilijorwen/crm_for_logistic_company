@@ -7,21 +7,24 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createHash } from 'node:crypto';
-import { Model, type Collection, type Database, type Field, type Transaction } from '@nocobase/database';
+import type { Model, Collection, Database, Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
-import { isSearchableField, searchableScalarKind } from '../../../../shared/searchableFields';
-import { buildSearchDocument } from '../../../domain/search/SearchDocument';
-import type {
-  CollectionSearchDescriptor,
-  RecordKeyValues,
-  SearchRelationDescriptor,
-} from '../../../application/ports/CollectionSearchGateway';
+import type { CollectionSearchDescriptor, RecordKeyValues } from '../../../application/ports/CollectionSearchGateway';
+import { describeCollection, schemaSignature, sourceProjection } from './searchIndexSchema';
+import {
+  type DependentSourceRecord,
+  dependentRecordKey,
+  documentValues,
+  modelValues,
+  recordKeyValues,
+  serializeRecordKey,
+} from './searchIndexRecords';
+
+export { describeCollection, recordKeyValues, serializeRecordKey, type DependentSourceRecord };
 
 const DOCUMENTS_COLLECTION = 'lc_collection_search_documents';
 const STATES_COLLECTION = 'lc_collection_search_states';
 const INDEX_CHUNK_SIZE = 500;
-const INDEX_SCHEMA_VERSION = 4;
 
 export function isSearchStorage(collectionName: string): boolean {
   return collectionName === DOCUMENTS_COLLECTION || collectionName === STATES_COLLECTION;
@@ -36,11 +39,6 @@ interface TransactionOptions {
   transaction?: Transaction;
 }
 
-export interface DependentSourceRecord {
-  collectionName: string;
-  keyValues: RecordKeyValues;
-}
-
 interface IndexedCollectionRegistration {
   descriptor: CollectionSearchDescriptor;
   database: Database;
@@ -53,84 +51,9 @@ interface RegisteredDataSource {
   };
 }
 
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-}
-
-function rawModelValue(value: unknown): unknown {
-  if (value instanceof Model) {
-    return modelValues(value);
-  }
-  if (Array.isArray(value)) {
-    return value.map(rawModelValue);
-  }
-  return value;
-}
-
-function modelValues(model: Model): Record<string, unknown> {
-  const values = asRecord(model.get());
-  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, rawModelValue(value)]));
-}
-
-export function serializeRecordKey(values: RecordKeyValues): string {
-  return JSON.stringify(
-    Object.keys(values)
-      .sort()
-      .reduce<RecordKeyValues>((result, key) => {
-        result[key] = values[key];
-        return result;
-      }, {}),
-  );
-}
-
-export function recordKeyValues(record: Record<string, unknown>, keyFields: string[]): RecordKeyValues | null {
-  const values: RecordKeyValues = {};
-  for (const field of keyFields) {
-    const value = record[field];
-    if (value === undefined || value === null || (typeof value === 'object' && typeof value !== 'boolean')) {
-      return null;
-    }
-    values[field] = value as string | number | boolean;
-  }
-  return values;
-}
-
-function schemaSignature(descriptor: CollectionSearchDescriptor): string {
-  const payload = {
-    indexSchemaVersion: INDEX_SCHEMA_VERSION,
-    keyFields: descriptor.keyFields,
-    titleField: descriptor.titleField,
-    fields: descriptor.searchableFields.map((field) => ({
-      name: field.name,
-      kind: field.kind,
-      path: field.path,
-      relatedKey: field.relatedKey,
-      enum: field.enum,
-    })),
-    relations: descriptor.relations,
-  };
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
-}
-
-function sourceFields(descriptor: CollectionSearchDescriptor): string[] {
-  return Array.from(
-    new Set([
-      ...descriptor.keyFields,
-      ...descriptor.searchableFields
-        .filter((field) => !field.path || field.path.length === 1)
-        .map((field) => field.name),
-      ...(descriptor.titleField ? [descriptor.titleField] : []),
-    ]),
-  );
-}
-
-function sourceAppends(descriptor: CollectionSearchDescriptor): string[] {
-  return descriptor.relations.map((relation) => relation.fieldName);
-}
-
 export class NocoBaseSearchIndexRepository {
   private readonly indexedCollections = new Set<string>();
-  private readonly synchronization = new Map<string, Promise<void>>();
+  private readonly synchronization = new Map<string, { signature: string; pending: Promise<void> }>();
   private readonly registrations = new Map<string, IndexedCollectionRegistration>();
 
   constructor(private readonly plugin: Plugin) {}
@@ -192,71 +115,63 @@ export class NocoBaseSearchIndexRepository {
     sourceCollection: Collection,
   ): Promise<void> {
     const key = this.collectionKey(descriptor.dataSourceKey, descriptor.collectionName);
-    this.registrations.set(key, { descriptor, database: sourceDatabase, collection: sourceCollection });
-    const existing = this.synchronization.get(key);
-    if (existing) {
-      await existing;
-      return;
-    }
-    const synchronize = (transaction?: Transaction) => this.synchronize(descriptor, sourceDatabase, transaction);
-    const synchronization = this.usesPostgresLock(sourceDatabase)
-      ? this.plugin.db.sequelize.transaction(async (transaction) => {
-          await this.lockIndex(descriptor.dataSourceKey, descriptor.collectionName, transaction, false);
-          await synchronize(transaction);
-        })
-      : synchronize();
-    this.synchronization.set(key, synchronization);
+    const signature = schemaSignature(descriptor);
+    const previous = this.synchronization.get(key);
+    if (previous?.signature === signature) return previous.pending;
+
+    const run = async () => {
+      this.registrations.set(key, { descriptor, database: sourceDatabase, collection: sourceCollection });
+      if (!this.usesPostgresLock(sourceDatabase)) {
+        return this.synchronize(descriptor, signature, sourceDatabase);
+      }
+      return this.plugin.db.sequelize.transaction(async (transaction) => {
+        await this.lockIndex(descriptor.dataSourceKey, descriptor.collectionName, transaction, false);
+        await this.synchronize(descriptor, signature, sourceDatabase, transaction);
+      });
+    };
+    // A different schema needs its own attempt even if the previous build failed.
+    const pending = previous ? previous.pending.then(run, run) : run();
+    this.synchronization.set(key, { signature, pending });
     try {
-      await synchronization;
+      await pending;
     } finally {
-      this.synchronization.delete(key);
+      if (this.synchronization.get(key)?.pending === pending) this.synchronization.delete(key);
     }
   }
 
   async collectDependentSourceRecords(
     dataSourceKey: string,
     changedCollection: Collection,
-    changedModel: Model,
+    changedModel: Model | Model[],
     options: TransactionOptions,
   ): Promise<DependentSourceRecord[]> {
-    const changedValues = modelValues(changedModel);
+    const models = Array.isArray(changedModel) ? changedModel : [changedModel];
     const records = new Map<string, DependentSourceRecord>();
     for (const registration of this.registrations.values()) {
-      if (registration.descriptor.dataSourceKey !== dataSourceKey || registration.database !== changedCollection.db) {
-        continue;
-      }
-      for (const relation of registration.descriptor.relations) {
-        if (relation.targetCollectionName === changedCollection.name) {
-          const targetValue = changedValues[relation.targetKey];
-          if (targetValue === undefined || targetValue === null) {
-            continue;
-          }
-          const sourceModels = await registration.database.getRepository(registration.collection.name).find({
-            filter: { [`${relation.fieldName}.${relation.targetKey}`]: targetValue },
-            fields: registration.descriptor.keyFields,
+      const { descriptor, database, collection } = registration;
+      if (descriptor.dataSourceKey !== dataSourceKey || database !== changedCollection.db) continue;
+      const collect = async (changedKey: string, sourcePath: string) => {
+        const values = [...new Set(models.map((model) => model.get(changedKey)).filter((value) => value != null))];
+        for (let offset = 0; offset < values.length; offset += INDEX_CHUNK_SIZE) {
+          const batch = values.slice(offset, offset + INDEX_CHUNK_SIZE);
+          const sourceModels = await database.getRepository(collection.name).find({
+            filter: { [sourcePath]: batch.length === 1 ? batch[0] : { $in: batch } },
+            fields: descriptor.keyFields,
             transaction: options.transaction,
           });
-          for (const sourceModel of sourceModels) {
-            this.addDependentRecord(records, registration, modelValues(sourceModel));
-          }
+          for (const source of sourceModels) this.addDependentRecord(records, registration, modelValues(source));
+        }
+      };
+      for (const relation of descriptor.relations) {
+        if (relation.targetCollectionName === changedCollection.name) {
+          await collect(relation.targetKey, `${relation.fieldName}.${relation.targetKey}`);
         }
         if (relation.throughCollectionName === changedCollection.name && relation.throughSourceKey) {
-          const sourceValue = changedValues[relation.throughSourceKey];
-          if (sourceValue === undefined || sourceValue === null) {
-            continue;
-          }
-          const sourceModels = await registration.database.getRepository(registration.collection.name).find({
-            filter: { [relation.sourceKey]: sourceValue },
-            fields: registration.descriptor.keyFields,
-            transaction: options.transaction,
-          });
-          for (const sourceModel of sourceModels) {
-            this.addDependentRecord(records, registration, modelValues(sourceModel));
-          }
+          await collect(relation.throughSourceKey, relation.sourceKey);
         }
       }
     }
-    return Array.from(records.values());
+    return [...records.values()];
   }
 
   async refreshDependentSourceRecords(
@@ -312,14 +227,13 @@ export class NocoBaseSearchIndexRepository {
   ): Promise<void> {
     const sourceModel = await database.getRepository(descriptor.collectionName).findOne({
       filter: keys,
-      fields: sourceFields(descriptor),
-      appends: sourceAppends(descriptor),
+      ...sourceProjection(descriptor),
       transaction,
     });
     if (!sourceModel) {
       return;
     }
-    const values = this.documentValues(descriptor, modelValues(sourceModel));
+    const values = documentValues(descriptor, modelValues(sourceModel));
     if (!values) {
       return;
     }
@@ -358,10 +272,10 @@ export class NocoBaseSearchIndexRepository {
 
   private async synchronize(
     descriptor: CollectionSearchDescriptor,
+    signature: string,
     sourceDatabase: Database,
     transaction?: Transaction,
   ): Promise<void> {
-    const signature = schemaSignature(descriptor);
     const state = (await this.plugin.db.getRepository(STATES_COLLECTION).findOne({
       filter: {
         dataSourceKey: descriptor.dataSourceKey,
@@ -389,15 +303,14 @@ export class NocoBaseSearchIndexRepository {
       const sourceRepository = sourceDatabase.getRepository(descriptor.collectionName);
       const indexModels = async (models: Model[]) => {
         const documents = models
-          .map((model) => this.documentValues(descriptor, modelValues(model)))
+          .map((model) => documentValues(descriptor, modelValues(model)))
           .filter((value): value is Record<string, unknown> => Boolean(value));
         if (documents.length) {
           await this.documentsModel().bulkCreate(documents, { transaction, hooks: false });
         }
       };
       const query = {
-        fields: sourceFields(descriptor),
-        appends: sourceAppends(descriptor),
+        ...sourceProjection(descriptor),
         transaction,
       };
       if (sourceDatabase.sequelize.getDialect() === 'sqlite') {
@@ -422,25 +335,6 @@ export class NocoBaseSearchIndexRepository {
       if (!transaction) await this.writeState(descriptor, signature, 'failed');
       throw error;
     }
-  }
-
-  private documentValues(
-    descriptor: CollectionSearchDescriptor,
-    record: Record<string, unknown>,
-  ): Record<string, unknown> | null {
-    const keys = recordKeyValues(record, descriptor.keyFields);
-    if (!keys) {
-      return null;
-    }
-    const document = buildSearchDocument(record, descriptor.searchableFields);
-    return {
-      dataSourceKey: descriptor.dataSourceKey,
-      collectionName: descriptor.collectionName,
-      recordKey: serializeRecordKey(keys),
-      keyValues: keys,
-      fieldValues: document.values,
-      searchText: document.searchText,
-    };
   }
 
   private async writeState(
@@ -489,13 +383,13 @@ export class NocoBaseSearchIndexRepository {
       return;
     }
     const record = { collectionName: registration.collection.name, keyValues };
-    records.set(`${record.collectionName}:${serializeRecordKey(keyValues)}`, record);
+    records.set(dependentRecordKey(record), record);
   }
 
   private async waitForSynchronization(dataSourceKey: string, collectionName: string): Promise<void> {
     const synchronization = this.synchronization.get(this.collectionKey(dataSourceKey, collectionName));
     if (synchronization) {
-      await synchronization;
+      await synchronization.pending;
     }
   }
 
@@ -541,134 +435,4 @@ export class NocoBaseSearchIndexRepository {
     await this.waitForSynchronization(dataSourceKey, collectionName);
     if (this.isEnabled(dataSourceKey, collectionName)) await update(options.transaction);
   }
-}
-
-function enumItems(options: Record<string, unknown>) {
-  const uiSchema = asRecord(options.uiSchema);
-  const values = uiSchema.enum;
-  if (!Array.isArray(values)) {
-    return undefined;
-  }
-  return values
-    .map((item) => {
-      const option = asRecord(item);
-      const value = option.value;
-      if (value === undefined || (typeof value === 'object' && value !== null)) {
-        return null;
-      }
-      return {
-        value: (value ?? null) as string | number | boolean | null,
-        label: String(option.label ?? value ?? ''),
-      };
-    })
-    .filter((item): item is { value: string | number | boolean | null; label: string } => Boolean(item));
-}
-
-function searchableField(field: Field) {
-  const options = asRecord(field.options);
-  const kind = searchableScalarKind(field.type, options);
-  if (!kind || field.isRelationField()) {
-    return null;
-  }
-  const uiSchema = asRecord(options.uiSchema);
-  return {
-    name: field.name,
-    title: String(uiSchema.title || field.name),
-    kind,
-    enum: enumItems(options),
-  };
-}
-
-function relationDescriptor(
-  collection: Collection,
-  field: Field,
-): {
-  field: NonNullable<ReturnType<typeof searchableField>> & { path: string[]; relatedKey: string };
-  relation: SearchRelationDescriptor;
-} | null {
-  if (!field.isRelationField()) {
-    return null;
-  }
-  const options = asRecord(field.options);
-  if (!isSearchableField(options)) {
-    return null;
-  }
-  const targetCollectionName = typeof options.target === 'string' ? options.target : undefined;
-  if (!targetCollectionName || !collection.db) {
-    return null;
-  }
-  const targetCollection = collection.db.getCollection(targetCollectionName);
-  const targetOptions = asRecord(targetCollection?.options);
-  const titleFieldName = typeof targetOptions.titleField === 'string' ? targetOptions.titleField : undefined;
-  const titleField = titleFieldName ? targetCollection?.getField(titleFieldName) : undefined;
-  if (!targetCollection || !titleField || titleField.isRelationField()) {
-    return null;
-  }
-  const titleFieldOptions = asRecord(titleField.options);
-  const kind = searchableScalarKind(titleField.type, titleFieldOptions);
-  if (!kind) {
-    return null;
-  }
-  const collectionTargetKey = Array.isArray(collection.filterTargetKey)
-    ? collection.filterTargetKey[0]
-    : collection.filterTargetKey;
-  const relatedTargetKey = Array.isArray(targetCollection.filterTargetKey)
-    ? targetCollection.filterTargetKey[0]
-    : targetCollection.filterTargetKey;
-  const sourceKey = typeof options.sourceKey === 'string' ? options.sourceKey : collectionTargetKey;
-  const targetKey = typeof options.targetKey === 'string' ? options.targetKey : relatedTargetKey;
-  if (!sourceKey || !targetKey) {
-    return null;
-  }
-  const uiSchema = asRecord(options.uiSchema);
-  const throughCollectionName = typeof options.through === 'string' ? options.through : undefined;
-  const throughSourceKey = typeof options.foreignKey === 'string' ? options.foreignKey : undefined;
-  return {
-    field: {
-      name: field.name,
-      title: String(uiSchema.title || field.name),
-      kind,
-      path: [field.name, titleFieldName],
-      relatedKey: targetKey,
-      enum: enumItems(titleFieldOptions),
-    },
-    relation: {
-      fieldName: field.name,
-      targetCollectionName,
-      targetKey,
-      sourceKey,
-      associationType: field.type,
-      throughCollectionName,
-      throughSourceKey,
-    },
-  };
-}
-
-export function describeCollection(collection: Collection, dataSourceKey: string): CollectionSearchDescriptor | null {
-  const keyFields = Array.isArray(collection.filterTargetKey)
-    ? collection.filterTargetKey
-    : collection.filterTargetKey
-      ? [collection.filterTargetKey]
-      : [];
-  if (!keyFields.length) {
-    return null;
-  }
-  const scalarFields = collection
-    .getFields()
-    .map(searchableField)
-    .filter((field): field is NonNullable<ReturnType<typeof searchableField>> => Boolean(field));
-  const relationFields = collection
-    .getFields()
-    .map((field) => relationDescriptor(collection, field))
-    .filter((item): item is NonNullable<ReturnType<typeof relationDescriptor>> => Boolean(item));
-  const options = asRecord(collection.options);
-  return {
-    dataSourceKey,
-    collectionName: collection.name,
-    collectionTitle: String(options.title || collection.name),
-    keyFields,
-    titleField: typeof options.titleField === 'string' ? options.titleField : undefined,
-    searchableFields: [...scalarFields, ...relationFields.map((item) => item.field)],
-    relations: relationFields.map((item) => item.relation),
-  };
 }

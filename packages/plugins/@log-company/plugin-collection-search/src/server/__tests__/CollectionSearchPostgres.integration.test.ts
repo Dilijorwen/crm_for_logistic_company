@@ -109,7 +109,7 @@ describe.runIf(runPostgresIntegration)('collection search PostgreSQL index', () 
 
     await indexRepository.ensureSynchronized(descriptor, database, sourceCollection);
     const searchRecords = async (term: string) =>
-      indexedSearch.withFilter(
+      indexedSearch.withFilter<Model[]>(
         {
           term,
           dataSourceKey: descriptor.dataSourceKey,
@@ -190,7 +190,7 @@ describe.runIf(runPostgresIntegration)('collection search PostgreSQL index', () 
       );
     const search = async (term: string) => {
       const plan = await query('search_reader').execute({ term, permittedFieldNames: ['related'] });
-      return indexedSearch.withFilter(plan, (filter) => sourceCollection.repository.find({ filter }));
+      return indexedSearch.withFilter<Model[]>(plan, (filter) => sourceCollection.repository.find({ filter }));
     };
     const matches = await search('warehouse');
     expect(matches.map((record) => String(record.get('id')))).toEqual([String(source.get('id'))]);

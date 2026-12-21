@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   describeCollection,
   NocoBaseSearchIndexRepository,
+  recordKeyValues,
   serializeRecordKey,
 } from '../NocoBaseSearchIndexRepository';
 
@@ -51,6 +52,68 @@ describe('NocoBaseSearchIndexRepository metadata', () => {
 
   it('serializes composite record keys deterministically', () => {
     expect(serializeRecordKey({ second: 2, first: 1 })).toBe('{"first":1,"second":2}');
+    expect(recordKeyValues({ id: 0, active: false, note: 'skip' }, ['active', 'id'])).toEqual({ active: false, id: 0 });
+    expect(recordKeyValues({ id: 0 }, ['active', 'id'])).toBeNull();
+    expect(recordKeyValues({ id: {} }, ['id'])).toBeNull();
+  });
+
+  function indexFixture() {
+    const chunkWithCursor = vi.fn(async () => undefined);
+    const model = { upsert: vi.fn(), destroy: vi.fn() };
+    const database = {
+      sequelize: { getDialect: () => 'postgres' },
+      getRepository: () => ({ chunkWithCursor }),
+    } as unknown as Database;
+    const collection = {
+      name: 'shipments',
+      filterTargetKey: 'id',
+      db: database,
+      getFields: () => [field('title', 'string')],
+    } as unknown as Collection;
+    const repository = new NocoBaseSearchIndexRepository({
+      db: {
+        getRepository: () => ({ findOne: async () => null }),
+        getCollection: () => ({ model }),
+      },
+    } as unknown as Plugin);
+    const descriptor = describeCollection(collection, 'main');
+    if (!descriptor) throw new Error('Expected searchable collection');
+    const next = {
+      ...descriptor,
+      searchableFields: [...descriptor.searchableFields, { name: 'note', title: 'Note', kind: 'text' as const }],
+    };
+    return {
+      synchronize: (schema: typeof descriptor) => repository.ensureSynchronized(schema, database, collection),
+      descriptor,
+      next,
+      chunkWithCursor,
+    };
+  }
+
+  it('joins simultaneous builds only for the same index schema', async () => {
+    const { synchronize, descriptor, next, chunkWithCursor } = indexFixture();
+    await Promise.all([descriptor, { ...descriptor }, next, { ...next }].map(synchronize));
+    expect(chunkWithCursor).toHaveBeenCalledTimes(2);
+    expect(chunkWithCursor).toHaveBeenNthCalledWith(1, expect.objectContaining({ fields: ['id', 'title'] }));
+    expect(chunkWithCursor).toHaveBeenNthCalledWith(2, expect.objectContaining({ fields: ['id', 'title', 'note'] }));
+  });
+
+  it('keeps the order when a requested schema changes and then changes back', async () => {
+    const { synchronize, descriptor, next, chunkWithCursor } = indexFixture();
+    await Promise.all([descriptor, next, descriptor].map(synchronize));
+    expect(chunkWithCursor).toHaveBeenCalledTimes(3);
+    expect(chunkWithCursor).toHaveBeenNthCalledWith(3, expect.objectContaining({ fields: ['id', 'title'] }));
+  });
+
+  it('allows the next schema to build after a failure, without hiding the original error', async () => {
+    const { synchronize, descriptor, next, chunkWithCursor } = indexFixture();
+    const error = new Error('schema changed');
+    chunkWithCursor.mockRejectedValueOnce(error);
+    const [first, duplicate, other] = await Promise.allSettled([descriptor, descriptor, next].map(synchronize));
+    expect(first).toMatchObject({ status: 'rejected', reason: error });
+    expect(duplicate).toMatchObject({ status: 'rejected', reason: error });
+    expect(other.status).toBe('fulfilled');
+    expect(chunkWithCursor).toHaveBeenCalledTimes(2);
   });
 
   it('includes relation title fields and excludes relations without a searchable title field', () => {
