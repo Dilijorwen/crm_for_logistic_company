@@ -10,19 +10,20 @@
 import React from 'react';
 import { Space } from 'antd';
 import type { TableProps } from 'antd';
-import { TableBlockModel, TableColumnModel, TableSelectModel } from '@nocobase/client';
+import { TableBlockModel, TableSelectModel } from '@nocobase/client';
 import type { ResourceSettingsInitParams } from '@nocobase/client';
 import type { FlowModel, FlowModelContext, MultiRecordResource } from '@nocobase/flow-engine';
 import type { ColumnSettings, PersonalizableColumn, TableIdentity } from '../../../../shared/contracts';
-import { fixedGroup, MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH } from '../../../../shared/contracts';
+import { MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH } from '../../../../shared/contracts';
 import { TablePersonalizationApi } from '../api/TablePersonalizationApi';
-import { applyColumnLayout, normalizeDraft } from '../lib/columnLayout';
+import { normalizeDraft } from '../lib/columnLayout';
 import { ColumnSettingsButton } from '../ui/ColumnSettingsButton';
 import { ColumnWidthHeader } from '../ui/ColumnWidthHeader';
 import { ColumnSettingsDialog } from '../ui/ColumnSettingsDialog';
 import { PersonalizationController } from './PersonalizationController';
 import { PersonalCollectionColumns } from './PersonalCollectionColumns';
 import { createColumnDrag } from './columnDrag';
+import { personalizationChoices, projectTableColumns } from './tableColumnProjection';
 import { tableIdentity, tableOwner } from '../../../shared/lib';
 
 declare class PersonalizedTableBase extends TableBlockModel {
@@ -189,81 +190,12 @@ function withPersonalizedColumns(Base: typeof TableBlockModel): typeof Personali
         current && controller.matches(this.getPersonalizationIdentity(), this.getPersonalizationOwner())
           ? current
           : null;
-      const settings = data?.settings ?? null;
-      const allowed = new Set(data?.columns.map((column) => column.uid));
-      const columns = this.mapSubModels('columns', (column) => {
-        const props = column.getColumnProps();
-        const isFieldColumn = column instanceof TableColumnModel && column.use === 'TableColumnModel';
-        return props
-          ? {
-              uid: column.uid,
-              props: isFieldColumn
-                ? {
-                    ...props,
-                    key: props.key ?? column.uid,
-                    ...(column.hidden || column.forbidden ? { hidden: true } : {}),
-                  }
-                : props,
-              canPersonalize:
-                isFieldColumn &&
-                !column.hidden &&
-                !column.forbidden &&
-                !(this.parent?.use === 'LogisticsWorkspaceTableBlockModel' && column.fieldPath === 'shipment_number'),
-            }
-          : null;
-      }).filter((column): column is NonNullable<typeof column> => !!column);
-      const additional = (data?.columns ?? []).flatMap((column) => {
-        if (
-          !settings ||
-          column.source !== 'collection' ||
-          !settings.columnOrder.includes(column.uid) ||
-          settings.hiddenColumnUids.includes(column.uid) ||
-          this.mapSubModels('columns', (shared) => shared.fieldPath).includes(column.fieldPath)
-        )
-          return [];
-        const model = this.personalColumns.get(column.uid);
-        if (!model) return [];
-        const props = model.getColumnProps();
-        return props
-          ? [
-              {
-                uid: column.uid,
-                canPersonalize: true,
-                props: { ...props, key: column.uid, hidden: Boolean(model.hidden || model.forbidden) },
-              },
-            ]
-          : [];
-      });
-      const rendered = applyColumnLayout([...columns, ...additional], settings).map((column, index) =>
-        data && column.canPersonalize && allowed.has(column.uid)
-          ? this.withColumnDrag(data, column.uid, column.props, index)
-          : column.props,
-      );
-      return [
-        ...rendered.filter((column) => fixedGroup(column.fixed) !== 'right'),
-        { key: 'empty' },
-        ...rendered.filter((column) => fixedGroup(column.fixed) === 'right'),
-      ];
+      return projectTableColumns(this, data, this.personalColumns, this.withColumnDrag);
     }
 
     getPersonalizableColumns(): PersonalizableColumn[] {
       const data = this.personalController?.state.data;
-      if (!data) return [];
-      const available = new Map(data.columns.map((column) => [column.uid, column]));
-      const configured = this.mapSubModels('columns', (column) => {
-        const saved = available.get(column.uid);
-        if (!saved || column.forbidden || !column.getColumnProps()) return null;
-        return {
-          ...saved,
-          title: typeof column.props.title === 'string' ? column.props.title : saved.title,
-          fixed: fixedGroup(column.props.fixed),
-        };
-      }).filter((column): column is PersonalizableColumn => !!column);
-      const sharedPaths = this.mapSubModels('columns', (column) => column.fieldPath);
-      const additional = data.columns
-        .filter((column) => column.source === 'collection' && !sharedPaths.includes(column.fieldPath))
-        .map((column) => ({ ...column, title: this.collection.getField(column.fieldPath)?.title || column.title }));
-      return [...configured, ...additional];
+      return data ? personalizationChoices(this, data) : [];
     }
 
     async captureColumnSettings(): Promise<ColumnSettings> {

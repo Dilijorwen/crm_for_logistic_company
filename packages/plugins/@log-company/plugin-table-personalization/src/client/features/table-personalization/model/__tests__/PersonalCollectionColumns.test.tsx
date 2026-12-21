@@ -118,6 +118,19 @@ function fixture() {
 }
 
 describe('runtime collection columns', () => {
+  it('excludes a field already supplied by a shared column from both selection and projection', async () => {
+    const { table, engine, activate, select } = fixture();
+    const shared = new TableColumnModel({ uid: 'shared', use: 'TableColumnModel', flowEngine: engine });
+    Object.defineProperty(shared, 'fieldPath', { value: 'extra' });
+    vi.spyOn(shared, 'getColumnProps').mockReturnValue({ key: 'shared' });
+    table.subModels.columns = [shared];
+    await activate();
+    expect(table.getPersonalizableColumns()).toEqual([relation]);
+    expect(await select(['extra', 'relation'])).toBe(true);
+    expect(table.getColumns().map((column) => column.key)).toEqual(['relation', 'shared', 'empty']);
+    expect(table.resource.getAppends()).toEqual(['department']);
+  });
+
   it('offers all descriptors without adding any field until selected, and preserves serialized configuration', async () => {
     const { table, activate, select, reset } = fixture();
     const before = table.serialize();

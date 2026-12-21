@@ -233,13 +233,16 @@ describe('registered TableBlockModel designer creation', () => {
     }
     const picker = selector('shipment-picker', true);
     expect(picker.rowSelectionProps).toMatchObject({ onChange });
-    picker.rowSelectionProps.columnTitle('checkbox');
+    const selection: NonNullable<TableProps['rowSelection']> = picker.rowSelectionProps;
+    if (typeof selection.columnTitle !== 'function') throw new Error('Expected the personalized column title');
+    selection.columnTitle('checkbox');
     expect(columnTitle).toHaveBeenCalledWith('checkbox');
     expect(JSON.stringify(picker.resource.getFilter())).toContain('"id.$ne":["existing"]');
     expect(picker).not.toBeInstanceOf(TableTemplatesBlockModel);
     expect(picker.getPersonalizationIdentity()).toEqual({ tableUid: 'shipment-picker', referencePath: [] });
     const nativePicker = selector('another-picker', false);
-    expect(nativePicker.rowSelectionProps.columnTitle).toBe(columnTitle);
+    const nativeSelection: NonNullable<TableProps['rowSelection']> = nativePicker.rowSelectionProps;
+    expect(nativeSelection.columnTitle).toBe(columnTitle);
     const newDialog = vi.fn(() => Promise.resolve());
     picker.context.defineProperty('viewer', { value: { dialog: newDialog } });
     nativePicker.context.defineProperty('viewer', { value: { dialog: newDialog } });

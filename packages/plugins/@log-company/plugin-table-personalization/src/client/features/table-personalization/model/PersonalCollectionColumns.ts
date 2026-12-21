@@ -8,8 +8,25 @@
  */
 
 import { TableBlockModel, TableColumnModel } from '@nocobase/client';
-import type { TablePersonalization } from '../../../../shared/contracts';
+import type { PersonalizableColumn, TablePersonalization } from '../../../../shared/contracts';
 import { setPersonalColumnUid } from './columnWidthBinding';
+
+export function collectionColumns(table: TableBlockModel, data: TablePersonalization): PersonalizableColumn[] {
+  const personal = data.columns.filter((column) => column.source === 'collection');
+  if (!personal.length) return [];
+  const sharedPaths = new Set(table.mapSubModels('columns', (column) => column.fieldPath));
+  return personal.filter((column) => !sharedPaths.has(column.fieldPath));
+}
+
+export function selectedCollectionColumns(
+  table: TableBlockModel,
+  data: TablePersonalization | null,
+): PersonalizableColumn[] {
+  if (!data?.settings) return [];
+  const ordered = new Set(data.settings.columnOrder);
+  const hidden = new Set(data.settings.hiddenColumnUids);
+  return collectionColumns(table, data).filter((column) => ordered.has(column.uid) && !hidden.has(column.uid));
+}
 
 // Runtime-only field models stay outside subModels, so serializing the table never saves personal columns.
 export class PersonalCollectionColumns {
@@ -57,13 +74,7 @@ export class PersonalCollectionColumns {
     commit?: () => Promise<void>,
   ): Promise<void> {
     if (!isCurrent()) return;
-    const selected = data.columns.filter(
-      (column) =>
-        column.source === 'collection' &&
-        !this.table.mapSubModels('columns', (shared) => shared.fieldPath).includes(column.fieldPath) &&
-        data.settings?.columnOrder.includes(column.uid) &&
-        !data.settings.hiddenColumnUids.includes(column.uid),
-    );
+    const selected = selectedCollectionColumns(this.table, data);
     if ((!selected.length && !this.models.size) || this.table.context.flowSettingsEnabled) {
       await commit?.();
       return;
