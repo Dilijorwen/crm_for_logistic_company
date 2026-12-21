@@ -22,7 +22,7 @@ import type { TableColumnProps } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import type { TablePersonalization } from '../../../../../shared/contracts';
 import { RESIZABLE_TABLE_MODELS } from '../../../../../shared/contracts';
-import { getWidthController, setPersonalColumnUid, withColumnWidth } from '../columnWidthBinding';
+import { getWidthController, retainWidthHeader, setPersonalColumnUid, withColumnWidth } from '../columnWidthBinding';
 import { tableIdentity, tableOwner } from '../../../../shared/lib';
 import { ColumnWidthHeader } from '../../ui/ColumnWidthHeader';
 
@@ -73,6 +73,18 @@ function fixture(use: string, columnUse: keyof typeof classes = 'TableColumnMode
 }
 
 describe('native FlowEngine column width projection', () => {
+  it('releases the shared width controller only after its last header unmounts', () => {
+    const { parent, controller } = fixture('TableBlockModel');
+    const stop = vi.spyOn(controller, 'stop');
+    const releaseFirst = retainWidthHeader(parent);
+    const releaseSecond = retainWidthHeader(parent);
+    expect(getWidthController(parent)).toBe(controller);
+    releaseFirst();
+    expect(stop).not.toHaveBeenCalled();
+    releaseSecond();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   it('updates an observed projection without triggering repeated renders or changing master defaults', async () => {
     const { model, parent, controller, props } = fixture('TableBlockModel');
     const widths: unknown[] = [];

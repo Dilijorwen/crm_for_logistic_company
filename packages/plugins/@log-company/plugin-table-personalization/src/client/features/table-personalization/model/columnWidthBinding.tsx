@@ -13,38 +13,16 @@ import type { ForkFlowModel, ModelConstructor } from '@nocobase/flow-engine';
 import type { TableColumnProps } from 'antd';
 import { RESIZABLE_TABLE_MODELS } from '../../../../shared/contracts';
 import { tableIdentity, tableOwner } from '../../../shared/lib';
-import { TablePersonalizationApi } from '../api/TablePersonalizationApi';
-import { PersonalizationController } from './PersonalizationController';
+import { getWidthController } from './columnWidthController';
 import { ColumnWidthHeader } from '../ui/ColumnWidthHeader';
 
-export type WidthHeaderTable = Pick<FlowModel, 'uid' | 'parent' | 'context'>;
-const tableControllers = new WeakMap<WidthHeaderTable, { controller: PersonalizationController; headers: number }>();
+export { getWidthController, retainWidthHeader, type WidthHeaderTable } from './columnWidthController';
+
 const logicalColumnUids = new WeakMap<object, string>();
 const widthForks = new WeakMap<FlowModel, ForkFlowModel<FlowModel>>();
 
 export function setPersonalColumnUid(model: object, uid: string): void {
   logicalColumnUids.set(model, uid);
-}
-
-export function getWidthController(table: FlowModel): PersonalizationController {
-  const usesColumnSettings = table.use !== 'TableSelectModel' || table.props.personalizeColumns === true;
-  const shared = usesColumnSettings ? Reflect.get(table, 'personalization') : undefined;
-  if (shared instanceof PersonalizationController) return shared;
-  let entry = tableControllers.get(table);
-  if (!entry) {
-    entry = { controller: new PersonalizationController(new TablePersonalizationApi(table.context.api)), headers: 0 };
-    tableControllers.set(table, entry);
-  }
-  return entry.controller;
-}
-
-export function retainWidthHeader(table: WidthHeaderTable): () => void {
-  const entry = tableControllers.get(table);
-  if (!entry) return () => undefined;
-  entry.headers++;
-  return () => {
-    if (--entry.headers === 0) entry.controller.stop();
-  };
 }
 
 function parentTable(model: FlowModel): FlowModel | undefined {

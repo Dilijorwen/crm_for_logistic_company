@@ -11,7 +11,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { observer } from '@formily/reactive-react';
 import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH } from '../../../../shared/contracts';
-import { retainWidthHeader, type WidthHeaderTable } from '../model/columnWidthBinding';
+import { retainWidthHeader, type WidthHeaderTable } from '../model/columnWidthController';
 import { tableIdentity, tableOwner } from '../../../shared/lib';
 import type { PersonalizationController } from '../model/PersonalizationController';
 
