@@ -34,6 +34,10 @@ function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
+export function recordDocuments(client: APIClient, collection: string, recordId: CatalogId) {
+  return new RecordAttachmentsApi(client, collection, recordId, 'documents', true, 'main');
+}
+
 export class RecordAttachmentsApi {
   constructor(
     private readonly api: APIClient,

@@ -31,3 +31,10 @@ export { FormDocumentDraftsApi } from './api/FormDocumentDraftsApi';
 export type { FormDocumentBatch, SelectedDocument } from './api/FormDocumentDraftsApi';
 export { DocumentArchiveApi } from './api/DocumentArchiveApi';
 export type { DocumentDownloadSource } from './api/DocumentArchiveApi';
+export {
+  catalogAttachmentTarget,
+  documentActions,
+  processDocumentTarget,
+  recordAttachmentTarget,
+  type DocumentPreviewTarget,
+} from './api/documentPreviewTargets';

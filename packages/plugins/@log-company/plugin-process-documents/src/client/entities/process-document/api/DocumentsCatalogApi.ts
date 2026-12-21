@@ -9,7 +9,7 @@
 
 import type { APIClient } from '@nocobase/client';
 import { catalogIdentifier } from './catalogFolders';
-import { RecordAttachmentsApi } from './RecordAttachmentsApi';
+import { recordDocuments } from './RecordAttachmentsApi';
 
 export { catalogIdentifier };
 
@@ -84,7 +84,7 @@ export class DocumentsCatalogApi {
       return { rows: rows.slice((page - 1) * catalogPageSize, page * catalogPageSize), total, incomplete };
     }
     if (query.kind === 'attachments') {
-      const result = await this.permitFiles(query.permitId).load({ includeAuthor: true });
+      const result = await recordDocuments(this.api, 'permit_documents', query.permitId).load({ includeAuthor: true });
       if (result.hidden) throw new Error('Нет доступа к вложениям разрешительного документа.');
       const rows = result.files.map(({ id, title, createdAt, file_size, canDownload, author }) => ({
         id,
@@ -177,10 +177,6 @@ export class DocumentsCatalogApi {
       signal,
     });
     return response.data;
-  }
-
-  private permitFiles(id: CatalogId) {
-    return new RecordAttachmentsApi(this.api, 'permit_documents', id, 'documents', true, 'main');
   }
 
   async openCatalogAttachment(
