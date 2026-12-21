@@ -153,7 +153,7 @@ function associations(ids: string[]): Array<{ id: string }> {
   return ids.map((id) => ({ id }));
 }
 
-function shipmentValues(input: ShipmentMutationInput): Record<string, unknown> {
+function shipmentValues(input: ShipmentMutationInput, action: 'create' | 'update'): Record<string, unknown> {
   return {
     chinese_client: input.chineseClientIds ?? (input.chineseClientId ? [input.chineseClientId] : []),
     company: association(input.companyId),
@@ -162,7 +162,9 @@ function shipmentValues(input: ShipmentMutationInput): Record<string, unknown> {
     invoice_value: input.invoiceValue,
     contract_record: association(input.contractId ?? null),
     customs_scheme: input.customsScheme,
-    customs_warehouse: association(input.customsWarehouseId ?? null),
+    ...(action === 'create' || 'customsWarehouseId' in input
+      ? { customs_warehouse: association(input.customsWarehouseId ?? null) }
+      : {}),
     customs_warehouse_storage_date: input.customsWarehouseStorageDate,
     declaration_number: input.declarationNumber,
     application_number: input.applicationNumber,
@@ -262,12 +264,12 @@ export class LogisticsService {
   }
 
   async createShipment(input: ShipmentMutationInput): Promise<ShipmentRecord> {
-    const response: unknown = await this.api.resource('shipments').create({ values: shipmentValues(input) });
+    const response: unknown = await this.api.resource('shipments').create({ values: shipmentValues(input, 'create') });
     return normalizeShipment(responseRecord(response));
   }
 
   async updateShipment(shipmentId: string, input: ShipmentMutationInput): Promise<void> {
-    await this.api.resource('shipments').update({ filterByTk: shipmentId, values: shipmentValues(input) });
+    await this.api.resource('shipments').update({ filterByTk: shipmentId, values: shipmentValues(input, 'update') });
   }
 
   async deleteShipment(shipmentId: string): Promise<void> {

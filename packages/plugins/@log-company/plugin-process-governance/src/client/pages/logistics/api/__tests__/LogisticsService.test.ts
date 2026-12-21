@@ -7,22 +7,27 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { APIClient } from '@nocobase/client';
+import { APIClient } from '@nocobase/client';
 import { describe, expect, it, vi } from 'vitest';
 import { LogisticsService } from '../LogisticsService';
 
-interface ResourceStub {
-  get: ReturnType<typeof vi.fn>;
-  list: ReturnType<typeof vi.fn>;
-  create: ReturnType<typeof vi.fn>;
-  update: ReturnType<typeof vi.fn>;
-  destroy: ReturnType<typeof vi.fn>;
-  add: ReturnType<typeof vi.fn>;
-  remove: ReturnType<typeof vi.fn>;
+type Row = Record<string, unknown>;
+type ResourceResponse<T> = Promise<{ data: { data: T } }>;
+
+function createResourceStub() {
+  return {
+    get: vi.fn(async (_options: Row): ResourceResponse<Row> => ({ data: { data: {} } })),
+    list: vi.fn(async (_options: Row): ResourceResponse<Row[]> => ({ data: { data: [] } })),
+    create: vi.fn(async (_options: { values: Row }): ResourceResponse<Row> => ({ data: { data: {} } })),
+    update: vi.fn(async (_options: { filterByTk: string; values: Row }) => undefined),
+    destroy: vi.fn(async (_options: { filterByTk: string }) => undefined),
+    add: vi.fn(async (_options: { values: string[] }) => undefined),
+    remove: vi.fn(async (_options: { values: string[] }) => undefined),
+  };
 }
 
 function setup() {
-  const resources = new Map<string, ResourceStub>();
+  const resources = new Map<string, ReturnType<typeof createResourceStub>>();
   const api = {
     resource(name: string, sourceId?: string) {
       const key = sourceId ? `${name}:${sourceId}` : name;
@@ -30,27 +35,19 @@ function setup() {
       if (existing) {
         return existing;
       }
-      const resource = {
-        get: vi.fn(async () => ({ data: { data: {} } })),
-        list: vi.fn(async () => ({ data: { data: [] } })),
-        create: vi.fn(async () => ({ data: { data: {} } })),
-        update: vi.fn(async () => undefined),
-        destroy: vi.fn(async () => undefined),
-        add: vi.fn(async () => undefined),
-        remove: vi.fn(async () => undefined),
-      };
+      const resource = createResourceStub();
       resources.set(key, resource);
       return resource;
     },
-  } as unknown as APIClient;
-  return { service: new LogisticsService(api), resources, api };
+  };
+  return { service: new LogisticsService(Object.assign(new APIClient(), api)), resources, api };
 }
 
 describe('LogisticsService', () => {
   it('loads a selected run and shipment using the real source identifier', async () => {
     const { service, api } = setup();
-    const runs = api.resource('transport_runs') as unknown as ResourceStub;
-    const shipments = api.resource('shipments') as unknown as ResourceStub;
+    const runs = api.resource('transport_runs');
+    const shipments = api.resource('shipments');
     runs.get.mockResolvedValue({ data: { data: { id: '101', run_number: 30 } } });
     shipments.get.mockResolvedValue({ data: { data: { id: '202', shipment_number: 16, status: 'queue' } } });
     await expect(service.getRun('101')).resolves.toMatchObject({ id: '101', runNumber: 30 });
@@ -63,13 +60,13 @@ describe('LogisticsService', () => {
     const { service, api } = setup();
     await expect(service.getRun('101')).rejects.toThrow('ТС не найдено');
     await expect(service.getShipment('202')).rejects.toThrow('Поставка не найдена');
-    const shipments = api.resource('shipments') as unknown as ResourceStub;
+    const shipments = api.resource('shipments');
     shipments.get.mockRejectedValue(new Error('API unavailable'));
     await expect(service.getShipment('202')).rejects.toThrow('API unavailable');
   });
   it('loads the projected machine number without exposing the vehicle association as a form field', async () => {
     const { service, api } = setup();
-    const runs = api.resource('transport_runs') as unknown as ResourceStub;
+    const runs = api.resource('transport_runs');
     runs.list.mockResolvedValue({
       data: {
         data: [
@@ -98,7 +95,7 @@ describe('LogisticsService', () => {
 
   it('maps a run form to the normalized NocoBase associations', async () => {
     const { service, resources, api } = setup();
-    const runs = api.resource('transport_runs') as unknown as ResourceStub;
+    const runs = api.resource('transport_runs');
     runs.create.mockResolvedValue({ data: { data: { id: '101', run_number: 7 } } });
 
     await service.createRun({
@@ -122,7 +119,7 @@ describe('LogisticsService', () => {
 
   it('normalizes a shipment returned through the run association', async () => {
     const { service, api } = setup();
-    const shipments = api.resource('transport_runs.shipments', 'run-1') as unknown as ResourceStub;
+    const shipments = api.resource('transport_runs.shipments', 'run-1');
     shipments.list.mockResolvedValue({
       data: {
         data: [
@@ -153,7 +150,7 @@ describe('LogisticsService', () => {
 
   it('saves and reads every selected Chinese client', async () => {
     const { service, api } = setup();
-    const resource = api.resource('shipments') as unknown as ResourceStub;
+    const resource = api.resource('shipments');
     resource.create.mockResolvedValue({
       data: {
         data: {
@@ -175,7 +172,7 @@ describe('LogisticsService', () => {
 
   it('does not send removed fields from an outdated client value object', async () => {
     const { service, api } = setup();
-    const shipments = api.resource('shipments') as unknown as ResourceStub;
+    const shipments = api.resource('shipments');
     const outdatedValues = {
       chineseClientId: 'client-1',
       companyId: 'company-1',
@@ -195,7 +192,7 @@ describe('LogisticsService', () => {
 
   it('uses add and remove without deleting the shipment', async () => {
     const { service, api } = setup();
-    const relation = api.resource('transport_runs.shipments', 'run-1') as unknown as ResourceStub;
+    const relation = api.resource('transport_runs.shipments', 'run-1');
 
     await service.attachShipments('run-1', ['shipment-1']);
     await service.detachShipment('run-1', 'shipment-1');
@@ -207,7 +204,7 @@ describe('LogisticsService', () => {
 
   it('loads stable history field names for localized rendering', async () => {
     const { service, api } = setup();
-    const history = api.resource('transport_run_history') as unknown as ResourceStub;
+    const history = api.resource('transport_run_history');
     history.list.mockResolvedValue({
       data: {
         data: [
@@ -267,7 +264,7 @@ describe('LogisticsService', () => {
 
   it('loads the companies linked to each contract', async () => {
     const { service, api } = setup();
-    const contracts = api.resource('contracts') as unknown as ResourceStub;
+    const contracts = api.resource('contracts');
     contracts.list.mockResolvedValue({
       data: {
         data: [

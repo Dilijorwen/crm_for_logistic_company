@@ -8,7 +8,7 @@
  */
 
 import { Alert, Form, Input, Modal, Select, Tabs } from 'antd';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiErrorMessage, isFormValidationError } from '../api/apiResponse';
 import { HistoryTable } from './HistoryTable';
 import type { LogisticsService } from '../api/LogisticsService';
@@ -52,6 +52,7 @@ export function RunModal({
   const [form] = Form.useForm<RunFormValues>();
   const [savedRun, setSavedRun] = useState<TransportRunRecord | null>(run);
   const [activeTab, setActiveTab] = useState('run');
+  const pendingSave = useRef<symbol | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
@@ -60,6 +61,7 @@ export function RunModal({
     if (!open) {
       return;
     }
+    setSaving(false);
     setSavedRun(run);
     setActiveTab(run && initialTab !== 'run' ? initialTab : 'run');
     setError(null);
@@ -71,11 +73,21 @@ export function RunModal({
       declarantIds: run?.declarants.map((item) => item.id) || [],
       parentRunIds: run?.parentRuns.map((item) => item.id) || [],
     });
+    return () => {
+      pendingSave.current = null;
+    };
   }, [form, initialTab, open, run]);
 
+  const canSave = savedRun ? permissions.canUpdateRun(savedRun.id) : permissions.canCreateRun;
   const save = async (): Promise<void> => {
+    if (!open || !canSave || pendingSave.current) return;
+    const request = Symbol();
+    pendingSave.current = request;
+    setSaving(true);
+    let persisted = false;
     try {
       const values = await form.validateFields();
+      if (pendingSave.current !== request) return;
       const input: RunMutationInput = {
         registrationNumber: values.registrationNumber,
         transportType: values.transportType,
@@ -84,10 +96,10 @@ export function RunModal({
         declarantIds: values.declarantIds || [],
         parentRunIds: values.parentRunIds || [],
       };
-      setSaving(true);
       setError(null);
       if (savedRun) {
         await service.updateRun(savedRun.id, input);
+        if (pendingSave.current !== request) return;
         setSavedRun({
           ...savedRun,
           registrationNumber: input.registrationNumber,
@@ -101,21 +113,30 @@ export function RunModal({
         setHistoryRevision((current) => current + 1);
       } else {
         const created = await service.createRun(input);
+        if (pendingSave.current !== request) return;
         setSavedRun({ ...created, registrationNumber: input.registrationNumber });
         setActiveTab('shipments');
       }
+      persisted = true;
       await onChanged();
     } catch (reason) {
-      if (isFormValidationError(reason)) {
-        return;
+      if (pendingSave.current !== request) return;
+      if (persisted) {
+        const detail = apiErrorMessage(reason, '');
+        setError(`ТС сохранено, но не удалось обновить рабочий список.${detail ? ' ' + detail : ''}`);
+      } else if (isFormValidationError(reason)) {
+        setActiveTab('run');
+      } else {
+        setError(apiErrorMessage(reason, 'Не удалось сохранить ТС'));
       }
-      setError(apiErrorMessage(reason, 'Не удалось сохранить ТС'));
     } finally {
-      setSaving(false);
+      if (pendingSave.current === request) {
+        pendingSave.current = null;
+        setSaving(false);
+      }
     }
   };
 
-  const canSave = savedRun ? permissions.canUpdateRun(savedRun.id) : permissions.canCreateRun;
   const userOptions = referenceData.users.map((item) => ({ value: item.id, label: item.label }));
   const runOptions = useMemo(
     () =>
@@ -133,9 +154,15 @@ export function RunModal({
       okText={savedRun ? 'Сохранить' : 'Создать и перейти к поставкам'}
       cancelText="Закрыть"
       confirmLoading={saving}
-      okButtonProps={{ disabled: !canSave }}
+      okButtonProps={{ disabled: !canSave || saving }}
+      cancelButtonProps={{ disabled: saving }}
+      closable={!saving}
+      maskClosable={!saving}
+      keyboard={!saving}
       onOk={save}
-      onCancel={onClose}
+      onCancel={() => {
+        if (!pendingSave.current) onClose();
+      }}
       destroyOnClose
     >
       {error ? <Alert type="error" showIcon message={error} className="lc-logistics-panel-alert" /> : null}
@@ -146,8 +173,9 @@ export function RunModal({
           {
             key: 'run',
             label: 'Транспортное средство',
+            forceRender: true,
             children: (
-              <Form form={form} layout="vertical" disabled={!canSave} className="lc-logistics-run-form">
+              <Form form={form} layout="vertical" disabled={!canSave || saving} className="lc-logistics-run-form">
                 <Form.Item
                   name="transportType"
                   label="Тип перевозки"

@@ -94,7 +94,7 @@ export interface ShipmentMutationInput {
   invoiceNumber?: string;
   invoiceValue?: number | null;
   contractId?: Identifier | null;
-  customsScheme?: string;
+  customsScheme?: string | null;
   customsWarehouseId?: Identifier | null;
   customsWarehouseStorageDate?: string | null;
   declarationNumber?: string;

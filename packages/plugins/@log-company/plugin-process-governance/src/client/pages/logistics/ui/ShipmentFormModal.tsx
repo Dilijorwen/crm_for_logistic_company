@@ -9,61 +9,14 @@
 
 import { Checkbox, Col, DatePicker, Form, Input, InputNumber, Modal, Row, Select, Tabs } from 'antd';
 import { DecimalInput } from '../../../shared/ui';
-import dayjs from 'dayjs';
-import type { Dayjs } from 'dayjs';
-import React, { useEffect, useMemo, useState } from 'react';
+import React from 'react';
 import {
-  DEFAULT_LOGISTICS_STATUS,
   LOGISTICS_STATUS_LABELS,
   LOGISTICS_STATUS_VALUES,
   SHIPMENT_CUSTOMS_FIELD_LABELS,
 } from '../../../../shared/logistics';
-import { apiErrorMessage, isFormValidationError } from '../api/apiResponse';
+import { useShipmentForm, type ShipmentFormOptions } from '../model/useShipmentForm';
 import { HistoryTable } from './HistoryTable';
-import type { LogisticsService } from '../api/LogisticsService';
-import type { LogisticsReferenceData, ShipmentMutationInput, ShipmentRecord } from '../model/types';
-
-interface ShipmentFormValues {
-  chineseClientIds: string[];
-  companyId: string;
-  status: string;
-  invoiceNumber?: string;
-  invoiceValue?: number;
-  contractId?: string;
-  customsScheme?: string;
-  customsWarehouseId?: string;
-  customsWarehouseStorageDate?: Dayjs;
-  declarationNumber?: string;
-  applicationNumber?: string;
-  documentsInBadis?: boolean;
-  customsPaymentsAmount?: number;
-  ecoFee?: number;
-  ktcAmount?: number;
-  ntmCertificateGoods?: string;
-  ntmSkkGoods?: string;
-  ntmKfkGoods?: string;
-  ntmHonestSignGoods?: string;
-  ntmExportDeclarationRequired?: boolean;
-  ntmHonestSignSum?: number;
-  goodsCount?: number;
-  enteredIn1c?: boolean;
-  sentToClient?: boolean;
-  additionalCheckResponseDeadline?: Dayjs;
-  additionalCheckResponseDeadline60Days?: Dayjs;
-  actualControl?: boolean;
-  anosovDistributed?: boolean;
-  managerComment?: string;
-}
-
-interface ShipmentFormModalProps {
-  open: boolean;
-  shipment: ShipmentRecord | null;
-  referenceData: LogisticsReferenceData;
-  service: LogisticsService;
-  canSave: boolean;
-  onClose: () => void;
-  onSaved: (shipment: ShipmentRecord | null) => Promise<void>;
-}
 
 const FIELD_LABELS = {
   customsPaymentsAmount: 'Сумма таможенных платежей',
@@ -83,117 +36,11 @@ const FIELD_LABELS = {
   ntmHonestSignGoods: 'Товары для «Честного знака»',
 } as const;
 
-function dateValue(value: string | null): Dayjs | undefined {
-  return value ? dayjs(value) : undefined;
-}
-
-function dateString(value?: Dayjs): string | null {
-  return value ? value.format('YYYY-MM-DD') : null;
-}
-
-export function ShipmentFormModal({
-  open,
-  shipment,
-  referenceData,
-  service,
-  canSave,
-  onClose,
-  onSaved,
-}: ShipmentFormModalProps) {
-  const [form] = Form.useForm<ShipmentFormValues>();
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [historyRevision, setHistoryRevision] = useState(0);
-  const selectedCompanyId = Form.useWatch('companyId', form);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    setError(null);
-    form.setFieldsValue({
-      chineseClientIds: shipment?.chineseClients.map((client) => client.id) ?? [],
-      companyId: shipment?.company?.id,
-      status: shipment?.status || DEFAULT_LOGISTICS_STATUS,
-      invoiceNumber: shipment?.invoiceNumber,
-      invoiceValue: shipment?.invoiceValue ?? undefined,
-      contractId: shipment?.contract?.id,
-      customsScheme: shipment?.customsScheme,
-      customsWarehouseId: shipment?.customsWarehouse?.id,
-      customsWarehouseStorageDate: dateValue(shipment?.customsWarehouseStorageDate ?? null),
-      declarationNumber: shipment?.declarationNumber,
-      applicationNumber: shipment?.applicationNumber,
-      documentsInBadis: shipment?.documentsInBadis ?? false,
-      customsPaymentsAmount: shipment?.customsPaymentsAmount ?? undefined,
-      ecoFee: shipment?.ecoFee ?? undefined,
-      ktcAmount: shipment?.ktcAmount ?? undefined,
-      ntmCertificateGoods: shipment?.ntmCertificateGoods,
-      ntmSkkGoods: shipment?.ntmSkkGoods,
-      ntmKfkGoods: shipment?.ntmKfkGoods,
-      ntmHonestSignGoods: shipment?.ntmHonestSignGoods,
-      ntmExportDeclarationRequired: shipment?.ntmExportDeclarationRequired ?? false,
-      ntmHonestSignSum: shipment?.ntmHonestSignSum ?? undefined,
-      goodsCount: shipment?.goodsCount ?? undefined,
-      enteredIn1c: shipment?.enteredIn1c ?? false,
-      sentToClient: shipment?.sentToClient ?? false,
-      additionalCheckResponseDeadline: dateValue(shipment?.additionalCheckResponseDeadline ?? null),
-      additionalCheckResponseDeadline60Days: dateValue(shipment?.additionalCheckResponseDeadline60Days ?? null),
-      actualControl: shipment?.actualControl ?? false,
-      anosovDistributed: shipment?.anosovDistributed ?? false,
-      managerComment: shipment?.managerComment,
-    });
-  }, [form, open, shipment]);
-
-  const options = useMemo(
-    () => ({
-      clients: referenceData.chineseClients.map((item) => ({ value: item.id, label: item.label })),
-      companies: referenceData.companies.map((item) => ({ value: item.id, label: item.label })),
-      contracts: referenceData.contracts
-        .filter((item) => selectedCompanyId && item.companyIds.includes(selectedCompanyId))
-        .map((item) => ({ value: item.id, label: item.label })),
-      warehouses: referenceData.customsWarehouses.map((item) => ({ value: item.id, label: item.label })),
-    }),
-    [referenceData, selectedCompanyId],
-  );
-
-  const selectCompany = (companyId: string): void => {
-    const contractId = form.getFieldValue('contractId');
-    if (
-      contractId &&
-      !referenceData.contracts.some((contract) => contract.id === contractId && contract.companyIds.includes(companyId))
-    ) {
-      form.setFieldValue('contractId', undefined);
-    }
-  };
-
-  const save = async (): Promise<void> => {
-    try {
-      const values = await form.validateFields();
-      setSaving(true);
-      setError(null);
-      const input: ShipmentMutationInput = {
-        ...values,
-        status: values.status !== (shipment?.status || DEFAULT_LOGISTICS_STATUS) ? values.status : undefined,
-        customsWarehouseStorageDate: dateString(values.customsWarehouseStorageDate),
-        additionalCheckResponseDeadline: dateString(values.additionalCheckResponseDeadline),
-        additionalCheckResponseDeadline60Days: dateString(values.additionalCheckResponseDeadline60Days),
-      };
-      if (shipment) {
-        await service.updateShipment(shipment.id, input);
-        setHistoryRevision((current) => current + 1);
-        await onSaved(null);
-      } else {
-        await onSaved(await service.createShipment(input));
-      }
-    } catch (reason) {
-      if (isFormValidationError(reason)) {
-        return;
-      }
-      setError(apiErrorMessage(reason, 'Не удалось сохранить поставку'));
-    } finally {
-      setSaving(false);
-    }
-  };
+export function ShipmentFormModal(props: ShipmentFormOptions) {
+  const { open, shipment, service, canSave } = props;
+  const { form, selectedCompanyId, options, selectCompany, save, cancel, saving, error, historyRevision } =
+    useShipmentForm(props);
+  const disabled = !canSave || saving;
 
   const generalFields = (
     <Row gutter={16}>
@@ -230,7 +77,7 @@ export function ShipmentFormModal({
           <Select
             allowClear
             showSearch
-            disabled={!selectedCompanyId}
+            disabled={disabled || !selectedCompanyId}
             optionFilterProp="label"
             options={options.contracts}
             notFoundContent={selectedCompanyId ? 'У компании нет доступных контрактов' : 'Сначала выберите компанию'}
@@ -344,13 +191,17 @@ export function ShipmentFormModal({
       okText="Сохранить"
       cancelText="Отмена"
       confirmLoading={saving}
-      okButtonProps={{ disabled: !canSave }}
+      okButtonProps={{ disabled }}
+      cancelButtonProps={{ disabled: saving }}
+      closable={!saving}
+      maskClosable={!saving}
+      keyboard={!saving}
       onOk={save}
-      onCancel={onClose}
+      onCancel={cancel}
       destroyOnClose
     >
       {error ? <div className="lc-logistics-error">{error}</div> : null}
-      <Form form={form} layout="vertical" disabled={!canSave}>
+      <Form form={form} layout="vertical" disabled={disabled}>
         <Tabs
           items={[
             { key: 'general', label: 'Основное', children: generalFields },
