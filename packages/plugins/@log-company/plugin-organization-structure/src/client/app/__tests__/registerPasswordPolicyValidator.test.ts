@@ -16,10 +16,11 @@ describe('registerPasswordPolicyValidator', () => {
     const t = vi.fn(() => 'Use a strong password');
     registerPasswordPolicyValidator(t);
     const passwordRule = getValidateRules().password;
+    const validate = (value: string) => passwordRule(value, {}, {}, (message) => message);
 
-    expect(passwordRule('1234', {})).toBe('Use a strong password');
-    expect(passwordRule('StrongPass1!', {})).toBe(true);
-    expect(passwordRule('', {})).toBe('');
+    expect(validate('1234')).toBe('Use a strong password');
+    expect(validate('StrongPass1!')).toBe(true);
+    expect(validate('')).toBe('');
     expect(t).toHaveBeenCalledWith('validation.passwordPolicy');
   });
 });

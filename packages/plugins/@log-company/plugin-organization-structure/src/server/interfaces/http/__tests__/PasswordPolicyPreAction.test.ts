@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { Context, Next } from '@nocobase/actions';
+import type { Context } from '@nocobase/actions';
 import { describe, expect, it, vi } from 'vitest';
 import { PasswordPolicyPreAction } from '../PasswordPolicyPreAction';
 
@@ -31,7 +31,7 @@ describe('PasswordPolicyPreAction', () => {
   const preAction = new PasswordPolicyPreAction();
 
   it.each(['create', 'update'])('checks the entire batch before users:%s', async (action) => {
-    const next = vi.fn<Next>();
+    const next = vi.fn(async () => undefined);
     const rows = [{ nickname: 'Employee' }, { password: 'StrongPass1!' }];
     await expect(
       preAction.handle(createContext('users', action, [...rows, { password: '1234' }]), next),
@@ -48,7 +48,7 @@ describe('PasswordPolicyPreAction', () => {
     ['users', 'create', { password: '1234' }],
     ['users', 'update', { password: '1234' }],
   ])('blocks a weak password for %s:%s', async (resourceName, actionName, values) => {
-    const next = vi.fn<Next>();
+    const next = vi.fn(async () => undefined);
 
     await expect(preAction.handle(createContext(resourceName, actionName, values), next)).rejects.toMatchObject({
       status: 422,
@@ -58,7 +58,7 @@ describe('PasswordPolicyPreAction', () => {
   });
 
   it('allows a compliant password', async () => {
-    const next = vi.fn<Next>();
+    const next = vi.fn(async () => undefined);
 
     await preAction.handle(createContext('auth', 'resetPassword', { password: 'StrongPass1!' }), next);
 
@@ -66,7 +66,7 @@ describe('PasswordPolicyPreAction', () => {
   });
 
   it('does not require a password on user updates that do not change it', async () => {
-    const next = vi.fn<Next>();
+    const next = vi.fn(async () => undefined);
 
     await preAction.handle(createContext('users', 'update', { nickname: 'New name' }), next);
 
@@ -74,7 +74,7 @@ describe('PasswordPolicyPreAction', () => {
   });
 
   it('leaves unrelated actions unchanged', async () => {
-    const next = vi.fn<Next>();
+    const next = vi.fn(async () => undefined);
 
     await preAction.handle(createContext('departments', 'create', { title: 'Operations' }), next);
 

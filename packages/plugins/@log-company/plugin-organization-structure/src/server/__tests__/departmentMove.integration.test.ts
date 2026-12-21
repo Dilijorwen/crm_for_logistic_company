@@ -103,7 +103,7 @@ describe.runIf(runPostgresIntegration)('organization structure PostgreSQL integr
     });
 
     expect(response.status).toBe(422);
-    const reloaded = (await repository.findOne({ filterByTk: root.id })) as unknown as DepartmentModel;
+    const reloaded = (await repository.findOne({ filterByTk: String(root.id) })) as unknown as DepartmentModel;
     expect(reloaded.parentId).toBeNull();
     expect(app.db.getCollection('organization_departments')).toBeUndefined();
     expect(app.db.getCollection('employees')).toBeUndefined();
@@ -123,7 +123,7 @@ describe.runIf(runPostgresIntegration)('organization structure PostgreSQL integr
     });
 
     expect(response.status).toBe(200);
-    const reloaded = (await repository.findOne({ filterByTk: child.id })) as unknown as DepartmentModel;
+    const reloaded = (await repository.findOne({ filterByTk: String(child.id) })) as unknown as DepartmentModel;
     expect(String(reloaded.parentId)).toBe(String(secondRoot.id));
   });
 
@@ -157,7 +157,7 @@ describe.runIf(runPostgresIntegration)('organization structure PostgreSQL integr
     expect(operations?.members?.map((member) => String(member.id))).toContain(String(user.id));
     expect(operations?.owners?.map((owner) => String(owner.id))).toContain(String(user.id));
     const renamed = (await app.db.getRepository('departments').findOne({
-      filterByTk: department.id,
+      filterByTk: String(department.id),
     })) as unknown as DepartmentModel;
     expect(renamed.title).toBe('Operations renamed');
 
@@ -245,7 +245,7 @@ describe.runIf(runPostgresIntegration)('organization structure PostgreSQL integr
     const createdUser = strongResponse.body.data as unknown as UserModel;
     const storedUser = (await app.db
       .getRepository('users')
-      .findOne({ filterByTk: createdUser.id })) as unknown as UserModel;
+      .findOne({ filterByTk: String(createdUser.id) })) as unknown as UserModel;
     const passwordField = app.db.getCollection('users').getField<PasswordField>('password');
     expect(await passwordField.verify(strongPassword, storedUser.password)).toBe(true);
   });

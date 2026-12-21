@@ -36,6 +36,7 @@ describe('hideSignUpLink', () => {
 
     hideSignUpLink(components);
     const SignInForm = components.SignInForm;
+    if (!SignInForm) throw new Error('Форма входа не зарегистрирована');
     renderToStaticMarkup(<SignInForm authenticator={authenticator} />);
 
     expect(signInForm.mock.calls[0][0].authenticator).toEqual({

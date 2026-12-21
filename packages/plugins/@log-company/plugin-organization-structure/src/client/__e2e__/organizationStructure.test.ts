@@ -32,6 +32,25 @@ const sessionHeaders = async (page: Page): Promise<Record<string, string>> => {
   };
 };
 
+async function checkAsRole(page: Page, roleName: string, verify: () => Promise<void>) {
+  // mockRole changes the server default and the NocoBase fixture reuses the same page across tests.
+  const headers = await sessionHeaders(page);
+  const initialRole = headers['X-Role'];
+  const response = await page.request.post('/api/users:setDefaultRole', {
+    headers,
+    data: { roleName: initialRole },
+  });
+  expect(response.ok()).toBe(true);
+  const setRole = (name: string) => page.evaluate((role) => localStorage.setItem('NOCOBASE_ROLE', role), name);
+  try {
+    await setRole(roleName);
+    await page.reload();
+    await verify();
+  } finally {
+    await setRole(initialRole);
+  }
+}
+
 const createDepartment = async (page: Page, title: string, parentId: string | number | null = null) => {
   const response = await page.request.post('/api/departments:create', {
     data: { parentId, title },
@@ -339,24 +358,23 @@ test.describe('Organization structure', () => {
         },
       ],
     });
-    await page.evaluate((roleName) => localStorage.setItem('NOCOBASE_ROLE', roleName), role.name);
-    await page.reload();
+    await checkAsRole(page, role.name, async () => {
+      await expect(page.getByRole('heading', { name: 'Organization structure' })).toBeVisible();
+      await expect(page.getByText(departmentTitle, { exact: true })).toHaveCount(2);
+      await expect(page.getByRole('button', { name: 'Create root department' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: `Add child department: ${departmentTitle}` })).toHaveCount(0);
 
-    await expect(page.getByRole('heading', { name: 'Organization structure' })).toBeVisible();
-    await expect(page.getByText(departmentTitle, { exact: true })).toHaveCount(2);
-    await expect(page.getByRole('button', { name: 'Create root department' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: `Add child department: ${departmentTitle}` })).toHaveCount(0);
-
-    await departmentCard(page, departmentTitle)
-      .getByRole('button', { name: `Actions ${departmentTitle}` })
-      .click();
-    await expect(page.getByRole('menuitem', { name: 'Show all' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Edit department' })).toHaveCount(0);
-    await expect(page.getByRole('menuitem', { name: 'Add child department' })).toHaveCount(0);
-    await expect(page.getByRole('menuitem', { name: 'Assign or change manager' })).toHaveCount(0);
-    await expect(page.getByRole('menuitem', { name: 'Add employees' })).toHaveCount(0);
-    await expect(page.getByRole('menuitem', { name: 'Move department' })).toHaveCount(0);
-    await expect(page.getByRole('menuitem', { name: 'Delete department' })).toHaveCount(0);
+      await departmentCard(page, departmentTitle)
+        .getByRole('button', { name: `Actions ${departmentTitle}` })
+        .click();
+      await expect(page.getByRole('menuitem', { name: 'Show all' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Edit department' })).toHaveCount(0);
+      await expect(page.getByRole('menuitem', { name: 'Add child department' })).toHaveCount(0);
+      await expect(page.getByRole('menuitem', { name: 'Assign or change manager' })).toHaveCount(0);
+      await expect(page.getByRole('menuitem', { name: 'Add employees' })).toHaveCount(0);
+      await expect(page.getByRole('menuitem', { name: 'Move department' })).toHaveCount(0);
+      await expect(page.getByRole('menuitem', { name: 'Delete department' })).toHaveCount(0);
+    });
   });
 
   test('uses the standard users and departments system permissions for an HR role', async ({ page, mockRole }) => {
@@ -369,21 +387,20 @@ test.describe('Organization structure', () => {
       allowNewMenu: true,
       snippets: ['pm.users', 'pm.departments'],
     });
-    await page.evaluate((roleName) => localStorage.setItem('NOCOBASE_ROLE', roleName), role.name);
-    await page.reload();
+    await checkAsRole(page, role.name, async () => {
+      await expect(page.getByRole('heading', { name: 'Organization structure' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Create root department' })).toBeVisible();
+      await expect(page.getByRole('button', { name: `Add child department: ${departmentTitle}` })).toBeVisible();
 
-    await expect(page.getByRole('heading', { name: 'Organization structure' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Create root department' })).toBeVisible();
-    await expect(page.getByRole('button', { name: `Add child department: ${departmentTitle}` })).toBeVisible();
-
-    await departmentCard(page, departmentTitle)
-      .getByRole('button', { name: `Actions ${departmentTitle}` })
-      .click();
-    await expect(page.getByRole('menuitem', { name: 'Edit department' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Add child department' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Assign or change manager' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Add employees' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Move department' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Delete department' })).toBeVisible();
+      await departmentCard(page, departmentTitle)
+        .getByRole('button', { name: `Actions ${departmentTitle}` })
+        .click();
+      await expect(page.getByRole('menuitem', { name: 'Edit department' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Add child department' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Assign or change manager' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Add employees' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Move department' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Delete department' })).toBeVisible();
+    });
   });
 });
