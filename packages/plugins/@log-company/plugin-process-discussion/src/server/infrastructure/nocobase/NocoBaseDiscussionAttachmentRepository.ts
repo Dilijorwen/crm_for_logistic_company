@@ -9,7 +9,7 @@
 
 import type { Model, Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
-import { PROCESS_DISCUSSION_ATTACHMENT_PURPOSE_FIELD } from '../../../shared/processDiscussionAttachments';
+import { asRecord, PROCESS_DISCUSSION_ATTACHMENT_PURPOSE_FIELD } from '../../../shared/processDiscussionAttachments';
 import type {
   DiscussionAttachmentRecord,
   DiscussionAttachmentRepository,
@@ -46,7 +46,7 @@ export class NocoBaseDiscussionAttachmentRepository implements DiscussionAttachm
     if (!model) {
       return null;
     }
-    const metadata = this.asRecord(model.get('meta'));
+    const metadata = asRecord(model.get('meta'));
     return {
       id: String(model.get('id')),
       createdById: this.optionalIdentifier(model.get('createdById')),
@@ -121,12 +121,6 @@ export class NocoBaseDiscussionAttachmentRepository implements DiscussionAttachm
 
   private optionalIdentifier(value: unknown): string | null {
     return value === null || value === undefined || value === '' ? null : String(value);
-  }
-
-  private asRecord(value: unknown): Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
   }
 
   private asTransaction(transaction: DiscussionAttachmentTransaction): Transaction {

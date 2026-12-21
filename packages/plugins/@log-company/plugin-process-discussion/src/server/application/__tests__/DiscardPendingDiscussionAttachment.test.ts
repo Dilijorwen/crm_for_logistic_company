@@ -31,16 +31,13 @@ function dependencies(record: DiscussionAttachmentRecord | null = attachment()) 
   const findById = vi.fn().mockResolvedValue(record);
   const isReferenced = vi.fn().mockResolvedValue(false);
   const deleteById = vi.fn().mockResolvedValue(undefined);
-  const withTransaction = vi.fn(async <T>(work: (currentTransaction: DiscussionAttachmentTransaction) => Promise<T>) =>
-    work(transaction),
-  );
   const repository: DiscussionAttachmentRepository = {
-    withTransaction,
+    withTransaction: (work) => work(transaction),
     findById,
     isReferenced,
     deleteById,
   };
-  return { repository, withTransaction, findById, isReferenced, deleteById };
+  return { repository, findById, isReferenced, deleteById };
 }
 
 describe('DiscardPendingDiscussionAttachment', () => {

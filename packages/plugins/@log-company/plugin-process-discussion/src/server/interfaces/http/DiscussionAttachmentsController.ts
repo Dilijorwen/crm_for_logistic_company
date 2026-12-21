@@ -9,6 +9,7 @@
 
 import type { Context, Next } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
+import { asRecord } from '../../../shared/processDiscussionAttachments';
 import type { DiscardPendingDiscussionAttachment } from '../../application/DiscardPendingDiscussionAttachment';
 import type { DiscussionLogger } from '../../application/ports/DiscussionLogger';
 import {
@@ -74,12 +75,12 @@ export class DiscussionAttachmentsController {
   }
 
   private values(context: Context): Record<string, unknown> {
-    const request = this.asRecord(context.request);
+    const request = asRecord(context.request);
     return {
-      ...this.asRecord(request.body),
-      ...this.asRecord(context.action?.params?.values),
-      ...this.asRecord(context.action?.params),
-      ...this.asRecord(context.query),
+      ...asRecord(request.body),
+      ...asRecord(context.action?.params?.values),
+      ...asRecord(context.action?.params),
+      ...asRecord(context.query),
     };
   }
 
@@ -123,11 +124,5 @@ export class DiscussionAttachmentsController {
       ATTACHMENT_IN_USE: 'Вложение уже прикреплено к записи.',
     };
     return messages[code];
-  }
-
-  private asRecord(value: unknown): Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
   }
 }

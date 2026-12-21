@@ -19,8 +19,8 @@ import { RunDiscussionController } from '../RunDiscussionController';
 
 type Action = (ctx: RunDiscussionContext, next: Next) => Promise<void>;
 
-function setup(params: Record<string, string[]>) {
-  const define = vi.fn<(resource: { actions: { create: Action; list: Action } }) => void>();
+function setup(params: Partial<Record<'fields' | 'whitelist' | 'blacklist', string[]>>) {
+  const define = vi.fn<[resource: { actions: { create: Action; list: Action } }], void>();
   const plugin = { app: { resourceManager: { use: vi.fn(), define }, acl: { allow: vi.fn() } } };
   const write = { execute: vi.fn() };
   const discussion = {
@@ -41,7 +41,7 @@ function setup(params: Record<string, string[]>) {
           throw Object.assign(new Error(), { status });
         },
       } as unknown as RunDiscussionContext,
-      vi.fn<Next>(),
+      vi.fn(async () => undefined),
     );
   const submit = (text: string, attachmentIds: string[]) =>
     create(
@@ -52,7 +52,7 @@ function setup(params: Record<string, string[]>) {
           throw Object.assign(new Error(), { status });
         },
       } as unknown as RunDiscussionContext,
-      vi.fn<Next>(),
+      vi.fn(async () => undefined),
     );
   return { submit, write, read, discussion };
 }

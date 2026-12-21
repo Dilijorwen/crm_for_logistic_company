@@ -9,3 +9,7 @@
 
 export const PROCESS_DISCUSSION_ATTACHMENT_PURPOSE_FIELD = 'attachmentPurpose';
 export const PROCESS_DISCUSSION_ATTACHMENT_PURPOSE = 'process-discussion';
+
+export function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
