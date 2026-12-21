@@ -11,16 +11,12 @@ import { randomBytes } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Context } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
-import type { ArchiveDownloadRequest } from '../../../contracts/documentArchive';
+import type { ArchiveDownloadRequest, DownloadProgress } from '../../../contracts/documentArchive';
 import type { PreviewSource } from '../../application/PreviewDocument';
 import { downloadIdentity } from './ArchiveReviews';
 import type { DocumentActor } from '../../application/ports/ProcessDocumentsRepository';
 
-export interface DownloadProgress {
-  status: 'pending' | 'started' | 'done' | 'failed';
-  skipped: number;
-  message?: string;
-}
+export type { DownloadProgress } from '../../../contracts/documentArchive';
 
 interface Download {
   selection: ArchiveDownloadRequest | PreviewSource;

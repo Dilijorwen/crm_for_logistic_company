@@ -13,6 +13,12 @@ export interface ArchiveTarget {
   snapshot?: string;
 }
 
+export interface DownloadProgress {
+  status: 'pending' | 'started' | 'done' | 'failed';
+  skipped: number;
+  message?: string;
+}
+
 export interface ArchiveTotals {
   available: number;
   blocked: number;

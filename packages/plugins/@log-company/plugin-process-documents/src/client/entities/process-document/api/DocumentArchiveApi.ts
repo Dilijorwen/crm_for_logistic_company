@@ -8,7 +8,12 @@
  */
 
 import type { APIClient } from '@nocobase/client';
-import type { ArchiveContents, ArchiveDownloadRequest, ArchiveTarget } from '../../../../contracts/documentArchive';
+import type {
+  ArchiveContents,
+  ArchiveDownloadRequest,
+  ArchiveTarget,
+  DownloadProgress,
+} from '../../../../contracts/documentArchive';
 import type { DocumentIdentifier } from '../../../../contracts/processDocuments';
 import { getDocumentErrorText } from '../lib/errorText';
 
@@ -22,12 +27,6 @@ export type DocumentDownloadSource =
       attachmentId: DocumentIdentifier;
     }
   | { source: 'attachment'; collection: string; recordId: DocumentIdentifier; attachmentId: DocumentIdentifier };
-
-interface DownloadStatus {
-  status: 'pending' | 'started' | 'done' | 'failed';
-  skipped: number;
-  message?: string;
-}
 
 type Notice = (text: string) => void;
 
@@ -109,9 +108,9 @@ function submitDownload(client: APIClient, url: string, ticket: string, failed: 
   // Removing the frame before the headers arrive silently cancels the download.
   async function checkStatus() {
     if (stopped || !frame.isConnected) return;
-    let result: DownloadStatus;
+    let result: DownloadProgress;
     try {
-      const { data } = await client.request<{ data: DownloadStatus }>({
+      const { data } = await client.request<{ data: DownloadProgress }>({
         url: 'processDocuments:downloadStatus',
         method: 'post',
         data: { ticket },

@@ -51,6 +51,18 @@ const root = {
 const contents = { data: { data: { root, filename: 'Компания.zip' } } };
 const submit = () => screen.getByRole('button', { name: 'Скачать' });
 
+function treeRow(label: HTMLElement) {
+  const row = label.closest('.ant-tree-treenode');
+  if (!row) throw new Error(`Не найдена строка архива «${label.textContent}»`);
+  return row;
+}
+
+function clickTreeControl(row: Element, control: 'switcher' | 'checkbox') {
+  const button = row.querySelector('.ant-tree-' + control);
+  if (!button) throw new Error(`В строке архива отсутствует элемент ${control}`);
+  fireEvent.click(button);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   client.request.mockReset();
@@ -75,10 +87,10 @@ it('выбирает только доступные файлы и скачив�
   fireEvent.click(all);
   expect(submit()).toBeDisabled();
   fireEvent.click(all);
-  const row = screen.getByText('ВЭД').closest('.ant-tree-treenode');
-  fireEvent.click(row.querySelector('.ant-tree-switcher'));
-  const child = (await screen.findByText('Скан.jpg')).closest('.ant-tree-treenode');
-  fireEvent.click(child.querySelector('.ant-tree-checkbox'));
+  const row = treeRow(screen.getByText('ВЭД'));
+  clickTreeControl(row, 'switcher');
+  const child = treeRow(await screen.findByText('Скан.jpg'));
+  clickTreeControl(child, 'checkbox');
   expect(await screen.findByText(/46 Б до сжатия/)).toBeVisible();
   expect(row.querySelector('.ant-tree-checkbox-indeterminate')).toBeTruthy();
   fireEvent.click(submit());
@@ -151,7 +163,7 @@ it('выбирает 20 ГБ одной отметкой и сохраняет �
   render(<DocumentArchiveDialog path={path} close={vi.fn()} />);
   expect(await screen.findByText(/20.0 ГБ до сжатия/)).toBeInTheDocument();
   expect(submit()).toBeEnabled();
-  fireEvent.click(screen.getByText('Документ.pdf').closest('.ant-tree-treenode').querySelector('.ant-tree-checkbox'));
+  clickTreeControl(treeRow(screen.getByText('Документ.pdf')), 'checkbox');
   fireEvent.click(screen.getByText('Показать ещё'));
   expect(await screen.findByText('Второй.pdf')).toBeInTheDocument();
   expect(screen.getByText(/10.0 ГБ до сжатия/)).toBeInTheDocument();
@@ -180,11 +192,11 @@ it('получает вложенную страницу по ключу пап�
     .mockResolvedValueOnce({ data: { root: { ...root, children: [lazy] }, filename: 'Папка.zip' } })
     .mockResolvedValueOnce({ data: { root: branch, filename: 'Папка.zip' } });
   render(<DocumentArchiveDialog path={path} close={vi.fn()} />);
-  const row = (await screen.findByText('ВЭД')).closest('.ant-tree-treenode');
-  fireEvent.click(row.querySelector('.ant-tree-switcher'));
+  const row = treeRow(await screen.findByText('ВЭД'));
+  clickTreeControl(row, 'switcher');
   expect(await screen.findByText('Документ.pdf')).toBeInTheDocument();
   expect(client.request.mock.calls[1][0].data).toEqual({ path: [...path, 'folder:8'], offset: 0 });
-  fireEvent.click(row.querySelector('.ant-tree-checkbox'));
+  clickTreeControl(row, 'checkbox');
   expect(submit()).toBeDisabled();
 });
 

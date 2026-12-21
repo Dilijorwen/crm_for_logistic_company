@@ -11,13 +11,25 @@ import type { Context, Next } from '@nocobase/actions';
 import { Readable } from 'stream';
 import { unzipSync } from 'fflate';
 import { expect, it, vi } from 'vitest';
-import { archivePageSize, type ArchiveContents } from '../../../../contracts/documentArchive';
+import { archivePageSize, type ArchiveContents, type ArchiveNode } from '../../../../contracts/documentArchive';
 import { ProcessDocumentsController } from '../ProcessDocumentsController';
 import { documentZip } from '../../../infrastructure/storage/documentZip';
 import { archivePlan } from '../documentArchive';
 import type { ArchiveFile, ArchiveFolder } from '../../../application/ReadDocumentArchive';
 
 const target = { path: ['company:22'] };
+
+function folderContents(node: ArchiveNode) {
+  if (node.kind !== 'folder' || !node.children) throw new Error('В архиве ожидалась папка с содержимым.');
+  return node.children;
+}
+
+function firstFileId(root: ArchiveNode, folderIndex = 0) {
+  const folder = folderContents(root)[folderIndex];
+  const file = folderContents(folder)[0];
+  if (file?.kind !== 'file') throw new Error('Первый элемент папки должен быть файлом.');
+  return file.id;
+}
 
 async function unpack(stream: Readable) {
   const buffers: Uint8Array[] = [];
@@ -89,7 +101,7 @@ it('возвращает только метаданные и по выбору 
   expect(data.filename).toBe('Фирма.zip');
   expect(JSON.stringify(data)).not.toContain('secret');
   expect(download).not.toHaveBeenCalled();
-  const selected = [data.root.children[0].children[0].id];
+  const selected = [firstFileId(data.root)];
   const result = await call('downloadArchive', { ...target, selected });
   expect(result.headers['Content-Type']).toBe('application/zip');
   expect(result.headers['Content-Disposition']).toContain(encodeURIComponent('Фирма.zip'));
@@ -107,7 +119,8 @@ it('возвращает только метаданные и по выбору 
 it('проверяет запреты, устаревшие ключи и смену прав до открытия файлов', async () => {
   const { call, preview, download, rights, files } = fixture();
   const { root } = await preview();
-  const [yes, no] = root.children.map((node) => node.children?.[0]?.id);
+  const yes = firstFileId(root);
+  const no = firstFileId(root, 1);
   const request = (...selected: string[]) => call('downloadArchive', { ...target, selected });
   await expect(request(yes, no)).rejects.toMatchObject({ status: 403 });
   await expect(request(root.id)).rejects.toMatchObject({ status: 409 });
@@ -117,9 +130,9 @@ it('проверяет запреты, устаревшие ключи и сме
   rights.canDownload = true;
   files[0].fileSize = 20 * 1024 ** 3;
   const large = await preview();
-  expect(large.root.totals.bytes).toBe(20 * 1024 ** 3 + 10);
+  expect(large.root.totals?.bytes).toBe(20 * 1024 ** 3 + 10);
   await expect(request(yes)).rejects.toMatchObject({ status: 409 });
-  await expect(request(large.root.children[0].children[0].id)).resolves.toMatchObject({
+  await expect(request(firstFileId(large.root))).resolves.toMatchObject({
     headers: { 'Content-Type': 'application/zip' },
   });
   files.length = 0;
@@ -137,7 +150,7 @@ it('переиспользует список только у его владе�
   expect((await call('archiveContents', request)).body).toMatchObject({ root: { id: root.id } });
   expect((await preview()).root.id).not.toBe(root.id);
   await expect(
-    call('downloadArchive', { ...request, rootId: root.id, selected: [root.children[0].id] }),
+    call('downloadArchive', { ...request, rootId: root.id, selected: [folderContents(root)[0].id] }),
   ).rejects.toMatchObject({ status: 409 });
   expect(download).not.toHaveBeenCalled();
 });
@@ -163,7 +176,7 @@ it('при изменениях в папке оставляет только в
   root.children.reverse();
   expect(archivePlan.snapshot(root).id).toBe(snapshot.id);
   root.children = [file('new'), file('d'), file('c', 1, false), file('a'), file('b', 2)];
-  const plan = archivePlan.reconcile(root, snapshot, [snapshot.id], [snapshot.children[3].id], snapshot.id);
+  const plan = archivePlan.reconcile(root, snapshot, [snapshot.id], [folderContents(snapshot)[3].id], snapshot.id);
   expect(plan.skipped).toBe(2);
   expect(plan.entries.map((entry) => entry.path)).toEqual(['Папка/a.pdf']);
 });
@@ -201,7 +214,7 @@ it('пропускает пустые папки, очищает сегмент�
   };
   const plan = archivePlan.select(
     root,
-    archivePlan.describe(root).root.children.map((node) => node.id),
+    folderContents(archivePlan.describe(root).root).map((node) => node.id),
   );
   const result = await unpack(documentZip(plan.entries));
   expect(Object.keys(result)).toEqual(['_/Договор.PDF', '_/договор (2).pdf', '_/__x_z_evil']);
@@ -256,12 +269,13 @@ it('выбирает и снимает целые ветки, включая н�
   expect(page.totals).toMatchObject({ available: 10002, blocked: 1, files: 10002 });
   const next = archivePlan.describe(root, page.next).root;
   expect(next.id).toBe(page.id);
-  expect(next.children[0].title).toBe(archivePageSize + '.txt');
-  const plan = archivePlan.select(root, [page.id], [next.children[0].id], page.id);
+  const [first] = folderContents(next);
+  expect(first.title).toBe(archivePageSize + '.txt');
+  const plan = archivePlan.select(root, [page.id], [first.id], page.id);
   expect(plan.entries).toHaveLength(10001);
   expect(plan.entries.map((item) => item.path)).not.toContain('Архив/2.txt');
   expect(plan.entries.map((item) => item.path)).not.toContain('Архив/' + archivePageSize + '.txt');
-  expect(plan.entries.at(-1).path).toBe('Архив/10002.txt');
+  expect(plan.entries.at(-1)?.path).toBe('Архив/10002.txt');
   expect(children[0].open).not.toHaveBeenCalled();
   children[2].canDownload = true;
   expect(() => archivePlan.select(root, [page.id], [], page.id)).toThrow('Содержимое папки изменилось');
