@@ -8,12 +8,14 @@
  */
 
 import type { Plugin } from '@nocobase/server';
+import { QueryTypes } from 'sequelize';
 import type { ChatListItemDto, ChatRecord, LastChatMessageDto } from '../../../application/dto/ChatDto';
 import type { ChatRepository, CreateChatInput } from '../../../application/ports/ChatRepository';
 import type { TransactionContext } from '../../../application/ports/TransactionManager';
 import { parseSystemMessage } from '../../../domain/chat/SystemMessage';
 import type { ChatMessageType, ChatType } from '../../../domain/chat/ChatTypes';
 import { NocoBaseTransactionManager } from '../../nocobase/NocoBaseTransactionManager';
+import { UNREAD_MESSAGES_FOR_MEMBER } from './unreadMessages';
 
 interface ChatRow {
   id: string | number | bigint;
@@ -64,50 +66,31 @@ export class NocoBaseChatRepository implements ChatRepository {
   }
 
   async create(input: CreateChatInput, transaction: TransactionContext): Promise<ChatRecord> {
-    const [rows] = (await this.plugin.db.sequelize.query(
+    const [row] = await this.insertChat(input, transaction, 'strict');
+    return this.mapChat(row);
+  }
+
+  async createDirectIfAbsent(input: CreateChatInput, transaction: TransactionContext): Promise<ChatRecord | null> {
+    const [row] = await this.insertChat({ ...input, type: 'direct', title: null }, transaction, 'ifAbsent');
+    return row ? this.mapChat(row) : null;
+  }
+
+  private insertChat(input: CreateChatInput, transaction: TransactionContext, mode: 'strict' | 'ifAbsent') {
+    return this.plugin.db.sequelize.query<ChatRow>(
       `
         insert into chats
           (id, type, title, direct_key, created_by_id, created_at, updated_at, last_message_at, deleted_at)
         values
           (:id, :type, :title, :directKey, :createdById, :now, :now, null, null)
+        ${mode === 'ifAbsent' ? 'on conflict (direct_key) do nothing' : ''}
         returning *
       `,
       {
-        replacements: {
-          id: input.id,
-          type: input.type,
-          title: input.title,
-          directKey: input.directKey,
-          createdById: input.createdById,
-          now: input.now,
-        },
+        type: QueryTypes.SELECT,
+        replacements: { ...input },
         transaction: NocoBaseTransactionManager.asTransaction(transaction),
       },
-    )) as unknown as [ChatRow[], unknown];
-    return this.mapChat(rows[0]);
-  }
-
-  async createDirectIfAbsent(input: CreateChatInput, transaction: TransactionContext): Promise<ChatRecord | null> {
-    const [rows] = (await this.plugin.db.sequelize.query(
-      `
-        insert into chats
-          (id, type, title, direct_key, created_by_id, created_at, updated_at, last_message_at, deleted_at)
-        values
-          (:id, 'direct', null, :directKey, :createdById, :now, :now, null, null)
-        on conflict (direct_key) do nothing
-        returning *
-      `,
-      {
-        replacements: {
-          id: input.id,
-          directKey: input.directKey,
-          createdById: input.createdById,
-          now: input.now,
-        },
-        transaction: NocoBaseTransactionManager.asTransaction(transaction),
-      },
-    )) as unknown as [ChatRow[], unknown];
-    return rows[0] ? this.mapChat(rows[0]) : null;
+    );
   }
 
   async listForUser(userId: string): Promise<ChatListItemDto[]> {
@@ -168,14 +151,7 @@ export class NocoBaseChatRepository implements ChatRepository {
             when c.type = 'direct' then coalesce(other_member.user_id is null or other_member.left_at is not null, true)
             else false
           end as unavailable,
-          (
-            select count(*)
-            from chat_messages unread
-            where unread.chat_id = c.id
-              and unread.deleted_at is null
-              and unread.created_at > coalesce(current_member.last_read_at, current_member.joined_at)
-              and (unread.author_id is null or unread.author_id <> :userId)
-          ) as unread_count,
+          (select count(*) ${UNREAD_MESSAGES_FOR_MEMBER}) as unread_count,
           last_message.text as last_text,
           last_message.author_name as last_author_name,
           last_message.created_at as last_created_at,

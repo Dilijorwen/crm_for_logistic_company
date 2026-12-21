@@ -19,6 +19,7 @@ import { OwnershipTransferConflict } from '../../../application/HandleDeletedUse
 import type { TransactionContext } from '../../../application/ports/TransactionManager';
 import type { ChatMemberRole } from '../../../domain/chat/ChatTypes';
 import { NocoBaseTransactionManager } from '../../nocobase/NocoBaseTransactionManager';
+import { UNREAD_MESSAGES_FOR_MEMBER } from './unreadMessages';
 
 interface MemberRow {
   id: string | number | bigint;
@@ -36,38 +37,35 @@ export class NocoBaseChatMemberRepository implements ChatMemberRepository {
   constructor(private readonly plugin: Plugin) {}
 
   async create(input: CreateChatMemberInput, transaction: TransactionContext): Promise<ChatMemberDto> {
-    const [rows] = (await this.plugin.db.sequelize.query(
-      `
-        insert into chat_members
-          (id, chat_id, user_id, member_name, role, joined_at, left_at, last_read_at, is_muted)
-        values
-          (:id, :chatId, :userId, :memberName, :role, :joinedAt, null, :lastReadAt, false)
-        returning *
-      `,
-      {
-        replacements: { ...input },
-        transaction: NocoBaseTransactionManager.asTransaction(transaction),
-      },
-    )) as unknown as [MemberRow[], unknown];
-    return this.mapMember(rows[0]);
+    const [row] = await this.insertMember(input, transaction, 'strict');
+    return this.mapMember(row);
   }
 
   async createIfAbsent(input: CreateChatMemberInput, transaction: TransactionContext): Promise<ChatMemberDto | null> {
-    const [rows] = (await this.plugin.db.sequelize.query(
+    const [row] = await this.insertMember(input, transaction, 'ifAbsent');
+    return row ? this.mapMember(row) : null;
+  }
+
+  private insertMember(input: CreateChatMemberInput, transaction: TransactionContext, mode: 'strict' | 'ifAbsent') {
+    const conflict =
+      mode === 'ifAbsent'
+        ? 'on conflict (chat_id, user_id) where left_at is null and user_id is not null do nothing'
+        : '';
+    return this.plugin.db.sequelize.query<MemberRow>(
       `
         insert into chat_members
           (id, chat_id, user_id, member_name, role, joined_at, left_at, last_read_at, is_muted)
         values
           (:id, :chatId, :userId, :memberName, :role, :joinedAt, null, :lastReadAt, false)
-        on conflict (chat_id, user_id) where left_at is null and user_id is not null do nothing
+        ${conflict}
         returning *
       `,
       {
+        type: QueryTypes.SELECT,
         replacements: { ...input },
         transaction: NocoBaseTransactionManager.asTransaction(transaction),
       },
-    )) as unknown as [MemberRow[], unknown];
-    return rows[0] ? this.mapMember(rows[0]) : null;
+    );
   }
 
   async findMembership(
@@ -122,18 +120,11 @@ export class NocoBaseChatMemberRepository implements ChatMemberRepository {
     const [rows] = (await this.plugin.db.sequelize.query(
       `
         select count(*) as count
-        from chat_members member
-        join chats chat on chat.id = member.chat_id and chat.deleted_at is null
-        where member.user_id = :userId
-          and member.left_at is null
-          and exists (
-            select 1
-            from chat_messages message
-            where message.chat_id = member.chat_id
-              and message.deleted_at is null
-              and message.created_at > coalesce(member.last_read_at, member.joined_at)
-              and (message.author_id is null or message.author_id <> :userId)
-          )
+        from chat_members current_member
+        join chats chat on chat.id = current_member.chat_id and chat.deleted_at is null
+        where current_member.user_id = :userId
+          and current_member.left_at is null
+          and exists (select 1 ${UNREAD_MESSAGES_FOR_MEMBER})
       `,
       { replacements: { userId } },
     )) as unknown as [Array<{ count: string | number | bigint }>, unknown];

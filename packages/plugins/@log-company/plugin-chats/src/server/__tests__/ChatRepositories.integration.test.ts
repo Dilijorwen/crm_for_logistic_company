@@ -13,12 +13,17 @@ import { createMockServer, type MockServer } from '@nocobase/test';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatAccessService } from '../application/ChatAccessService';
+import { DeleteChatMessage } from '../application/DeleteChatMessage';
 import { HandleDeletedUser, OwnershipTransferConflict } from '../application/HandleDeletedUser';
 import chatMembersCollection from '../collections/chatMembers';
 import chatMessageAttachmentsCollection from '../collections/chatMessageAttachments';
 import chatMessagesCollection from '../collections/chatMessages';
 import chatsCollection from '../collections/chats';
-import { ChatAccessDeniedError } from '../domain/chat/ChatErrors';
+import {
+  ChatAccessDeniedError,
+  MessageAlreadyDeletedError,
+  MessageDeleteForbiddenError,
+} from '../domain/chat/ChatErrors';
 import { NocoBaseTransactionManager } from '../infrastructure/nocobase/NocoBaseTransactionManager';
 import { NocoBaseChatMemberRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatMemberRepository';
 import { NocoBaseChatMessageRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatMessageRepository';
@@ -131,7 +136,7 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
           },
           transaction,
         ),
-      ).resolves.toMatchObject({ id: '910011' });
+      ).resolves.toMatchObject({ id: '910011', type: 'direct', title: null });
       await expect(
         chats.createDirectIfAbsent(
           {
@@ -145,6 +150,22 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
           transaction,
         ),
       ).resolves.toBeNull();
+
+      const members = new NocoBaseChatMemberRepository(plugin);
+      const participant = {
+        id: '910021',
+        chatId: '910011',
+        userId: firstUserId,
+        memberName: 'First',
+        role: 'member' as const,
+        joinedAt: new Date('2026-07-17T03:00:00.000Z'),
+        lastReadAt: new Date('2026-07-17T03:00:00.000Z'),
+      };
+      await expect(members.createIfAbsent(participant, transaction)).resolves.toMatchObject({ id: participant.id });
+      const duplicate = { ...participant, id: '910022' };
+      await expect(members.createIfAbsent(duplicate, transaction)).resolves.toBeNull();
+      await members.markLeft(participant.id, participant.joinedAt, transaction);
+      await expect(members.createIfAbsent(duplicate, transaction)).resolves.toMatchObject({ id: duplicate.id });
     });
   });
 
@@ -316,6 +337,7 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
     });
     await expect(access.requireActiveMember('930001', '999999999')).rejects.toBeInstanceOf(ChatAccessDeniedError);
     await expect(members.countUnreadChats(firstUserId)).resolves.toBe(1);
+    await expect(chats.getListItem('930001', firstUserId)).resolves.toMatchObject({ unreadCount: 1 });
 
     const newestPage = await messages.list('930001', null, 1, firstUserId);
     expect(newestPage.map((message) => message.id)).toEqual(['930022']);
@@ -339,9 +361,16 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
       authorName: 'Second integration user',
       text: 'Second message',
     });
+    await expect(members.countUnreadChats(firstUserId)).resolves.toBe(1);
+    await expect(chats.getListItem('930001', firstUserId)).resolves.toMatchObject({ unreadCount: 1 });
+    await transactions.execute((transaction) =>
+      members.markRead('930001', firstUserId, new Date(newestPage[0].createdAt), transaction),
+    );
+    await expect(members.countUnreadChats(firstUserId)).resolves.toBe(0);
+    await expect(chats.getListItem('930001', firstUserId)).resolves.toMatchObject({ unreadCount: 0 });
   });
 
-  describe('group ownership during employee dismissal', () => {
+  describe('concurrent changes to a group', () => {
     const chatId = '950001';
     let ownerId: string;
     let chats: NocoBaseChatRepository;
@@ -391,6 +420,64 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
       );
     }
 
+    async function waitForBlockedTransaction(transaction: Transaction) {
+      await vi.waitFor(
+        async () => {
+          const [rows] = await app.db.sequelize.query(
+            'SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting',
+            { transaction },
+          );
+          expect(rows).toEqual([{ waiting: true }]);
+        },
+        { timeout: 5000 },
+      );
+    }
+
+    it('does not block a reader of the message while deletion waits for the chat lock', async () => {
+      const messages = new NocoBaseChatMessageRepository(plugin);
+      const action = new DeleteChatMessage(
+        new ChatAccessService(chats, members),
+        messages,
+        new NocoBaseTransactionManager(plugin),
+        { now: () => new Date() },
+      );
+      const messageId = '950021';
+      await app.db.sequelize.transaction(async (transaction) => {
+        await createGroup(transaction);
+        await messages.create(
+          {
+            id: messageId,
+            chatId,
+            authorId: ownerId,
+            authorName: 'Owner',
+            text: 'Сообщение',
+            messageType: 'text',
+            replyToMessageId: null,
+            createdAt: new Date(),
+          },
+          transaction,
+        );
+      });
+      await expect(action.execute(messageId, firstUserId)).rejects.toBeInstanceOf(MessageDeleteForbiddenError);
+      let deletion: Promise<unknown> | undefined;
+      try {
+        await app.db.sequelize.transaction(async (transaction) => {
+          await new ChatAccessService(chats, members).requireActiveMember(chatId, firstUserId, transaction);
+          deletion = action.execute(messageId, ownerId).catch((error: unknown) => error);
+          await waitForBlockedTransaction(transaction);
+          await app.db.sequelize.query('SELECT id FROM chat_messages WHERE id = :messageId FOR UPDATE NOWAIT', {
+            transaction,
+            replacements: { messageId },
+          });
+        });
+      } finally {
+        await deletion;
+      }
+      expect(await deletion).toBeUndefined();
+      await expect(messages.findById(messageId)).resolves.toMatchObject({ text: null, deletedById: ownerId });
+      await expect(action.execute(messageId, ownerId)).rejects.toBeInstanceOf(MessageAlreadyDeletedError);
+    });
+
     it('refuses dismissal when the concurrent group creation commits with this employee as sole owner', async () => {
       let dismissal: Promise<unknown> | undefined;
       await app.db.sequelize.transaction(async (transaction) => {
@@ -400,16 +487,7 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
           .destroy({ filterByTk: ownerId })
           .catch((error: unknown) => error);
         // Release the FK lock only after PostgreSQL confirms that the dismissal is waiting for this transaction.
-        await vi.waitFor(
-          async () => {
-            const [rows] = await app.db.sequelize.query(
-              'SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting',
-              { transaction },
-            );
-            expect(rows).toEqual([{ waiting: true }]);
-          },
-          { timeout: 5000 },
-        );
+        await waitForBlockedTransaction(transaction);
       });
       expect(await dismissal).toMatchObject({ status: 409 });
       await expect(new ChatAccessService(chats, members).requireManager(chatId, ownerId)).resolves.toMatchObject({
