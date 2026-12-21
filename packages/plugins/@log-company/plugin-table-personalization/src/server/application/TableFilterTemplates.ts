@@ -10,7 +10,7 @@
 import { record } from '../../shared/contracts';
 import type { FilterTemplateList, FilterTemplateOperation } from '../../shared/filterTemplates';
 import { effectiveSettings, parseIdentity, parseSettings } from '../domain/ColumnPreferences';
-import { restoreColumnSettings } from '../domain/RestoreColumnSettings';
+import { preferenceTarget } from './preferenceTarget';
 import {
   invalidTemplate,
   parseRevision,
@@ -56,32 +56,20 @@ export class TableFilterTemplates {
     const id = operation !== 'create' && operation !== 'list' ? parseTemplateId(values.id) : undefined;
     const revision = id ? parseRevision(values.revision) : undefined;
     const table = await this.configuration.authorize(identity);
-    const resizable = table.resizableColumnUids || table.columns.map((column) => column.uid);
+    const { owner, resizableColumnUids, restore } = preferenceTarget(table, this.userId);
     if (operation === 'list' && table.statusOptions?.length) {
       const templates = statusTemplateDrafts(table.statusOptions, table.columns, table.defaultSettings);
-      if (templates.length) {
-        const { instanceKey, instanceRootUid, tableUid } = table;
-        await this.repository.initialize({ userId: this.userId, instanceKey, instanceRootUid, tableUid }, templates);
-      }
+      if (templates.length) await this.repository.initialize(owner, templates);
     }
     if (submittedColumns && values.schemaSignature !== table.schemaSignature)
       throw new PersonalizationError('SCHEMA_CHANGED');
     if (filter && !table.canUseFilter(filter)) throw new FilterTemplateError('FORBIDDEN');
     if (operation === 'create' && name && filter && submittedColumns) {
       await this.repository.create({
-        userId: this.userId,
-        instanceKey: table.instanceKey,
-        instanceRootUid: table.instanceRootUid,
-        tableUid: table.tableUid,
+        ...owner,
         name,
         filter,
-        columnSettings: restoreColumnSettings(
-          submittedColumns,
-          null,
-          table.columns,
-          table.existingColumnUids,
-          resizable,
-        ),
+        columnSettings: restore(submittedColumns, null),
         revision: 1,
         ...(searchTerm !== undefined ? { searchTerm } : {}),
       });
@@ -95,17 +83,7 @@ export class TableFilterTemplates {
           ...(name ? { name } : {}),
           ...(filter ? { filter } : {}),
           ...(searchTerm !== undefined ? { searchTerm } : {}),
-          ...(submittedColumns
-            ? {
-                columnSettings: restoreColumnSettings(
-                  submittedColumns,
-                  template.columnSettings,
-                  table.columns,
-                  table.existingColumnUids,
-                  resizable,
-                ),
-              }
-            : {}),
+          ...(submittedColumns && { columnSettings: restore(submittedColumns, template.columnSettings) }),
           revision: template.revision + 1,
         };
       });
@@ -113,7 +91,7 @@ export class TableFilterTemplates {
     const templates = [];
     for (const template of await this.repository.list(table.instanceKey, this.userId)) {
       if (!table.canUseFilter(template.filter)) continue;
-      const columnSettings = effectiveSettings(template.columnSettings, table.columns, resizable);
+      const columnSettings = effectiveSettings(template.columnSettings, table.columns, resizableColumnUids);
       if (!columnSettings) throw new FilterTemplateError('INVALID_TEMPLATE');
       templates.push({
         id: template.id,

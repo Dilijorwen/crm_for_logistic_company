@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { TablePersonalization } from '../../shared/contracts';
+import type { ColumnSettings, TablePersonalization } from '../../shared/contracts';
 import {
   effectiveSettings,
   mergeSettings,
@@ -16,8 +16,8 @@ import {
   parseWidthChange,
 } from '../domain/ColumnPreferences';
 import { PersonalizationError } from '../domain/PersonalizationError';
-import type { PersonalizationRepository, PreferenceOwner, TableConfigurationGateway } from './ports';
-import { restoreColumnSettings } from '../domain/RestoreColumnSettings';
+import type { PersonalizationRepository, TableConfigurationGateway } from './ports';
+import { preferenceTarget } from './preferenceTarget';
 
 export class TablePersonalizations {
   constructor(
@@ -43,37 +43,22 @@ export class TablePersonalizations {
       throw new PersonalizationError('INVALID_SETTINGS');
     }
     const table = await this.configuration.authorize(identity);
-    const resizableColumnUids = table.resizableColumnUids || table.columns.map((column) => column.uid);
+    const { owner, resizableColumnUids, restore } = preferenceTarget(table, this.userId);
     const metadata = {
       columns: table.columns,
       schemaSignature: table.schemaSignature,
       ...(table.resizableColumnUids ? { resizableColumnUids } : {}),
     };
-    const owner: PreferenceOwner = {
-      userId: this.userId,
-      instanceKey: table.instanceKey,
-      instanceRootUid: table.instanceRootUid,
-      tableUid: table.tableUid,
-    };
     if (operation === 'reset') {
       await this.repository.reset(owner);
       return { ...metadata, settings: table.defaultSettings ?? null };
     }
-    const previous = await this.repository.find(owner);
-    let settings = previous;
+    let settings: ColumnSettings | null;
     if (submitted || change) {
       if (input.schemaSignature !== table.schemaSignature) throw new PersonalizationError('SCHEMA_CHANGED');
       if (change && !resizableColumnUids.includes(change.columnUid)) throw new PersonalizationError('FORBIDDEN');
       settings = await this.repository.update(owner, (current) => {
-        if (submitted && operation === 'restore') {
-          return restoreColumnSettings(
-            submitted,
-            current,
-            table.columns,
-            table.existingColumnUids,
-            resizableColumnUids,
-          );
-        }
+        if (submitted && operation === 'restore') return restore(submitted, current);
         if (submitted)
           return mergeSettings(submitted, current, table.columns, table.existingColumnUids, resizableColumnUids);
         const baseline = current ||
@@ -91,6 +76,8 @@ export class TablePersonalizations {
         else if (change) widths[change.columnUid] = change.width;
         return { ...baseline, columnWidths: widths };
       });
+    } else {
+      settings = await this.repository.find(owner);
     }
     return {
       ...metadata,

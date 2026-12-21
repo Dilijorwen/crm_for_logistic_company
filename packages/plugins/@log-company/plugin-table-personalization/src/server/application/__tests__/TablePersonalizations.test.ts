@@ -55,6 +55,22 @@ function fixture(userId = 'user-one', repository = new MemoryRepository()) {
 }
 
 describe('table personalization use cases', () => {
+  it('reads current settings inside the repository update only for all writes', async () => {
+    const { useCase, repository } = fixture();
+    const reads = vi.spyOn(repository, 'find');
+    const writes = vi.spyOn(repository, 'update');
+    await useCase.execute('save', { identity, settings, schemaSignature: signature });
+    await useCase.execute('restore', { identity, settings, schemaSignature: signature });
+    await useCase.execute('width', { identity, columnUid: 'first', width: 210, schemaSignature: signature });
+    expect(writes).toHaveBeenCalledTimes(3);
+    // This repository performs exactly one read within each update.
+    expect(reads).toHaveBeenCalledTimes(3);
+    await expect(useCase.execute('save', { identity, settings, schemaSignature: 'b'.repeat(64) })).rejects.toThrow(
+      'SCHEMA_CHANGED',
+    );
+    expect(reads).toHaveBeenCalledTimes(3);
+  });
+
   it('changes only widths, preserves layout and resets one width independently', async () => {
     const { useCase, repository } = fixture();
     await useCase.execute('save', { identity, settings, schemaSignature: signature });
