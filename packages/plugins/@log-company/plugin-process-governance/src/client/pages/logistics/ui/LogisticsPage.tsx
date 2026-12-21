@@ -8,13 +8,11 @@
  */
 
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useAPIClient } from '@nocobase/client';
 import { Alert, App, Button, Card, Empty, Flex, Input, Result, Select, Space, Spin, Typography } from 'antd';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LOGISTICS_STATUS_LABELS, LOGISTICS_STATUS_VALUES } from '../../../../shared/logistics';
 import { confirmWorkspaceDeletion, workspaceDeletionError } from '../../../entities/workspace-deletion';
 import { apiErrorMessage } from '../api/apiResponse';
-import { LogisticsService } from '../api/LogisticsService';
 import {
   buildLogisticsWorkItems,
   EMPTY_LOGISTICS_WORKSPACE_FILTERS,
@@ -23,21 +21,12 @@ import {
   type LogisticsWorkspaceView,
   type LogisticsWorkItem,
 } from '../model/workspace';
-import type { LogisticsReferenceData, ShipmentRecord, TransportRunRecord } from '../model/types';
-import { useLogisticsPermissions } from '../model/useLogisticsPermissions';
+import type { ShipmentRecord, TransportRunRecord } from '../model/types';
+import { emptyReferenceData, useWorkspaceServices } from '../model/useWorkspaceServices';
 import { LogisticsWorkspaceTable } from './LogisticsWorkspaceTable';
 import { RunModal } from './RunModal';
 import { ShipmentFormModal } from './ShipmentFormModal';
 import './styles.less';
-
-const EMPTY_REFERENCE_DATA: LogisticsReferenceData = {
-  chineseClients: [],
-  companies: [],
-  contracts: [],
-  customsWarehouses: [],
-  departureCities: [],
-  users: [],
-};
 
 const WORKSPACE_VIEW_OPTIONS: Array<{ value: LogisticsWorkspaceView; label: string }> = [
   { value: 'primary', label: 'Основной вид' },
@@ -47,13 +36,11 @@ const WORKSPACE_VIEW_OPTIONS: Array<{ value: LogisticsWorkspaceView; label: stri
 ];
 
 export function LogisticsPage() {
-  const api = useAPIClient();
-  const service = useMemo(() => new LogisticsService(api), [api]);
-  const permissions = useLogisticsPermissions();
+  const { api, service, permissions } = useWorkspaceServices();
   const { message, modal } = App.useApp();
   const isDeletingRun = useRef(false);
   const [runs, setRuns] = useState<TransportRunRecord[]>([]);
-  const [referenceData, setReferenceData] = useState<LogisticsReferenceData>(EMPTY_REFERENCE_DATA);
+  const [referenceData, setReferenceData] = useState(emptyReferenceData);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<LogisticsWorkspaceFilters>(EMPTY_LOGISTICS_WORKSPACE_FILTERS);

@@ -9,13 +9,13 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildLogisticsWorkItems, EMPTY_LOGISTICS_WORKSPACE_FILTERS, filterLogisticsWorkItems } from '../workspace';
+import { workspaceColumns } from '../workspaceColumns';
 import type { ShipmentRecord, TransportRunRecord } from '../types';
 
 function shipment(overrides: Partial<ShipmentRecord> = {}): ShipmentRecord {
   return {
     id: 'shipment-1',
     shipmentNumber: 450,
-    displayName: 'Поставка 450',
     status: 'clearance',
     chineseClient: { id: 'client-1', label: 'Wang Export' },
     chineseClients: [{ id: 'client-1', label: 'Wang Export' }],
@@ -66,6 +66,26 @@ function run(overrides: Partial<TransportRunRecord> = {}): TransportRunRecord {
 }
 
 describe('logistics workspace', () => {
+  it('keeps projected columns in the same display order as the full table', () => {
+    const all = workspaceColumns('all');
+    for (const view of ['primary', 'manager', 'declarant'] as const) {
+      const selected = workspaceColumns(view);
+      expect(selected.run).toEqual(all.run.filter((key) => selected.run.includes(key)));
+      expect(selected.shipment).toEqual(all.shipment.filter((key) => selected.shipment.includes(key)));
+    }
+    const declarant = workspaceColumns('declarant');
+    expect(declarant.run).toEqual(['runNumber', 'registrationNumber', 'declarants']);
+    expect(declarant.shipment.slice(-5)).toEqual([
+      'customsPaymentsAmount',
+      'ktcAmount',
+      'ntmHonestSignSum',
+      'additionalCheckResponseDeadline',
+      'additionalCheckResponseDeadline60Days',
+    ]);
+    expect(workspaceColumns('manager').shipment).toContain('managerComment');
+    expect(workspaceColumns('primary').shipment).not.toContain('managerComment');
+  });
+
   it('creates one work item for every shipment-to-run link and retains empty runs', () => {
     const items = buildLogisticsWorkItems([
       run({ shipments: [shipment({ id: 'shipment-1' }), shipment({ id: 'shipment-2' })] }),

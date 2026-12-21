@@ -17,6 +17,7 @@ import {
   type LogisticsStatus,
 } from '../../../../shared/logistics';
 import type { LogisticsWorkspaceView, LogisticsWorkItem } from '../model/workspace';
+import { workspaceColumns, type WorkspaceColumn } from '../model/workspaceColumns';
 
 interface LogisticsWorkspaceTableProps {
   items: LogisticsWorkItem[];
@@ -29,127 +30,6 @@ interface LogisticsWorkspaceTableProps {
   onDeleteRun: (item: LogisticsWorkItem) => void;
   onEditShipment: (item: LogisticsWorkItem) => void;
 }
-
-type ColumnKey =
-  | 'runNumber'
-  | 'registrationNumber'
-  | 'createdAt'
-  | 'departureCity'
-  | 'managers'
-  | 'declarants'
-  | 'parentRuns'
-  | 'shipmentNumber'
-  | 'chineseClient'
-  | 'company'
-  | 'status'
-  | 'invoiceNumber'
-  | 'invoiceValue'
-  | 'contract'
-  | 'customsScheme'
-  | 'customsWarehouse'
-  | 'customsWarehouseStorageDate'
-  | 'declarationNumber'
-  | 'applicationNumber'
-  | 'documentsInBadis'
-  | 'customsPaymentsAmount'
-  | 'ecoFee'
-  | 'ktcAmount'
-  | 'ntmCertificateGoods'
-  | 'ntmSkkGoods'
-  | 'ntmKfkGoods'
-  | 'ntmHonestSignGoods'
-  | 'ntmExportDeclarationRequired'
-  | 'ntmHonestSignSum'
-  | 'goodsCount'
-  | 'enteredIn1c'
-  | 'sentToClient'
-  | 'additionalCheckResponseDeadline'
-  | 'additionalCheckResponseDeadline60Days'
-  | 'actualControl'
-  | 'anosovDistributed'
-  | 'managerComment';
-
-const VIEW_COLUMNS: Record<LogisticsWorkspaceView, ColumnKey[]> = {
-  primary: [
-    'runNumber',
-    'registrationNumber',
-    'managers',
-    'declarants',
-    'shipmentNumber',
-    'chineseClient',
-    'status',
-    'declarationNumber',
-  ],
-  manager: [
-    'runNumber',
-    'registrationNumber',
-    'departureCity',
-    'managers',
-    'shipmentNumber',
-    'chineseClient',
-    'company',
-    'status',
-    'invoiceNumber',
-    'invoiceValue',
-    'managerComment',
-  ],
-  declarant: [
-    'runNumber',
-    'registrationNumber',
-    'declarants',
-    'shipmentNumber',
-    'chineseClient',
-    'status',
-    'customsScheme',
-    'customsWarehouse',
-    'declarationNumber',
-    'applicationNumber',
-    'additionalCheckResponseDeadline',
-    'additionalCheckResponseDeadline60Days',
-    'customsPaymentsAmount',
-    'ktcAmount',
-    'ntmHonestSignSum',
-  ],
-  all: [
-    'runNumber',
-    'registrationNumber',
-    'createdAt',
-    'departureCity',
-    'managers',
-    'declarants',
-    'parentRuns',
-    'shipmentNumber',
-    'chineseClient',
-    'company',
-    'status',
-    'invoiceNumber',
-    'invoiceValue',
-    'contract',
-    'customsScheme',
-    'customsWarehouse',
-    'customsWarehouseStorageDate',
-    'declarationNumber',
-    'applicationNumber',
-    'documentsInBadis',
-    'customsPaymentsAmount',
-    'ecoFee',
-    'ktcAmount',
-    'ntmCertificateGoods',
-    'ntmSkkGoods',
-    'ntmKfkGoods',
-    'ntmHonestSignGoods',
-    'ntmExportDeclarationRequired',
-    'ntmHonestSignSum',
-    'goodsCount',
-    'enteredIn1c',
-    'sentToClient',
-    'additionalCheckResponseDeadline',
-    'additionalCheckResponseDeadline60Days',
-    'actualControl',
-    'anosovDistributed',
-    'managerComment',
-  ],
-};
 
 function formatDate(value: string | null | undefined): string {
   if (!value) {
@@ -174,6 +54,196 @@ function shipmentValue(item: LogisticsWorkItem, value: string | number | null | 
   return item.shipment ? value ?? '—' : '—';
 }
 
+const columnDefinitions: Record<WorkspaceColumn, TableColumnsType<LogisticsWorkItem>[number]> = {
+  runNumber: { title: '№ ТС в CRM', width: 100, render: (_, item) => item.run.runNumber },
+  registrationNumber: {
+    title: 'Транспортное средство',
+    width: 145,
+    render: (_, item) => item.run.registrationNumber || '—',
+  },
+  createdAt: { title: 'Создан', width: 120, render: (_, item) => formatDate(item.run.createdAt) },
+  departureCity: {
+    title: 'Город отправления',
+    width: 180,
+    render: (_, item) => item.run.departureCity?.label || '—',
+  },
+  managers: { title: 'Менеджеры', width: 190, render: (_, item) => referenceNames(item.run.managers) },
+  declarants: { title: 'Декларанты', width: 190, render: (_, item) => referenceNames(item.run.declarants) },
+  parentRuns: {
+    title: 'Исходное ТС для реэкспорта',
+    width: 180,
+    render: (_, item) => referenceNames(item.run.parentRuns),
+  },
+  shipmentNumber: {
+    title: '№ поставки',
+    width: 120,
+    render: (_, item) => (item.shipment ? item.shipment.shipmentNumber : <Tag color="warning">Нет поставки</Tag>),
+  },
+  chineseClient: {
+    title: 'Китайские клиенты',
+    width: 190,
+    render: (_, item) => item.shipment?.chineseClients.map((client) => client.label).join(', ') || '—',
+  },
+  company: {
+    title: 'Наша компания',
+    width: 180,
+    render: (_, item) => item.shipment?.company?.label || '—',
+  },
+  status: {
+    title: 'Статус',
+    width: 180,
+    render: (_, item) =>
+      item.shipment ? (
+        <Tag color={LOGISTICS_STATUS_COLORS[item.shipment.status as LogisticsStatus]}>
+          {LOGISTICS_STATUS_LABELS[item.shipment.status as LogisticsStatus] || item.shipment.status}
+        </Tag>
+      ) : (
+        '—'
+      ),
+  },
+  invoiceNumber: {
+    title: 'Номер инвойса',
+    width: 160,
+    render: (_, item) => shipmentValue(item, item.shipment?.invoiceNumber),
+  },
+  invoiceValue: {
+    title: 'Стоимость инвойса',
+    width: 160,
+    align: 'right',
+    render: (_, item) => (item.shipment ? formatAmount(item.shipment.invoiceValue) : '—'),
+  },
+  contract: {
+    title: 'Контракт',
+    width: 160,
+    render: (_, item) => item.shipment?.contract?.label || '—',
+  },
+  customsScheme: {
+    title: 'Таможенная схема',
+    width: 150,
+    render: (_, item) => shipmentValue(item, item.shipment?.customsScheme),
+  },
+  customsWarehouse: {
+    title: 'СВХ',
+    width: 160,
+    render: (_, item) => item.shipment?.customsWarehouse?.label || '—',
+  },
+  customsWarehouseStorageDate: {
+    title: 'Дата СВХ',
+    width: 130,
+    render: (_, item) => (item.shipment ? formatDate(item.shipment.customsWarehouseStorageDate) : '—'),
+  },
+  declarationNumber: {
+    title: 'Номер ДТ',
+    width: 160,
+    render: (_, item) => shipmentValue(item, item.shipment?.declarationNumber),
+  },
+  applicationNumber: {
+    title: 'Номер заявления',
+    width: 160,
+    render: (_, item) => shipmentValue(item, item.shipment?.applicationNumber),
+  },
+  documentsInBadis: {
+    title: 'Документы в БАДИС',
+    width: 150,
+    render: (_, item) => (item.shipment ? formatBoolean(item.shipment.documentsInBadis) : '—'),
+  },
+  customsPaymentsAmount: {
+    title: 'Таможенные платежи',
+    width: 170,
+    align: 'right',
+    render: (_, item) => (item.shipment ? formatAmount(item.shipment.customsPaymentsAmount) : '—'),
+  },
+  ecoFee: {
+    title: 'Экосбор',
+    width: 130,
+    align: 'right',
+    render: (_, item) => (item.shipment ? formatAmount(item.shipment.ecoFee) : '—'),
+  },
+  ktcAmount: {
+    title: SHIPMENT_CUSTOMS_FIELD_LABELS.ktc_amount,
+    width: 130,
+    align: 'right',
+    render: (_, item) => (item.shipment ? formatAmount(item.shipment.ktcAmount) : '—'),
+  },
+  ntmCertificateGoods: {
+    title: 'сертификат',
+    width: 190,
+    ellipsis: true,
+    render: (_, item) => shipmentValue(item, item.shipment?.ntmCertificateGoods),
+  },
+  ntmSkkGoods: {
+    title: 'СКК',
+    width: 190,
+    ellipsis: true,
+    render: (_, item) => shipmentValue(item, item.shipment?.ntmSkkGoods),
+  },
+  ntmKfkGoods: {
+    title: 'КФК',
+    width: 190,
+    ellipsis: true,
+    render: (_, item) => shipmentValue(item, item.shipment?.ntmKfkGoods),
+  },
+  ntmHonestSignGoods: {
+    title: 'Честный знак',
+    width: 190,
+    ellipsis: true,
+    render: (_, item) => shipmentValue(item, item.shipment?.ntmHonestSignGoods),
+  },
+  ntmExportDeclarationRequired: {
+    title: 'Экспортная ДТ',
+    width: 170,
+    render: (_, item) => (item.shipment ? formatBoolean(item.shipment.ntmExportDeclarationRequired) : '—'),
+  },
+  ntmHonestSignSum: {
+    title: 'Сумма Честного знака',
+    width: 180,
+    align: 'right',
+    render: (_, item) => (item.shipment ? formatAmount(item.shipment.ntmHonestSignSum) : '—'),
+  },
+  goodsCount: {
+    title: 'Количество товаров',
+    width: 170,
+    align: 'right',
+    render: (_, item) => shipmentValue(item, item.shipment?.goodsCount),
+  },
+  enteredIn1c: {
+    title: 'Внесено в 1С',
+    width: 140,
+    render: (_, item) => (item.shipment ? formatBoolean(item.shipment.enteredIn1c) : '—'),
+  },
+  sentToClient: {
+    title: 'Отправлено клиенту',
+    width: 170,
+    render: (_, item) => (item.shipment ? formatBoolean(item.shipment.sentToClient) : '—'),
+  },
+  additionalCheckResponseDeadline: {
+    title: SHIPMENT_CUSTOMS_FIELD_LABELS.additional_check_response_deadline,
+    width: 250,
+    render: (_, item) => (item.shipment ? formatDate(item.shipment.additionalCheckResponseDeadline) : '—'),
+  },
+  additionalCheckResponseDeadline60Days: {
+    title: SHIPMENT_CUSTOMS_FIELD_LABELS.additional_check_response_deadline_60_days,
+    width: 250,
+    render: (_, item) => (item.shipment ? formatDate(item.shipment.additionalCheckResponseDeadline60Days) : '—'),
+  },
+  actualControl: {
+    title: 'Фактический контроль',
+    width: 170,
+    render: (_, item) => (item.shipment ? formatBoolean(item.shipment.actualControl) : '—'),
+  },
+  anosovDistributed: {
+    title: 'Распределено Аносовым',
+    width: 190,
+    render: (_, item) => (item.shipment ? formatBoolean(item.shipment.anosovDistributed) : '—'),
+  },
+  managerComment: {
+    title: 'Комментарий менеджера',
+    width: 250,
+    ellipsis: true,
+    render: (_, item) => shipmentValue(item, item.shipment?.managerComment),
+  },
+};
+
 export function LogisticsWorkspaceTable({
   items,
   view,
@@ -186,273 +256,9 @@ export function LogisticsWorkspaceTable({
   onEditShipment,
 }: LogisticsWorkspaceTableProps) {
   const columns = useMemo<TableColumnsType<LogisticsWorkItem>>(() => {
-    const selected = new Set(VIEW_COLUMNS[view]);
-    const has = (column: ColumnKey): boolean => selected.has(column);
-    const runColumns: TableColumnsType<LogisticsWorkItem> = [];
-    const shipmentColumns: TableColumnsType<LogisticsWorkItem> = [];
-
-    if (has('runNumber')) {
-      runColumns.push({ title: '№ ТС в CRM', width: 100, render: (_, item) => item.run.runNumber });
-    }
-    if (has('registrationNumber')) {
-      runColumns.push({
-        title: 'Транспортное средство',
-        width: 145,
-        render: (_, item) => item.run.registrationNumber || '—',
-      });
-    }
-    if (has('createdAt')) {
-      runColumns.push({ title: 'Создан', width: 120, render: (_, item) => formatDate(item.run.createdAt) });
-    }
-    if (has('departureCity')) {
-      runColumns.push({
-        title: 'Город отправления',
-        width: 180,
-        render: (_, item) => item.run.departureCity?.label || '—',
-      });
-    }
-    if (has('managers')) {
-      runColumns.push({ title: 'Менеджеры', width: 190, render: (_, item) => referenceNames(item.run.managers) });
-    }
-    if (has('declarants')) {
-      runColumns.push({ title: 'Декларанты', width: 190, render: (_, item) => referenceNames(item.run.declarants) });
-    }
-    if (has('parentRuns')) {
-      runColumns.push({
-        title: 'Исходное ТС для реэкспорта',
-        width: 180,
-        render: (_, item) => referenceNames(item.run.parentRuns),
-      });
-    }
-
-    if (has('shipmentNumber')) {
-      shipmentColumns.push({
-        title: '№ поставки',
-        width: 120,
-        render: (_, item) => (item.shipment ? item.shipment.shipmentNumber : <Tag color="warning">Нет поставки</Tag>),
-      });
-    }
-    if (has('chineseClient')) {
-      shipmentColumns.push({
-        title: 'Китайские клиенты',
-        width: 190,
-        render: (_, item) => item.shipment?.chineseClients.map((client) => client.label).join(', ') || '—',
-      });
-    }
-    if (has('company')) {
-      shipmentColumns.push({
-        title: 'Наша компания',
-        width: 180,
-        render: (_, item) => item.shipment?.company?.label || '—',
-      });
-    }
-    if (has('status')) {
-      shipmentColumns.push({
-        title: 'Статус',
-        width: 180,
-        render: (_, item) =>
-          item.shipment ? (
-            <Tag color={LOGISTICS_STATUS_COLORS[item.shipment.status as LogisticsStatus]}>
-              {LOGISTICS_STATUS_LABELS[item.shipment.status as LogisticsStatus] || item.shipment.status}
-            </Tag>
-          ) : (
-            '—'
-          ),
-      });
-    }
-    if (has('invoiceNumber')) {
-      shipmentColumns.push({
-        title: 'Номер инвойса',
-        width: 160,
-        render: (_, item) => shipmentValue(item, item.shipment?.invoiceNumber),
-      });
-    }
-    if (has('invoiceValue')) {
-      shipmentColumns.push({
-        title: 'Стоимость инвойса',
-        width: 160,
-        align: 'right',
-        render: (_, item) => (item.shipment ? formatAmount(item.shipment.invoiceValue) : '—'),
-      });
-    }
-    if (has('contract')) {
-      shipmentColumns.push({
-        title: 'Контракт',
-        width: 160,
-        render: (_, item) => item.shipment?.contract?.label || '—',
-      });
-    }
-    if (has('customsScheme')) {
-      shipmentColumns.push({
-        title: 'Таможенная схема',
-        width: 150,
-        render: (_, item) => shipmentValue(item, item.shipment?.customsScheme),
-      });
-    }
-    if (has('customsWarehouse')) {
-      shipmentColumns.push({
-        title: 'СВХ',
-        width: 160,
-        render: (_, item) => item.shipment?.customsWarehouse?.label || '—',
-      });
-    }
-    if (has('customsWarehouseStorageDate')) {
-      shipmentColumns.push({
-        title: 'Дата СВХ',
-        width: 130,
-        render: (_, item) => (item.shipment ? formatDate(item.shipment.customsWarehouseStorageDate) : '—'),
-      });
-    }
-    if (has('declarationNumber')) {
-      shipmentColumns.push({
-        title: 'Номер ДТ',
-        width: 160,
-        render: (_, item) => shipmentValue(item, item.shipment?.declarationNumber),
-      });
-    }
-    if (has('applicationNumber')) {
-      shipmentColumns.push({
-        title: 'Номер заявления',
-        width: 160,
-        render: (_, item) => shipmentValue(item, item.shipment?.applicationNumber),
-      });
-    }
-    if (has('documentsInBadis')) {
-      shipmentColumns.push({
-        title: 'Документы в БАДИС',
-        width: 150,
-        render: (_, item) => (item.shipment ? formatBoolean(item.shipment.documentsInBadis) : '—'),
-      });
-    }
-    if (has('customsPaymentsAmount')) {
-      shipmentColumns.push({
-        title: 'Таможенные платежи',
-        width: 170,
-        align: 'right',
-        render: (_, item) => (item.shipment ? formatAmount(item.shipment.customsPaymentsAmount) : '—'),
-      });
-    }
-    if (has('ecoFee')) {
-      shipmentColumns.push({
-        title: 'Экосбор',
-        width: 130,
-        align: 'right',
-        render: (_, item) => (item.shipment ? formatAmount(item.shipment.ecoFee) : '—'),
-      });
-    }
-    if (has('ktcAmount')) {
-      shipmentColumns.push({
-        title: SHIPMENT_CUSTOMS_FIELD_LABELS.ktc_amount,
-        width: 130,
-        align: 'right',
-        render: (_, item) => (item.shipment ? formatAmount(item.shipment.ktcAmount) : '—'),
-      });
-    }
-    if (has('ntmCertificateGoods')) {
-      shipmentColumns.push({
-        title: 'сертификат',
-        width: 190,
-        ellipsis: true,
-        render: (_, item) => shipmentValue(item, item.shipment?.ntmCertificateGoods),
-      });
-    }
-    if (has('ntmSkkGoods')) {
-      shipmentColumns.push({
-        title: 'СКК',
-        width: 190,
-        ellipsis: true,
-        render: (_, item) => shipmentValue(item, item.shipment?.ntmSkkGoods),
-      });
-    }
-    if (has('ntmKfkGoods')) {
-      shipmentColumns.push({
-        title: 'КФК',
-        width: 190,
-        ellipsis: true,
-        render: (_, item) => shipmentValue(item, item.shipment?.ntmKfkGoods),
-      });
-    }
-    if (has('ntmHonestSignGoods')) {
-      shipmentColumns.push({
-        title: 'Честный знак',
-        width: 190,
-        ellipsis: true,
-        render: (_, item) => shipmentValue(item, item.shipment?.ntmHonestSignGoods),
-      });
-    }
-    if (has('ntmExportDeclarationRequired')) {
-      shipmentColumns.push({
-        title: 'Экспортная ДТ',
-        width: 170,
-        render: (_, item) => (item.shipment ? formatBoolean(item.shipment.ntmExportDeclarationRequired) : '—'),
-      });
-    }
-    if (has('ntmHonestSignSum')) {
-      shipmentColumns.push({
-        title: 'Сумма Честного знака',
-        width: 180,
-        align: 'right',
-        render: (_, item) => (item.shipment ? formatAmount(item.shipment.ntmHonestSignSum) : '—'),
-      });
-    }
-    if (has('goodsCount')) {
-      shipmentColumns.push({
-        title: 'Количество товаров',
-        width: 170,
-        align: 'right',
-        render: (_, item) => shipmentValue(item, item.shipment?.goodsCount),
-      });
-    }
-    if (has('enteredIn1c')) {
-      shipmentColumns.push({
-        title: 'Внесено в 1С',
-        width: 140,
-        render: (_, item) => (item.shipment ? formatBoolean(item.shipment.enteredIn1c) : '—'),
-      });
-    }
-    if (has('sentToClient')) {
-      shipmentColumns.push({
-        title: 'Отправлено клиенту',
-        width: 170,
-        render: (_, item) => (item.shipment ? formatBoolean(item.shipment.sentToClient) : '—'),
-      });
-    }
-    for (const [key, title] of [
-      ['additionalCheckResponseDeadline', SHIPMENT_CUSTOMS_FIELD_LABELS.additional_check_response_deadline],
-      [
-        'additionalCheckResponseDeadline60Days',
-        SHIPMENT_CUSTOMS_FIELD_LABELS.additional_check_response_deadline_60_days,
-      ],
-    ] as const) {
-      if (!has(key)) continue;
-      shipmentColumns.push({
-        title,
-        width: 250,
-        render: (_, item) => (item.shipment ? formatDate(item.shipment[key]) : '—'),
-      });
-    }
-    if (has('actualControl')) {
-      shipmentColumns.push({
-        title: 'Фактический контроль',
-        width: 170,
-        render: (_, item) => (item.shipment ? formatBoolean(item.shipment.actualControl) : '—'),
-      });
-    }
-    if (has('anosovDistributed')) {
-      shipmentColumns.push({
-        title: 'Распределено Аносовым',
-        width: 190,
-        render: (_, item) => (item.shipment ? formatBoolean(item.shipment.anosovDistributed) : '—'),
-      });
-    }
-    if (has('managerComment')) {
-      shipmentColumns.push({
-        title: 'Комментарий менеджера',
-        width: 250,
-        ellipsis: true,
-        render: (_, item) => shipmentValue(item, item.shipment?.managerComment),
-      });
-    }
+    const selected = workspaceColumns(view);
+    const runColumns = selected.run.map((key) => ({ ...columnDefinitions[key] }));
+    const shipmentColumns = selected.shipment.map((key) => ({ ...columnDefinitions[key] }));
 
     return [
       { title: 'Транспортное средство', children: runColumns },
