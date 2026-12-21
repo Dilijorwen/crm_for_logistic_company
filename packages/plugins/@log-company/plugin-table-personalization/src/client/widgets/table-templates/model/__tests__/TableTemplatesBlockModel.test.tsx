@@ -31,6 +31,11 @@ function elements(node: React.ReactNode): React.ReactElement<{ children?: React.
   );
 }
 
+function setFilterAction(table: TableTemplatesBlockModel, filter: FilterActionModel, configured = true) {
+  filter.context.defineProperty('blockModel', { value: table });
+  table.subModels.actions = configured ? [filter] : [];
+}
+
 function fixture(withFilter = true) {
   const engine = new FlowEngine();
   const data: TablePersonalization = {
@@ -64,8 +69,7 @@ function fixture(withFilter = true) {
     flowEngine: engine,
     props: { position: 'left' },
   });
-  filter.context.defineProperty('blockModel', { value: table });
-  table.subModels.actions = withFilter ? [filter] : [];
+  setFilterAction(table, filter, withFilter);
   return { table, resource, filter, request, data, refresh };
 }
 
@@ -227,8 +231,7 @@ describe('table templates and column personalization integration', () => {
         flowEngine: filter.flowEngine,
         props: { position: 'left' },
       });
-      action.context.defineProperty('blockModel', { value: table });
-      if (configured) table.subModels.actions = [action];
+      setFilterAction(table, action, configured);
       Reflect.set(table, 'columns', { value: table.getColumns() });
       const before = table.serialize();
       const rendered = elements(table.renderComponent());
@@ -463,7 +466,9 @@ describe('table templates and column personalization integration', () => {
   it('a stale preview cannot replace the results of a newer filter', async () => {
     const { table, resource, refresh } = fixture();
     refresh.mockRestore();
-    let complete: (result: { data: { id: string }[] }) => void;
+    let complete: (result: { data: { id: string }[] }) => void = () => {
+      throw new Error('Preview request has not started');
+    };
     vi.spyOn(resource, 'runAction')
       .mockReturnValueOnce(
         new Promise((resolve) => {
@@ -501,8 +506,7 @@ describe('table templates and column personalization integration', () => {
       flowEngine: filter.flowEngine,
       props: { position: 'left', title: 'Условия отбора', type: 'primary' },
     });
-    action.context.defineProperty('blockModel', { value: table });
-    table.subModels.actions = [action];
+    setFilterAction(table, action);
     request.mockResolvedValueOnce({ data: { data: { templates: [], schemaSignature: 'abc' } } });
     const click = vi.fn();
     action.registerFlow({ key: 'listenerClick', on: 'click', steps: { observe: { handler: click } } });
@@ -524,8 +528,7 @@ describe('table templates and column personalization integration', () => {
       flowEngine: filter.flowEngine,
       props: { position: 'left' },
     });
-    action.context.defineProperty('blockModel', { value: table });
-    table.subModels.actions = [action];
+    setFilterAction(table, action);
     const record = vi.fn();
     for (const event of ['submit', 'reset']) {
       action.registerFlow({
