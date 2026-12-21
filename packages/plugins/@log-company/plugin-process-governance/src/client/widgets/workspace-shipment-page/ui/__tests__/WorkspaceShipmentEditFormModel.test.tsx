@@ -70,7 +70,7 @@ describe('workspace shipment form registration', () => {
     });
 
     expect(model).toBeInstanceOf(LogisticsWorkspaceShipmentEditFormModel);
-    expect(model.subModels.grid.uid).toBe('existing-shipment-grid');
+    expect(model.subModels?.grid?.uid).toBe('existing-shipment-grid');
     expect(model.getAclActionName()).toBe('update');
     expect(model.getResourceSettingsInitParams()).toMatchObject({ collectionName: 'shipments', filterByTk: '100' });
     expect(model.serialize()).toMatchObject({

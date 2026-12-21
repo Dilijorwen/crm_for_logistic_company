@@ -42,10 +42,12 @@ describe('workspace values use native NocoBase display components', () => {
       interface: 'number',
       uiSchema: { 'x-component-props': { step, stringMode: true, decimalSeparator: ',' } },
     });
-    const model = engine.createModel({ use: DisplayNumberFieldModel });
+    const model = engine.createModel<DisplayNumberFieldModel>({ use: DisplayNumberFieldModel });
     model.context.defineProperty('collectionField', { value: collectionField });
     await model.applyFlow('numberSettings');
-    const rendered = render(model.renderComponent(value));
+    const component = model.renderComponent(value);
+    if (!component) throw new Error('Числовое поле не отрисовано');
+    const rendered = render(component);
     expect(rendered.container.textContent).toBe(expected);
   });
 
@@ -68,7 +70,10 @@ describe('workspace values use native NocoBase display components', () => {
         ],
       },
     });
-    const model = engine.createModel({ use: DisplayEnumFieldModel, props: collectionField?.getComponentProps() });
+    const model = engine.createModel<DisplayEnumFieldModel>({
+      use: DisplayEnumFieldModel,
+      props: collectionField?.getComponentProps(),
+    });
     const rendered = render(model.renderInDisplayStyle(value));
     expect(rendered.container.textContent).toBe(expected);
   });
@@ -80,15 +85,18 @@ describe('workspace values use native NocoBase display components', () => {
       interface: 'date',
       uiSchema: { 'x-component-props': { dateOnly: true, dateFormat: 'DD.MM.YYYY' } },
     });
-    const date = engine.createModel({ use: DisplayDateTimeFieldModel });
+    const date = engine.createModel<DisplayDateTimeFieldModel>({ use: DisplayDateTimeFieldModel });
     date.context.defineProperty('collectionField', { value: collectionField });
     await date.applyFlow('datetimeSettings');
     expect(render(date.renderComponent('2026-11-03')).container.textContent).toBe('03.11.2026');
-    const text = engine.createModel({ use: DisplayTextFieldModel });
+    const text = engine.createModel<DisplayTextFieldModel>({ use: DisplayTextFieldModel });
     expect(
       render(text.renderComponent('<script>literal</script>', false)).container.querySelector('script'),
     ).toBeNull();
-    const checkbox = engine.createModel({ use: DisplayCheckboxFieldModel, props: { value: false } });
+    const checkbox = engine.createModel<DisplayCheckboxFieldModel>({
+      use: DisplayCheckboxFieldModel,
+      props: { value: false },
+    });
     expect(render(checkbox.render()).getByRole('checkbox')).not.toBeChecked();
   });
 });

@@ -18,8 +18,10 @@ import {
 describe('workspace native source actions', () => {
   it('creates source records without passing the composite view key to a create form', () => {
     const engine = new FlowEngine();
-    const run = engine.createModel({ use: LogisticsWorkspaceNewRunActionModel });
-    const shipment = engine.createModel({ use: LogisticsWorkspaceNewShipmentActionModel });
+    const run = engine.createModel<LogisticsWorkspaceNewRunActionModel>({ use: LogisticsWorkspaceNewRunActionModel });
+    const shipment = engine.createModel<LogisticsWorkspaceNewShipmentActionModel>({
+      use: LogisticsWorkspaceNewShipmentActionModel,
+    });
     shipment.context.defineProperty('blockModel', {
       value: { resource: { getSelectedRows: () => [{ id: '10:100' }, { id: '10:101' }, { id: '11:0' }] } },
     });
@@ -39,7 +41,7 @@ describe('workspace native source actions', () => {
 
   it('opens the common popup from the main row and from the run association table', async () => {
     const engine = new FlowEngine();
-    const main = engine.createModel({ use: LogisticsWorkspaceRecordFieldModel });
+    const main = engine.createModel<LogisticsWorkspaceRecordFieldModel>({ use: LogisticsWorkspaceRecordFieldModel });
     main.context.defineProperty('record', { value: { id: '10:100' } });
     const mainClick = vi.spyOn(main, 'dispatchEvent').mockResolvedValue([]);
     main.onClick({ type: 'click' });
@@ -50,7 +52,7 @@ describe('workspace native source actions', () => {
     );
     await main.onClick({ type: 'click' });
     expect(mainClick).toHaveBeenCalledTimes(2);
-    const nested = engine.createModel({ use: LogisticsWorkspaceRecordFieldModel });
+    const nested = engine.createModel<LogisticsWorkspaceRecordFieldModel>({ use: LogisticsWorkspaceRecordFieldModel });
     nested.context.defineProperty('record', { value: { id: 100 } });
     nested.context.defineProperty('blockModel', { value: { resource: { getSourceId: () => '10' } } });
     const nestedClick = vi.spyOn(nested, 'dispatchEvent').mockResolvedValue([]);
@@ -63,7 +65,9 @@ describe('workspace native source actions', () => {
   });
 
   it('does not open a popup for invalid row keys', () => {
-    const model = new FlowEngine().createModel({ use: LogisticsWorkspaceRecordFieldModel });
+    const model = new FlowEngine().createModel<LogisticsWorkspaceRecordFieldModel>({
+      use: LogisticsWorkspaceRecordFieldModel,
+    });
     model.context.defineProperty('record', { value: { id: 'invalid' } });
     const dispatch = vi.spyOn(model, 'dispatchEvent').mockResolvedValue([]);
     model.onClick({ type: 'click' });
@@ -71,7 +75,9 @@ describe('workspace native source actions', () => {
   });
 
   it('keeps the shipment number passive even when an older field has a popup configured', async () => {
-    const model = new FlowEngine().createModel({ use: LogisticsWorkspaceRecordFieldModel });
+    const model = new FlowEngine().createModel<LogisticsWorkspaceRecordFieldModel>({
+      use: LogisticsWorkspaceRecordFieldModel,
+    });
     model.context.defineProperty('record', { value: { id: '10:101' } });
     model.context.defineProperty('collectionField', { value: { name: 'shipment_number' } });
     const dispatch = vi.spyOn(model, 'dispatchEvent').mockResolvedValue([]);
@@ -80,7 +86,9 @@ describe('workspace native source actions', () => {
   });
 
   it('automatically links a new shipment to the current run rather than selected shipment rows', () => {
-    const model = new FlowEngine().createModel({ use: LogisticsWorkspaceNewShipmentActionModel });
+    const model = new FlowEngine().createModel<LogisticsWorkspaceNewShipmentActionModel>({
+      use: LogisticsWorkspaceNewShipmentActionModel,
+    });
     model.context.defineProperty('blockModel', {
       value: { resource: { getSelectedRows: () => [{ id: 100 }], getSourceId: () => '10' } },
     });
@@ -93,7 +101,9 @@ describe('workspace native source actions', () => {
   });
 
   it('uses the explicit run anchor when a nested popup has lost its association source', () => {
-    const model = new FlowEngine().createModel({ use: LogisticsWorkspaceNewShipmentActionModel });
+    const model = new FlowEngine().createModel<LogisticsWorkspaceNewShipmentActionModel>({
+      use: LogisticsWorkspaceNewShipmentActionModel,
+    });
     model.context.defineProperty('view', {
       value: { inputArgs: { collectionName: 'logistics_work_items', filterByTk: '10:100', workspaceRunId: '10' } },
     });

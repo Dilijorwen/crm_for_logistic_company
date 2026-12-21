@@ -23,7 +23,9 @@ function setup(stack: ViewParam[] = [{ viewUid: 'lclogworkspace' }]) {
   engine.registerModels({ LogisticsWorkspacePopupActionModel });
   engine.registerActions({ openView });
   engine.context.defineProperty('themeToken', { value: { colorBgLayout: '#fff' } });
-  const open = vi.fn(async () => undefined);
+  const open = vi.fn(
+    async (_options: { type: string; width?: string; inputArgs: Record<string, unknown> }) => undefined,
+  );
   engine.context.defineProperty('viewer', { value: { open } });
   const navigate = vi.fn();
   engine.context.defineProperty('router', { value: { navigate } });

@@ -12,6 +12,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { APIClient, TableBlockModel } from '@nocobase/client';
 import { FlowEngine, MultiRecordResource, SingleRecordResource } from '@nocobase/flow-engine';
 import { describe, expect, it, vi } from 'vitest';
+import { requireModel } from '../../../../shared/lib/__tests__/workspaceFixtures';
 import type { TableColumnsType } from 'antd';
 import type { WorkspaceRow } from '../../../../../shared/workspace';
 import { WorkspaceTableContext } from '../../model/WorkspaceTableContext';
@@ -37,7 +38,7 @@ interface ContentProps {
 describe('native table row projection', () => {
   it('changes the vehicle order without filtering trips and resets only the page', async () => {
     const engine = new FlowEngine();
-    const table = engine.createModel({ use: TableBlockModel });
+    const table = requireModel(engine.createModel({ use: TableBlockModel }), TableBlockModel);
     const resource = engine.createResource(MultiRecordResource<WorkspaceRow>);
     table.context.defineProperty('resource', { value: resource });
     resource.addRequestParameter('workspaceGroupByRun', true);
@@ -57,7 +58,7 @@ describe('native table row projection', () => {
   });
 
   it('merges only group cells, preserves native shipment cells and paginates by trips', () => {
-    const table = new FlowEngine().createModel({ use: TableBlockModel });
+    const table = requireModel(new FlowEngine().createModel({ use: TableBlockModel }), TableBlockModel);
     const rows = [{ id: '10:100' }, { id: '10:101' }, { id: '11:100' }, { id: '12:0' }];
     const meta = {
       shipmentCount: 2,
@@ -70,6 +71,9 @@ describe('native table row projection', () => {
     table.context.defineProperty('resource', { value: { getMeta: () => meta } });
     const nativeRender = vi.fn(() => 'source value');
     const nativeOnCell = () => ({ title: 'native cell', editable: true });
+    const readOnlyCell = (): React.TdHTMLAttributes<HTMLTableCellElement> & { editable: boolean } => ({
+      editable: false,
+    });
     let result: ContentProps | undefined;
     function Content(props: ContentProps) {
       result = props;
@@ -98,7 +102,7 @@ describe('native table row projection', () => {
                 { dataIndex: 'departure_city_name' },
                 { dataIndex: 'shipment_number', render: nativeRender, onCell: nativeOnCell },
                 { dataIndex: 'status', onCell: nativeOnCell },
-                { dataIndex: 'invoice_number', onCell: () => ({ editable: false }) },
+                { dataIndex: 'invoice_number', onCell: readOnlyCell },
               ]}
             />
           }
@@ -145,7 +149,7 @@ it('applies the native editor result to its source row and ignores a stale snaps
   const edited = { id: '10:100', status: 'queue' };
   const other = { id: '10:101', status: 'queue' };
   resource.setData([edited, other]);
-  workspace.context.initializeTableResource(resource, workspace.subModels.table);
+  workspace.context.initializeTableResource(resource, requireModel(workspace.subModels?.table, TableBlockModel));
   edited.status = 'release';
   resource.setItem(1, edited);
   expect(resource.getData()).toEqual([{ id: '10:100', status: 'release' }, other]);
@@ -175,7 +179,7 @@ it('preserves a cleared value through the native resource serialization only on 
 });
 
 it('keeps the full card entry point without offering to add a shipment in the sidebar', () => {
-  const table = new FlowEngine().createModel({ use: TableBlockModel });
+  const table = requireModel(new FlowEngine().createModel({ use: TableBlockModel }), TableBlockModel);
   render(
     <WorkspaceTableContext.Provider
       value={{

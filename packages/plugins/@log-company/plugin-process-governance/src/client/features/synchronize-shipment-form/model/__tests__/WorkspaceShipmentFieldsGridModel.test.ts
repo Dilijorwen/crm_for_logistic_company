@@ -45,7 +45,13 @@ function fixture(
     model.context.defineProperty('fieldKey', { value: fieldIndex });
   }
   const visibleRows = () => model.getGridLayout().rows.map((row) => row.cells.flatMap((cell) => cell.items ?? []));
-  return { flow, model, visibleRows, field: (uid: string) => flow.getModel(uid) };
+  function field(uid: string, fork?: string) {
+    const source = flow.getModel(uid);
+    const item = fork ? source?.getFork(fork) : source;
+    if (!item) throw new Error(`Не найдено поле ${fork ?? uid}`);
+    return item;
+  }
+  return { flow, model, visibleRows, field };
 }
 
 describe('Раскладка полей поставки', () => {
@@ -82,7 +88,7 @@ describe('Раскладка полей поставки', () => {
     const { model, field } = fixture(2);
     model.context.defineProperty('isMobileLayout', { value: true });
     model.getGridLayout();
-    field('payment').getFork('2:payment').hidden = true;
+    field('payment', '2:payment').hidden = true;
     expect(model.getItemUids()).not.toContain('payment');
   });
 
@@ -91,7 +97,7 @@ describe('Раскладка полей поставки', () => {
     const layouts: string[][][] = [];
     const dispose = autorun(() => layouts.push(visibleRows()));
     try {
-      const rowField = field('declaration').getFork('2:declaration');
+      const rowField = field('declaration', '2:declaration');
       expect(rowField).toBeDefined();
       const renders = layouts.length;
       rowField.setProps({});

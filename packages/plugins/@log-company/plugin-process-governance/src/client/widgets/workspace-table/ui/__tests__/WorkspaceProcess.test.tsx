@@ -9,7 +9,7 @@
 
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { DATA_SOURCE_DIRTY_EVENT, FlowEngine } from '@nocobase/flow-engine';
+import { DATA_SOURCE_DIRTY_EVENT, FlowEngine, FlowModel } from '@nocobase/flow-engine';
 import type { TableBlockModel } from '@nocobase/client';
 import { it, expect, vi } from 'vitest';
 import { Table, type TableProps } from 'antd';
@@ -51,7 +51,7 @@ function fixture() {
   const navigateTo = vi.fn();
   const list = vi.fn(async () => ({ data: { data: rows, meta: { workspace: meta } } }));
   const engine = new FlowEngine();
-  vi.spyOn(engine, 'loadModel').mockResolvedValue({} as TableBlockModel);
+  vi.spyOn(engine, 'loadModel').mockResolvedValue(engine.createModel({ use: FlowModel }));
   const table = {
     context: {
       api: { resource: () => ({ list }) },

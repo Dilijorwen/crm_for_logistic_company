@@ -20,11 +20,13 @@ import {
 import { FlowEngineGlobalsContextProvider, FlowEngineProvider, FlowModel } from '@nocobase/flow-engine';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { assertModelConstructor, httpRequests, requireModel } from '../../../../shared/lib/__tests__/workspaceFixtures';
 import { WorkspaceShipmentAddButton } from '../../ui/WorkspaceShipmentAddButton';
 import { LogisticsWorkspaceAssociateActionModel } from '../../ui/WorkspaceShipmentActions';
 
 function fixture() {
   const engine = new Application().flowEngine;
+  assertModelConstructor(TableColumnModel);
   engine.registerModels({
     TableBlockModel,
     TableSelectModel,
@@ -97,15 +99,16 @@ function fixture() {
   );
   engine.setModelRepository({ findOne, save: vi.fn(), destroy: vi.fn(), move: vi.fn(), duplicate: vi.fn() });
   const request = vi.spyOn(engine.context.api, 'request').mockImplementation(async (config) => ({
-    data: String(config.url).includes(':list')
-      ? {
-          data: [
-            { id: '101', invoice_number: 'IN-4590' },
-            { id: '102', invoice_number: 'IN-4591' },
-          ],
-          meta: { count: 2, page: 1, pageSize: 20 },
-        }
-      : { data: [] },
+    data:
+      'url' in config && config.url?.includes(':list')
+        ? {
+            data: [
+              { id: '101', invoice_number: 'IN-4590' },
+              { id: '102', invoice_number: 'IN-4591' },
+            ],
+            meta: { count: 2, page: 1, pageSize: 20 },
+          }
+        : { data: [] },
   }));
   const host = engine.createModel({ use: FlowModel });
   function Section({ active, runId }: { active: boolean; runId: string }) {
@@ -145,17 +148,17 @@ describe('standalone native shipment association lifecycle', () => {
       rendered.rerender(<Section active runId={runId} />);
       await openSelector();
       expect(screen.getAllByRole('dialog')).toHaveLength(1);
-      const selector = engine.getModel<TableSelectModel>('saved-selector-table', true);
-      expect(selector?.context.view.inputArgs.sourceId).toBe(runId);
-      expect(selector?.rowSelectionProps.type).toBe('checkbox');
+      const selector = requireModel(engine.getModel('saved-selector-table', true), TableSelectModel);
+      expect(selector.context.view.inputArgs.sourceId).toBe(runId);
+      expect(selector.rowSelectionProps.type).toBe('checkbox');
       expect(engine.getModel('lcwsrecordpopup', true)).toBeUndefined();
       await act(async () => {
-        await selector?.context.view.close();
+        await selector.context.view.close();
       });
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       await waitFor(() => expect(engine.nextEngine).toBeUndefined());
     }
-    expect(request.mock.calls.some(([config]) => String(config.url).includes(':add'))).toBe(false);
+    expect(httpRequests(request, ':add')).toHaveLength(0);
   });
 
   it('uses the native association resource and clears the view after confirmation', async () => {
@@ -167,7 +170,7 @@ describe('standalone native shipment association lifecycle', () => {
     expect(checkbox).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Привязать' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    const mutation = request.mock.calls.find(([config]) => String(config.url).includes('shipments:add'))?.[0];
+    const mutation = httpRequests(request, 'shipments:add')[0];
     expect(mutation?.url).toContain('transport_runs/10/shipments:add');
     expect(JSON.stringify(mutation?.data)).toContain('101');
   });
@@ -191,7 +194,7 @@ describe('standalone native shipment association lifecycle', () => {
     expect(second).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Привязать' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    const mutation = request.mock.calls.find(([config]) => String(config.url).includes('shipments:add'))?.[0];
+    const mutation = httpRequests(request, 'shipments:add')[0];
     expect(JSON.stringify(mutation?.data)).toContain('102');
     expect(JSON.stringify(mutation?.data)).not.toContain('101');
   });
@@ -207,7 +210,7 @@ describe('standalone native shipment association lifecycle', () => {
     for (const checkbox of screen.getAllByRole('checkbox')) expect(checkbox).not.toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Привязать' }));
     await screen.findByText('Выберите хотя бы одну карточку ДТ.');
-    expect(request.mock.calls.some(([config]) => String(config.url).includes('shipments:add'))).toBe(false);
+    expect(httpRequests(request, 'shipments:add')).toHaveLength(0);
   });
 
   it('reports a failed configuration request and allows retry without refreshing the page', async () => {
@@ -255,7 +258,7 @@ describe('standalone native shipment association lifecycle', () => {
       throw new Error('Mutation was not started');
     };
     request.mockImplementation((config) =>
-      String(config.url).includes('shipments:add')
+      'url' in config && config.url?.includes('shipments:add')
         ? new Promise((_resolve, reject) => {
             failMutation = reject;
           })
@@ -264,9 +267,7 @@ describe('standalone native shipment association lifecycle', () => {
     const button = screen.getByRole('button', { name: 'Привязать' });
     fireEvent.click(button);
     fireEvent.click(button);
-    await waitFor(() =>
-      expect(request.mock.calls.filter(([config]) => String(config.url).includes('shipments:add'))).toHaveLength(1),
-    );
+    await waitFor(() => expect(httpRequests(request, 'shipments:add')).toHaveLength(1));
     await act(async () => {
       failMutation(new Error('write unavailable'));
     });

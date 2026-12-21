@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createElement, type ReactElement } from 'react';
+import React, { type ReactElement } from 'react';
 import { fireEvent, render } from '@testing-library/react';
 import {
   FlowEngineProvider,
@@ -17,9 +17,12 @@ import {
   FlowContext,
   FlowEngine,
   FlowModel,
+  FlowRuntimeContext,
+  SingleRecordResource,
 } from '@nocobase/flow-engine';
 import { Application, CollectionBlockModel, EditFormModel, PluginFlowEngine } from '@nocobase/client';
 import { describe, expect, it, vi } from 'vitest';
+import { assertModelConstructor, httpRequests } from '../../../../shared/lib/__tests__/workspaceFixtures';
 import {
   LogisticsWorkspaceNewRunActionModel,
   LogisticsWorkspacePopupActionModel,
@@ -55,7 +58,7 @@ describe('native workspace source context', () => {
     engine.context.defineProperty('viewer', { value: { open } });
     class EmptyDraft extends FlowModel {
       render() {
-        return createElement('input', { 'aria-label': 'Номер ТС' });
+        return <input aria-label="Номер ТС" />;
       }
     }
     const model = engine.createModel<LogisticsWorkspaceContextBlockModel>({
@@ -83,11 +86,9 @@ describe('native workspace source context', () => {
     await popup.applyFlow('popupSettings', inputArgs);
     const content = open.mock.calls[0][0].content(view);
     const page = render(
-      createElement(
-        FlowEngineProvider,
-        { engine },
-        createElement(FlowViewContextProvider, { context: engine.context }, content),
-      ),
+      <FlowEngineProvider engine={engine}>
+        <FlowViewContextProvider context={engine.context}>{content}</FlowViewContextProvider>
+      </FlowEngineProvider>,
     );
     const input = await page.findByRole('textbox', { name: 'Номер ТС' });
     const back = page.getByRole('button', { name: 'К списку процессов' });
@@ -126,7 +127,7 @@ describe('native workspace source context', () => {
       fields: [{ name: 'id', type: 'string', interface: 'input' }],
     });
     const source = engine.createModel({ use: LogisticsWorkspaceContextBlockModel, props: { entity } });
-    const form = engine.createModel({
+    const form = engine.createModel<EditFormModel>({
       use: EditFormModel,
       parentId: source.uid,
       stepParams: {
@@ -142,11 +143,12 @@ describe('native workspace source context', () => {
         },
       },
     });
-    const resolved = await form.context.resolveJsonTemplate(form.getResourceSettingsInitParams());
+    const resolved = await form.context.resolveJsonTemplate({ ...form.getResourceSettingsInitParams() });
     const init = CollectionBlockModel.globalFlowRegistry.getFlow('resourceSettings')?.getStep('init')?.serialize()
       .handler;
     expect(init).toBeTypeOf('function');
-    await init?.({ resource: form.resource }, resolved);
+    await init?.(new FlowRuntimeContext(form, 'resourceSettings'), resolved);
+    if (!(form.resource instanceof SingleRecordResource)) throw new Error('Ожидался ресурс одной записи');
     form.resource.setAPIClient(app.apiClient);
     const request = vi.spyOn(app.apiClient, 'request').mockResolvedValue({ data: { data: { id } } });
     await form.resource.save({ id }, { refresh: false });
@@ -178,7 +180,7 @@ describe('native workspace source context', () => {
       engine.context.defineProperty('view', { value: { inputArgs: { filterByTk: '10:100' } } });
       class Content extends FlowModel {
         render() {
-          return createElement('div', null, 'Содержимое вкладки');
+          return <div>Содержимое вкладки</div>;
         }
       }
       const model = engine.createModel<LogisticsWorkspaceContextBlockModel>({
@@ -188,11 +190,13 @@ describe('native workspace source context', () => {
         subModels: { grid: { use: Content } },
       });
       const rendered = render(
-        createElement(FlowEngineProvider, { engine }, createElement(FlowModelRenderer, { model })),
+        <FlowEngineProvider engine={engine}>
+          <FlowModelRenderer model={model} />
+        </FlowEngineProvider>,
       );
       expect(await rendered.findByText('Содержимое вкладки')).toBeTruthy();
       expect(rendered.container.querySelector('.ant-card')).toBeNull();
-      expect(request.mock.calls.some(([options]) => String(options.url).includes('transport_runs:get'))).toBe(false);
+      expect(httpRequests(request, 'transport_runs:get')).toHaveLength(0);
       expect(model.context.view.inputArgs.filterByTk).toBe('10');
     },
   );
@@ -244,7 +248,10 @@ describe('native workspace source context', () => {
           inputArgs: { collectionName: 'shipments', filterByTk: id, workspaceShipmentId: id, workspaceRunId: '10' },
         },
       });
-      const model = engine.createModel(template.serialize(), { delegateToParent: false, delegate: context });
+      const serialized = template.serialize();
+      const use: unknown = serialized.use;
+      if (typeof use !== 'string') assertModelConstructor(use);
+      const model = engine.createModel({ ...serialized, use }, { delegateToParent: false, delegate: context });
       expect(model).not.toBe(template);
       expect(model.context.record).toEqual({ id });
       expect(model.context.view.inputArgs.filterByTk).toBe(id);

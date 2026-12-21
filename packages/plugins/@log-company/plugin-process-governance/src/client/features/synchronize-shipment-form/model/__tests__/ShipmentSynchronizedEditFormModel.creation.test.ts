@@ -79,7 +79,7 @@ describe('registered EditFormModel creation', () => {
   it('refreshes the current run after creating a shipment and does not refresh after a failed create', async () => {
     const save = vi.spyOn(SingleRecordResource.prototype, 'save').mockResolvedValue(undefined);
     const { engine } = await createScenario();
-    const model = engine.createModel({
+    const model = engine.createModel<LogisticsWorkspaceCreateFormModel>({
       use: LogisticsWorkspaceCreateFormModel,
       stepParams: { resourceSettings: { init: { dataSourceKey: 'main', collectionName: 'shipments' } } },
     });
@@ -233,6 +233,9 @@ describe('registered EditFormModel creation', () => {
       collectionName: 'chinese_clients',
       filterByTk: 'client-1',
     });
+    if (!(clientResource instanceof SingleRecordResource)) {
+      throw new Error('Expected a single-record client resource');
+    }
     expect(clientResource.save).toBe(save);
     expect(clientResource.refresh).toBe(refresh);
   });

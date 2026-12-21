@@ -30,10 +30,10 @@ import {
 } from '@nocobase/flow-engine';
 import { KeepAlive } from '../../../../../../../../../core/client/src/route-switch/antd/admin-layout/KeepAlive';
 import { describe, expect, it, vi } from 'vitest';
+import { assertModelConstructor, httpRequests, requireModel } from '../../../../shared/lib/__tests__/workspaceFixtures';
 import { LogisticsWorkspacePopupActionModel } from '../WorkspacePopupActionModel';
 import { LogisticsWorkspaceAssociateActionModel } from '../../ui/WorkspaceShipmentActions';
 import { WorkspaceShipmentAddButton } from '../../ui/WorkspaceShipmentAddButton';
-import { openWorkspaceRun } from '../openWorkspaceView';
 import { WorkspaceRunHeader } from '../../../../widgets/workspace-table/ui/WorkspaceRunHeader';
 import { WorkspaceTableContext } from '../../../../widgets/workspace-table/model/WorkspaceTableContext';
 import { workspaceGroups } from '../../../../widgets/workspace-table/model/workspaceGroups';
@@ -67,7 +67,7 @@ function RunBody({ model }: { model: FlowModel }) {
 }
 function MainRunHeaders({ model }: { model: FlowModel }) {
   const [selectedRunId, selectRun] = React.useState<string>();
-  const table = model.subModels.table as unknown as TableBlockModel;
+  const table = requireModel(model.subModels?.table, TableBlockModel);
   const groups = workspaceGroups([
     { id: '10:101', run_number: 30, registration_number: 'P762MH', transport_type: 'road' },
     { id: '11:102', run_number: 31, registration_number: 'P111XX', transport_type: 'road' },
@@ -110,6 +110,7 @@ class ProbePage extends FlowModel {
 
 function fixture({ eagerPopupPage = true, deferDocuments = false } = {}) {
   const engine = new Application().flowEngine;
+  assertModelConstructor(TableColumnModel);
   engine.registerModels({
     RouteModel,
     ProbePage,
@@ -253,9 +254,10 @@ function fixture({ eagerPopupPage = true, deferDocuments = false } = {}) {
   });
   engine.setModelRepository({ findOne, save: vi.fn(), destroy: vi.fn(), move: vi.fn(), duplicate: vi.fn() });
   const request = vi.spyOn(engine.context.api, 'request').mockImplementation(async (config) => ({
-    data: String(config.url).includes(':list')
-      ? { data: [{ id: '101', invoice_number: 'IN-4590' }], meta: { count: 1, page: 1, pageSize: 20 } }
-      : { data: { id: config.params?.filterByTk } },
+    data:
+      'url' in config && config.url?.includes(':list')
+        ? { data: [{ id: '101', invoice_number: 'IN-4590' }], meta: { count: 1, page: 1, pageSize: 20 } }
+        : { data: { id: config.params?.filterByTk } },
   }));
   const Pages = observer(() => (
     <>
@@ -297,9 +299,9 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
   it('keeps a late Documents route attached to its own page after returning to the workspace', async () => {
     const { documentsReady } = fixture({ deferDocuments: true });
     await screen.findByTestId('workspace-list');
-    fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Документы$/ }));
     await screen.findByText('Документы загружаются');
-    fireEvent.click(screen.getByRole('button', { name: 'Процессы', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Процессы$/ }));
     await act(async () => {
       documentsReady.value = true;
     });
@@ -309,7 +311,7 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Закрыть ТС' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Документы$/ }));
     await screen.findByText('ТР ТС: документы');
   });
 
@@ -322,13 +324,13 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
       await screen.findByText(label === 'P111XX' ? 'Загружено ТС 11' : 'Загружено ТС 10');
       fireEvent.click(screen.getByRole('button', { name: 'К списку процессов' }));
       await waitFor(() => expect(screen.queryByTestId('run-card')).toBeNull());
-      fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: /^Документы$/ }));
       await screen.findByText('ТР ТС: документы');
-      fireEvent.click(screen.getByRole('button', { name: 'Процессы', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: /^Процессы$/ }));
       await waitFor(() => expect(screen.getByTestId('workspace-list')).toBeVisible());
       expect(screen.getByTestId('workspace-list')).toBe(list);
     }
-    expect(request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:get'))).toHaveLength(4);
+    expect(httpRequests(request, 'transport_runs:get')).toHaveLength(4);
   });
 
   it('loads one selector with the current source before and after repeated Documents navigation', async () => {
@@ -343,13 +345,13 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Привязать существующую' }));
       await screen.findByText('IN-4590');
       expect(screen.getAllByRole('dialog')).toHaveLength(1);
-      const selector = engine.getModel<TableSelectModel>('selector-table', true);
-      expect(selector?.context.view.inputArgs.sourceId).toBe('10');
+      const selector = requireModel(engine.getModel('selector-table', true), TableSelectModel);
+      expect(selector.context.view.inputArgs.sourceId).toBe('10');
       fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: /^Документы$/ }));
       await screen.findByText('ТР ТС: документы');
-      fireEvent.click(screen.getByRole('button', { name: 'Процессы', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: /^Процессы$/ }));
       await waitFor(() => expect(screen.getByTestId('workspace-list')).toBeVisible());
     }
   });
@@ -358,9 +360,9 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
     fixture();
     await screen.findByTestId('workspace-list');
     for (const fromCard of [false, true]) {
-      fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: /^Документы$/ }));
       await screen.findByText('ТР ТС: документы');
-      fireEvent.click(screen.getByRole('button', { name: 'Процессы', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: /^Процессы$/ }));
       if (fromCard) {
         fireEvent.click(screen.getByText('P762MH'));
         await screen.findByText('Загружено ТС 10');
@@ -389,9 +391,9 @@ describe('workspace dialogs with real NocoBase KeepAlive and two FlowRoutes', ()
   it('reports a failed page request and retries in the same native dialog after Documents', async () => {
     const { findOne } = fixture({ eagerPopupPage: false });
     await screen.findByTestId('workspace-list');
-    fireEvent.click(screen.getByRole('button', { name: 'Документы', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Документы$/ }));
     await screen.findByText('ТР ТС: документы');
-    fireEvent.click(screen.getByRole('button', { name: 'Процессы', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^Процессы$/ }));
     const original = findOne.getMockImplementation();
     if (!original) throw new Error('Missing metadata fixture');
     let failed = false;

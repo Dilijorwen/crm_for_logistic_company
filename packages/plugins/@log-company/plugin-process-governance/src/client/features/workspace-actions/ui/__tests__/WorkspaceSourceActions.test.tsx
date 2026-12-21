@@ -11,6 +11,7 @@ import React from 'react';
 import { App, ConfigProvider, Form } from 'antd';
 import { Application, PluginFlowEngine, TableBlockModel, confirm } from '@nocobase/client';
 import {
+  type CreateModelOptions,
   FlowEngineGlobalsContextProvider,
   FlowEngineProvider,
   FlowModel,
@@ -18,6 +19,7 @@ import {
 } from '@nocobase/flow-engine';
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { httpRequests, requireModel } from '../../../../shared/lib/__tests__/workspaceFixtures';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import {
   NewProcessEditor,
@@ -40,6 +42,20 @@ import {
   LogisticsWorkspaceShipmentFoldGridModel,
   LogisticsWorkspaceShipmentSubformModel,
 } from '../../../synchronize-shipment-form/model/WorkspaceShipmentSubformModel';
+
+function isRequestRow(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function requestRows(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value) || !value.every(isRequestRow)) throw new Error('Ожидался массив записей в запросе');
+  return value;
+}
+
+function submittedShipments(data: unknown) {
+  if (!isRequestRow(data)) throw new Error('Ожидались данные ТС');
+  return requestRows(data.shipments);
+}
 
 function fixture() {
   const engine = new Application().flowEngine;
@@ -221,7 +237,7 @@ async function mountUnifiedForm({
     },
     subModels: { field: { use: 'InputFieldModel' } },
   };
-  const editorFields = withFold
+  const editorFields: CreateModelOptions[] = withFold
     ? [
         {
           use: 'LogisticsWorkspaceShipmentFoldGridModel',
@@ -355,12 +371,18 @@ async function mountUnifiedForm({
     },
   });
   const request = vi.spyOn(engine.context.api, 'request').mockImplementation(async (config) => {
+    if (!('url' in config)) throw new Error('Ожидался HTTP-запрос');
     const url = String(config.url);
     if (url.includes('transport_runs:update')) await beforeVehicleUpdate?.();
     if (sharedCard && url.includes('transport_runs:update')) {
-      const patch = config.data?.shipments?.find((row: { id?: string }) => row.id === '101');
-      if (patch?.invoice_number !== undefined) sharedInvoice = patch.invoice_number;
-      if (config.data?._workspaceDetachedShipmentIds?.includes('101')) {
+      const data = config.data;
+      if (!isRequestRow(data)) throw new Error('Ожидались данные ТС');
+      const patch = data.shipments == null ? undefined : requestRows(data.shipments).find((row) => row.id === '101');
+      if (patch?.invoice_number !== undefined) {
+        if (typeof patch.invoice_number !== 'string') throw new Error('Ожидался номер инвойса');
+        sharedInvoice = patch.invoice_number;
+      }
+      if (Array.isArray(data._workspaceDetachedShipmentIds) && data._workspaceDetachedShipmentIds.includes('101')) {
         const vehicle = processVehicles.find((item) => item.id === String(config.params?.filterByTk));
         if (vehicle) vehicle.shipmentIds = [vehicle.id];
         processVehicles.splice(1);
@@ -539,13 +561,11 @@ describe('FlowEngine permissions and shared native detach action', () => {
     const confirmation = vi.fn(async () => true);
     engine.context.defineProperty('modal', { value: { confirm: confirmation } });
     fireEvent.click(button);
-    await waitFor(() =>
-      expect(request.mock.calls.some(([config]) => String(config.url).includes('shipments:remove'))).toBe(true),
-    );
-    const mutation = request.mock.calls.find(([config]) => String(config.url).includes('shipments:remove'))?.[0];
+    await waitFor(() => expect(httpRequests(request, 'shipments:remove')).not.toHaveLength(0));
+    const mutation = httpRequests(request, 'shipments:remove')[0];
     expect(mutation?.url).toContain('transport_runs/10/shipments:remove');
     expect(JSON.stringify(mutation)).toContain('101');
-    expect(request.mock.calls.some(([config]) => String(config.url).includes(':destroy'))).toBe(false);
+    expect(httpRequests(request, ':destroy')).toHaveLength(0);
     expect(confirmation).toHaveBeenCalledOnce();
     rendered.unmount();
     const remaining = new Set<string>();
@@ -561,29 +581,32 @@ describe('FlowEngine permissions and shared native detach action', () => {
     render(
       <Form form={form} initialValues={{ runs: [{ id: '10' }], chinese_client: { id: '1' }, company: { id: '2' } }} />,
     );
-    const model = engine.createModel({
+    const model = engine.createModel<LogisticsWorkspaceCreateFormModel>({
       use: LogisticsWorkspaceCreateFormModel,
       stepParams: { resourceSettings: { init: { dataSourceKey: 'main', collectionName: 'shipments' } } },
     });
     model.context.defineProperty('form', { value: form });
     model.context.defineProperty('view', { value: { inputArgs: { collectionName: 'shipments' } } });
-    const linked = engine.createModel({
-      use: TableBlockModel,
-      stepParams: {
-        resourceSettings: {
-          init: {
-            dataSourceKey: 'main',
-            collectionName: 'shipments',
-            associationName: 'transport_runs.shipments',
-            sourceId: '10',
+    const linked = requireModel(
+      engine.createModel({
+        use: TableBlockModel,
+        stepParams: {
+          resourceSettings: {
+            init: {
+              dataSourceKey: 'main',
+              collectionName: 'shipments',
+              associationName: 'transport_runs.shipments',
+              sourceId: '10',
+            },
           },
         },
-      },
-    });
+      }),
+      TableBlockModel,
+    );
     linked.resource.setSourceId('10');
     const refresh = vi.spyOn(linked.resource, 'refresh').mockResolvedValue(undefined);
     await model.submit();
-    const create = request.mock.calls.find(([config]) => String(config.url).includes('shipments:create'))?.[0];
+    const create = httpRequests(request, 'shipments:create')[0];
     expect(create).toBeDefined();
     expect(JSON.stringify(create?.data)).toContain('"runs":[{"id":"10"}]');
     expect(refresh).toHaveBeenCalledOnce();
@@ -607,7 +630,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await act(async () => {
       await expect(model.submit()).rejects.toBeDefined();
     });
-    expect(request.mock.calls.some(([config]) => String(config.url).includes('transport_runs:create'))).toBe(false);
+    expect(httpRequests(request, 'transport_runs:create')).toHaveLength(0);
     fireEvent.click(screen.getByRole('tab', { name: 'Новая карточка ДТ 1' }));
     expect(screen.getAllByRole('textbox')).toHaveLength(1);
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'INV-10' } });
@@ -615,7 +638,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     const secondInvoice = await screen.findByRole('textbox');
     fireEvent.change(secondInvoice, { target: { value: 'INV-20' } });
     await model.submit();
-    const create = request.mock.calls.find(([config]) => String(config.url).includes('transport_runs:create'))?.[0];
+    const create = httpRequests(request, 'transport_runs:create')[0];
     expect(create?.params).toMatchObject({ workspaceUnified: true });
     expect(create?.params?.updateAssociationValues).toContain('shipments');
     expect(create?.data).toMatchObject({
@@ -629,9 +652,8 @@ describe('FlowEngine permissions and shared native detach action', () => {
   it('загружает все ТС с их карточками заранее и переключает готовые формы без новых запросов', async () => {
     const { request } = await mountUnifiedForm({ vehicles: true, editing: true });
     const fetched = () =>
-      request.mock.calls
-        .filter(([config]) => String(config.url).includes('transport_runs:get'))
-        .map(([config]) => String(config.params?.filterByTk))
+      httpRequests(request, 'transport_runs:get')
+        .map((config) => String(config.params?.filterByTk))
         .sort();
     await waitFor(() => expect(fetched()).toEqual(['10', '11', '12']));
     await screen.findByDisplayValue('INV-12');
@@ -650,7 +672,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     const { request } = await mountUnifiedForm({ vehicles: true, editing: true, sharedCard: true });
     const currentTab = (name: string) => screen.getByRole('tab', { name });
     const common = () => screen.getByRole('group', { name: 'Общая карточка ДТ' });
-    const calls = () => request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:get'));
+    const calls = () => httpRequests(request, 'transport_runs:get');
     await screen.findByDisplayValue('INV-11');
     await screen.findByDisplayValue('INV-12');
     await screen.findByDisplayValue('INV-10');
@@ -689,9 +711,9 @@ describe('FlowEngine permissions and shared native detach action', () => {
     expect(screen.getByRole('textbox')).toHaveValue('Сначала');
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Итог' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
-    const create = () => request.mock.calls.find(([config]) => String(config.url).includes('transport_runs:create'));
+    const create = () => httpRequests(request, 'transport_runs:create')[0];
     await waitFor(() => expect(create()).toBeDefined());
-    expect(create()?.[0].data.map((row: { shipments: unknown[] }) => row.shipments)).toEqual([
+    expect(requestRows(create()?.data).map(submittedShipments)).toEqual([
       [{ id: '101', invoice_number: 'Итог' }],
       [{ id: '101' }],
     ]);
@@ -702,22 +724,18 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await screen.findByDisplayValue('INV-11');
     fireEvent.click(await screen.findByRole('tab', { name: 'Карточка №2' }));
     const peer = (n: number) => within(screen.getByRole('group', { name: 'Общая карточка ДТ' })).getByText('AUTO-' + n);
-    const updates = () => request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:update'));
+    const updates = () => httpRequests(request, 'transport_runs:update');
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Первый' } });
     fireEvent.click(peer(11));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Общий' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     await waitFor(() => expect(updates()).toHaveLength(1));
-    await waitFor(() =>
-      expect(
-        request.mock.calls.filter(([c]) => String(c.url).includes('logistics_work_items:list')).length,
-      ).toBeGreaterThan(1),
-    );
+    await waitFor(() => expect(httpRequests(request, 'logistics_work_items:list').length).toBeGreaterThan(1));
     fireEvent.click(peer(10));
     expect(screen.getByRole('textbox')).toHaveValue('Общий');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     await waitFor(() => expect(updates()).toHaveLength(2));
-    expect(updates().map(([c]) => c.data.shipments[1])).toEqual([
+    expect(updates().map((config) => submittedShipments(config.data)[1])).toEqual([
       { id: '101', invoice_number: 'Общий' },
       { id: '101' },
     ]);
@@ -740,11 +758,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Изменение' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     await waitFor(() =>
-      expect(
-        request.mock.calls
-          .filter(([c]) => String(c.url).includes('transport_runs:update'))
-          .map(([c]) => c.params?.filterByTk),
-      ).toEqual(['11', '10']),
+      expect(httpRequests(request, 'transport_runs:update').map((c) => c.params?.filterByTk)).toEqual(['11', '10']),
     );
   });
 
@@ -764,9 +778,9 @@ describe('FlowEngine permissions and shared native detach action', () => {
     expect(screen.getByRole('textbox')).toHaveValue('Своя правка');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     await waitFor(() => expect(screen.queryByRole('tab', { name: /AUTO-11/ })).toBeNull());
-    const updates = request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:update'));
-    expect(updates.map(([config]) => config.params?.filterByTk)).toEqual(['10', '11']);
-    expect(updates[1][0].data.shipments[0]).toMatchObject({ id: '11', invoice_number: 'Своя правка' });
+    const updates = httpRequests(request, 'transport_runs:update');
+    expect(updates.map((config) => config.params?.filterByTk)).toEqual(['10', '11']);
+    expect(submittedShipments(updates[1].data)[0]).toMatchObject({ id: '11', invoice_number: 'Своя правка' });
   });
 
   it('показывает связь из состава процесса ещё до загрузки формы второго ТС', async () => {
@@ -801,13 +815,13 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await screen.findByRole('tab', { name: 'Новое ТС 2' });
     await selectShipmentAction('Создать новую карточку ДТ');
     fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'INV-SECOND' } });
-    const section = model.subModels.grid.subModels.items[0] as LogisticsWorkspaceVehicleSectionModel;
+    const section = requireModel(model.subModels?.grid?.subModels?.items?.[0], LogisticsWorkspaceVehicleSectionModel);
     await waitFor(() => expect(section.getUserModifiedFields().has('draft-2')).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     await waitFor(() =>
       expect(screen.getByRole('tab', { name: 'Новое ТС 1' })).toHaveAttribute('aria-selected', 'true'),
     );
-    const creates = () => request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:create'));
+    const creates = () => httpRequests(request, 'transport_runs:create');
     expect(creates()).toHaveLength(0);
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'INV-FIRST' } });
@@ -821,10 +835,11 @@ describe('FlowEngine permissions and shared native detach action', () => {
     expect(creates()).toHaveLength(1);
     expect(filesSaved).toHaveBeenCalledOnce();
     expect(section.getUserModifiedFields().size).toBe(0);
-    expect(creates()[0][0].data).toHaveLength(2);
-    expect(creates()[0][0].data[0]._workspaceRunDocuments).toEqual(['first-file']);
-    expect(creates()[0][0].data[1]).not.toHaveProperty('_workspaceRunDocuments');
-    expect(creates()[0][0].data).toMatchObject([
+    const runs = requestRows(creates()[0].data);
+    expect(runs).toHaveLength(2);
+    expect(runs[0]._workspaceRunDocuments).toEqual(['first-file']);
+    expect(runs[1]).not.toHaveProperty('_workspaceRunDocuments');
+    expect(runs).toMatchObject([
       { shipments: [{ invoice_number: 'INV-FIRST', status: 'queue' }] },
       { shipments: [{ invoice_number: 'INV-SECOND', status: 'queue' }] },
     ]);
@@ -836,10 +851,10 @@ describe('FlowEngine permissions and shared native detach action', () => {
     fireEvent.click(button);
     await waitFor(() => expect(onChange).toHaveBeenCalledWith({ id: '10' }));
     expect(onClose).toHaveBeenCalledOnce();
-    const create = request.mock.calls.find(([config]) => String(config.url).includes('transport_runs:create'))?.[0];
+    const create = httpRequests(request, 'transport_runs:create')[0];
     expect(create?.params).toMatchObject({ workspaceUnified: true, workspaceJoinRunId: '301' });
     expect(create?.params?.filterByTk).toBeUndefined();
-    expect(request.mock.calls.some(([config]) => String(config.url).includes('transport_runs:update'))).toBe(false);
+    expect(httpRequests(request, 'transport_runs:update')).toHaveLength(0);
   });
 
   it.each([false, true])('submits the current shipment tabs through the toolbar (editing=%s)', async (editing) => {
@@ -862,16 +877,17 @@ describe('FlowEngine permissions and shared native detach action', () => {
     }
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     const action = editing ? 'transport_runs:update' : 'transport_runs:create';
-    await waitFor(() => expect(request.mock.calls.some(([config]) => String(config.url).includes(action))).toBe(true));
-    const save = request.mock.calls.find(([config]) => String(config.url).includes(action))?.[0];
-    expect(save?.data?.shipments).toEqual([
+    await waitFor(() => expect(httpRequests(request, action)).not.toHaveLength(0));
+    const save = httpRequests(request, action)[0];
+    const shipments = submittedShipments(save?.data);
+    expect(shipments).toEqual([
       ...(editing ? [{ id: '101' }, { id: '102' }] : []),
       { id: editing ? '103' : '101' },
       ...['INV-NEW-1', 'INV-NEW-2', 'INV-NEW-3'].map((invoice_number) =>
         expect.objectContaining({ invoice_number, status: 'queue' }),
       ),
     ]);
-    expect(save?.data?.shipments.some((row: Record<string, unknown>) => 'customs_warehouse' in row)).toBe(false);
+    expect(shipments.some((row) => 'customs_warehouse' in row)).toBe(false);
   });
 
   it('keeps fields in a collapsed section connected to the native run form', async () => {
@@ -894,9 +910,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await selectShipmentAction('Создать новую карточку ДТ');
     await selectShipmentAction('Создать новую карточку ДТ');
     const filters = () =>
-      request.mock.calls
-        .filter(([config]) => String(config.url).includes('contracts:list'))
-        .map(([config]) => JSON.parse(String(config.params?.filter)));
+      httpRequests(request, 'contracts:list').map((config) => JSON.parse(String(config.params?.filter)));
     function expectedFilter(importer: string | null) {
       return {
         $and: [
@@ -950,8 +964,8 @@ describe('FlowEngine permissions and shared native detach action', () => {
     });
     if (invoice) fireEvent.change(await screen.findByRole('textbox'), { target: { value: invoice } });
     await model.submit();
-    const create = request.mock.calls.find(([config]) => String(config.url).includes('transport_runs:create'))?.[0];
-    expect(create?.data?.shipments).toEqual([expected]);
+    const create = httpRequests(request, 'transport_runs:create')[0];
+    expect(submittedShipments(create?.data)).toEqual([expected]);
   });
 
   it('removes a draft from the toolbar without losing another shipment’s values', async () => {
@@ -964,7 +978,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(1);
     expect(await screen.findByRole('textbox')).toHaveValue('INV-REMAINING');
     await model.submit();
-    const create = request.mock.calls.find(([config]) => String(config.url).includes('transport_runs:create'))?.[0];
+    const create = httpRequests(request, 'transport_runs:create')[0];
     expect(create?.data).toMatchObject({ shipments: [{ invoice_number: 'INV-REMAINING' }] });
   });
 
@@ -988,11 +1002,11 @@ describe('FlowEngine permissions and shared native detach action', () => {
       expect(screen.queryByRole('tab', { name: 'Карточка ДТ · INV-EXISTING' })).not.toBeInTheDocument(),
     );
     expect(screen.getByRole('textbox')).toHaveValue('INV-KEEP');
-    expect(request.mock.calls.some(([config]) => /:update|:remove/.test(String(config.url)))).toBe(false);
+    expect(httpRequests(request).some((config) => /:update|:remove/.test(String(config.url)))).toBe(false);
     await act(async () => {
       await model.submit();
     });
-    const update = request.mock.calls.find(([config]) => String(config.url).includes('transport_runs:update'))?.[0];
+    const update = httpRequests(request, 'transport_runs:update')[0];
     expect(update?.params).toMatchObject({ workspaceUnified: true });
     expect(update?.data).toMatchObject({ shipments: [{ id: '102' }], _workspaceDetachedShipmentIds: ['101'] });
     expect(model.form.getFieldValue('_workspaceDetachedShipmentIds')).toBeUndefined();
@@ -1019,8 +1033,8 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await attach();
     expect(screen.getByRole('textbox')).toHaveValue('INV-EXISTING');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
-    const create = () => request.mock.calls.find(([config]) => String(config.url).includes('transport_runs:create'));
-    await waitFor(() => expect(create()?.[0].data[1].shipments).toEqual([{ id: '101' }]));
+    const create = () => httpRequests(request, 'transport_runs:create')[0];
+    await waitFor(() => expect(submittedShipments(requestRows(create()?.data)[1])).toEqual([{ id: '101' }]));
   });
 
   it('блокирует ввод в карточке, пока сервер сохраняет данные ТС', async () => {
@@ -1051,7 +1065,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
         if (offline && id === '10') throw new Error('Временно недоступно');
       },
     });
-    const updates = () => request.mock.calls.filter(([config]) => String(config.url).includes('transport_runs:update'));
+    const updates = () => httpRequests(request, 'transport_runs:update');
     await screen.findByDisplayValue('INV-10');
     await selectShipmentAction('Создать новую карточку ДТ');
     fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'INV-NEW' } });
@@ -1059,7 +1073,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     const retry = await screen.findByRole('button', { name: 'Повторить загрузку' });
     expect(screen.queryByRole('button', { name: 'Сохранить ТС' })).toBeNull();
-    expect(updates()[0][0].data.shipments[1]).toMatchObject({ invoice_number: 'INV-NEW' });
+    expect(submittedShipments(updates()[0].data)[1]).toMatchObject({ invoice_number: 'INV-NEW' });
     offline = false;
     fireEvent.click(retry);
     await screen.findByRole('button', { name: 'Сохранить ТС' });

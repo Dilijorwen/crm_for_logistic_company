@@ -10,6 +10,7 @@
 import { Application, TableBlockModel } from '@nocobase/client';
 import { MultiRecordResource } from '@nocobase/flow-engine';
 import { describe, expect, it, vi } from 'vitest';
+import { requireModel } from '../../../../shared/lib/__tests__/workspaceFixtures';
 import type { TableProps } from 'antd';
 import { TableTemplatesBlockModel } from '../../../../../../../plugin-table-personalization/src/client/widgets/table-templates';
 import type { WorkspaceRow } from '../../../../../shared/workspace';
@@ -29,7 +30,7 @@ function setup() {
     ],
   });
   engine.registerModels({ LogisticsWorkspaceTableBlockModel, TableBlockModel: TableTemplatesBlockModel });
-  const owner = engine.createModel({
+  const owner = engine.createModel<LogisticsWorkspaceTableBlockModel>({
     uid: 'workspace',
     use: 'LogisticsWorkspaceTableBlockModel',
     subModels: {
@@ -39,8 +40,8 @@ function setup() {
         stepParams: { resourceSettings: { init: { dataSourceKey: 'main', collectionName: 'logistics_work_items' } } },
       },
     },
-  }) as LogisticsWorkspaceTableBlockModel;
-  const table = owner.subModels.table as unknown as TableBlockModel;
+  });
+  const table = requireModel(owner.subModels?.table, TableBlockModel);
   return { owner, table, resource: table.resource as MultiRecordResource<WorkspaceRow> };
 }
 

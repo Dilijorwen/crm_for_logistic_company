@@ -14,7 +14,9 @@ import { LogisticsWorkspaceNewRunActionModel } from '../../model/WorkspaceAction
 
 describe('workspace single add action', () => {
   it('creates only a run and never copies selected shipment context', async () => {
-    const model = new FlowEngine().createModel({ use: LogisticsWorkspaceAddActionModel });
+    const model = new FlowEngine().createModel<LogisticsWorkspaceAddActionModel>({
+      use: LogisticsWorkspaceAddActionModel,
+    });
     model.context.defineProperty('blockModel', {
       value: { resource: { getSelectedRows: () => [{ id: '10:100' }] } },
     });
