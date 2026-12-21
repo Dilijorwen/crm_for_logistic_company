@@ -49,6 +49,11 @@ export class NocoBaseChatMessageRepository implements ChatMessageRepository {
         transaction: NocoBaseTransactionManager.asTransaction(transaction),
       },
     )) as unknown as [MessageRow[], unknown];
+    if (input.messageType !== 'system') {
+      NocoBaseTransactionManager.asTransaction(transaction)?.afterCommit(() => {
+        this.plugin.app.emit('log-company:chatMessageCreated', input.id);
+      });
+    }
     return this.mapMessage(rows[0], input.authorId);
   }
 

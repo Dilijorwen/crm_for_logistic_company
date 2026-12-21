@@ -75,7 +75,7 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
     enforcementMigration = new EnforceChatSchemaMigration(context);
     await enforcementMigration.up();
     migrationApplied = true;
-    plugin = { db: app.db } as unknown as Plugin;
+    plugin = { app, db: app.db } as unknown as Plugin;
 
     const firstUser = (await app.db.getRepository('users').create({
       values: { username: 'chat-integration-first', nickname: 'First integration user' },
