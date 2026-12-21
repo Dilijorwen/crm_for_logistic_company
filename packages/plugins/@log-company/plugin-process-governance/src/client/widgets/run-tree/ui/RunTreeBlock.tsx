@@ -8,273 +8,41 @@
  */
 
 import { DownOutlined, LinkOutlined, LoadingOutlined, RightOutlined } from '@ant-design/icons';
-import {
-  css,
-  useAPIClient,
-  useCollection,
-  useCollectionManager,
-  useCollectionRecord,
-  useCurrentPopupRecord,
-  useDataBlockProps,
-  useFormBlockContext,
-  useRecord,
-} from '@nocobase/client';
+import { css, useCollectionManager } from '@nocobase/client';
 import {
   asRecord,
   getInnermostRouteFilterByTk,
   isEmptyResourceKey,
-  isRecordCollection,
-  normalizeFilterByTk,
-  getKeyFromRecord,
-  getCollectionRecordData,
-  getRecordCollection,
-  isUpdateFormBlock,
-  isCreateFormBlock,
+  useRecordTarget,
+  type ProcessModelContext,
 } from '../../../shared/lib';
 import { observer } from '@formily/react';
 import { Alert, Button, Empty, Spin, Tag, theme as antdTheme } from 'antd';
 import dayjs from 'dayjs';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { LOGISTICS_STATUS_LABELS } from '../../../../shared/logistics';
+import {
+  MAX_DEPTH,
+  TREE_ENTITY_CONFIG,
+  edgeKey,
+  type EdgeInfo,
+  type ProcessRecord,
+  type ProcessResourceKey,
+  type TreeEntityKind,
+  type UserRecord,
+} from '../model/tree';
+import { useRunTree } from '../model/useRunTree';
 
-const PROCESS_COLLECTION = 'customs_processes';
-const HISTORY_COLLECTION = 'process_history';
-const RUN_COLLECTION = 'transport_runs';
-const RUN_HISTORY_COLLECTION = 'transport_run_history';
-const MAX_DEPTH = 20;
-
-type ProcessResourceKey = string | number;
-export type TreeEntityKind = 'process' | 'run';
-
-type TreeEntityConfig = {
-  collection: string;
-  historyCollection: string;
-  parentRelation: 'parent_processes' | 'parent_runs';
-  childRelation: 'child_processes' | 'child_runs';
-  historyEntityField: 'process_id' | 'transport_run_id';
-  heading: string;
-  currentLabel: string;
-  missingLabel: string;
-  inaccessibleLabel: string;
-  loadError: string;
-};
-
-const TREE_ENTITY_CONFIG: Record<TreeEntityKind, TreeEntityConfig> = {
-  process: {
-    collection: PROCESS_COLLECTION,
-    historyCollection: HISTORY_COLLECTION,
-    parentRelation: 'parent_processes',
-    childRelation: 'child_processes',
-    historyEntityField: 'process_id',
-    heading: 'Дерево процессов',
-    currentLabel: 'Текущий процесс',
-    missingLabel: 'Сначала сохраните процесс, чтобы увидеть дерево связей.',
-    inaccessibleLabel: 'Нет доступа к связанному процессу',
-    loadError: 'Не удалось загрузить дерево процессов',
-  },
-  run: {
-    collection: RUN_COLLECTION,
-    historyCollection: RUN_HISTORY_COLLECTION,
-    parentRelation: 'parent_runs',
-    childRelation: 'child_runs',
-    historyEntityField: 'transport_run_id',
-    heading: 'Дерево ТС',
-    currentLabel: 'Текущее ТС',
-    missingLabel: 'Сначала сохраните ТС, чтобы увидеть дерево связей.',
-    inaccessibleLabel: 'Нет доступа к связанному ТС',
-    loadError: 'Не удалось загрузить дерево ТС',
-  },
-};
-
-type ProcessTreeModelContext = {
-  collection?: unknown;
-  record?: Record<string, unknown> | null;
-  filterByTk?: unknown;
-  params?: Record<string, unknown>;
-};
+export type { TreeEntityKind } from '../model/tree';
 
 type RunTreeBlockProps = {
   processId?: ProcessResourceKey | null;
   recordId?: ProcessResourceKey | null;
   entityKind?: TreeEntityKind;
-  modelContext?: ProcessTreeModelContext;
+  modelContext?: ProcessModelContext;
 };
-
-type ProcessTarget =
-  | { status: 'ready'; key: ProcessResourceKey; source: string }
-  | { status: 'new' | 'missing' | 'loading'; key?: undefined; source?: string };
-
-type UserRecord = {
-  id?: string | number;
-  nickname?: string;
-  username?: string;
-};
-
-type ProcessRecord = {
-  id: string | number;
-  title?: string;
-  status?: string;
-  process_number?: number;
-  run_number?: number;
-  registration_number_input?: string;
-  vehicle?: { registration_number?: string };
-  createdAt?: string;
-  updatedAt?: string;
-  createdBy?: UserRecord;
-  updatedBy?: UserRecord;
-  inaccessible?: boolean;
-};
-
-type EdgeInfo = {
-  label: string;
-  createdAt?: string;
-  createdBy?: UserRecord;
-};
-
-type HistoryRow = EdgeInfo & { new_value?: string };
-
-type TreeData = {
-  nodes: Map<string, ProcessRecord>;
-  parentsByChild: Map<string, string[]>;
-  childrenByParent: Map<string, string[]>;
-  edgeInfo: Map<string, EdgeInfo>;
-  warnings: string[];
-};
-
-type LoadDirection = 'up' | 'down' | 'both';
 
 const statusFallbackLabels: Record<string, string> = LOGISTICS_STATUS_LABELS;
-
-function useProcessTarget(
-  entityKind: TreeEntityKind,
-  modelContext?: ProcessTreeModelContext,
-  explicitProcessId?: ProcessResourceKey | null,
-): ProcessTarget {
-  const config = TREE_ENTITY_CONFIG[entityKind];
-  const collectionManager = useCollectionManager();
-  const collection = useCollection();
-  const collectionRecord = useCollectionRecord<Record<string, unknown>>();
-  const dataBlockProps = useDataBlockProps();
-  const formBlockContext = useFormBlockContext();
-  const popupRecord = useCurrentPopupRecord();
-  const recordContext = useRecord<Record<string, unknown>>();
-  const processCollection = getRecordCollection(collectionManager, config.collection, collection);
-  const formBlockCollection = formBlockContext?.collectionName || dataBlockProps?.collection || collection;
-  const isProcessFormBlock = isRecordCollection(config.collection, formBlockCollection);
-  const formBlockIsCreate = isProcessFormBlock && isCreateFormBlock(formBlockContext);
-  const formBlockIsUpdate = isProcessFormBlock && isUpdateFormBlock(formBlockContext, dataBlockProps);
-
-  if (formBlockIsCreate) {
-    return { status: 'new', source: 'form-create' };
-  }
-
-  if (formBlockIsUpdate) {
-    const formCandidates = [
-      { source: 'form-record', record: getCollectionRecordData(formBlockContext?.formRecord) },
-      { source: 'form-current-values', record: formBlockContext?.form?.values },
-      { source: 'form-initial-values', record: formBlockContext?.form?.initialValues },
-      { source: 'form-service-data', record: formBlockContext?.service?.data?.data },
-    ];
-
-    for (const candidate of formCandidates) {
-      if (!candidate.record) {
-        continue;
-      }
-      const key = getKeyFromRecord(collectionManager, config.collection, processCollection, candidate.record);
-      if (!isEmptyResourceKey(key)) {
-        return { status: 'ready', key, source: candidate.source };
-      }
-    }
-  }
-
-  const candidates = [
-    { source: 'edit-popup', collection: popupRecord?.collection, record: popupRecord?.value },
-    { source: 'record-context', collection: collection || modelContext?.collection, record: recordContext },
-    {
-      source: 'collection-record',
-      collection: collection || dataBlockProps?.collection,
-      record: collectionRecord?.data,
-      isNew: collectionRecord?.isNew,
-    },
-    { source: 'model-context', collection: modelContext?.collection, record: modelContext?.record },
-  ];
-
-  for (const candidate of candidates) {
-    if (!isRecordCollection(config.collection, candidate.collection, candidate.record)) {
-      continue;
-    }
-    const key = getKeyFromRecord(collectionManager, config.collection, candidate.collection, candidate.record);
-    if (!isEmptyResourceKey(key)) {
-      return { status: 'ready', key, source: candidate.source };
-    }
-  }
-
-  if (!isEmptyResourceKey(explicitProcessId)) {
-    return { status: 'ready', key: explicitProcessId, source: 'explicit-prop' };
-  }
-
-  const hasProcessContext =
-    isProcessFormBlock ||
-    candidates.some((candidate) => isRecordCollection(config.collection, candidate.collection, candidate.record));
-  const isNewProcess =
-    formBlockIsCreate ||
-    candidates.some(
-      (candidate) => candidate.isNew && isRecordCollection(config.collection, candidate.collection, candidate.record),
-    );
-
-  if (isNewProcess) {
-    return { status: 'new', source: 'form-record' };
-  }
-
-  const fallbackKey = normalizeFilterByTk(
-    dataBlockProps?.filterByTk ??
-      dataBlockProps?.params?.filterByTk ??
-      formBlockContext?.params?.filterByTk ??
-      modelContext?.filterByTk ??
-      modelContext?.params?.filterByTk,
-  );
-  if (hasProcessContext && !isEmptyResourceKey(fallbackKey)) {
-    return { status: 'ready', key: fallbackKey, source: 'filterByTk' };
-  }
-
-  const routeKey = normalizeFilterByTk(getInnermostRouteFilterByTk());
-  if (!isEmptyResourceKey(routeKey)) {
-    return { status: 'ready', key: routeKey, source: 'route' };
-  }
-
-  if (formBlockIsUpdate || (dataBlockProps?.action === 'get' && hasProcessContext)) {
-    return { status: 'loading', source: 'form-record' };
-  }
-
-  return { status: 'missing' };
-}
-
-function keyOf(value: unknown) {
-  return String(value);
-}
-
-function edgeKey(parentId: string, childId: string) {
-  return `${parentId}->${childId}`;
-}
-
-function uniqueSorted(ids: string[], nodes: Map<string, ProcessRecord>) {
-  const unique = Array.from(new Set(ids));
-  return unique.sort((left, right) => {
-    const leftNode = nodes.get(left);
-    const rightNode = nodes.get(right);
-    const numberDiff =
-      Number(leftNode?.process_number || leftNode?.run_number || Number.MAX_SAFE_INTEGER) -
-      Number(rightNode?.process_number || rightNode?.run_number || Number.MAX_SAFE_INTEGER);
-    if (numberDiff !== 0) {
-      return numberDiff;
-    }
-    const timeDiff = dayjs(leftNode?.createdAt || 0).valueOf() - dayjs(rightNode?.createdAt || 0).valueOf();
-    if (timeDiff !== 0) {
-      return timeDiff;
-    }
-    return left.localeCompare(right);
-  });
-}
 
 function userName(user?: UserRecord) {
   return user?.nickname || user?.username || '';
@@ -303,12 +71,6 @@ function lastChangedLabel(node: ProcessRecord | undefined, entityKind: TreeEntit
   return `Последнее изменение: ${changedBy || 'Пользователь'}, ${formatDateTime(changedAt) || 'дата не указана'}`;
 }
 
-function normalizeHistoryTitle(value?: string) {
-  return String(value || '')
-    .replace(/^\s*\d+\s*-\s*/, '')
-    .trim();
-}
-
 function nodeTitle(node: ProcessRecord | undefined, entityKind: TreeEntityKind, fallback: string): string {
   if (!node) {
     return fallback;
@@ -319,11 +81,6 @@ function nodeTitle(node: ProcessRecord | undefined, entityKind: TreeEntityKind, 
   return node.registration_number_input || node.vehicle?.registration_number || 'Транспортное средство';
 }
 
-function historyNodeLabel(node: ProcessRecord, entityKind: TreeEntityKind): string {
-  if (entityKind === 'run') return node.run_number == null ? 'Транспортное средство' : `ТС №${node.run_number}`;
-  return node.title || String(node.id);
-}
-
 function formatEdgeLabel(info?: EdgeInfo) {
   if (!info?.createdAt && !info?.createdBy) {
     return 'Автор связи не указан';
@@ -331,20 +88,6 @@ function formatEdgeLabel(info?: EdgeInfo) {
   return `Связь добавил: ${userName(info.createdBy) || 'Пользователь'}, ${
     formatDateTime(info.createdAt) || 'дата не указана'
   }`;
-}
-
-function getData<T>(response: unknown): T {
-  const responseRecord = asRecord(response);
-  const data = responseRecord.data;
-  const dataRecord = asRecord(data);
-  return (dataRecord.data ?? data ?? response) as T;
-}
-
-function getErrorText(error: unknown, fallback: string): string {
-  const errorRecord = asRecord(error);
-  const responseData = asRecord(asRecord(errorRecord.response).data);
-  const errors = Array.isArray(responseData.errors) ? responseData.errors : [];
-  return String(asRecord(errors[0]).message || errorRecord.message || fallback);
 }
 
 function useStatusLabels(collectionName: string) {
@@ -380,10 +123,6 @@ export function resolveTreeRecordUrl(currentUrl: string, recordId: string) {
       url.pathname = `/${pathSegments.join('/')}`;
       return `${url.pathname}${url.search}${url.hash}`;
     }
-  }
-  if (url.searchParams.has('filterByTk')) {
-    url.searchParams.set('filterByTk', recordId);
-    return `${url.pathname}${url.search}${url.hash}`;
   }
   url.searchParams.set('filterByTk', recordId);
   return `${url.pathname}${url.search}${url.hash}`;
@@ -493,18 +232,19 @@ const blockClass = css`
 
 function RunTreeBlockComponent({ processId, recordId, entityKind = 'run', modelContext }: RunTreeBlockProps) {
   const config = TREE_ENTITY_CONFIG[entityKind];
-  const api = useAPIClient();
   const { token } = antdTheme.useToken();
   const statusLabels = useStatusLabels(entityKind === 'process' ? config.collection : '');
-  const processTarget = useProcessTarget(entityKind, modelContext, recordId ?? processId);
-  const processKey = processTarget.status === 'ready' ? processTarget.key : undefined;
-  const processKeyRef = useRef<ProcessResourceKey | undefined>(processKey);
-  processKeyRef.current = processKey;
-
-  const [treeData, setTreeData] = useState<TreeData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const processTarget = useRecordTarget(
+    config.collection,
+    { kind: 'standalone', getRouteKey: getInnermostRouteFilterByTk },
+    modelContext,
+    recordId ?? processId,
+  );
+  const processKey = processTarget.key;
+  const { treeData, loading, error, collapsed, rootIds, expandedAncestorIds, reset, toggleNode } = useRunTree(
+    entityKind,
+    processKey,
+  );
 
   const themeStyle = useMemo(
     () =>
@@ -521,245 +261,19 @@ function RunTreeBlockComponent({ processId, recordId, entityKind = 'run', modelC
     [token],
   );
 
-  const fetchProcess = useCallback(
-    async (id: ProcessResourceKey): Promise<ProcessRecord> => {
-      const response = await api.resource(config.collection).get(
-        {
-          filterByTk: id,
-          appends: entityKind === 'run' ? ['createdBy', 'updatedBy', 'vehicle'] : ['createdBy', 'updatedBy'],
-          fields:
-            entityKind === 'run'
-              ? ['id', 'run_number', 'registration_number_input', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']
-              : ['id', 'title', 'status', 'process_number', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'],
-        },
-        { skipNotify: true },
-      );
-      return getData<ProcessRecord>(response);
-    },
-    [api, config.collection, entityKind],
-  );
-
-  const fetchRelated = useCallback(
-    async (id: string, relation: TreeEntityConfig['parentRelation'] | TreeEntityConfig['childRelation']) => {
-      const response = await api.resource(`${config.collection}.${relation}`, id).list(
-        {
-          pageSize: 100,
-          appends: entityKind === 'run' ? ['createdBy', 'updatedBy', 'vehicle'] : ['createdBy', 'updatedBy'],
-          fields:
-            entityKind === 'run'
-              ? ['id', 'run_number', 'registration_number_input', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']
-              : ['id', 'title', 'status', 'process_number', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'],
-        },
-        { skipNotify: true },
-      );
-      return getData<ProcessRecord[]>(response) || [];
-    },
-    [api, config.collection, entityKind],
-  );
-
-  const fetchEdgeInfo = useCallback(
-    async (parent: ProcessRecord, child: ProcessRecord, childParentCount: number): Promise<EdgeInfo> => {
-      try {
-        const response = await api.resource(config.historyCollection).list(
-          {
-            filter: {
-              [config.historyEntityField]: child.id,
-              event_type: 'parent_added',
-            },
-            pageSize: 50,
-            sort: ['-createdAt', '-id'],
-            appends: ['createdBy'],
-            fields: [config.historyEntityField, 'event_type', 'old_value', 'new_value', 'createdAt', 'createdBy'],
-          },
-          { skipNotify: true },
-        );
-        const rows = getData<HistoryRow[]>(response) || [];
-        const expectedLabel = historyNodeLabel(parent, entityKind);
-        const exact = rows.find((item) => item.new_value === expectedLabel);
-        const normalized = rows.find(
-          (item) => normalizeHistoryTitle(item.new_value) === normalizeHistoryTitle(expectedLabel),
-        );
-        const fallback = childParentCount === 1 ? rows[0] : null;
-        const item = exact || normalized || fallback;
-        if (!item) {
-          return { label: 'Автор связи не указан' };
-        }
-        return {
-          label: formatEdgeLabel(item),
-          createdAt: item.createdAt,
-          createdBy: item.createdBy,
-        };
-      } catch {
-        return { label: 'Автор связи не указан' };
-      }
-    },
-    [api, config.historyCollection, config.historyEntityField, entityKind],
-  );
-
-  const loadTree = useCallback(async () => {
-    if (isEmptyResourceKey(processKey)) {
-      return;
-    }
-
-    const rootKey = keyOf(processKey);
-    const nextData: TreeData = {
-      nodes: new Map(),
-      parentsByChild: new Map(),
-      childrenByParent: new Map(),
-      edgeInfo: new Map(),
-      warnings: [],
-    };
-
-    const addNode = (node: ProcessRecord) => {
-      if (!isEmptyResourceKey(node?.id)) {
-        nextData.nodes.set(keyOf(node.id), node);
-      }
-    };
-    const addEdge = (parentId: string, childId: string) => {
-      nextData.childrenByParent.set(
-        parentId,
-        uniqueSorted([...(nextData.childrenByParent.get(parentId) || []), childId], nextData.nodes),
-      );
-      nextData.parentsByChild.set(
-        childId,
-        uniqueSorted([...(nextData.parentsByChild.get(childId) || []), parentId], nextData.nodes),
-      );
-    };
-
-    const visit = async (id: string, direction: LoadDirection, depth: number, path: string[]) => {
-      if (depth > MAX_DEPTH) {
-        nextData.warnings.push('Отображение остановлено: превышена допустимая глубина дерева.');
-        return;
-      }
-      if (path.includes(id)) {
-        return;
-      }
-
-      if (!nextData.nodes.has(id)) {
-        try {
-          addNode(await fetchProcess(id));
-        } catch {
-          addNode({ id, title: config.inaccessibleLabel, inaccessible: true });
-          return;
-        }
-      }
-
-      const nextPath = [...path, id];
-      if (direction === 'up' || direction === 'both') {
-        try {
-          const parents = await fetchRelated(id, config.parentRelation);
-          parents.forEach((parent) => {
-            addNode(parent);
-            addEdge(keyOf(parent.id), id);
-          });
-          for (const parent of parents) {
-            await visit(keyOf(parent.id), 'up', depth + 1, nextPath);
-          }
-        } catch {
-          nextData.warnings.push(config.inaccessibleLabel);
-        }
-      }
-
-      if (direction === 'down' || direction === 'both') {
-        try {
-          const children = await fetchRelated(id, config.childRelation);
-          children.forEach((child) => {
-            addNode(child);
-            addEdge(id, keyOf(child.id));
-          });
-          for (const child of children) {
-            await visit(keyOf(child.id), 'down', depth + 1, nextPath);
-          }
-        } catch {
-          nextData.warnings.push(config.inaccessibleLabel);
-        }
-      }
-    };
-
-    await visit(rootKey, 'both', 0, []);
-
-    const initialRootIds = Array.from(nextData.nodes.keys()).filter(
-      (id) => !(nextData.parentsByChild.get(id) || []).length,
-    );
-    const rootsToComplete = initialRootIds.length ? uniqueSorted(initialRootIds, nextData.nodes) : [rootKey];
-    for (const rootId of rootsToComplete) {
-      await visit(rootId, 'down', 0, []);
-    }
-
-    const edgePairs = Array.from(nextData.childrenByParent.entries()).flatMap(([parentId, children]) =>
-      children.map((childId) => [parentId, childId] as const),
-    );
-    for (const [parentId, childId] of edgePairs) {
-      const parent = nextData.nodes.get(parentId);
-      const child = nextData.nodes.get(childId);
-      if (!parent || !child || parent.inaccessible || child.inaccessible) {
-        nextData.edgeInfo.set(edgeKey(parentId, childId), { label: 'Автор связи не указан' });
-        continue;
-      }
-      const childParentCount = nextData.parentsByChild.get(childId)?.length || 0;
-      nextData.edgeInfo.set(edgeKey(parentId, childId), await fetchEdgeInfo(parent, child, childParentCount));
-    }
-
-    nextData.parentsByChild.forEach((ids, id) => nextData.parentsByChild.set(id, uniqueSorted(ids, nextData.nodes)));
-    nextData.childrenByParent.forEach((ids, id) =>
-      nextData.childrenByParent.set(id, uniqueSorted(ids, nextData.nodes)),
-    );
-
-    if (processKeyRef.current === processKey) {
-      setTreeData(nextData);
-    }
-  }, [
-    config.childRelation,
-    config.inaccessibleLabel,
-    config.parentRelation,
-    fetchEdgeInfo,
-    fetchProcess,
-    fetchRelated,
-    processKey,
-  ]);
-
-  useEffect(() => {
-    setTreeData(null);
-    setError(null);
-    setCollapsed({});
-    if (isEmptyResourceKey(processKey)) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    loadTree()
-      .then(() => {
-        if (processKeyRef.current === processKey) {
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (processKeyRef.current === processKey) {
-          setError(getErrorText(err, config.loadError));
-          setLoading(false);
-        }
-      });
-  }, [config.loadError, loadTree, processKey]);
-
   const navigateToProcess = useCallback(
     (id: string) => {
       if (String(id) === String(processKey)) {
         return;
       }
       const url = typeof window === 'undefined' ? '' : resolveTreeRecordUrl(window.location.href, id);
-      setTreeData(null);
-      setError(null);
-      setCollapsed({});
+      reset();
       if (url) {
         window.location.assign(url);
       }
     },
-    [processKey],
+    [processKey, reset],
   );
-
-  const toggleNode = useCallback((id: string) => {
-    setCollapsed((current) => ({ ...current, [id]: !current[id] }));
-  }, []);
 
   const getStatusLabel = useCallback(
     (value?: string) => {
@@ -843,35 +357,6 @@ function RunTreeBlockComponent({ processId, recordId, entityKind = 'run', modelC
     },
     [treeData],
   );
-
-  const rootIds = useMemo(() => {
-    if (!treeData || isEmptyResourceKey(processKey)) {
-      return [];
-    }
-    const ids: string[] = Array.from(treeData.nodes.keys()).filter(
-      (id) => !(treeData.parentsByChild.get(id) || []).length,
-    );
-    return ids.length ? uniqueSorted(ids, treeData.nodes) : [keyOf(processKey)];
-  }, [processKey, treeData]);
-
-  const expandedAncestorIds = useMemo(() => {
-    if (!treeData || isEmptyResourceKey(processKey)) {
-      return new Set<string>();
-    }
-    const ancestors = new Set<string>();
-    const visitParents = (id: string, path: string[]) => {
-      if (path.includes(id)) {
-        return;
-      }
-      const parents = treeData.parentsByChild.get(id) || [];
-      parents.forEach((parentId) => {
-        ancestors.add(parentId);
-        visitParents(parentId, [...path, id]);
-      });
-    };
-    visitParents(keyOf(processKey), []);
-    return ancestors;
-  }, [processKey, treeData]);
 
   const renderBranch = useCallback(
     (id: string, depth = 0, branchPath: string[] = []): React.ReactNode => {

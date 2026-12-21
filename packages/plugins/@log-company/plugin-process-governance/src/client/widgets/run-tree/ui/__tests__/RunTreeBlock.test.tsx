@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 
@@ -68,7 +68,7 @@ describe('RunTreeBlock for transport runs', () => {
     routeKey.value = undefined;
   });
 
-  function mockRunResources() {
+  function mockRunResources(history: unknown = []) {
     resource.mockImplementation((name: string, id?: string) => {
       if (name === 'transport_runs') {
         return { get: async () => response(nodes.e) };
@@ -80,7 +80,7 @@ describe('RunTreeBlock for transport runs', () => {
         return { list: async () => response((children[String(id)] || []).map((childId) => nodes[childId])) };
       }
       if (name === 'transport_run_history') {
-        return { list: async () => response([]) };
+        return { list: async () => response(history) };
       }
       throw new Error(`Unexpected resource: ${name}`);
     });
@@ -104,6 +104,40 @@ describe('RunTreeBlock for transport runs', () => {
     expect(screen.queryByText(/Статус:/)).not.toBeInTheDocument();
     expect(resource).toHaveBeenCalledWith('transport_runs.parent_runs', 'e');
     expect(resource).toHaveBeenCalledWith('transport_runs.child_runs', 'e');
+    expect(resource.mock.calls.filter(([name, id]) => name === 'transport_runs.child_runs' && id === 'e')).toHaveLength(
+      1,
+    );
+    expect(resource.mock.calls.filter(([name]) => name === 'transport_run_history')).toHaveLength(2);
+  });
+
+  it('retains the tree when the optional history omits its list', async () => {
+    mockRunResources({ meta: {} });
+    render(<RunTreeBlock entityKind="run" recordId="e" />);
+    await waitFor(() => expect(screen.getAllByText('Текущее ТС')).toHaveLength(2));
+    expect(screen.getAllByText('Автор связи не указан').length).toBeGreaterThan(0);
+  });
+
+  it('ignores a late response from a run when the view changes to a process with the same id', async () => {
+    let finish!: () => void;
+    const pending = new Promise((resolve) => {
+      finish = () => resolve(response(nodes.e));
+    });
+    resource.mockImplementation((name: string) => {
+      if (name === 'transport_runs') return { get: () => pending };
+      if (name === 'customs_processes') {
+        return { get: async () => response({ id: 'e', title: 'Процесс 1', status: 'queue' }) };
+      }
+      return { list: async () => response([]) };
+    });
+    const { rerender } = render(<RunTreeBlock entityKind="run" recordId="e" />);
+    await waitFor(() => expect(resource).toHaveBeenCalledWith('transport_runs'));
+    rerender(<RunTreeBlock entityKind="process" recordId="e" />);
+    await screen.findByText('Процесс 1');
+
+    await act(async () => finish());
+    expect(screen.getByText('Процесс 1')).toBeInTheDocument();
+    expect(screen.queryByText('А 103 КМ')).not.toBeInTheDocument();
+    expect(resource).not.toHaveBeenCalledWith('transport_runs.child_runs', 'e');
   });
 
   it('uses the current popup route when the standalone block has no record context', async () => {
