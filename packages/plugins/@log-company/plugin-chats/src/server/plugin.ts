@@ -9,9 +9,13 @@
 
 import path from 'path';
 import { Plugin } from '@nocobase/server';
-import { ChatModule } from './composition/ChatModule';
+import type { SendChatMessage } from './application/SendChatMessage';
+import { ChatModule, type ChatFiles } from './composition/ChatModule';
 
 export class PluginChatsServer extends Plugin {
+  sendMessage?: SendChatMessage;
+  chatFiles?: ChatFiles;
+
   async load(): Promise<void> {
     await this.importCollections(path.resolve(__dirname, 'collections'));
     this.db.addMigrations({
@@ -19,7 +23,9 @@ export class PluginChatsServer extends Plugin {
       directory: path.resolve(__dirname, 'migrations'),
       context: { plugin: this },
     });
-    await new ChatModule(this).initialize();
+    const actions = await new ChatModule(this).initialize();
+    this.sendMessage = actions.sendMessage;
+    this.chatFiles = actions.files;
   }
 }
 

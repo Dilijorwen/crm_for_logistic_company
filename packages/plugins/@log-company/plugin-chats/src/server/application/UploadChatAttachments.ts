@@ -19,7 +19,7 @@ import type { ChatStorage } from './ports/ChatStorage';
 import type { ChatLogger } from './ports/ChatLogger';
 import type { Clock } from './ports/Clock';
 import type { IdGenerator } from './ports/IdGenerator';
-import type { TransactionManager } from './ports/TransactionManager';
+import type { TransactionContext, TransactionManager } from './ports/TransactionManager';
 import type { UserDirectory } from './ports/UserDirectory';
 
 export interface UploadedChatFile {
@@ -35,6 +35,8 @@ export interface UploadChatAttachmentsInput {
   actorId: string;
   text: string | null;
   files: UploadedChatFile[];
+  replyToMessageId?: string;
+  expectedMemberId?: string;
 }
 
 interface PreparedFile extends UploadedChatFile {
@@ -59,7 +61,10 @@ export class UploadChatAttachments {
     private readonly ids: IdGenerator,
   ) {}
 
-  async execute(input: UploadChatAttachmentsInput): Promise<ChatMessageDto> {
+  async execute(
+    input: UploadChatAttachmentsInput,
+    reserveReply?: (transaction: TransactionContext) => Promise<void>,
+  ): Promise<ChatMessageDto> {
     validateAttachmentCount(input.files.length);
     const text = normalizeMessageText(input.text, false);
     const actor = await this.users.findById(input.actorId);
@@ -100,7 +105,8 @@ export class UploadChatAttachments {
       }
 
       const message = await this.transactions.execute(async (transaction) => {
-        await this.access.requireAvailableSender(input.chatId, input.actorId, transaction);
+        await reserveReply?.(transaction);
+        await this.access.requireMessageAccess(input, this.messages, transaction);
         const now = this.clock.now();
         const created = await this.messages.create(
           {
@@ -110,7 +116,7 @@ export class UploadChatAttachments {
             authorName: actor.name,
             text,
             messageType: 'file',
-            replyToMessageId: null,
+            replyToMessageId: input.replyToMessageId ?? null,
             createdAt: now,
           },
           transaction,

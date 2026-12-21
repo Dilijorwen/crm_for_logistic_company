@@ -30,16 +30,21 @@ export class DownloadChatAttachment {
     private readonly logger: ChatLogger,
   ) {}
 
-  async execute(attachmentId: string, actorId: string): Promise<DownloadChatAttachmentResult> {
+  async execute(
+    attachmentId: string,
+    actorId: string,
+    expected?: { messageId: string; memberId: string },
+  ): Promise<DownloadChatAttachmentResult> {
     const attachment = await this.attachments.findById(attachmentId);
-    if (!attachment) {
+    if (!attachment || (expected && attachment.messageId !== expected.messageId)) {
       throw new AttachmentNotFoundError();
     }
     const message = await this.messages.findById(attachment.messageId);
     if (!message || message.deletedAt) {
       throw new MessageNotFoundError();
     }
-    await this.access.requireActiveMember(message.chatId, actorId);
+    const { member } = await this.access.requireActiveMember(message.chatId, actorId);
+    if (expected && (member.id !== expected.memberId || member.isMuted)) throw new AttachmentNotFoundError();
     try {
       return {
         content: await this.storage.open(attachment.storageKey),

@@ -8,14 +8,14 @@
  */
 
 import { normalizeMessageText } from '../domain/chat/ChatPolicy';
-import { ChatUserNotFoundError, ChatValidationError, MessageNotFoundError } from '../domain/chat/ChatErrors';
+import { ChatUserNotFoundError, ChatValidationError } from '../domain/chat/ChatErrors';
 import { ChatAccessService } from './ChatAccessService';
 import type { ChatMessageDto } from './dto/ChatDto';
 import type { ChatMessageRepository } from './ports/ChatMessageRepository';
 import type { ChatRepository } from './ports/ChatRepository';
 import type { Clock } from './ports/Clock';
 import type { IdGenerator } from './ports/IdGenerator';
-import type { TransactionManager } from './ports/TransactionManager';
+import type { TransactionContext, TransactionManager } from './ports/TransactionManager';
 import type { UserDirectory } from './ports/UserDirectory';
 
 export interface SendChatMessageInput {
@@ -23,6 +23,7 @@ export interface SendChatMessageInput {
   actorId: string;
   text: string;
   replyToMessageId: string | null;
+  expectedMemberId?: string;
 }
 
 export class SendChatMessage {
@@ -36,22 +37,16 @@ export class SendChatMessage {
     private readonly ids: IdGenerator,
   ) {}
 
-  async execute(input: SendChatMessageInput): Promise<ChatMessageDto> {
+  async execute(input: SendChatMessageInput, existingTransaction?: TransactionContext): Promise<ChatMessageDto> {
     const text = normalizeMessageText(input.text, true);
     if (!text) {
       throw new ChatValidationError();
     }
     return this.transactions.execute(async (transaction) => {
-      await this.access.requireAvailableSender(input.chatId, input.actorId, transaction);
+      await this.access.requireMessageAccess(input, this.messages, transaction);
       const actor = await this.users.findById(input.actorId, transaction);
       if (!actor) {
         throw new ChatUserNotFoundError();
-      }
-      if (input.replyToMessageId) {
-        const replied = await this.messages.findById(input.replyToMessageId, transaction);
-        if (!replied || replied.chatId !== input.chatId || replied.deletedAt) {
-          throw new MessageNotFoundError();
-        }
       }
       const now = this.clock.now();
       const message = await this.messages.create(
@@ -69,6 +64,6 @@ export class SendChatMessage {
       );
       await this.chats.updateLastMessageAt(input.chatId, now, transaction);
       return { ...message, canDelete: true };
-    });
+    }, existingTransaction);
   }
 }

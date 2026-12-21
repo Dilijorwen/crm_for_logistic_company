@@ -13,10 +13,12 @@ import {
   ChatMemberInactiveError,
   ChatNotFoundError,
   GroupChatRequiredError,
+  MessageNotFoundError,
   UnavailableDirectChatError,
 } from '../domain/chat/ChatErrors';
 import type { ChatMemberDto, ChatRecord } from './dto/ChatDto';
 import type { ChatMemberRepository } from './ports/ChatMemberRepository';
+import type { ChatMessageRepository } from './ports/ChatMessageRepository';
 import type { ChatRepository } from './ports/ChatRepository';
 import type { TransactionContext } from './ports/TransactionManager';
 
@@ -69,5 +71,19 @@ export class ChatAccessService {
       throw new UnavailableDirectChatError();
     }
     return access;
+  }
+
+  async requireMessageAccess(
+    input: { chatId: string; actorId: string; expectedMemberId?: string; replyToMessageId?: string | null },
+    messages: ChatMessageRepository,
+    transaction: TransactionContext,
+  ): Promise<void> {
+    const { member } = await this.requireAvailableSender(input.chatId, input.actorId, transaction);
+    if (input.expectedMemberId !== undefined && member.id !== input.expectedMemberId)
+      throw new ChatMemberInactiveError();
+    if (input.replyToMessageId) {
+      const original = await messages.findById(input.replyToMessageId, transaction);
+      if (!original || original.chatId !== input.chatId || original.deletedAt) throw new MessageNotFoundError();
+    }
   }
 }
