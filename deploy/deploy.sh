@@ -18,6 +18,7 @@ plugins=(
   '@log-company/plugin-process-discussion'
   '@log-company/plugin-process-documents'
   '@log-company/plugin-table-personalization'
+  '@log-company/plugin-telegram'
   '@log-company/plugin-cargo'
 )
 

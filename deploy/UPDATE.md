@@ -121,7 +121,7 @@ crm_compose() {
 Для замены истёкшего ключа выполните `bash deploy/check-webdav.sh --set-key` и введите его в скрытом приглашении.
 
 Номера версий части плагинов не менялись. Сверьте содержимое установленных модулей с архивами текущей сборки.
-Ожидаются 10 строк с `OK`. При расхождении проверьте журнал сборки и установку архивов через Plugin Manager.
+Ожидаются 11 строк с `OK`. При расхождении проверьте журнал сборки и установку архивов через Plugin Manager.
 Не редактируйте `storage/plugins/` вручную.
 
 ```bash
@@ -131,7 +131,7 @@ import tarfile
 from pathlib import Path
 
 plugins = sorted(Path('packages/plugins/@log-company').glob('plugin-*/package.json'))
-if len(plugins) != 10:
+if len(plugins) != 11:
     raise SystemExit('Проверьте состав релиза')
 for manifest in plugins:
     package = json.loads(manifest.read_text())
