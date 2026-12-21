@@ -23,7 +23,9 @@ import type {
   ProcessValuesSnapshot,
 } from '../../application/ports/ProcessGovernanceRepository';
 import { ProcessGovernanceError } from '../../domain/process/ProcessGovernanceError';
-import { extractIdentifier, sameIdentifier, type EntityId } from '../../domain/shared/Identifiers';
+import { extractIdentifier, uniqueIdentifiers, type EntityId } from '../../domain/shared/Identifiers';
+import { asRecord, httpError } from '../actionValues';
+import { registerRelationHooks } from './registerRelationHooks';
 import {
   extractProcessRoleNames,
   processGovernanceErrorMessage,
@@ -144,56 +146,37 @@ export class ProcessGovernanceHooks {
   }
 
   private registerParentLinkHooks(): void {
-    this.plugin.db.on(`${PARENT_LINKS_COLLECTION}.beforeCreate`, async (model: NocoBaseModel, options: HookOptions) => {
-      await this.validateParentLink(model, options);
-    });
-    this.plugin.db.on(`${PARENT_LINKS_COLLECTION}.beforeUpdate`, async (model: NocoBaseModel, options: HookOptions) => {
-      await this.validateParentLink(model, options);
-    });
-    this.plugin.db.on(`${PARENT_LINKS_COLLECTION}.afterCreate`, async (model: NocoBaseModel, options: HookOptions) => {
-      await this.recordParentLink(
-        'parent_added',
-        model.get('child_process_id'),
-        model.get('parent_process_id'),
-        options,
-      );
-    });
-    this.plugin.db.on(`${PARENT_LINKS_COLLECTION}.afterDestroy`, async (model: NocoBaseModel, options: HookOptions) => {
-      await this.recordParentLink(
-        'parent_removed',
-        model.get('child_process_id'),
-        model.get('parent_process_id'),
-        options,
-      );
-    });
-    this.plugin.db.on(`${PARENT_LINKS_COLLECTION}.afterUpdate`, async (model: NocoBaseModel, options: HookOptions) => {
-      const oldChildId = model.previous?.('child_process_id');
-      const oldParentId = model.previous?.('parent_process_id');
-      const newChildId = model.get('child_process_id');
-      const newParentId = model.get('parent_process_id');
-      if (!sameIdentifier(oldChildId, newChildId) || !sameIdentifier(oldParentId, newParentId)) {
-        await this.recordParentLink('parent_removed', oldChildId, oldParentId, options);
-        await this.recordParentLink('parent_added', newChildId, newParentId, options);
-      }
-    });
+    registerRelationHooks(
+      this.plugin.db,
+      {
+        collection: PARENT_LINKS_COLLECTION,
+        entityField: 'child_process_id',
+        relatedField: 'parent_process_id',
+        addedEvent: 'parent_added',
+        removedEvent: 'parent_removed',
+      },
+      (eventType, processId, parentProcessId, { transaction, context }) =>
+        this.actions.recordParentChange.execute({ eventType, processId, parentProcessId, transaction, context }),
+      this.validateParentLink.bind(this),
+    );
   }
 
   private registerHistoryGuards(): void {
     this.plugin.db.on(`${HISTORY_COLLECTION}.beforeCreate`, async (_model: NocoBaseModel, options: HookOptions) => {
       if (!options.processGovernanceInternal) {
-        throw this.httpError(403, 'История процессов создается автоматически и недоступна для ручного изменения.');
+        throw httpError(403, 'История процессов создается автоматически и недоступна для ручного изменения.');
       }
     });
     this.plugin.db.on(`${HISTORY_COLLECTION}.beforeUpdate`, async () => {
-      throw this.httpError(403, 'История процессов неизменяема.');
+      throw httpError(403, 'История процессов неизменяема.');
     });
     this.plugin.db.on(`${HISTORY_COLLECTION}.beforeDestroy`, async () => {
-      throw this.httpError(403, 'История процессов неизменяема.');
+      throw httpError(403, 'История процессов неизменяема.');
     });
   }
 
   private async prepareProcess(model: NocoBaseModel, options: HookOptions): Promise<void> {
-    const rawValues = this.asRecord(options.inputValues ?? options.values);
+    const rawValues = asRecord(options.inputValues ?? options.values);
     const processNumber = await this.actions.assignProcessNumber.execute({
       isNewRecord: Boolean(model.isNewRecord),
       previousNumber: model.previous?.(PROCESS_NUMBER_FIELD),
@@ -236,7 +219,7 @@ export class ProcessGovernanceHooks {
       return;
     }
 
-    const rawValues = this.asRecord(options.inputValues ?? options.values);
+    const rawValues = asRecord(options.inputValues ?? options.values);
     const hasExplicitStatus = Object.prototype.hasOwnProperty.call(rawValues, PROCESS_STATUS_FIELD);
     const isExistingProcess = !model.isNewRecord;
     const currentStatus = isExistingProcess ? model.previous?.(PROCESS_STATUS_FIELD) : undefined;
@@ -254,48 +237,25 @@ export class ProcessGovernanceHooks {
       });
     } catch (error) {
       if (error instanceof ProcessGovernanceError) {
-        throw this.httpError(
-          processGovernanceErrorStatus(error),
-          processGovernanceErrorMessage(options.context, error),
-        );
+        throw httpError(processGovernanceErrorStatus(error), processGovernanceErrorMessage(options.context, error));
       }
       throw error;
     }
   }
 
-  private async validateParentLink(model: NocoBaseModel, options: HookOptions): Promise<void> {
+  private async validateParentLink(model: Pick<NocoBaseModel, 'get'>, options: HookOptions): Promise<void> {
     try {
       await this.actions.validateParents.execute({
         processId: extractIdentifier(model.get('child_process_id')),
-        parentIds: this.optionalIdentifiers(model.get('parent_process_id')),
+        parentIds: uniqueIdentifiers([model.get('parent_process_id')]),
         transaction: options.transaction,
       });
     } catch (error) {
       if (error instanceof ProcessGovernanceError) {
-        throw this.httpError(400, error.message);
+        throw httpError(400, error.message);
       }
       throw error;
     }
-  }
-
-  private async recordParentLink(
-    eventType: 'parent_added' | 'parent_removed',
-    processIdValue: unknown,
-    parentIdValue: unknown,
-    options: HookOptions,
-  ): Promise<void> {
-    const processId = extractIdentifier(processIdValue);
-    const parentProcessId = extractIdentifier(parentIdValue);
-    if (processId === null || parentProcessId === null) {
-      return;
-    }
-    await this.actions.recordParentChange.execute({
-      eventType,
-      processId,
-      parentProcessId,
-      transaction: options.transaction,
-      context: options.context,
-    });
   }
 
   private requiredIdentifier(value: unknown): EntityId {
@@ -304,20 +264,5 @@ export class ProcessGovernanceHooks {
       throw new Error('Идентификатор процесса отсутствует.');
     }
     return identifier;
-  }
-
-  private optionalIdentifiers(value: unknown): EntityId[] {
-    const identifier = extractIdentifier(value);
-    return identifier === null ? [] : [identifier];
-  }
-
-  private httpError(status: number, message: string): Error {
-    return Object.assign(new Error(message), { status, statusCode: status });
-  }
-
-  private asRecord(value: unknown): Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
   }
 }

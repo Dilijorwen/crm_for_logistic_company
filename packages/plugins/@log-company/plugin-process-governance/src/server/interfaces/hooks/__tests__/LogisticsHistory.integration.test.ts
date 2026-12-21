@@ -7,7 +7,14 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createMockDatabase, type Database } from '@nocobase/database';
+import {
+  createMockDatabase,
+  type BelongsToManyRepository,
+  type Model,
+  type Database,
+  type Filter,
+  type HasManyRepository,
+} from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CaptureLogisticsSnapshot } from '../../../application/logistics/CaptureLogisticsSnapshot';
@@ -55,6 +62,7 @@ function reverseShipmentField(collectionName: string) {
 }
 
 function registerCollections(db: Database): void {
+  if (!transportRuns.fields) throw new Error('Missing transport run fields');
   db.collection({ name: 'users', titleField: 'nickname', fields: [{ type: 'string', name: 'nickname' }] });
   db.collection({
     name: 'transport_run_shipments',
@@ -158,9 +166,9 @@ function registerCollections(db: Database): void {
   });
 }
 
-async function historyRows(db: Database, collection: string, filter: Record<string, unknown>): Promise<HistoryRow[]> {
+async function historyRows(db: Database, collection: string, filter: Filter): Promise<HistoryRow[]> {
   const records = await db.getRepository(collection).find({ filter, sort: ['createdAt', 'id'] });
-  return records.map((record) => record.toJSON() as HistoryRow);
+  return records.map((record: Model) => record.toJSON() as HistoryRow);
 }
 
 describe('Logistics history database integration', () => {
@@ -218,11 +226,11 @@ describe('Logistics history database integration', () => {
     const run = await db.getRepository('transport_runs').create({
       values: { registration_number_input: 'AB123CD', transport_type: 'road' },
     });
-    const shipments = db.getRepository('transport_runs.shipments', run.get('id'));
+    const shipments = db.getRepository<BelongsToManyRepository>('transport_runs.shipments', run.get('id'));
     const client = await db.getRepository('chinese_clients').create({ values: { name: 'Клиент' } });
     const shipment = await shipments.create({ values: { invoice_number: 'INV-1', chinese_client: client.get('id') } });
-    const managers = db.getRepository('transport_runs.managers', run.get('id'));
-    const declarants = db.getRepository('transport_runs.declarants', run.get('id'));
+    const managers = db.getRepository<BelongsToManyRepository>('transport_runs.managers', run.get('id'));
+    const declarants = db.getRepository<BelongsToManyRepository>('transport_runs.declarants', run.get('id'));
     await managers.add([first.get('id'), second.get('id')]);
     await declarants.add(first.get('id'));
     await expect(
@@ -235,12 +243,12 @@ describe('Logistics history database integration', () => {
     expect(await declarants.count()).toBe(1);
 
     await users.destroy({ filterByTk: first.get('id') });
-    expect((await managers.find()).map((user) => user.get('nickname'))).toEqual(['Второй']);
+    expect((await managers.find()).map((user: Model) => user.get('nickname'))).toEqual(['Второй']);
     expect(await declarants.count()).toBe(0);
     await users.destroy({ filterByTk: second.get('id') });
     expect(await managers.count()).toBe(0);
     await db.getRepository('shipments').update({ filterByTk: shipment.get('id'), values: { invoice_number: 'INV-2' } });
-    expect((await shipments.find()).map((row) => row.get('invoice_number'))).toEqual(['INV-2']);
+    expect((await shipments.find()).map((row: Model) => row.get('invoice_number'))).toEqual(['INV-2']);
     const history = await historyRows(db, 'transport_run_history', { transport_run_id: run.get('id') });
     const removed = history.filter((row) => row.event_type.endsWith('_removed'));
     expect(removed.map((row) => [row.event_type, row.old_value]).sort()).toEqual([
@@ -292,7 +300,9 @@ describe('Logistics history database integration', () => {
       .getRepository('shipments')
       .findOne({ filterByTk: shipment.get('id'), appends: ['chinese_client'] });
     expect(multiple.get('chinese_client')).toHaveLength(2);
-    expect(await db.getRepository('chinese_clients.shipments', secondClient.get('id')).count()).toBe(1);
+    expect(
+      await db.getRepository<BelongsToManyRepository>('chinese_clients.shipments', secondClient.get('id')).count(),
+    ).toBe(1);
     await expect(
       db
         .getRepository('shipments')
@@ -306,14 +316,20 @@ describe('Logistics history database integration', () => {
     await db
       .getRepository('shipments')
       .update({ filterByTk: shipment.get('id'), values: { chinese_client: [secondClient.get('id')] } });
-    expect(await db.getRepository('chinese_clients.shipments', client.get('id')).count()).toBe(0);
+    expect(await db.getRepository<BelongsToManyRepository>('chinese_clients.shipments', client.get('id')).count()).toBe(
+      0,
+    );
     await db
       .getRepository('shipments')
       .update({ filterByTk: shipment.get('id'), values: { chinese_client: [client.get('id')] } });
-    const clientShipments = await db.getRepository('chinese_clients.shipments', client.get('id')).find();
-    const companyShipments = await db.getRepository('our_companies.shipments', firstCompany.get('id')).find();
-    expect(clientShipments.map((record) => record.get('id'))).toEqual([shipment.get('id')]);
-    expect(companyShipments.map((record) => record.get('id'))).toEqual([shipment.get('id')]);
+    const clientShipments = await db
+      .getRepository<BelongsToManyRepository>('chinese_clients.shipments', client.get('id'))
+      .find();
+    const companyShipments = await db
+      .getRepository<HasManyRepository>('our_companies.shipments', firstCompany.get('id'))
+      .find();
+    expect(clientShipments.map((record: Model) => record.get('id'))).toEqual([shipment.get('id')]);
+    expect(companyShipments.map((record: Model) => record.get('id'))).toEqual([shipment.get('id')]);
     await db.getRepository('shipments').update({
       filterByTk: shipment.get('id'),
       values: {
@@ -329,15 +345,17 @@ describe('Logistics history database integration', () => {
     expect(updatedShipment?.get('invoice_value')).toBe(2.5);
     expect(updatedShipment?.get('shipment_number')).toBeGreaterThan(0);
 
-    const relatedShipment = await db.getRepository('transport_runs.shipments', run.get('id')).create({
-      values: {
-        chinese_client: client.get('id'),
-        company: firstCompany.get('id'),
-        invoice_number: 'INV-MANAGER',
-        application_number: 'ЗВ-MANAGER',
-      },
-      whitelist: ['chinese_client', 'company', 'invoice_number', 'application_number'],
-    });
+    const relatedShipment = await db
+      .getRepository<BelongsToManyRepository>('transport_runs.shipments', run.get('id'))
+      .create({
+        values: {
+          chinese_client: client.get('id'),
+          company: firstCompany.get('id'),
+          invoice_number: 'INV-MANAGER',
+          application_number: 'ЗВ-MANAGER',
+        },
+        whitelist: ['chinese_client', 'company', 'invoice_number', 'application_number'],
+      });
     const persistedRelatedShipment = await db
       .getRepository('shipments')
       .findOne({ filterByTk: relatedShipment.get('id') });
@@ -438,7 +456,7 @@ describe('Logistics history database integration', () => {
         shipments: [{ chinese_client: [client.get('id'), secondClient.get('id')], company: firstCompany.get('id') }],
       },
     });
-    const linked = db.getRepository('transport_runs.shipments', combined.get('id'));
+    const linked = db.getRepository<BelongsToManyRepository>('transport_runs.shipments', combined.get('id'));
     const [created] = await linked.find({ appends: ['chinese_client'] });
     expect(created.get('status')).toBe('queue');
     expect(created.get('chinese_client')).toHaveLength(2);

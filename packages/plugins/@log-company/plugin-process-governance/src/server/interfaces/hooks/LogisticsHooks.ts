@@ -29,7 +29,9 @@ import type {
 import { LogisticsError } from '../../domain/logistics/LogisticsError';
 import type { LogisticsEntityKind } from '../../domain/logistics/LogisticsHistory';
 import { normalizeVehicleRegistrationNumber } from '../../domain/logistics/VehicleRegistrationNumber';
-import { extractIdentifier, sameIdentifier, type EntityId } from '../../domain/shared/Identifiers';
+import { extractIdentifier, sameIdentifier, uniqueIdentifiers, type EntityId } from '../../domain/shared/Identifiers';
+import { asRecord, httpError } from '../actionValues';
+import { registerRelationHooks } from './registerRelationHooks';
 import { DEFAULT_LOGISTICS_STATUS, LOGISTICS_COLLECTIONS } from '../../../shared/logistics';
 import { asLogisticsHttpError } from '../logistics/LogisticsHttpError';
 
@@ -194,9 +196,9 @@ export class LogisticsHooks {
   private registerNestedShipmentCompletion(): void {
     const pending = new WeakMap<NocoBaseModel, HookOptions>();
     this.plugin.db.on('shipments.beforeValidate', (shipment: NocoBaseModel, options: HookOptions) => {
-      const action = this.asRecord(this.asRecord(options.context).action);
+      const action = asRecord(asRecord(options.context).action);
       if (action.resourceName !== LOGISTICS_COLLECTIONS.runs) return;
-      const params = this.asRecord(action.params);
+      const params = asRecord(action.params);
       if (params.workspaceUnified !== true && params.workspaceUnified !== 'true') return;
       if (options.inputValues || !pending.has(shipment)) pending.set(shipment, options);
     });
@@ -207,10 +209,7 @@ export class LogisticsHooks {
         const options = pending.get(shipment);
         if (!options) continue;
         pending.delete(shipment);
-        const storedShipment = Object.prototype.hasOwnProperty.call(
-          this.asRecord(options.inputValues),
-          'chinese_client',
-        )
+        const storedShipment = Object.prototype.hasOwnProperty.call(asRecord(options.inputValues), 'chinese_client')
           ? await this.plugin.db.getRepository('shipments').findOne({
               filterByTk: String(this.requiredIdentifier(shipment.get('id'), 'shipment')),
               fields: ['id', 'chinese_client_id'],
@@ -376,42 +375,23 @@ export class LogisticsHooks {
 
   private registerRelationHooks(): void {
     for (const relation of RELATIONS) {
-      if (relation.collection === LOGISTICS_COLLECTIONS.runParents) {
-        this.plugin.db.on(`${relation.collection}.beforeCreate`, async (model: NocoBaseModel, options: HookOptions) => {
-          await this.validateParentLink(model, options);
-        });
-        this.plugin.db.on(`${relation.collection}.beforeUpdate`, async (model: NocoBaseModel, options: HookOptions) => {
-          await this.validateParentLink(model, options);
-        });
-      }
-      this.plugin.db.on(`${relation.collection}.afterCreate`, async (model: NocoBaseModel, options: HookOptions) => {
-        await this.recordRelation(
-          relation,
-          relation.addedEvent,
-          model.get(relation.entityField),
-          model.get(relation.relatedField),
-          options,
-        );
-      });
-      this.plugin.db.on(`${relation.collection}.afterDestroy`, async (model: NocoBaseModel, options: HookOptions) => {
-        await this.recordRelation(
-          relation,
-          relation.removedEvent,
-          model.get(relation.entityField),
-          model.get(relation.relatedField),
-          options,
-        );
-      });
-      this.plugin.db.on(`${relation.collection}.afterUpdate`, async (model: NocoBaseModel, options: HookOptions) => {
-        const oldEntityId = model.previous?.(relation.entityField);
-        const oldRelatedId = model.previous?.(relation.relatedField);
-        const newEntityId = model.get(relation.entityField);
-        const newRelatedId = model.get(relation.relatedField);
-        if (!sameIdentifier(oldEntityId, newEntityId) || !sameIdentifier(oldRelatedId, newRelatedId)) {
-          await this.recordRelation(relation, relation.removedEvent, oldEntityId, oldRelatedId, options);
-          await this.recordRelation(relation, relation.addedEvent, newEntityId, newRelatedId, options);
-        }
-      });
+      registerRelationHooks(
+        this.plugin.db,
+        relation,
+        (eventType, entityId, relatedId, { transaction, context }) =>
+          this.actions.recordRelationChange.execute({
+            entityId,
+            relatedId,
+            relatedKind: relation.relatedKind,
+            ...(relation.entityKind ? { entityKind: relation.entityKind } : {}),
+            eventType,
+            fieldName: relation.fieldName,
+            fieldLabel: relation.fieldLabel,
+            transaction,
+            context,
+          }),
+        relation.collection === LOGISTICS_COLLECTIONS.runParents ? this.validateParentLink.bind(this) : undefined,
+      );
     }
   }
 
@@ -419,17 +399,17 @@ export class LogisticsHooks {
     for (const collection of [LOGISTICS_COLLECTIONS.runHistory, LOGISTICS_COLLECTIONS.shipmentHistory]) {
       this.plugin.db.on(`${collection}.beforeCreate`, async (_model: NocoBaseModel, options: HookOptions) => {
         if (!options.logisticsAuditInternal) {
-          throw this.httpError(403, 'История создаётся автоматически и недоступна для ручного изменения.');
+          throw httpError(403, 'История создаётся автоматически и недоступна для ручного изменения.');
         }
       });
       this.plugin.db.on(`${collection}.beforeUpdate`, async () => {
-        throw this.httpError(403, 'История неизменяема.');
+        throw httpError(403, 'История неизменяема.');
       });
     }
   }
 
   private async prepareRunVehicle(model: NocoBaseModel, options: HookOptions, required: boolean): Promise<void> {
-    const values = this.asRecord(options.inputValues ?? options.values);
+    const values = asRecord(options.inputValues ?? options.values);
     const hasInput = Object.prototype.hasOwnProperty.call(values, 'registration_number_input');
     const registrationNumber = hasInput ? values.registration_number_input : model.get('registration_number_input');
     if (!required && !hasInput && !registrationNumber) {
@@ -444,7 +424,7 @@ export class LogisticsHooks {
   }
 
   private prepareShipmentAssociations(model: NocoBaseModel, options: HookOptions): void {
-    const values = this.asRecord(options.inputValues ?? options.values);
+    const values = asRecord(options.inputValues ?? options.values);
     this.projectAssociationIdentifier(model, values, 'chinese_client', 'chinese_client_id');
     this.projectAssociationIdentifier(model, values, 'company', 'company_id');
     this.projectAssociationIdentifier(model, values, 'contract_record', 'contract_id');
@@ -452,7 +432,7 @@ export class LogisticsHooks {
   }
 
   private prepareShipmentNumericFields(model: NocoBaseModel, options: HookOptions): void {
-    const values = this.asRecord(options.inputValues ?? options.values);
+    const values = asRecord(options.inputValues ?? options.values);
     const normalizedValues = this.actions.normalizeShipmentNumericFields.execute(values);
     for (const [field, value] of Object.entries(normalizedValues)) {
       model.set(field, value);
@@ -481,38 +461,13 @@ export class LogisticsHooks {
     });
   }
 
-  private async validateParentLink(model: NocoBaseModel, options: HookOptions): Promise<void> {
+  private async validateParentLink(model: Pick<NocoBaseModel, 'get'>, options: HookOptions): Promise<void> {
     await this.mapDomainErrors(async () => {
       await this.actions.validateRunParents.execute({
         runId: extractIdentifier(model.get('child_run_id')),
-        parentIds: this.optionalIdentifiers(model.get('parent_run_id')),
+        parentIds: uniqueIdentifiers([model.get('parent_run_id')]),
         transaction: options.transaction,
       });
-    });
-  }
-
-  private async recordRelation(
-    relation: RelationDescriptor,
-    eventType: RelationDescriptor['addedEvent'] | RelationDescriptor['removedEvent'],
-    entityValue: unknown,
-    relatedValue: unknown,
-    options: HookOptions,
-  ): Promise<void> {
-    const entityId = extractIdentifier(entityValue);
-    const relatedId = extractIdentifier(relatedValue);
-    if (entityId === null || relatedId === null) {
-      return;
-    }
-    await this.actions.recordRelationChange.execute({
-      entityId,
-      relatedId,
-      relatedKind: relation.relatedKind,
-      ...(relation.entityKind ? { entityKind: relation.entityKind } : {}),
-      eventType,
-      fieldName: relation.fieldName,
-      fieldLabel: relation.fieldLabel,
-      transaction: options.transaction,
-      context: options.context,
     });
   }
 
@@ -533,17 +488,6 @@ export class LogisticsHooks {
     return identifier;
   }
 
-  private optionalIdentifiers(value: unknown): EntityId[] {
-    const identifier = extractIdentifier(value);
-    return identifier === null ? [] : [identifier];
-  }
-
-  private asRecord(value: unknown): Record<string, unknown> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
-  }
-
   private async mapDomainErrors(work: () => Promise<void> | void): Promise<void> {
     try {
       await work();
@@ -553,9 +497,5 @@ export class LogisticsHooks {
       }
       throw error;
     }
-  }
-
-  private httpError(status: number, message: string): Error {
-    return Object.assign(new Error(message), { status, statusCode: status });
   }
 }

@@ -74,6 +74,36 @@ function setup() {
 }
 
 describe('LogisticsHooks', () => {
+  it('records a changed parent as an ordered removal and addition in the same operation', async () => {
+    const { actions, handlers } = setup();
+    const options = { transaction: {}, context: { source: 'edit' } };
+    const previous: Record<string, unknown> = { child_run_id: '42', parent_run_id: 7 };
+    const model = {
+      ...createModel({ child_run_id: 42, parent_run_id: '7' }),
+      previous: (key: string) => previous[key],
+    };
+
+    await handlers.get('transport_run_parent_links.afterUpdate')?.(model, options);
+    expect(actions.recordRelationChange.execute).not.toHaveBeenCalled();
+
+    model.set('parent_run_id', 8);
+    await handlers.get('transport_run_parent_links.beforeUpdate')?.(model, options);
+    expect(actions.validateRunParents.execute).toHaveBeenCalledWith({
+      runId: 42,
+      parentIds: [8],
+      transaction: options.transaction,
+    });
+    await handlers.get('transport_run_parent_links.afterUpdate')?.(model, options);
+    expect(actions.recordRelationChange.execute).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ eventType: 'parent_removed', entityId: '42', relatedId: 7, ...options }),
+    );
+    expect(actions.recordRelationChange.execute).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ eventType: 'parent_added', entityId: 42, relatedId: 8, ...options }),
+    );
+  });
+
   it('assigns the run number and vehicle before Sequelize validates required columns', async () => {
     const { actions, handlers } = setup();
     const handler = handlers.get('transport_runs.beforeValidate');
