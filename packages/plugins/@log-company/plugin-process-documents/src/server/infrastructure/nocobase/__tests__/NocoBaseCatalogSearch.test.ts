@@ -345,8 +345,10 @@ describe('Файловые права в общем поиске', () => {
       const locations = await reader().locations({ ...file, ...owner, folderId: '61' });
       expect(locations).toHaveLength(1);
       expect(locations[0].nodes[0]).toMatchObject({ type: 'company', company: { id: '10' } });
-      const groups = locations[0].nodes.filter((node) => node.type === 'runGroup');
-      expect(groups.map((node) => Object.keys(node.folder).sort())).toEqual([
+      const groupFields = locations[0].nodes.flatMap((node) =>
+        node.type === 'runGroup' ? [Object.keys(node.folder).sort()] : [],
+      );
+      expect(groupFields).toEqual([
         ['id', 'title'],
         ['id', 'title'],
       ]);

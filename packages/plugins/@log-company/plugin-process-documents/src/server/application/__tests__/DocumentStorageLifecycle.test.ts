@@ -53,10 +53,7 @@ function scopeRecord(scope: DocumentScope) {
 
 function dependencies(
   share?: DocumentShare,
-  importDocument = vi.fn<
-    Parameters<ConstructorParameters<typeof SharedProcessDocuments>[4]>,
-    Promise<() => Promise<void>>
-  >(),
+  importDocument: ConstructorParameters<typeof SharedProcessDocuments>[4] = vi.fn(),
 ) {
   const documents: ProcessDocumentRecord[] = [];
   const folders: DocumentFolderRecord[] = [];
@@ -141,7 +138,7 @@ function dependencies(
       if (index >= 0) folders.splice(index, 1);
     },
     renameEntry: async (kind: 'file' | 'folder', id: string, title: string) => {
-      const entries = kind === 'file' ? documents : folders;
+      const entries: readonly (ProcessDocumentRecord | DocumentFolderRecord)[] = kind === 'file' ? documents : folders;
       const item = entries.find((entry) => entry.id === id);
       if (item) item.title = title;
     },
@@ -255,6 +252,7 @@ describe('document storage lifecycle', () => {
       await deps.upload.execute({ ...request, files: [file] });
       const read = async () => (await deps.list.execute(request)).files[0];
       const original = await read();
+      if (!original.updatedAt) throw new Error('В загруженном документе отсутствует дата изменения.');
       const modified = '2026-12-17T01:55:00.000Z';
       await deps.upload.updateSharedProperties(original, { attributes: 32, modified }, actor);
       await deps.upload.updateSharedProperties(original, { created: modified, attributes: null }, actor);

@@ -25,7 +25,9 @@ it('добавляет свойства к существующим докуме
       queryInterface: db.sequelize.getQueryInterface(),
     });
     await migration.up();
-    expect((await repository.findDocumentById('7')).fileProperties).toBeUndefined();
+    const migrated = await repository.findDocumentById('7');
+    if (!migrated) throw new Error('Документ не найден после миграции.');
+    expect(migrated.fileProperties).toBeUndefined();
     const properties = { attributes: 32, created: '2026-12-17T01:55:00.000Z' };
     await repository.withTransaction((tx) => repository.updateFileProperties('7', properties, tx));
     await migration.up();

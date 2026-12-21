@@ -15,7 +15,7 @@ describe('deleting a native attachment', () => {
   let database: Database;
   const enqueue = vi.fn();
   const file = { collection: 'cards', field: 'documents', recordId: '10', attachmentId: '20' };
-  const actor = { userId: '1', isRoot: true, roles: ['root'] };
+  const actor = { userId: '1', isRoot: true, roles: ['root'], authorizationContext: null };
   let repository: NocoBaseRecordAttachmentRepository;
 
   beforeEach(async () => {
