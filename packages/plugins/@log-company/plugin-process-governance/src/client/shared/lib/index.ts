@@ -12,4 +12,5 @@ export * from './process-context/getFlowModelPopupCollectionMode';
 export * from './workspace-record';
 export * from './process-context/recordContext';
 export * from './process-context/useShipmentTarget';
+export { useRecordTarget } from './process-context/useRecordTarget';
 export * from './process-context/blockModelContext';

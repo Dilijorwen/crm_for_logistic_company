@@ -15,6 +15,11 @@ describe('logisticsWorkspaceRecordIds', () => {
     expect(logisticsWorkspaceRecordIds({ id: '450:782' })).toEqual({ runId: '450', shipmentId: '782' });
   });
 
+  it('preserves the shipment key from a record getter, including leading zeroes', () => {
+    const record = { get: (name: string) => (name === 'id' ? '450:002' : undefined) };
+    expect(logisticsWorkspaceRecordIds(record)).toEqual({ runId: '450', shipmentId: '002' });
+  });
+
   it('keeps an unlinked run available for the first shipment', () => {
     expect(logisticsWorkspaceRecordIds({ id: '450:0' })).toEqual({ runId: '450', shipmentId: null });
   });
