@@ -16,17 +16,18 @@ Sequelize, MinIO и Node.js API. Реализации портов находя�
 
 ## Карта frontend
 
-| Плагин                          | Обязанности                                                                                                                                                                                   |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plugin-chats`                  | `entities/chat`: API, модели и состояние переписки; `features/create-chat` и `features/manage-chat-members`: действия; `widgets/chats`: встраиваемый интерфейс                                |
-| `plugin-process-documents`      | `entities/process-document`: DTO, API, draft и загрузка списка; `widgets/process-documents`: блок и контекст текущей поставки                                                                 |
-| `plugin-process-discussion`     | `widgets/process-discussion`: существующий блок обсуждения поставки                                                                                                                           |
-| `plugin-process-governance`     | `pages/logistics`: существующая страница; `widgets/run-tree`: дерево рейсов; `features/change-process-status` и `features/synchronize-shipment-form`: действия; `shared/lib`: контекст записи |
-| `plugin-organization-structure` | `pages/organization`: структура организации; `pages/reset-password`: восстановление доступа; `app`: регистрация и маршруты                                                                    |
-| `plugin-permit-documents`       | `features/permit-document-sync` и `features/permit-document-numbering`: существующие действия                                                                                                 |
-| `plugin-collection-search`      | `features/collection-search`: поисковое действие                                                                                                                                              |
-| `plugin-table-personalization`  | `features/table-personalization`: настройка таблиц                                                                                                                                            |
-| `plugin-file-storage`           | `app`: интеграция файлового хранилища с клиентом NocoBase                                                                                                                                     |
+| Плагин | Основные модули |
+| --- | --- |
+| `plugin-cargo` | `entities/cargo` отвечает за данные и API заказа, `widgets/cargo-orders` за таблицу, форму и её состояние. |
+| `plugin-chats` | `entities/chat` хранит состояние переписки и загружает сообщения. Действия над беседами и участниками собраны в `features`, интерфейс в `widgets/chats`. |
+| `plugin-process-documents` | `entities/process-document` загружает список и ведёт черновики. `features/process-documents` и `widgets/process-documents` связывают действия с текущей записью и папкой. |
+| `plugin-process-discussion` | `entities/discussion` обслуживает API и данные комментариев. Блок обсуждения использует их через публичный интерфейс сущности. |
+| `plugin-process-governance` | `pages/logistics` собирает рабочее пространство. Таблица, дерево рейсов и история находятся в `widgets`, действия над записями в `features`. |
+| `plugin-organization-structure` | `features/organization` реализует операции с отделами и сотрудниками. В `pages` остаются оргструктура и восстановление доступа. |
+| `plugin-permit-documents` | `widgets/permit-workspace` отвечает за рабочую область. Категории, синхронизация и нумерация документов находятся в `features`. |
+| `plugin-collection-search` | `features/collection-search` собирает доступные для поиска поля и подключает поиск к таблице. |
+| `plugin-table-personalization` | `features/table-personalization` и `features/filter-templates` управляют колонками и фильтрами. `widgets/table-templates` объединяет их в интерфейсе. |
+| `plugin-file-storage` | `app` подключает файловое хранилище к клиенту NocoBase. |
 
 Все реализации регистрации находятся в `app`. Публичные `src/client/index.ts(x)` сохраняются: имена плагинов,
 зарегистрированных FlowModel, маршрутов и существующих экспортов не меняются. Модули используют существующий
@@ -59,16 +60,19 @@ HTTP-контроллер больше не создаёт infrastructure adapte
 
 ## Автоматические границы
 
-`ArchitectureBoundaries.test.ts` проверяет все собственные production `.ts` и `.tsx`:
+`ArchitectureBoundaries.test.ts` проверяет правила зависимостей во всех файлах `.ts` и `.tsx` рабочего кода Log Company.
 
-- изоляцию frontend/backend и независимость общих контрактов;
-- зависимости domain/application и запрет обратных импортов infrastructure;
-- направление слоёв FSD, отсутствие импортов соседних slices и обходов публичного API;
-- наличие публичных интерфейсов и существование относительных импортов;
-- запрет импорта legacy клиента из чистого `client-v2`.
+- Клиент и сервер разделены. Общие контракты не зависят от среды выполнения.
+- Внутренние слои Onion не импортируют внешние. Инфраструктура не зависит от HTTP-обработчиков и модуля сборки.
+- Импорты в FSD идут к нижележащим слоям через публичные точки входа. Прямые импорты соседних срезов запрещены.
+- Относительные пути ведут к существующим модулям. Другие плагины подключаются через публичный API.
+- Между модулями нет циклов при инициализации.
+- Клиент `client-v2` не импортирует компоненты старого клиента.
 
 Импорты читаются AST-парсером TypeScript, включая `import type`, re-export, `require`, `import()` и import types.
-Пакеты Log Company разрешаются к `packages/plugins/@log-company`, а не к установленным копиям.
+Проверка границ учитывает и типы, и отложенные загрузки. Проверка циклов учитывает статические
+импорты значений, реэкспорты и синхронные `require` при инициализации, включая немедленно вызванные функции.
+Пакеты Log Company разрешаются по исходникам в `packages/plugins/@log-company`.
 Проверки самих правил находятся в `ArchitectureRules.test.ts`. Вычисляемые динамические пути не являются
 поддерживаемым способом межмодульных зависимостей.
 
@@ -81,6 +85,7 @@ HTTP-контроллер больше не создаёт infrastructure adapte
 
 ```bash
 corepack yarn test:architecture
+corepack yarn typecheck:log-company
 corepack yarn typecheck:log-company:client
 corepack yarn typecheck:log-company:server
 corepack yarn typecheck:log-company:domain
@@ -88,9 +93,11 @@ corepack yarn test:client packages/plugins/@log-company --run --maxWorkers=1 --m
 corepack yarn test:server packages/plugins/@log-company --run --maxWorkers=1 --minWorkers=1
 ```
 
-Проверка domain/application выполняется с `types: []` и `lib: ["ES2021"]`: внутренние слои не могут неявно
-использовать глобальные API Node.js или браузера. Проверки client/server используют настоящие исходные типы
-зависимостей, но выводят диагностику собственного кода; upstream NocoBase проверяется своим tsconfig.
+`typecheck:log-company` проверяет все собственные плагины вместе с тестами и их вспомогательными модулями.
+Отдельные проверки клиента и сервера используют типы зависимостей из исходников и выводят диагностику
+кода Log Company. Для NocoBase действует его собственный tsconfig.
+Проверка domain/application выполняется с `types: []` и `lib: ["ES2021"]`, чтобы внутренние слои
+не могли неявно использовать глобальные API Node.js или браузера.
 
 Серверные тесты запускаются последовательно. PostgreSQL integration suites с явными environment-флагами
 требуют отдельной тестовой БД и заданного ими префикса; рабочую БД использовать нельзя.

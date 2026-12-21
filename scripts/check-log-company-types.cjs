@@ -2,8 +2,9 @@ const path = require('node:path');
 const ts = require('typescript');
 
 const target = process.argv[2];
-if (!['client', 'server'].includes(target)) throw new Error('Specify client or server.');
-const configPath = path.resolve(__dirname, `../packages/plugins/@log-company/tsconfig.${target}.json`);
+if (!['client', 'server', 'all'].includes(target)) throw new Error('Specify client, server or all.');
+const configFile = target === 'all' ? 'tsconfig.json' : `tsconfig.${target}.json`;
+const configPath = path.resolve(__dirname, '../packages/plugins/@log-company', configFile);
 const config = ts.readConfigFile(configPath, ts.sys.readFile);
 if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'));
 const parsed = ts.parseJsonConfigFileContent(
