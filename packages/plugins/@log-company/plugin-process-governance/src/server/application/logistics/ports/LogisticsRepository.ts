@@ -7,21 +7,14 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { TrackedField as TrackedLogisticsField } from '../../ports/TrackedField';
 import type { LogisticsEntityKind, LogisticsHistoryEntry } from '../../../domain/logistics/LogisticsHistory';
 import type { EntityId } from '../../../domain/shared/Identifiers';
 
 export type LogisticsTransaction = unknown;
 export type LogisticsValuesSnapshot = Record<string, unknown>;
 
-export interface TrackedLogisticsField {
-  name: string;
-  label: string;
-  storageKey: string;
-  kind: 'scalar' | 'belongsTo';
-  targetCollection?: string;
-  targetKey?: string;
-  enumOptions?: Array<{ value: unknown; label: string }>;
-}
+export type { TrackedLogisticsField };
 
 export interface LogisticsRepository {
   nextNumber(entityKind: LogisticsEntityKind, transaction?: LogisticsTransaction): Promise<number>;

@@ -19,6 +19,8 @@ import type {
   TrackedLogisticsField,
 } from '../../../application/logistics/ports/LogisticsRepository';
 import { LOGISTICS_COLLECTIONS } from '../../../../shared/logistics';
+import { lockTransactionKey } from './lockTransactionKey';
+import { trackedField } from './trackedField';
 
 const RUN_NUMBER_SEQUENCE = 'transport_runs_run_number_seq';
 const SHIPMENT_NUMBER_SEQUENCE = 'shipments_shipment_number_seq';
@@ -48,11 +50,6 @@ const EXCLUDED_ASSOCIATIONS = new Set([
   'comments',
   'history',
 ]);
-
-interface EnumOptionMetadata {
-  value?: unknown;
-  label?: unknown;
-}
 
 interface LogisticsHistoryCreateOptions extends CreateOptions {
   logisticsAuditInternal: true;
@@ -87,13 +84,7 @@ export class NocoBaseLogisticsRepository implements LogisticsRepository {
   }
 
   async lockRunParentGraph(transaction?: LogisticsTransaction): Promise<void> {
-    if (!transaction || this.plugin.db.sequelize.getDialect() !== 'postgres') {
-      return;
-    }
-    await this.plugin.db.sequelize.query('select pg_advisory_xact_lock(hashtext(:key))', {
-      replacements: { key: RUN_PARENT_GRAPH_LOCK },
-      transaction: this.asTransaction(transaction),
-    });
+    await lockTransactionKey(this.plugin.db, RUN_PARENT_GRAPH_LOCK, this.asTransaction(transaction));
   }
 
   async getRunParentIds(runId: EntityId, transaction?: LogisticsTransaction): Promise<EntityId[]> {
@@ -202,25 +193,9 @@ export class NocoBaseLogisticsRepository implements LogisticsRepository {
     return collection
       .getFields()
       .filter((field) => this.isTrackedField(field))
-      .map((field) => {
-        const options = field.options;
-        const enumOptions = Array.isArray(options?.uiSchema?.enum)
-          ? options.uiSchema.enum.map((item: EnumOptionMetadata) => ({
-              value: item.value,
-              label: String(item.label ?? item.value ?? ''),
-            }))
-          : undefined;
-        return {
-          name: options.name,
-          label:
-            entityKind === 'run' && options.name === 'vehicle' ? 'Номер ТС' : options?.uiSchema?.title || options.name,
-          storageKey: field.type === 'belongsTo' ? options.foreignKey : options.name,
-          kind: field.type === 'belongsTo' ? 'belongsTo' : 'scalar',
-          targetCollection: options.target,
-          targetKey: options.targetKey || 'id',
-          enumOptions,
-        } as TrackedLogisticsField;
-      });
+      .map((field) =>
+        trackedField(field, entityKind === 'run' && field.options.name === 'vehicle' ? 'Номер ТС' : undefined),
+      );
   }
 
   async findEntityValues(
@@ -326,13 +301,11 @@ export class NocoBaseLogisticsRepository implements LogisticsRepository {
   }
 
   private async lockVehicle(registrationNumber: string, transaction?: LogisticsTransaction): Promise<void> {
-    if (!transaction || this.plugin.db.sequelize.getDialect() !== 'postgres') {
-      return;
-    }
-    await this.plugin.db.sequelize.query('select pg_advisory_xact_lock(hashtext(:key))', {
-      replacements: { key: `${VEHICLE_LOCK_PREFIX}${registrationNumber}` },
-      transaction: this.asTransaction(transaction),
-    });
+    await lockTransactionKey(
+      this.plugin.db,
+      `${VEHICLE_LOCK_PREFIX}${registrationNumber}`,
+      this.asTransaction(transaction),
+    );
   }
 
   private requiredId(value: unknown): EntityId {

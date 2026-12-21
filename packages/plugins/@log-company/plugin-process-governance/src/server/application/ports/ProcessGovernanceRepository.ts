@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { TrackedField as TrackedProcessField } from './TrackedField';
 import type { ProcessHistoryEntry } from '../../domain/history/ProcessHistory';
 import type { EntityId } from '../../domain/shared/Identifiers';
 
@@ -21,15 +22,7 @@ export interface ProcessCoreData {
   chineseClientId: EntityId | null;
 }
 
-export interface TrackedProcessField {
-  name: string;
-  label: string;
-  storageKey: string;
-  kind: 'scalar' | 'belongsTo';
-  targetCollection?: string;
-  targetKey?: string;
-  enumOptions?: Array<{ value: unknown; label: string }>;
-}
+export type { TrackedProcessField };
 
 export type ProcessValuesSnapshot = Record<string, unknown>;
 

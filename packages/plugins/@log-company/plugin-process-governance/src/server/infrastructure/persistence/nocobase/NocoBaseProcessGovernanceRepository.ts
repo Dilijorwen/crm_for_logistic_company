@@ -19,6 +19,8 @@ import type {
   ProcessValuesSnapshot,
   TrackedProcessField,
 } from '../../../application/ports/ProcessGovernanceRepository';
+import { lockTransactionKey } from './lockTransactionKey';
+import { trackedField } from './trackedField';
 
 const PROCESS_COLLECTION = 'customs_processes';
 const CLIENT_COLLECTION = 'chinese_clients';
@@ -43,11 +45,6 @@ const SYSTEM_FIELDS = new Set([
 
 const EXCLUDED_ASSOCIATION_FIELDS = new Set(['parent_processes', 'child_processes', 'comments', 'documents']);
 
-interface EnumOptionMetadata {
-  value?: unknown;
-  label?: unknown;
-}
-
 interface ProcessGovernanceCreateOptions extends CreateOptions {
   processGovernanceInternal: true;
 }
@@ -65,19 +62,13 @@ export class NocoBaseProcessGovernanceRepository implements ProcessGovernanceRep
       if (option === null || typeof option !== 'object' || Array.isArray(option)) {
         return [];
       }
-      const value = (option as EnumOptionMetadata).value;
+      const value = (option as { value?: unknown }).value;
       return typeof value === 'string' && value ? [value] : [];
     });
   }
 
   async lockParentGraph(transaction?: GovernanceTransaction): Promise<void> {
-    if (!transaction || this.plugin.db.sequelize.getDialect() !== 'postgres') {
-      return;
-    }
-    await this.plugin.db.sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:key))', {
-      replacements: { key: GRAPH_LOCK_KEY },
-      transaction: this.asTransaction(transaction),
-    });
+    await lockTransactionKey(this.plugin.db, GRAPH_LOCK_KEY, this.asTransaction(transaction));
   }
 
   async getParentIds(processId: EntityId, transaction?: GovernanceTransaction): Promise<EntityId[]> {
@@ -217,24 +208,7 @@ export class NocoBaseProcessGovernanceRepository implements ProcessGovernanceRep
     return collection
       .getFields()
       .filter((field) => this.isTrackedBusinessField(field))
-      .map((field) => {
-        const options = field.options;
-        const enumOptions = Array.isArray(options?.uiSchema?.enum)
-          ? options.uiSchema.enum.map((item: EnumOptionMetadata) => ({
-              value: item.value,
-              label: String(item.label ?? item.value ?? ''),
-            }))
-          : undefined;
-        return {
-          name: options.name,
-          label: options?.uiSchema?.title || options.name,
-          storageKey: field.type === 'belongsTo' ? options.foreignKey : options.name,
-          kind: field.type === 'belongsTo' ? 'belongsTo' : 'scalar',
-          targetCollection: options.target,
-          targetKey: options.targetKey || 'id',
-          enumOptions,
-        } as TrackedProcessField;
-      });
+      .map((field) => trackedField(field));
   }
 
   async findProcessValues(
@@ -306,13 +280,7 @@ export class NocoBaseProcessGovernanceRepository implements ProcessGovernanceRep
   }
 
   private async lockProcessNumbers(transaction?: GovernanceTransaction): Promise<void> {
-    if (!transaction || this.plugin.db.sequelize.getDialect() !== 'postgres') {
-      return;
-    }
-    await this.plugin.db.sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:key))', {
-      replacements: { key: PROCESS_NUMBER_LOCK_KEY },
-      transaction: this.asTransaction(transaction),
-    });
+    await lockTransactionKey(this.plugin.db, PROCESS_NUMBER_LOCK_KEY, this.asTransaction(transaction));
   }
 
   private isTrackedBusinessField(field: { type: string; options?: Record<string, unknown> }): boolean {
