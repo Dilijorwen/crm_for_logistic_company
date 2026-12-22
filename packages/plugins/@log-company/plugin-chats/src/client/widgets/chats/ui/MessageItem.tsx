@@ -7,81 +7,180 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { DeleteOutlined } from '@ant-design/icons';
-import { Button, Flex, Popconfirm, Space, Typography, theme } from 'antd';
+import { DeleteOutlined, EllipsisOutlined, RollbackOutlined, ShareAltOutlined, CheckOutlined } from '@ant-design/icons';
+import { App, Button, Dropdown, Flex, Typography, theme, type MenuProps } from 'antd';
 import dayjs from 'dayjs';
 import React from 'react';
 import { useChatTranslation } from '../../../shared/lib';
 import { AttachmentItem } from './AttachmentItem';
-import { formatSystemMessage } from '../../../entities/chat';
-import type { ChatMessage } from '../../../entities/chat';
+import { formatSystemMessage, ChatAvatar, authorColor, errorMessage, type ChatMessage } from '../../../entities/chat';
+import { MessageQuote, messageQuote } from './MessageQuote';
 
 interface MessageItemProps {
   message: ChatMessage;
-  isOwn: boolean;
+  original?: ChatMessage;
+  currentUserId: string;
+  isGroup: boolean;
   onDelete: (messageId: string) => Promise<void>;
+  onReply?: (id: string) => void;
+  onForward: (id: string) => void;
 }
 
-export function MessageItem({ message, isOwn, onDelete }: MessageItemProps) {
+export function MessageItem({
+  message,
+  original,
+  currentUserId,
+  isGroup,
+  onReply,
+  onForward,
+  onDelete,
+}: MessageItemProps) {
   const { t } = useChatTranslation();
   const { token } = theme.useToken();
-
-  if (message.messageType === 'system' && !message.deletedAt) {
+  const { modal, message: notice } = App.useApp();
+  if (message.messageType === 'system') {
     return (
       <Typography.Text type="secondary" style={{ alignSelf: 'center', fontSize: token.fontSizeSM }}>
-        {formatSystemMessage(message.systemEvent, t)}
+        {message.deletedAt ? t('messages.deleted') : formatSystemMessage(message.systemEvent, t)}
       </Typography.Text>
     );
   }
-  return (
-    <Flex justify={isOwn ? 'flex-end' : 'flex-start'}>
-      <div
+  const own = message.authorId === currentUserId;
+  const color = authorColor(token, message.authorId || message.authorName).color;
+  const quote =
+    original?.deletedAt || message.reply?.deleted ? null : original ? messageQuote(original) : message.reply;
+  const items: MenuProps['items'] = [];
+  if (onReply)
+    items.push({ key: 'reply', icon: <RollbackOutlined />, label: 'Ответить', onClick: () => onReply(message.id) });
+  items.push({ key: 'forward', icon: <ShareAltOutlined />, label: 'Переслать', onClick: () => onForward(message.id) });
+  if (message.canDelete) {
+    items.push(
+      { type: 'divider' },
+      {
+        key: 'delete',
+        danger: true,
+        icon: <DeleteOutlined />,
+        label: 'Удалить',
+        onClick: () => {
+          modal.confirm({
+            title: t('messages.deleteConfirm'),
+            okText: t('common.delete'),
+            cancelText: t('common.cancel'),
+            okButtonProps: { danger: true },
+            onOk: async () => {
+              try {
+                await onDelete(message.id);
+              } catch (error) {
+                notice.error(errorMessage(error, 'Не удалось удалить сообщение'));
+              }
+            },
+          });
+        },
+      },
+    );
+  }
+  const menu = { items };
+  const bubble = (
+    <div
+      style={{
+        maxWidth: 'min(720px, 100%)',
+        minWidth: 0,
+        padding: '10px 15px',
+        borderRadius: own ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
+        background: own
+          ? 'color-mix(in srgb, ' + token.colorPrimaryBg + ' 84%, ' + token.colorPrimary + ' 16%)'
+          : token.colorBgContainer,
+        color: token.colorText,
+        boxShadow: token.boxShadowTertiary,
+        overflowWrap: 'anywhere',
+        fontSize: 16,
+        lineHeight: 1.5,
+      }}
+    >
+      {isGroup ? (
+        <div style={{ fontWeight: 650, fontSize: 14, color, marginBottom: 3 }}>{own ? 'Вы' : message.authorName}</div>
+      ) : null}
+      {message.deletedAt ? (
+        <Typography.Text italic type="secondary">
+          {t('messages.deleted')}
+        </Typography.Text>
+      ) : (
+        <>
+          {message.forwardedFrom ? (
+            <Flex align="center" gap={6} style={{ color: token.colorTextSecondary, fontSize: 14, marginBottom: 4 }}>
+              <ShareAltOutlined />
+              Переслано · {message.forwardedFrom}
+            </Flex>
+          ) : null}
+          {message.replyToMessageId ? (
+            <div style={{ marginBottom: 6 }}>
+              {quote ? (
+                <MessageQuote quote={quote} currentUserId={currentUserId} />
+              ) : (
+                <Typography.Text type="secondary" italic>
+                  Исходное сообщение недоступно
+                </Typography.Text>
+              )}
+            </div>
+          ) : null}
+          {message.text ? <span style={{ whiteSpace: 'pre-wrap' }}>{message.text}</span> : null}
+          {message.attachments.map((attachment) => (
+            <AttachmentItem key={attachment.id} attachment={attachment} />
+          ))}
+        </>
+      )}
+      <time
+        dateTime={message.createdAt}
         style={{
-          maxWidth: 'min(680px, 86%)',
-          padding: `${token.paddingXS}px ${token.paddingSM}px`,
-          borderRadius: token.borderRadiusLG,
-          background: isOwn ? token.colorPrimaryBg : token.colorFillAlter,
+          display: 'inline-flex',
+          gap: 4,
+          alignItems: 'center',
+          float: 'right',
+          margin: '5px 0 -2px 14px',
+          fontSize: 13,
+          color: token.colorTextSecondary,
         }}
       >
-        {!isOwn ? (
-          <Typography.Text strong style={{ display: 'block', fontSize: token.fontSizeSM }}>
-            {message.authorName}
-          </Typography.Text>
+        {dayjs(message.createdAt).format('HH:mm')}
+        {own && !message.deletedAt ? (
+          <CheckOutlined aria-label="Отправлено" style={{ color: token.colorPrimaryText }} />
         ) : null}
-        {message.deletedAt ? (
-          <Typography.Text italic type="secondary">
-            {t('messages.deleted')}
-          </Typography.Text>
-        ) : (
-          <>
-            {message.text ? (
-              <Typography.Paragraph style={{ marginBottom: 4 }}>{message.text}</Typography.Paragraph>
-            ) : null}
-            {message.attachments.length ? (
-              <Space direction="vertical" size={2} style={{ display: 'flex' }}>
-                {message.attachments.map((attachment) => (
-                  <AttachmentItem key={attachment.id} attachment={attachment} />
-                ))}
-              </Space>
-            ) : null}
-          </>
-        )}
-        <Flex justify="flex-end" align="center" gap={token.marginXXS}>
-          <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
-            {dayjs(message.createdAt).format('HH:mm')}
-          </Typography.Text>
-          {message.canDelete ? (
-            <Popconfirm
-              title={t('messages.deleteConfirm')}
-              okText={t('common.delete')}
-              cancelText={t('common.cancel')}
-              onConfirm={() => onDelete(message.id)}
-            >
-              <Button type="text" danger size="small" icon={<DeleteOutlined />} aria-label={t('messages.delete')} />
-            </Popconfirm>
-          ) : null}
-        </Flex>
-      </div>
+      </time>
+    </div>
+  );
+  return (
+    <Flex
+      align="center"
+      gap={6}
+      style={{
+        flexDirection: own ? 'row-reverse' : 'row',
+        alignSelf: own ? 'flex-end' : 'flex-start',
+        maxWidth: '100%',
+        minWidth: 0,
+      }}
+    >
+      {isGroup && !own ? (
+        <div style={{ alignSelf: 'flex-end', flexShrink: 0 }}>
+          <ChatAvatar name={message.authorName} identity={message.authorId} size={34} />
+        </div>
+      ) : null}
+      {message.deletedAt ? (
+        bubble
+      ) : (
+        <>
+          <Dropdown menu={menu} trigger={['contextMenu']}>
+            {bubble}
+          </Dropdown>
+          <Dropdown menu={menu} trigger={['click', 'contextMenu']} placement={own ? 'bottomRight' : 'bottomLeft'}>
+            <Button
+              type="text"
+              aria-label="Действия с сообщением"
+              icon={<EllipsisOutlined style={{ fontSize: 20 }} />}
+              style={{ color: token.colorTextSecondary, flexShrink: 0 }}
+            />
+          </Dropdown>
+        </>
+      )}
     </Flex>
   );
 }

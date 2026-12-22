@@ -13,7 +13,7 @@ import { useAPIClient } from '@nocobase/client';
 import React, { useState } from 'react';
 import { CHAT_LIMITS } from '../../../../shared/chatLimits';
 import { useChatTranslation } from '../../../shared/lib';
-import { addChatMembers, leaveChat, removeChatMember } from '../../../entities/chat';
+import { ChatAvatar, addChatMembers, leaveChat, removeChatMember } from '../../../entities/chat';
 import { errorMessage } from '../../../entities/chat';
 import { useChatUsers } from '../../../entities/chat';
 import type { ChatDetails } from '../../../entities/chat';
@@ -133,6 +133,7 @@ export function ManageMembersModal({ open, chat, currentUserId, onClose, onChang
               }
             >
               <List.Item.Meta
+                avatar={<ChatAvatar size={36} name={member.memberName} identity={member.userId} />}
                 title={
                   <Flex gap={8} align="center">
                     <Typography.Text>{member.memberName}</Typography.Text>

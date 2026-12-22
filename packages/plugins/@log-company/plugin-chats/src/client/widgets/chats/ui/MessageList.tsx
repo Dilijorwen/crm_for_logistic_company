@@ -8,12 +8,16 @@
  */
 
 import { App, Button, Empty, Flex, Spin, theme } from 'antd';
-import React, { useEffect, useRef } from 'react';
+import React, { useLayoutEffect, useMemo, useRef } from 'react';
+import dayjs from 'dayjs';
 import { useChatTranslation } from '../../../shared/lib';
 import type { ChatMessage } from '../../../entities/chat';
 import { MessageItem } from './MessageItem';
 
 interface MessageListProps {
+  isGroup: boolean;
+  onReply?: (id: string) => void;
+  onForward: (id: string) => void;
   messages: ChatMessage[];
   currentUserId: string;
   loading: boolean;
@@ -24,6 +28,9 @@ interface MessageListProps {
 }
 
 export function MessageList({
+  isGroup,
+  onReply,
+  onForward,
   messages,
   currentUserId,
   loading,
@@ -36,24 +43,40 @@ export function MessageList({
   const { message } = App.useApp();
   const { token } = theme.useToken();
   const containerRef = useRef<HTMLDivElement>(null);
-  const previousCount = useRef(0);
+  const lastId = useRef<string>();
+  const atBottom = useRef(true);
+  const byId = useMemo(() => new Map(messages.map((item) => [item.id, item])), [messages]);
+  useLayoutEffect(() => {
+    const box = containerRef.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (atBottom.current) box.scrollTop = box.scrollHeight;
+    });
+    observer.observe(box);
+    if (box.firstElementChild) observer.observe(box.firstElementChild);
+    return () => observer.disconnect();
+  }, [loading]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
-    if (container && previousCount.current === 0 && messages.length) {
+    const last = messages.at(-1);
+    if (!container || !last || last.id === lastId.current) return;
+    if (!lastId.current || atBottom.current || last.authorId === currentUserId) {
+      atBottom.current = true;
       container.scrollTop = container.scrollHeight;
     }
-    previousCount.current = messages.length;
-  }, [messages]);
+    lastId.current = last.id;
+  }, [messages, currentUserId, loading]);
 
   const loadOlder = async (): Promise<void> => {
     try {
       const container = containerRef.current;
       const previousHeight = container?.scrollHeight || 0;
+      const previousTop = container?.scrollTop || 0;
       const loaded = await onLoadOlder();
       if (loaded && container) {
         window.requestAnimationFrame(() => {
-          container.scrollTop = container.scrollHeight - previousHeight;
+          container.scrollTop = previousTop + container.scrollHeight - previousHeight;
         });
       }
     } catch {
@@ -71,22 +94,58 @@ export function MessageList({
       role="log"
       aria-live="polite"
       aria-label={t('messages.list')}
-      style={{ overflowY: 'auto', flex: 1, width: '100%', minWidth: 0, minHeight: 0, padding: token.paddingMD }}
+      onScroll={(event) => {
+        const box = event.currentTarget;
+        atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+      }}
+      style={{
+        overflowY: 'auto',
+        flex: 1,
+        width: '100%',
+        boxSizing: 'border-box',
+        background: 'color-mix(in srgb, ' + token.colorBgLayout + ' 94%, ' + token.colorPrimary + ' 6%)',
+        minWidth: 0,
+        minHeight: 0,
+        padding: 'var(--chat-gutter) var(--chat-gutter) var(--chat-history-bottom)',
+      }}
     >
-      <Flex vertical gap={token.marginSM}>
+      <Flex vertical gap={14}>
         {hasOlder ? (
           <Button type="text" loading={loadingOlder} onClick={loadOlder}>
             {t('messages.loadOlder')}
           </Button>
         ) : null}
         {!messages.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('messages.empty')} /> : null}
-        {messages.map((message) => (
-          <MessageItem
-            key={message.id}
-            message={message}
-            isOwn={message.authorId === currentUserId}
-            onDelete={onDelete}
-          />
+        {messages.map((message, index) => (
+          <React.Fragment key={message.id}>
+            {!index || !dayjs(message.createdAt).isSame(messages[index - 1].createdAt, 'day') ? (
+              <span
+                style={{
+                  alignSelf: 'center',
+                  color: token.colorTextSecondary,
+                  background: token.colorBgContainer,
+                  padding: '4px 14px',
+                  borderRadius: 18,
+                  fontSize: 13,
+                }}
+              >
+                {dayjs(message.createdAt).isSame(dayjs(), 'day')
+                  ? 'Сегодня'
+                  : dayjs(message.createdAt).isSame(dayjs().subtract(1, 'day'), 'day')
+                    ? 'Вчера'
+                    : dayjs(message.createdAt).format('DD.MM.YYYY')}
+              </span>
+            ) : null}
+            <MessageItem
+              isGroup={isGroup}
+              currentUserId={currentUserId}
+              onReply={onReply}
+              onForward={onForward}
+              original={message.replyToMessageId ? byId.get(message.replyToMessageId) : undefined}
+              message={message}
+              onDelete={onDelete}
+            />
+          </React.Fragment>
         ))}
       </Flex>
     </div>

@@ -7,11 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { Avatar, Badge, Flex, Tag, Typography, theme } from 'antd';
+import { Badge, Flex, Tag, Typography, theme } from 'antd';
+import { useCurrentUserContext } from '@nocobase/client';
 import dayjs from 'dayjs';
 import React from 'react';
 import { useChatTranslation } from '../../../shared/lib';
-import { formatSystemMessage } from '../../../entities/chat';
+import { formatSystemMessage, ChatAvatar, authorColor } from '../../../entities/chat';
 import type { ChatListItem as ChatListItemType } from '../../../entities/chat';
 
 interface ChatListItemProps {
@@ -20,19 +21,12 @@ interface ChatListItemProps {
   onSelect: (chatId: string) => void;
 }
 
-function initials(title: string): string {
-  return title
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join('');
-}
-
 export function ChatListItem({ item, selected, onSelect }: ChatListItemProps) {
   const { t } = useChatTranslation();
   const { token } = theme.useToken();
   const lastMessage = item.lastMessage;
+  const user = useCurrentUserContext();
+  const own = lastMessage?.authorId === String(user?.data?.data?.id);
   const preview = lastMessage?.deleted
     ? t('messages.deleted')
     : lastMessage?.messageType === 'system'
@@ -47,6 +41,8 @@ export function ChatListItem({ item, selected, onSelect }: ChatListItemProps) {
       onClick={() => onSelect(item.id)}
       style={{
         width: '100%',
+        display: 'block',
+        font: 'inherit',
         border: 0,
         borderRadius: token.borderRadiusLG,
         padding: token.paddingSM,
@@ -57,11 +53,11 @@ export function ChatListItem({ item, selected, onSelect }: ChatListItemProps) {
       }}
     >
       <Flex gap={token.marginSM} align="center">
-        <Badge count={item.unreadCount} overflowCount={99} size="small">
-          <Avatar style={{ background: item.type === 'group' ? token.colorPrimary : token.colorInfo }}>
-            {initials(item.title) || '?'}
-          </Avatar>
-        </Badge>
+        <ChatAvatar
+          name={item.title}
+          identity={item.type === 'group' ? item.id : item.peerId}
+          group={item.type === 'group'}
+        />
         <div style={{ minWidth: 0, flex: 1 }}>
           <Flex justify="space-between" gap={token.marginXS} align="center">
             <Typography.Text strong ellipsis style={{ minWidth: 0 }}>
@@ -75,9 +71,21 @@ export function ChatListItem({ item, selected, onSelect }: ChatListItemProps) {
           </Flex>
           <Flex gap={token.marginXS} align="center">
             <Typography.Text type="secondary" ellipsis style={{ flex: 1, minWidth: 0, fontSize: token.fontSizeSM }}>
-              {item.type === 'group' && lastMessage?.authorName ? `${lastMessage.authorName}: ` : ''}
+              {lastMessage &&
+                !lastMessage.deleted &&
+                lastMessage.messageType !== 'system' &&
+                (own ? (
+                  <strong>Вы: </strong>
+                ) : item.type === 'group' ? (
+                  <strong style={{ color: authorColor(token, lastMessage.authorId || lastMessage.authorName).color }}>
+                    {lastMessage.authorName.split(' ')[0]}:{' '}
+                  </strong>
+                ) : null)}
               {preview}
             </Typography.Text>
+            {item.unreadCount > 0 ? (
+              <Badge count={item.unreadCount} overflowCount={99} color={token.colorPrimary} />
+            ) : null}
             {item.unavailable ? <Tag color="default">{t('users.deleted')}</Tag> : null}
           </Flex>
         </div>

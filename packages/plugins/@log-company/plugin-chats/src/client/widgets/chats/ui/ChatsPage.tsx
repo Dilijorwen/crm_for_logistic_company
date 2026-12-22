@@ -8,12 +8,12 @@
  */
 
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { App, Button, Flex, Grid, Result, Spin, Typography, theme } from 'antd';
+import { App, Button, Flex, Grid, Result, Spin, Typography, theme, ConfigProvider } from 'antd';
 import React, { useState } from 'react';
 import { useChatTranslation } from '../../../shared/lib';
 import { useChatList } from '../../../entities/chat';
 import { dispatchChatRefresh } from '../../../entities/chat';
-import type { ChatListItem } from '../../../entities/chat';
+import type { ChatListItem, ChatType } from '../../../entities/chat';
 import { ChatList } from './ChatList';
 import { ChatView } from './ChatView';
 import { CreateChatModal } from '../../../features/create-chat';
@@ -26,7 +26,7 @@ export function ChatsPage() {
   const isNarrow = !screens.md;
   const { items, loading, error, refresh } = useChatList();
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createType, setCreateType] = useState<ChatType | null>(null);
 
   const created = (chat: ChatListItem) => {
     setSelectedChatId(chat.id);
@@ -43,11 +43,11 @@ export function ChatsPage() {
   const listPanel = (
     <div
       style={{
-        width: isNarrow ? '100%' : 340,
-        minWidth: isNarrow ? 0 : 300,
+        width: isNarrow ? '100%' : 'clamp(312px, 30%, 392px)',
+        minWidth: 0,
         height: '100%',
         minHeight: 0,
-        padding: token.paddingMD,
+        padding: isNarrow ? 12 : 16,
         borderRight: isNarrow ? 0 : `1px solid ${token.colorBorderSecondary}`,
         boxSizing: 'border-box',
         display: 'flex',
@@ -56,53 +56,69 @@ export function ChatsPage() {
       }}
     >
       <Flex justify="space-between" align="center" style={{ marginBottom: token.marginSM }}>
-        <Typography.Title level={4} style={{ margin: 0 }}>
+        <Typography.Title level={4} style={{ margin: 0, fontSize: 24 }}>
           {t('chat.chats')}
         </Typography.Title>
         <Flex gap={token.marginXXS}>
           <Button type="text" icon={<ReloadOutlined />} onClick={refreshList} aria-label={t('common.refresh')} />
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)} aria-label={t('chat.new')}>
-            {isNarrow ? null : t('chat.new')}
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => setCreateType('direct')}
+            aria-label={t('chat.new')}
+          >
+            {t('chat.new')}
           </Button>
         </Flex>
       </Flex>
       {loading && !items.length ? <Spin aria-label={t('common.loading')} /> : null}
       {error && !items.length ? <Result status="error" title={t('errors.loadChats')} /> : null}
-      {!loading || items.length ? (
-        <ChatList items={items} selectedChatId={selectedChatId} onSelect={setSelectedChatId} />
+      {(!loading && !error) || items.length ? (
+        <ChatList
+          items={items}
+          selectedChatId={selectedChatId}
+          onSelect={setSelectedChatId}
+          onCreateGroup={() => setCreateType('group')}
+        />
       ) : null}
     </div>
   );
 
   return (
-    <App>
-      <div
-        style={{
-          height: 'calc(100vh - var(--nb-header-height))',
-          minHeight: 520,
-          background: token.colorBgContainer,
-          overflow: 'hidden',
-        }}
-      >
-        <Flex style={{ height: '100%', minWidth: 0 }}>
-          {!isNarrow || !selectedChatId ? listPanel : null}
-          {!isNarrow || selectedChatId ? (
-            <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex' }}>
-              <ChatView
-                key={selectedChatId}
-                chatId={selectedChatId}
-                showBack={isNarrow}
-                onBack={() => setSelectedChatId(null)}
-                onLeft={() => {
-                  setSelectedChatId((current) => (current === selectedChatId ? null : current));
-                  dispatchChatRefresh();
-                }}
-              />
-            </div>
+    <ConfigProvider theme={{ token: { fontSize: 16, controlHeight: 44, borderRadius: 9 } }}>
+      <App style={{ width: '100%', minWidth: 0, flex: 1 }}>
+        <div
+          style={{
+            height: 'calc(100dvh - var(--nb-header-height, 48px))',
+            minHeight: 0,
+            background: token.colorBgContainer,
+            overflow: 'hidden',
+          }}
+        >
+          <Flex style={{ height: '100%', minWidth: 0 }}>
+            {!isNarrow || !selectedChatId ? listPanel : null}
+            {!isNarrow || selectedChatId ? (
+              <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex' }}>
+                <ChatView
+                  key={selectedChatId}
+                  chatId={selectedChatId}
+                  chats={items}
+                  onForwarded={(id) => setSelectedChatId((current) => (current === selectedChatId ? id : current))}
+                  showBack={isNarrow}
+                  onBack={() => setSelectedChatId(null)}
+                  onLeft={() => {
+                    setSelectedChatId((current) => (current === selectedChatId ? null : current));
+                    dispatchChatRefresh();
+                  }}
+                />
+              </div>
+            ) : null}
+          </Flex>
+          {createType ? (
+            <CreateChatModal initialType={createType} open onClose={() => setCreateType(null)} onCreated={created} />
           ) : null}
-        </Flex>
-        <CreateChatModal open={createOpen} onClose={() => setCreateOpen(false)} onCreated={created} />
-      </div>
-    </App>
+        </div>
+      </App>
+    </ConfigProvider>
   );
 }

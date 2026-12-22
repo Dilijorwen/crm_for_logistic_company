@@ -7,8 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { useAPIClient, useCurrentUserContext } from '@nocobase/client';
-import { App, Empty, Input, Modal, Result, Spin, theme } from 'antd';
+import { useAPIClient, useApp, useCurrentUserContext } from '@nocobase/client';
+import { App, Empty, Grid, Input, Modal, Result, Spin, theme } from 'antd';
 import React, { useState } from 'react';
 import { CHAT_LIMITS } from '../../../../shared/chatLimits';
 import { useChatTranslation } from '../../../shared/lib';
@@ -19,21 +19,28 @@ import {
   updateGroupChat,
   useChatDetails,
   useChatMessages,
+  type ChatListItem,
 } from '../../../entities/chat';
 import { ChatHeader } from './ChatHeader';
 import { ManageMembersModal } from '../../../features/manage-chat-members';
 import { MessageComposer } from './MessageComposer';
 import { MessageList } from './MessageList';
+import { ForwardMessageModal } from './ForwardMessageModal';
+import { ChatFilesModal } from './ChatFilesModal';
 
 interface ChatViewProps {
   chatId: string | null;
   showBack: boolean;
   onBack: () => void;
   onLeft: () => void;
+  chats: ChatListItem[];
+  onForwarded: (id: string) => void;
 }
 
-export function ChatView({ chatId, showBack, onBack, onLeft }: ChatViewProps) {
+export function ChatView({ chatId, showBack, onBack, onLeft, chats, onForwarded }: ChatViewProps) {
   const { t } = useChatTranslation();
+  const screens = Grid.useBreakpoint();
+  const app = useApp();
   const { message } = App.useApp();
   const { token } = theme.useToken();
   const api = useAPIClient();
@@ -46,6 +53,11 @@ export function ChatView({ chatId, showBack, onBack, onLeft }: ChatViewProps) {
   const [title, setTitle] = useState('');
   const [savingTitle, setSavingTitle] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [replyId, setReplyId] = useState<string>();
+  const [forwardId, setForwardId] = useState<string>();
+  const reply = messages.find((item) => item.id === replyId && !item.deletedAt);
+  const forward = messages.find((item) => item.id === forwardId && !item.deletedAt);
 
   if (!chatId) {
     return <Empty description={t('chat.select')} style={{ margin: 'auto' }} />;
@@ -86,10 +98,20 @@ export function ChatView({ chatId, showBack, onBack, onLeft }: ChatViewProps) {
     }
   };
 
+  const gutter = showBack ? 10 : token.padding;
+  // The desktop AI launcher floats over the bottom-right corner, including on hover.
+  const hasLauncher = !showBack && Boolean(app.pm.get('@nocobase/plugin-ai'));
+  const insets = {
+    '--chat-gutter': `${gutter}px`,
+    '--chat-composer-end': `${hasLauncher ? 80 : gutter}px`,
+    '--chat-history-bottom': `${hasLauncher ? 32 : gutter}px`,
+  };
+
   return (
     <div
       data-testid="chat-view"
       style={{
+        ...insets,
         display: 'flex',
         flex: 1,
         flexDirection: 'column',
@@ -102,6 +124,7 @@ export function ChatView({ chatId, showBack, onBack, onLeft }: ChatViewProps) {
     >
       <ChatHeader
         chat={details}
+        onFiles={() => setFilesOpen(true)}
         showBack={showBack}
         onBack={onBack}
         onDelete={removeChat}
@@ -114,6 +137,9 @@ export function ChatView({ chatId, showBack, onBack, onLeft }: ChatViewProps) {
       />
       {error ? <Result status="error" title={t('errors.loadMessages')} /> : null}
       <MessageList
+        isGroup={details.type === 'group'}
+        onReply={details.unavailable ? undefined : setReplyId}
+        onForward={setForwardId}
         messages={messages}
         currentUserId={currentUserId}
         loading={loading}
@@ -122,7 +148,24 @@ export function ChatView({ chatId, showBack, onBack, onLeft }: ChatViewProps) {
         onLoadOlder={loadOlder}
         onDelete={remove}
       />
-      <MessageComposer disabled={details.unavailable} onSend={send} />
+      <MessageComposer
+        disabled={details.unavailable}
+        onSend={send}
+        narrow={!screens.lg}
+        currentUserId={currentUserId}
+        reply={reply}
+        onCancelReply={(id) => setReplyId((current) => (current === id ? undefined : current))}
+      />
+      {forward ? (
+        <ForwardMessageModal
+          currentUserId={currentUserId}
+          chats={chats}
+          source={forward}
+          onClose={() => setForwardId(undefined)}
+          onForwarded={onForwarded}
+        />
+      ) : null}
+      {filesOpen ? <ChatFilesModal chatId={details.id} onClose={() => setFilesOpen(false)} /> : null}
       <ManageMembersModal
         open={manageOpen}
         chat={details}

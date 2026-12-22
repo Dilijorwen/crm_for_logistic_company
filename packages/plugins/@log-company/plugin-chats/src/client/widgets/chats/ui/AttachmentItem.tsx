@@ -10,7 +10,7 @@
 import { DownloadOutlined, FileOutlined, ExportOutlined } from '@ant-design/icons';
 import { useAPIClient } from '@nocobase/client';
 import { filePreviewTypes } from '@nocobase/plugin-file-manager/client';
-import { App, Button, Flex, Image, Modal, Spin, Typography } from 'antd';
+import { App, Button, Flex, Image, Modal, Spin, Typography, theme } from 'antd';
 import React, { useState } from 'react';
 import { downloadChatAttachment } from '../../../entities/chat';
 import { errorMessage } from '../../../entities/chat';
@@ -20,6 +20,7 @@ import { formatFileSize } from '../../../entities/chat';
 import type { ChatAttachment } from '../../../entities/chat';
 
 export function AttachmentItem({ attachment }: { attachment: ChatAttachment }) {
+  const { token } = theme.useToken();
   const kind = attachmentPreviewKind(attachment.mimeType);
   const preview = useAttachmentPreview(attachment.id, kind !== null && kind !== 'document');
   const api = useAPIClient();
@@ -65,7 +66,7 @@ export function AttachmentItem({ attachment }: { attachment: ChatAttachment }) {
         <Image
           src={preview.url}
           alt={attachment.fileName}
-          width={280}
+          width="min(280px, 100%)"
           style={{ maxWidth: '100%', maxHeight: 320, objectFit: 'contain' }}
         />
       ) : null}
@@ -96,26 +97,45 @@ export function AttachmentItem({ attachment }: { attachment: ChatAttachment }) {
           </Button>
         </Flex>
       ) : null}
-      <Flex gap={4} align="center" wrap>
-        <FileOutlined />
-        <Typography.Text style={{ overflowWrap: 'anywhere' }}>
-          {attachment.fileName} · {formatFileSize(attachment.size)}
-        </Typography.Text>
-        {kind === 'document' ? (
-          <Button
-            size="small"
-            type="link"
-            onClick={() => {
-              preview.request();
-              setOpen(true);
-            }}
-          >
-            Открыть
-          </Button>
-        ) : null}
+      <Flex gap={8} align="center">
+        <Flex
+          align="center"
+          justify="center"
+          style={{
+            height: 40,
+            width: 40,
+            flexShrink: 0,
+            borderRadius: 9,
+            background: attachment.mimeType === 'application/pdf' ? token.colorErrorBg : token.colorPrimaryBg,
+            color: attachment.mimeType === 'application/pdf' ? token.colorErrorText : token.colorPrimaryText,
+            fontWeight: 700,
+            fontSize: 13,
+          }}
+        >
+          {attachment.mimeType === 'application/pdf' ? 'PDF' : <FileOutlined style={{ fontSize: 20 }} />}
+        </Flex>
+        <div style={{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>
+          <Typography.Text strong>{attachment.fileName}</Typography.Text>
+          <Flex gap={6} wrap align="center" style={{ color: token.colorTextSecondary, fontSize: 13 }}>
+            {formatFileSize(attachment.size)}
+            {kind === 'document' ? (
+              <Button
+                size="small"
+                type="link"
+                style={{ padding: 0 }}
+                onClick={() => {
+                  preview.request();
+                  setOpen(true);
+                }}
+              >
+                Открыть
+              </Button>
+            ) : null}
+          </Flex>
+        </div>
         <Button
           type="text"
-          size="small"
+          style={{ flexShrink: 0 }}
           icon={<DownloadOutlined />}
           loading={downloading}
           onClick={download}

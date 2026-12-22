@@ -7,23 +7,39 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { PaperClipOutlined, SendOutlined } from '@ant-design/icons';
+import { PaperClipOutlined, SendOutlined, CloseOutlined, RollbackOutlined } from '@ant-design/icons';
 import { App, Button, Flex, Input, Tag, Tooltip, theme } from 'antd';
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { ALLOWED_ATTACHMENT_EXTENSIONS, CHAT_LIMITS } from '../../../../shared/chatLimits';
 import { useChatTranslation } from '../../../shared/lib';
-import { errorMessage } from '../../../entities/chat';
+import { errorMessage, type ChatMessage } from '../../../entities/chat';
+import { MessageQuote, messageQuote } from './MessageQuote';
 
 interface MessageComposerProps {
   disabled: boolean;
-  onSend: (text: string, files: File[]) => Promise<void>;
+  onSend: (text: string, files: File[], replyId?: string) => Promise<void>;
+  reply?: ChatMessage;
+  currentUserId?: string;
+  narrow?: boolean;
+  onCancelReply?: (id: string) => void;
 }
 
-export function MessageComposer({ disabled, onSend }: MessageComposerProps) {
+export function MessageComposer({
+  disabled,
+  onSend,
+  reply,
+  onCancelReply,
+  currentUserId = '',
+  narrow,
+}: MessageComposerProps) {
   const { t } = useChatTranslation();
   const { message } = App.useApp();
   const { token } = theme.useToken();
   const inputRef = useRef<HTMLInputElement>(null);
+  const editor = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
+  useEffect(() => {
+    if (reply?.id) editor.current?.focus();
+  }, [reply?.id]);
   const editVersion = useRef(0);
   const [text, setText] = useState('');
   const [files, setFiles] = useState<File[]>([]);
@@ -48,7 +64,11 @@ export function MessageComposer({ disabled, onSend }: MessageComposerProps) {
     setSending(true);
     const sentVersion = editVersion.current;
     try {
-      await onSend(text, files);
+      if (reply) {
+        await onSend(text, files, reply.id);
+        onCancelReply?.(reply.id);
+      } else await onSend(text, files);
+      editor.current?.focus();
       if (editVersion.current === sentVersion) setText('');
       setFiles((current) => current.filter((file) => !files.includes(file)));
     } catch (requestError) {
@@ -62,10 +82,23 @@ export function MessageComposer({ disabled, onSend }: MessageComposerProps) {
     <div
       style={{
         borderTop: `1px solid ${token.colorBorderSecondary}`,
-        padding: token.paddingSM,
+        padding: 'var(--chat-gutter)',
+        paddingInlineEnd: 'var(--chat-composer-end)',
         flexShrink: 0,
       }}
     >
+      {reply ? (
+        <Flex align="center" gap={12} style={{ marginBottom: 10 }}>
+          <RollbackOutlined style={{ color: token.colorPrimary }} />
+          <MessageQuote quote={messageQuote(reply)} currentUserId={currentUserId} />
+          <Button
+            type="text"
+            aria-label="Отменить ответ"
+            icon={<CloseOutlined />}
+            onClick={() => onCancelReply?.(reply.id)}
+          />
+        </Flex>
+      ) : null}
       {files.length ? (
         <Flex wrap gap={token.marginXXS} style={{ marginBottom: token.marginXS }}>
           {files.map((file, index) => (
@@ -90,13 +123,19 @@ export function MessageComposer({ disabled, onSend }: MessageComposerProps) {
         />
         <Tooltip title={t('attachments.add')}>
           <Button
-            icon={<PaperClipOutlined />}
+            icon={<PaperClipOutlined style={{ fontSize: 21, color: disabled ? undefined : token.colorPrimary }} />}
+            style={{ flexShrink: 0 }}
             disabled={disabled || sending}
             onClick={() => inputRef.current?.click()}
             aria-label={t('attachments.add')}
           />
         </Tooltip>
         <Input.TextArea
+          ref={editor}
+          style={{ minWidth: 0, flex: 1, fontSize: 16 }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && reply) onCancelReply?.(reply.id);
+          }}
           value={text}
           onChange={(event) => {
             editVersion.current += 1;
@@ -108,7 +147,7 @@ export function MessageComposer({ disabled, onSend }: MessageComposerProps) {
           autoSize={{ minRows: 1, maxRows: 5 }}
           maxLength={CHAT_LIMITS.maximumMessageLength}
           onPressEnter={(event) => {
-            if (!event.shiftKey) {
+            if (!event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               submit();
             }
@@ -116,13 +155,14 @@ export function MessageComposer({ disabled, onSend }: MessageComposerProps) {
         />
         <Button
           type="primary"
+          style={{ flexShrink: 0 }}
           icon={<SendOutlined />}
           loading={sending}
           disabled={disabled || (!text.trim() && !files.length)}
           onClick={submit}
           aria-label={t('messages.send')}
         >
-          {t('messages.send')}
+          {narrow ? null : t('messages.send')}
         </Button>
       </Flex>
     </div>

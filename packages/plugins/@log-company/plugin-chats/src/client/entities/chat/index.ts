@@ -27,6 +27,8 @@ export {
   type ChatMessage,
 } from './model/types';
 export { downloadChatAttachment } from './api/attachmentsApi';
+export { forwardChatMessage, listChatMessages } from './api/messagesApi';
+export { ChatAvatar, authorColor } from './ui/ChatAvatar';
 export { useAttachmentPreview } from './model/useAttachmentPreview';
 export { useChatDetails } from './model/useChatDetails';
 export { useChatMessages } from './model/useChatMessages';

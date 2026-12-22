@@ -46,11 +46,8 @@ async function createUsers(
 
 async function createDirectChat(page: Page, participantName: string): Promise<void> {
   await page.getByRole('button', { name: 'New chat' }).click();
-  const userSelect = page.getByRole('combobox', { name: 'Participant' });
-  await userSelect.click();
-  await userSelect.fill(participantName);
-  await page.getByRole('option', { name: participantName }).click();
-  await page.getByRole('button', { name: 'Create' }).click();
+  await page.getByRole('dialog').getByRole('textbox').fill(participantName);
+  await page.getByRole('dialog').getByRole('button', { name: participantName }).click();
   await expect(page.getByRole('heading', { name: participantName })).toBeVisible();
 }
 
@@ -67,7 +64,8 @@ test.describe('CRM chats', () => {
     await createDirectChat(page, participant.nickname);
     await expect(page.getByRole('button', { name: `Open chat ${participant.nickname}` })).toHaveCount(1);
 
-    await page.getByRole('button', { name: 'Delete message' }).click();
+    await page.getByRole('button', { name: 'Действия с сообщением' }).click();
+    await page.getByRole('menuitem', { name: 'Удалить' }).click();
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(page.getByRole('log', { name: 'Messages' }).getByText('Message deleted')).toBeVisible();
   });
@@ -75,18 +73,16 @@ test.describe('CRM chats', () => {
   test('creates a group and records participant additions and removals', async ({ page, mockRecords }) => {
     const [initialMember, addedMember] = await createUsers(mockRecords, ['Initial group member', 'Added group member']);
     await page.goto('/admin/chats');
-    await page.getByRole('button', { name: 'New chat' }).click();
-    await page.getByText('Group chat', { exact: true }).click();
-    await page.getByLabel('Chat title').fill('Playwright operations group');
-    const participants = page.getByRole('combobox', { name: 'Participants' });
-    await participants.click();
-    await participants.fill(initialMember.nickname);
-    await page.getByRole('option', { name: initialMember.nickname }).click();
-    await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Create' }).click();
+    await page.getByRole('button', { name: 'Создать группу' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Название группы').fill('Playwright operations group');
+    await dialog.getByRole('textbox').last().fill(initialMember.nickname);
+    await dialog.getByRole('checkbox', { name: initialMember.nickname }).check();
+    await dialog.getByRole('button', { name: 'Создать группу' }).click();
     await expect(page.getByRole('heading', { name: 'Playwright operations group' })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Manage participants' }).click();
+    await page.getByRole('button', { name: 'Действия с чатом' }).click();
+    await page.getByRole('menuitem', { name: 'Manage participants' }).click();
     const addParticipant = page.getByRole('combobox', { name: 'Add participant' });
     await addParticipant.click();
     await addParticipant.fill(addedMember.nickname);
@@ -96,7 +92,8 @@ test.describe('CRM chats', () => {
     await page.getByRole('button', { name: 'Close' }).click();
     await expect(page.getByText(`Super Admin added ${addedMember.nickname}`)).toBeVisible();
 
-    await page.getByRole('button', { name: 'Manage participants' }).click();
+    await page.getByRole('button', { name: 'Действия с чатом' }).click();
+    await page.getByRole('menuitem', { name: 'Manage participants' }).click();
     const addedMemberRow = page.getByRole('listitem').filter({ hasText: addedMember.nickname });
     await addedMemberRow.getByRole('button', { name: 'Remove participant' }).click();
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
@@ -153,7 +150,9 @@ test.describe('CRM chats', () => {
       await expect(participantPage.getByRole('button', { name: /^Open chat / })).toHaveCount(1);
       await rootChat.click();
       await expect(participantPage.getByText('Unread foreign message')).toBeVisible();
-      await expect(participantPage.getByRole('button', { name: 'Delete message' })).toHaveCount(0);
+      await participantPage.getByRole('button', { name: 'Действия с сообщением' }).click();
+      await expect(participantPage.getByRole('menuitem', { name: 'Ответить' })).toBeVisible();
+      await expect(participantPage.getByRole('menuitem', { name: 'Удалить' })).toHaveCount(0);
 
       const participantToken = await participantPage.evaluate(() => window.localStorage.getItem('NOCOBASE_TOKEN'));
       const forbiddenDelete = await participantPage.request.post('/api/chatMessages:delete', {

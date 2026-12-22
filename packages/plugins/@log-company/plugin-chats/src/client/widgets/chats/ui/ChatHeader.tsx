@@ -7,11 +7,18 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { ArrowLeftOutlined, DeleteOutlined, EditOutlined, TeamOutlined } from '@ant-design/icons';
-import { Button, Flex, Popconfirm, Tag, Typography, theme } from 'antd';
+import {
+  ArrowLeftOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  TeamOutlined,
+  FolderOpenOutlined,
+  EllipsisOutlined,
+} from '@ant-design/icons';
+import { App, Button, Dropdown, Flex, Tooltip, Typography, theme, type MenuProps } from 'antd';
 import React from 'react';
 import { useChatTranslation } from '../../../shared/lib';
-import type { ChatDetails } from '../../../entities/chat';
+import { ChatAvatar, type ChatDetails } from '../../../entities/chat';
 
 interface ChatHeaderProps {
   chat: ChatDetails;
@@ -20,6 +27,7 @@ interface ChatHeaderProps {
   onManageMembers: () => void;
   onEditTitle: () => void;
   onDelete: () => Promise<void>;
+  onFiles: () => void;
   deleting: boolean;
 }
 
@@ -30,52 +38,72 @@ export function ChatHeader({
   onManageMembers,
   onEditTitle,
   onDelete,
+  onFiles,
   deleting,
 }: ChatHeaderProps) {
   const { t } = useChatTranslation();
   const { token } = theme.useToken();
+  const { modal } = App.useApp();
+  const group = chat.type === 'group';
+  const count = group ? chat.members.filter((member) => !member.deleted && !member.leftAt).length : 0;
+  const items: MenuProps['items'] = [];
+  if (group) {
+    items.push({ key: 'members', icon: <TeamOutlined />, label: t('members.manage'), onClick: onManageMembers });
+    if (chat.canManageMembers)
+      items.push({ key: 'edit', icon: <EditOutlined />, label: t('chat.editTitle'), onClick: onEditTitle });
+  }
+  if (chat.canDeleteChat) {
+    items.push({
+      key: 'delete',
+      danger: true,
+      icon: <DeleteOutlined />,
+      label: 'Удалить чат',
+      onClick: () => {
+        modal.confirm({
+          title: 'Удалить чат для всех участников?',
+          content: 'Сообщения и вложения чата станут недоступны.',
+          okText: 'Удалить',
+          okButtonProps: { danger: true },
+          cancelText: 'Отмена',
+          onOk: onDelete,
+        });
+      },
+    });
+  }
   return (
     <Flex
-      justify="space-between"
       align="center"
-      gap={token.marginSM}
+      gap={showBack ? 4 : 12}
       style={{
-        padding: token.paddingSM,
-        borderBottom: `1px solid ${token.colorBorderSecondary}`,
+        padding: showBack ? '10px 6px' : '14px 20px',
+        borderBottom: '1px solid ' + token.colorBorderSecondary,
         flexShrink: 0,
       }}
     >
-      <Flex gap={token.marginXS} align="center" style={{ minWidth: 0 }}>
-        {showBack ? (
-          <Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack} aria-label={t('common.back')} />
-        ) : null}
-        <Typography.Title level={5} ellipsis style={{ margin: 0 }}>
+      {showBack ? (
+        <Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack} aria-label={t('common.back')} />
+      ) : null}
+      <ChatAvatar name={chat.title} group={group} identity={group ? chat.id : chat.peerId} size={showBack ? 36 : 44} />
+      <div style={{ flex: 1, minWidth: 0, paddingInlineStart: showBack ? 4 : 0 }}>
+        <Typography.Title
+          level={5}
+          ellipsis={{ tooltip: chat.title }}
+          style={{ margin: 0, fontSize: showBack ? 16 : 18 }}
+        >
           {chat.title}
         </Typography.Title>
-        {chat.unavailable ? <Tag>{t('users.deleted')}</Tag> : null}
-      </Flex>
-      <Flex gap={token.marginXXS}>
-        {chat.type === 'group' ? (
-          <Flex gap={token.marginXXS}>
-            {chat.canManageMembers ? (
-              <Button type="text" icon={<EditOutlined />} onClick={onEditTitle} aria-label={t('chat.editTitle')} />
-            ) : null}
-            <Button type="text" icon={<TeamOutlined />} onClick={onManageMembers} aria-label={t('members.manage')} />
-          </Flex>
-        ) : null}
-        {chat.canDeleteChat ? (
-          <Popconfirm
-            title="Удалить чат для всех участников?"
-            description="Сообщения и вложения чата станут недоступны."
-            okText="Удалить"
-            cancelText="Отмена"
-            onConfirm={onDelete}
-            okButtonProps={{ danger: true, loading: deleting }}
-          >
-            <Button type="text" danger icon={<DeleteOutlined />} loading={deleting} aria-label="Удалить чат" />
-          </Popconfirm>
-        ) : null}
-      </Flex>
+        <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+          {group ? 'Участников: ' + count : chat.unavailable ? t('users.deleted') : t('chat.direct')}
+        </Typography.Text>
+      </div>
+      <Tooltip title="Вложения чата">
+        <Button type="text" icon={<FolderOpenOutlined />} aria-label="Вложения чата" onClick={onFiles} />
+      </Tooltip>
+      {items.length ? (
+        <Dropdown trigger={['click']} menu={{ items }} placement="bottomRight">
+          <Button type="text" icon={<EllipsisOutlined />} aria-label="Действия с чатом" loading={deleting} />
+        </Dropdown>
+      ) : null}
     </Flex>
   );
 }
