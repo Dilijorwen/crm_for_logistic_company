@@ -32,6 +32,8 @@ export default defineCollection({
     { type: 'bigInt', name: 'chat_id', interface: 'integer', isForeignKey: true, allowNull: false },
     { type: 'bigInt', name: 'author_id', interface: 'integer', isForeignKey: true },
     { type: 'string', name: 'author_name', interface: 'input', allowNull: false },
+    { type: 'string', name: 'forwarded_from', interface: 'input' },
+    { type: 'string', name: 'forward_key', interface: 'input' },
     { type: 'text', name: 'text', interface: 'textarea' },
     { type: 'string', name: 'message_type', interface: 'select', allowNull: false },
     { type: 'bigInt', name: 'reply_to_message_id', interface: 'integer', isForeignKey: true },
