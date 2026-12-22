@@ -9,6 +9,7 @@
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { InvalidMedia, TelegramApi } from '../interfaces/TelegramApi';
+import { telegramText } from '../domain/TelegramText';
 
 const signal = new AbortController().signal;
 const api = new TelegramApi('test-only');
@@ -29,7 +30,8 @@ describe('Telegram chat attachments', () => {
     const fetch = vi.fn().mockResolvedValue(ok({ message_id: 123 }));
     vi.stubGlobal('fetch', fetch);
     const bytes = Uint8Array.of(0, 255, 1, 16);
-    await expect(api.sendFile('901', 'Пример', { bytes, name, mimeType }, signal)).resolves.toEqual({
+    const caption = telegramText('👤 ', { bold: 'Тест' }, '\n\n', { quote: 'Вопрос' }, '\n\n', { quote: 'Пример' });
+    await expect(api.sendFile('901', caption, { bytes, name, mimeType }, signal)).resolves.toEqual({
       message_id: 123,
     });
     const [url, options] = fetch.mock.calls[0];
@@ -37,7 +39,12 @@ describe('Telegram chat attachments', () => {
     expect(options.redirect).toBe('error');
     expect(options.body).toBeInstanceOf(FormData);
     expect(options.body.get('chat_id')).toBe('901');
-    expect(options.body.get('caption')).toBe('Пример');
+    expect(options.body.get('caption')).toBe('👤 Тест\n\nВопрос\n\nПример');
+    expect(JSON.parse(options.body.get('caption_entities'))).toEqual([
+      { type: 'bold', offset: 3, length: 4 },
+      { type: 'blockquote', offset: 9, length: 6 },
+      { type: 'blockquote', offset: 17, length: 6 },
+    ]);
     const blob = options.body.get(field);
     expect(blob.name).toBe(name);
     expect(blob.type).toBe(mimeType);
@@ -52,9 +59,11 @@ describe('Telegram chat attachments', () => {
       .mockRejectedValueOnce(Error('timeout'));
     vi.stubGlobal('fetch', fetch);
     const image = { name: 'photo.jpg', mimeType: 'image/jpeg', bytes: Uint8Array.of(5) };
-    await api.sendFile('123', 'Фото', image, signal);
+    const caption = telegramText({ bold: 'Фото' });
+    await api.sendFile('123', caption, image, signal);
     expect(fetch.mock.calls[1][0].endsWith('/sendDocument')).toBe(true);
-    await expect(api.sendFile('123', 'Фото', image, signal)).rejects.toThrow('timeout');
+    expect(fetch.mock.calls[1][1].body.get('caption_entities')).toBe(JSON.stringify(caption.entities));
+    await expect(api.sendFile('123', caption, image, signal)).rejects.toThrow('timeout');
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 

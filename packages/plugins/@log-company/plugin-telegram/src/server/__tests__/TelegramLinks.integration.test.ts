@@ -229,7 +229,14 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
     await Promise.all([queue.collect(), queue.collect([id])]);
     const work = (await Promise.all([queue.claim(), queue.claim()])).filter((item) => item !== null);
     expect(work).toEqual([
-      { messageId: id, telegramId: '606', title: 'Срок документа', content: 'Осталось 7 дней', attempts: 1 },
+      {
+        messageId: id,
+        telegramId: '606',
+        title: 'Срок документа',
+        content: 'Осталось 7 дней',
+        createdAt: (await inbox.findByPk(id))?.get('createdAt'),
+        attempts: 1,
+      },
     ]);
     if (!work[0]) throw new Error('No message claimed');
     await queue.finish(work[0], null);

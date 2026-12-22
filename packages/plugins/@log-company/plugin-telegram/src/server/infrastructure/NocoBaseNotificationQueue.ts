@@ -55,7 +55,7 @@ export class NocoBaseNotificationQueue implements NotificationQueue {
     // Commit the short lease before contacting Telegram. An interrupted worker cannot block the queue.
     const [delivery] = await this.db.sequelize.query<Delivery>(
       `WITH pending AS (
-         SELECT d.message_id, l.${t.telegram}::text AS recipient, m.title, m.content
+         SELECT d.message_id, l.${t.telegram}::text AS recipient, m.title, m.content, m.${t.createdAt} AS created_at
            FROM ${t.deliveries} d
            JOIN ${t.links} l ON l.${t.owner} = d.user_id
            JOIN ${t.messages} m ON m.id = d.message_id AND m.${t.recipient} = d.user_id
@@ -68,7 +68,7 @@ export class NocoBaseNotificationQueue implements NotificationQueue {
           SET next_attempt_at = NOW() + INTERVAL '1 minute', attempts = d.attempts + 1
          FROM pending p WHERE p.message_id = d.message_id
        RETURNING d.message_id AS "messageId", p.recipient AS "telegramId",
-         COALESCE(p.title, '') AS title, COALESCE(p.content, '') AS content, d.attempts`,
+         COALESCE(p.title, '') AS title, COALESCE(p.content, '') AS content, p.created_at AS "createdAt", d.attempts`,
       { type: QueryTypes.SELECT },
     );
     return delivery ?? null;

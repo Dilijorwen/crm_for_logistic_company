@@ -10,7 +10,7 @@
 import type { Database } from '@nocobase/database';
 import { QueryTypes } from 'sequelize';
 import type { Delivery, NotificationQueue } from '../application/ForwardNotifications';
-import { CHAT_PART_LENGTH, MAX_CHAT_CAPTION } from '../domain/TelegramChat';
+import { CHAT_PART_LENGTH, MAX_CHAT_CAPTION, MAX_QUOTE_LENGTH } from '../domain/TelegramChat';
 import { LINK_COLLECTION } from './NocoBaseLinkRepository';
 
 export const CHAT_DELIVERIES = 'lc_telegram_chat_deliveries';
@@ -76,6 +76,13 @@ export class NocoBaseChatQueue implements NotificationQueue {
          SELECT d.user_id, d.message_id, d.part, l.${t.telegram}::text AS recipient,
                 COALESCE(c.title,'') AS title, c.type='group' AS is_group, m.author_name,
                 m.message_type='file' AS has_file,
+                CASE WHEN m.reply_to_message_id IS NOT NULL THEN json_build_object(
+                  'author', q.author_name, 'own', COALESCE(q.author_id=d.user_id, false),
+                  'text', left(q.text, :quoteLength),
+                  'fileName', CASE WHEN q.message_type='file' AND COALESCE(q.text,'')='' THEN
+                    (SELECT a.file_name FROM ${t.attachments} a WHERE a.message_id=q.id ORDER BY a.id LIMIT 1)
+                  END
+                ) END AS reply,
                 CASE WHEN d.attachment_id IS NOT NULL AND d.part>0 THEN ''
                      ELSE substring(COALESCE(m.text,'') FROM d.part * (:size) + 1 FOR :size) END AS body,
                 GREATEST(0,(char_length(m.text)-1) / (:size))+1 AS parts
@@ -84,6 +91,9 @@ export class NocoBaseChatQueue implements NotificationQueue {
            JOIN ${t.messages} m ON m.id=d.message_id AND m.deleted_at IS NULL
            JOIN ${t.chats} c ON c.id=m.chat_id AND c.deleted_at IS NULL
            JOIN ${t.members} r ON r.id=d.member_id AND r.chat_id=c.id AND r.user_id=d.user_id
+           LEFT JOIN ${t.messages} q ON q.id=m.reply_to_message_id AND q.chat_id=m.chat_id
+             AND q.deleted_at IS NULL AND q.message_type IN ('text','file')
+             AND q.created_at>=l.${t.since} AND q.created_at>=r.joined_at
           WHERE d.next_attempt_at <= NOW() AND r.left_at IS NULL AND NOT r.is_muted
             AND l.${t.telegram} IS NOT NULL AND m.created_at >= l.${t.since} AND m.created_at >= r.joined_at
             AND m.author_id<>d.user_id AND m.message_type IN ('text','file')
@@ -101,8 +111,8 @@ export class NocoBaseChatQueue implements NotificationQueue {
         WHERE (d.user_id,d.message_id,d.part)=(p.user_id,p.message_id,p.part)
        RETURNING d.user_id::text AS "userId",d.message_id::text AS "messageId",d.member_id::text AS "memberId",
           d.attempts, d.part,p.parts,d.attachment_id::text AS "attachmentId",p.recipient AS "telegramId", p.title,p.body AS content,
-          p.author_name AS author,p.is_group AS "isGroup",p.has_file AS "hasFile"`,
-      { type: QueryTypes.SELECT, replacements: { size: CHAT_PART_LENGTH } },
+          p.author_name AS author,p.is_group AS "isGroup",p.has_file AS "hasFile",p.reply`,
+      { type: QueryTypes.SELECT, replacements: { size: CHAT_PART_LENGTH, quoteLength: MAX_QUOTE_LENGTH + 1 } },
     );
     if (!row) return null;
     const { messageId, telegramId, title, content, attempts, ...chat } = row;

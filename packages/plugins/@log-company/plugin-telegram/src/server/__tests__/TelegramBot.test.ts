@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TelegramLinks, type LinkRepository } from '../application/TelegramLinks';
 import { linkCodes } from '../infrastructure/LinkCodes';
 import { TelegramBot } from '../interfaces/TelegramBot';
+import { telegramText } from '../domain/TelegramText';
 
 function reply(result: unknown) {
   return new Response(JSON.stringify({ ok: true, result }));
@@ -27,7 +28,11 @@ afterEach(() => {
 });
 
 describe('Telegram bot', () => {
-  it('only accepts private, first-hand commands, acknowledges updates and stops the active poll', async () => {
+  it.each([
+    ['linked', '✅ Telegram подключён к вашему профилю CRM\nОтключить его можно в меню профиля'],
+    ['invalid', '⚠️ Ссылка недействительна или устарела\nСоздайте новую в профиле CRM'],
+    ['taken', '⚠️ Этот Telegram уже подключён к другому профилю\nСначала отключите его в прежнем профиле'],
+  ])('only accepts private, first-hand commands and returns the %s status', async (status, expected) => {
     const code = linkCodes.create();
     const message = { text: '/start ' + code, chat: { type: 'private', id: 501 }, from: { id: 501, is_bot: false } };
     const messages = [
@@ -45,7 +50,7 @@ describe('Telegram bot', () => {
       .mockResolvedValueOnce(reply({}))
       .mockResolvedValueOnce(reply({}));
     vi.stubGlobal('fetch', fetch);
-    const connect = vi.fn().mockResolvedValue('linked');
+    const connect = vi.fn().mockResolvedValue(status);
     const warn = vi.fn();
     const bot = new TelegramBot('test', { connect }, warn);
     bot.start();
@@ -61,9 +66,9 @@ describe('Telegram bot', () => {
       ]);
       expect(requests[2]).toEqual([
         'sendMessage',
-        { chat_id: 501, text: expect.stringContaining('Подключить Telegram') },
+        { chat_id: 501, text: 'Откройте меню профиля в CRM, выберите «Telegram» и нажмите «Подключить Telegram»' },
       ]);
-      expect(requests[3]).toEqual(['sendMessage', { chat_id: 501, text: expect.stringContaining('подключён') }]);
+      expect(requests[3]).toEqual(['sendMessage', { chat_id: 501, text: expected }]);
       expect(requests[4]).toEqual(['getUpdates', expect.objectContaining({ offset: 6 })]);
       expect(warn).not.toHaveBeenCalled();
     } finally {
@@ -89,7 +94,7 @@ describe('Telegram bot', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it('sends plain text privately after bot verification and distinguishes throttling from a blocked bot', async () => {
+  it('sends formatting separately from literal CRM text and distinguishes throttling from a blocked bot', async () => {
     const fetch = vi
       .fn(waiting)
       .mockResolvedValueOnce(reply(identity))
@@ -102,19 +107,20 @@ describe('Telegram bot', () => {
       .mockRejectedValueOnce(new Error('secret marker'));
     vi.stubGlobal('fetch', fetch);
     const bot = new TelegramBot('test', { connect: vi.fn() }, vi.fn());
-    const send = () => bot.sendNotification('551', '<test>');
+    const send = () => bot.sendNotification('551', telegramText('💬 ', { bold: '<test>' }));
     expect(await send()).toEqual({ status: 'retry' });
     expect(fetch).not.toHaveBeenCalled();
     bot.start();
     try {
       await vi.waitFor(() => expect(bot.available).toBe(true));
-      expect(await bot.sendNotification('-551', 'private')).toEqual({ status: 'rejected' });
+      expect(await bot.sendNotification('-551', telegramText('private'))).toEqual({ status: 'rejected' });
       expect(await send()).toEqual({ status: 'sent' });
       const [url, options] = fetch.mock.calls[2];
       expect(url.endsWith('/sendMessage')).toBe(true);
       expect(JSON.parse(String(options.body))).toEqual({
         chat_id: '551',
-        text: '<test>',
+        text: '💬 <test>',
+        entities: [{ type: 'bold', offset: 3, length: 6 }],
         link_preview_options: { is_disabled: true },
       });
       expect(await send()).toEqual({ status: 'retry', retryAfterSeconds: 30 });
@@ -125,7 +131,7 @@ describe('Telegram bot', () => {
     }
   });
 
-  it('routes only first-hand text replies to this bot in the same private conversation', async () => {
+  it('routes only first-hand replies and distinguishes guidance, success, errors and unconfirmed delivery', async () => {
     const botUser = { ...identity, id: 999 };
     const chat = { type: 'private', id: 501 };
     const original = { message_id: 70, chat, from: botUser, text: 'untrusted chat 99' };
@@ -136,6 +142,7 @@ describe('Telegram bot', () => {
       reply_to_message: original,
       text: ' Готово ',
     };
+    const document = { file_id: 'sample', file_name: 'Файл.txt', mime_type: 'text/plain' };
     const messages = [
       { ...answer, forward_origin: {} },
       { ...answer, from: { id: 500, is_bot: false } },
@@ -149,13 +156,18 @@ describe('Telegram bot', () => {
       answer,
       { ...answer, message_id: 72 },
       { ...answer, message_id: 73 },
+      { ...answer, message_id: 74, text: undefined, document },
+      { ...answer, message_id: 75, text: undefined, document: { ...document, file_size: 21 * 1024 * 1024 } },
+      { ...answer, message_id: 76 },
     ];
     const replies = {
       reply: vi
         .fn()
         .mockResolvedValueOnce('sent')
         .mockResolvedValueOnce('unavailable')
-        .mockResolvedValueOnce('duplicate'),
+        .mockResolvedValueOnce('duplicate')
+        .mockResolvedValueOnce('invalidFile')
+        .mockRejectedValueOnce(new Error('Delivery unknown')),
     };
     const responses: string[] = [];
     const fetch = vi.fn(async (url: string, options: RequestInit) => {
@@ -172,16 +184,32 @@ describe('Telegram bot', () => {
     const bot = new TelegramBot('test', { connect: vi.fn() }, vi.fn(), replies);
     bot.start();
     try {
-      await vi.waitFor(() => expect(replies.reply).toHaveBeenCalledTimes(3));
+      await vi.waitFor(() => expect(responses).toHaveLength(10));
+      expect(replies.reply).toHaveBeenCalledTimes(5);
       expect(replies.reply).toHaveBeenNthCalledWith(1, {
         telegramId: '501',
         replyTo: 70,
         messageId: 71,
         text: 'Готово',
       });
-      expect(responses.filter((value) => value === 'Ответ отправлен в CRM.')).toHaveLength(1);
-      expect(responses.at(-1)).toContain('Ответ не отправлен');
-      expect(await bot.sendNotification('501', 'Привет')).toEqual({ status: 'sent', telegramMessageId: 700 });
+      const chooseReply = 'Чтобы написать в чат CRM, выберите «Ответить» на сообщении из этого чата';
+      const sendContent = 'Отправьте текст, фото или файл в ответ на сообщение чата';
+      expect(responses).toEqual([
+        chooseReply,
+        chooseReply,
+        chooseReply,
+        sendContent,
+        sendContent,
+        '✅ Ответ отправлен в CRM',
+        '❗ Ответ не отправлен\nПроверьте привязку и доступ к сообщению в чате CRM',
+        '❗ Файл не отправлен\nПроверьте формат и расширение файла',
+        '❗ Не удалось принять вложение\nПроверьте имя и формат файла\nМаксимальный размер из Telegram — 20 МБ',
+        '⚠️ Не удалось подтвердить отправку\nПроверьте чат в CRM перед повтором',
+      ]);
+      expect(await bot.sendNotification('501', telegramText('Привет'))).toEqual({
+        status: 'sent',
+        telegramMessageId: 700,
+      });
     } finally {
       await bot.stop();
     }

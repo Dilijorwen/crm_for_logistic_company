@@ -9,15 +9,15 @@
 
 import { type DeliveryResult, nextAttempt, notificationText } from '../domain/TelegramNotification';
 import { chatText, type ChatPart } from '../domain/TelegramChat';
+import type { TelegramText } from '../domain/TelegramText';
 
-export interface Delivery {
+export type Delivery = {
   messageId: string;
   telegramId: string;
   title: string;
   content: string;
   attempts: number;
-  chat?: ChatPart & { userId: string; memberId: string };
-}
+} & ({ chat: ChatPart & { userId: string; memberId: string } } | { chat?: undefined; createdAt: Date });
 
 export interface NotificationQueue {
   collect(messageIds?: string[]): Promise<void>;
@@ -43,7 +43,7 @@ export interface ChatFileSource {
 }
 
 export interface NotificationSender {
-  sendNotification(telegramId: string, text: string, attachment?: AttachmentRef): Promise<DeliveryResult>;
+  sendNotification(telegramId: string, text: TelegramText, attachment?: AttachmentRef): Promise<DeliveryResult>;
 }
 
 export class ForwardNotifications {
@@ -56,9 +56,10 @@ export class ForwardNotifications {
   async execute(): Promise<void> {
     const delivery = await this.queue.claim();
     if (!delivery) return;
-    const text = delivery.chat
-      ? chatText(delivery.title, delivery.content, delivery.chat)
-      : notificationText(delivery.title, delivery.content);
+    const text =
+      'createdAt' in delivery
+        ? notificationText(delivery.title, delivery.content, delivery.createdAt)
+        : chatText(delivery.title, delivery.content, delivery.chat);
     const { chat } = delivery;
     const result = chat?.attachmentId
       ? await this.sender.sendNotification(delivery.telegramId, text, {

@@ -15,11 +15,12 @@ import type { ChatReplies } from '../application/ChatReplies';
 import type { TelegramLinks } from '../application/TelegramLinks';
 import type { LinkResult } from '../domain/TelegramLink';
 import type { DeliveryResult } from '../domain/TelegramNotification';
+import type { TelegramText } from '../domain/TelegramText';
 
 const REPLIES: Record<LinkResult, string> = {
-  linked: 'Telegram подключён к вашему профилю CRM. Отключить его можно в меню профиля.',
-  invalid: 'Ссылка недействительна или устарела. Создайте новую в профиле CRM.',
-  taken: 'Этот Telegram уже подключён к другому профилю. Сначала отключите его в прежнем профиле.',
+  linked: '✅ Telegram подключён к вашему профилю CRM\nОтключить его можно в меню профиля',
+  invalid: '⚠️ Ссылка недействительна или устарела\nСоздайте новую в профиле CRM',
+  taken: '⚠️ Этот Telegram уже подключён к другому профилю\nСначала отключите его в прежнем профиле',
 };
 
 function isMessageId(value: unknown): value is number {
@@ -47,19 +48,24 @@ export class TelegramBot {
     return this.ready;
   }
 
-  async sendNotification(telegramId: string, text: string, attachment?: AttachmentRef): Promise<DeliveryResult> {
+  async sendNotification(
+    telegramId: string,
+    message: TelegramText,
+    attachment?: AttachmentRef,
+  ): Promise<DeliveryResult> {
     if (!this.ready || !this.controller || this.controller.signal.aborted) return { status: 'retry' };
     if (!/^[1-9]\d{0,15}$/.test(telegramId)) return { status: 'rejected' };
     try {
       const file = attachment ? await this.files?.open(attachment, telegramId) : null;
       if (attachment && !file) return { status: 'rejected' };
       const sent = file
-        ? await this.api.sendFile(telegramId, text, file, this.controller.signal)
+        ? await this.api.sendFile(telegramId, message, file, this.controller.signal)
         : await this.api.request(
             'sendMessage',
             {
               chat_id: telegramId,
-              text,
+              text: message.text,
+              entities: message.entities,
               link_preview_options: { is_disabled: true },
             },
             this.controller.signal,
@@ -157,7 +163,7 @@ export class TelegramBot {
     if (command) {
       text = command[1]
         ? REPLIES[await this.links.connect(command[1], String(id))]
-        : 'Откройте меню профиля в CRM, выберите «Telegram» и нажмите «Подключить Telegram».';
+        : 'Откройте меню профиля в CRM, выберите «Telegram» и нажмите «Подключить Telegram»';
     } else {
       text = await this.handleReply(message, String(id), signal);
     }
@@ -185,14 +191,14 @@ export class TelegramBot {
       record(original.chat).id !== Number(telegramId) ||
       original.forward_origin
     ) {
-      return 'Чтобы написать в чат CRM, выберите «Ответить» на сообщении из этого чата.';
+      return 'Чтобы написать в чат CRM, выберите «Ответить» на сообщении из этого чата';
     }
     try {
       const file = this.api.incoming(message, signal);
       const body = file ? message.caption : message.text;
       const text = typeof body === 'string' ? body.trim() : '';
       if ((!file && !text) || text.length > 10_000 || text.includes('\0') || (!file && text.startsWith('/'))) {
-        return 'Отправьте текст, фото или файл в ответ на сообщение чата.';
+        return 'Отправьте текст, фото или файл в ответ на сообщение чата';
       }
       const result = await this.chats.reply({
         telegramId,
@@ -201,17 +207,17 @@ export class TelegramBot {
         text,
         ...(file ? { file } : {}),
       });
-      if (result === 'invalidFile') return 'Файл не отправлен. Проверьте формат и расширение файла.';
+      if (result === 'invalidFile') return '❗ Файл не отправлен\nПроверьте формат и расширение файла';
       if (result === 'duplicate') return;
       return result === 'sent'
-        ? 'Ответ отправлен в CRM.'
-        : 'Ответ не отправлен. Проверьте привязку и доступ к сообщению в чате CRM.';
+        ? '✅ Ответ отправлен в CRM'
+        : '❗ Ответ не отправлен\nПроверьте привязку и доступ к сообщению в чате CRM';
     } catch (error) {
       if (error instanceof InvalidMedia || (error instanceof TelegramRequestError && error.status === 400)) {
-        return 'Не удалось принять вложение. Проверьте имя и формат файла. Максимальный размер из Telegram — 20 МБ.';
+        return '❗ Не удалось принять вложение\nПроверьте имя и формат файла\nМаксимальный размер из Telegram — 20 МБ';
       }
       this.warn('Не удалось сохранить ответ Telegram в чате CRM.');
-      return 'Не удалось подтвердить отправку. Проверьте чат в CRM перед повтором.';
+      return '⚠️ Не удалось подтвердить отправку\nПроверьте чат в CRM перед повтором';
     }
   }
 }

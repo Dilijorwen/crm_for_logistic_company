@@ -14,6 +14,7 @@ import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatAccessService } from '../../../../plugin-chats/src/server/application/ChatAccessService';
+import { GetChatMessages } from '../../../../plugin-chats/src/server/application/GetChatMessages';
 import { SendChatMessage } from '../../../../plugin-chats/src/server/application/SendChatMessage';
 import { UploadChatAttachments } from '../../../../plugin-chats/src/server/application/UploadChatAttachments';
 import { DownloadChatAttachment } from '../../../../plugin-chats/src/server/application/DownloadChatAttachment';
@@ -49,6 +50,7 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
   let db: Database;
   let queue: NocoBaseChatQueue;
   let send: SendChatMessage;
+  let history: GetChatMessages;
   let receiver: NocoBaseChatReplies;
   let files: NocoBaseChatFiles;
   const objects = new Map<string, Buffer>();
@@ -141,6 +143,7 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     const access = new ChatAccessService(chatStore, new NocoBaseChatMemberRepository(plugin));
     const messageStore = new NocoBaseChatMessageRepository(plugin);
     const attachmentStore = new NocoBaseChatAttachmentRepository(plugin);
+    history = new GetChatMessages(access, messageStore, attachmentStore);
     const logger = { warn: vi.fn(), error: vi.fn() };
     const upload = new UploadChatAttachments(
       access,
@@ -192,6 +195,80 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     return message;
   }
 
+  async function latestInCrm() {
+    const page = await history.execute({ chatId, actorId: '1', cursor: null, beforeId: null, limit: 1 });
+    return page.items[0];
+  }
+
+  it('quotes the recipient’s own CRM message and keeps the next Telegram reply linked to the answer', async () => {
+    await change('chats', chatId, { type: 'direct', title: null });
+    const source = await post('Когда доставка?', '2');
+    const answer = await send.execute({ chatId, actorId: '1', text: 'Завтра', replyToMessageId: source.id });
+    await queue.collect();
+    const sender = {
+      sendNotification: vi.fn().mockResolvedValue({ status: 'sent', telegramMessageId: input.replyTo }),
+    };
+    await new ForwardNotifications(queue, sender, vi.fn()).execute();
+    expect(sender.sendNotification).toHaveBeenCalledWith(
+      '502',
+      expect.objectContaining({ text: '💬 Чат CRM · Анна\nВы\nКогда доставка?\n\nОтвет\nЗавтра' }),
+    );
+    expect(await receiver.reply(input)).toBe('sent');
+    expect(await latestInCrm()).toMatchObject({
+      replyToMessageId: answer.id,
+      reply: { authorId: '1', authorName: 'Анна', text: 'Завтра', deleted: false },
+      text: input.text,
+    });
+  });
+
+  it('shows the original attachment name but drops the quote content if deleted before retry', async () => {
+    const source = await post('Старое', '2');
+    await change('chat_messages', source.id, { message_type: 'file', text: null });
+    await db.getModel('chat_message_attachments').create({
+      id: 95,
+      message_id: source.id,
+      file_name: 'Заказ.txt',
+      mime_type: 'text/plain',
+      storage_key: 'private-data',
+      size: 3,
+      created_at: new Date(),
+    });
+    const answer = await send.execute({ chatId, actorId: '1', text: 'Проверила', replyToMessageId: source.id });
+    await queue.collect([answer.id]);
+    const first = await queue.claim();
+    if (!first) throw Error('Missing reply');
+    expect(first.chat?.reply).toEqual({ author: 'Борис', own: true, text: null, fileName: 'Заказ.txt' });
+    await queue.finish(first, new Date(0));
+    await change('chat_messages', source.id, { deleted_at: new Date() });
+    const sender = {
+      sendNotification: vi.fn().mockResolvedValue({ status: 'sent', telegramMessageId: input.replyTo }),
+    };
+    await new ForwardNotifications(queue, sender, vi.fn()).execute();
+    expect(sender.sendNotification).toHaveBeenCalledWith(
+      '502',
+      expect.objectContaining({
+        text: '👥 Группа CRM · Проект\nАнна\n\nИсходное сообщение недоступно\n\nОтвет\nПроверила',
+      }),
+    );
+  });
+
+  it('does not expose another chat or history from before linking or joining through a quote', async () => {
+    const now = new Date();
+    await db
+      .getModel('chats')
+      .create({ id: 102, type: 'group', title: 'Другая группа', created_at: now, updated_at: now });
+    for (const changes of [{ chat_id: 102 }, { created_at: new Date(0) }, { message_type: 'system' }]) {
+      const source = await post('Скрытый текст', '2');
+      const answer = await send.execute({ chatId, actorId: '1', text: 'Ответ', replyToMessageId: source.id });
+      await change('chat_messages', source.id, changes);
+      await queue.collect([answer.id]);
+      const part = await queue.claim();
+      if (!part) throw Error('Missing reply');
+      expect(part.chat?.reply).toEqual({ author: null, own: false, text: null, fileName: null });
+      await queue.finish(part, null);
+    }
+  });
+
   it('stores one referenced file reply, verifies contents, and rechecks access during a slow download', async () => {
     const original = await deliver();
     const download = vi.fn().mockResolvedValue(Buffer.from('Документ'));
@@ -208,6 +285,11 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     const row = await db.getModel('chat_messages').findOne({ where: { reply_to_message_id: original.id } });
     expect(row?.get('message_type')).toBe('file');
     expect(row?.get('text')).toBe(input.text);
+    expect(await latestInCrm()).toMatchObject({
+      messageType: 'file',
+      replyToMessageId: original.id,
+      reply: { authorName: 'Анна', text: original.text, deleted: false },
+    });
     expect(objects.size).toBe(1);
     const delayed = {
       ...file,
@@ -268,7 +350,10 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     const forward = new ForwardNotifications(queue, sender, vi.fn());
     await Promise.all([forward.execute(), forward.execute()]);
     expect(sender.sendNotification).toHaveBeenCalledOnce();
-    expect(sender.sendNotification).toHaveBeenCalledWith('502', '👥 Проект\nАнна\n\nПроверить?');
+    expect(sender.sendNotification).toHaveBeenCalledWith(
+      '502',
+      expect.objectContaining({ text: '👥 Группа CRM · Проект\nАнна\n\nПроверить?' }),
+    );
     expect(await receiver.reply({ ...input, telegramId: '503' })).toBe('unavailable');
     expect(await receiver.reply({ ...input, replyTo: 1234 })).toBe('unavailable');
     const results = await Promise.all([receiver.reply(input), receiver.reply(input)]);
@@ -327,7 +412,9 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     for (const id of ['502', '503']) {
       expect(sender.sendNotification).toHaveBeenCalledWith(
         id,
-        '👥 Проект\nАнна\n\nСмета\n\n📎 Вложения доступны в CRM.',
+        expect.objectContaining({
+          text: '👥 Группа CRM · Проект\nАнна\n\nСмета\n\n📎 Вложения доступны в CRM.',
+        }),
       );
     }
     expect(await receiver.reply({ ...input, telegramId: '503' })).toBe('sent');

@@ -9,6 +9,7 @@
 
 import type { IncomingFile } from '../application/ChatReplies';
 import type { OutgoingFile } from '../application/ForwardNotifications';
+import type { TelegramText } from '../domain/TelegramText';
 
 const MAX_DOWNLOAD = 20 * 1024 * 1024;
 const MAX_PHOTO = 10 * 1024 * 1024;
@@ -86,13 +87,14 @@ export class TelegramApi {
     });
   }
 
-  async sendFile(telegramId: string, caption: string, file: OutgoingFile, signal: AbortSignal) {
+  async sendFile(telegramId: string, caption: TelegramText, file: OutgoingFile, signal: AbortSignal) {
     const content = new Blob([Uint8Array.from(file.bytes)], { type: file.mimeType });
     const photo = ['image/jpeg', 'image/png'].includes(file.mimeType) && file.bytes.byteLength <= MAX_PHOTO;
     const upload = (kind: 'photo' | 'document') => {
       const body = new FormData();
       body.set('chat_id', telegramId);
-      body.set('caption', caption);
+      body.set('caption', caption.text);
+      body.set('caption_entities', JSON.stringify(caption.entities));
       body.set(kind, content, file.name);
       return this.request(kind === 'photo' ? 'sendPhoto' : 'sendDocument', body, signal);
     };

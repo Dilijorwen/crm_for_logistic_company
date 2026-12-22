@@ -7,16 +7,40 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-const MAX_TEXT_LENGTH = 4000;
+import { telegramText, type TelegramText } from './TelegramText';
 
-export function notificationText(title: string, content: string): string {
-  const subject = title.trim();
-  const body = content.trim();
-  const text = [subject || 'Уведомление CRM', body !== subject && body].filter(Boolean).join('\n\n');
-  if (text.length <= MAX_TEXT_LENGTH) return text;
-  const cut = text.slice(0, MAX_TEXT_LENGTH - 1);
+const MAX_TEXT_LENGTH = 4000;
+const SOURCE = 'Уведомление CRM';
+const timeZone = 'Asia/Vladivostok';
+const date = new Intl.DateTimeFormat('ru-RU', { timeZone, day: '2-digit', month: '2-digit', year: 'numeric' });
+const time = new Intl.DateTimeFormat('ru-RU', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+function shorten(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const cut = text.slice(0, limit - 1);
   const end = cut.charCodeAt(cut.length - 1);
   return (end >= 0xd800 && end <= 0xdbff ? cut.slice(0, -1) : cut) + '…';
+}
+
+export function notificationText(title: string, content: string, createdAt: Date): TelegramText {
+  const subject = title.trim();
+  const body = content.trim();
+  const header = '🔔 ' + SOURCE;
+  const timestamp = date.format(createdAt) + ' · ' + time.format(createdAt);
+  const limit = MAX_TEXT_LENGTH - header.length - timestamp.length - 2;
+  const titleSeparator = subject && subject !== SOURCE ? '\n' : '';
+  const visibleTitle = titleSeparator ? shorten(subject, limit - titleSeparator.length) : '';
+  const remaining = limit - titleSeparator.length - visibleTitle.length - 2;
+  const details = body !== subject && remaining > 0 ? shorten(body, remaining) : '';
+  return telegramText(
+    header,
+    titleSeparator,
+    { bold: visibleTitle },
+    details ? '\n\n' : '',
+    { quote: details },
+    '\n\n',
+    { italic: timestamp },
+  );
 }
 
 export type DeliveryResult =
