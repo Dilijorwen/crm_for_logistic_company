@@ -8,6 +8,7 @@
  */
 
 import { useApp } from '@nocobase/client';
+import { Flex } from 'antd';
 import React, { useState } from 'react';
 import { ShipmentCargoRevision } from '../model/useShipmentCargoFolders';
 
@@ -15,9 +16,9 @@ export function ShipmentWithOrders({ shipmentId, children }: React.PropsWithChil
   const Orders = useApp().getComponent?.<{ shipmentId: string; onOrderSaved(): void }>('CargoShipmentOrders', false);
   const [revision, setRevision] = useState(0);
   return (
-    <>
+    <Flex vertical gap="middle">
       {Orders && <Orders shipmentId={shipmentId} onOrderSaved={() => setRevision((value) => value + 1)} />}
       <ShipmentCargoRevision.Provider value={revision}>{children}</ShipmentCargoRevision.Provider>
-    </>
+    </Flex>
   );
 }

@@ -8,7 +8,7 @@
  */
 
 import { DownOutlined, FolderOutlined, UploadOutlined } from '@ant-design/icons';
-import { Button, Dropdown, Input, Modal, Typography, message } from 'antd';
+import { Button, Card, Dropdown, Input, Modal, Typography, message } from 'antd';
 import React, { useRef, useState } from 'react';
 import { useFolderBack, type FolderGesture } from '../model/useFolderBack';
 import { readDroppedDocuments } from '../model/droppedDocuments';
@@ -19,28 +19,39 @@ import type { DocumentUploadTarget } from '../model/uploadSelection';
 
 export function DocumentBrowser({
   title,
+  variant,
   children,
   back,
   gesture,
 }: {
   title?: string;
+  variant?: 'section' | 'card';
   children: React.ReactNode;
   back?: () => void;
   gesture?: FolderGesture;
 }) {
   const ref = useFolderBack(back, gesture);
   const themeStyle = useDocumentsTheme();
-  return (
+  const heading = title && (
+    <Typography.Title level={5} style={{ margin: 0 }} className={variant && 'process-documents-heading'}>
+      {variant && <FolderOutlined aria-hidden="true" />}
+      {title}
+    </Typography.Title>
+  );
+  const browser = (
     <div ref={ref} className={`${blockClass} process-documents-scroll`} style={themeStyle}>
       <div className="process-documents-shell">
-        {title && (
-          <Typography.Title level={5} style={{ margin: 0 }}>
-            {title}
-          </Typography.Title>
-        )}
+        {variant !== 'card' && heading}
         {children}
       </div>
     </div>
+  );
+  return variant === 'card' ? (
+    <Card size="small" title={heading} className={blockClass} style={themeStyle}>
+      {browser}
+    </Card>
+  ) : (
+    browser
   );
 }
 

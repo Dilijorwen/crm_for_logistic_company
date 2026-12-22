@@ -36,6 +36,22 @@ export const blockClass = css`
     gap: 12px;
   }
 
+  .process-documents-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .process-documents-heading > .anticon {
+    font-size: 18px;
+    color: var(--process-documents-primary);
+  }
+
+  .process-documents-shell > .process-documents-heading {
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--process-documents-border-secondary);
+  }
+
   .process-documents-toolbar {
     display: flex;
     flex-wrap: wrap;

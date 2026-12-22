@@ -16,8 +16,9 @@ import { ScopedDocuments } from './ScopedDocuments';
 export function CargoOrderDocuments({
   orderId,
   clientId,
-}: React.PropsWithChildren<{ orderId?: string; clientId?: DocumentIdentifier }>) {
-  const id = orderId ? documentRecordId(clientId) : undefined;
+  inline,
+}: React.PropsWithChildren<{ orderId?: string; clientId?: DocumentIdentifier; inline?: boolean }>) {
+  const id = orderId && !inline ? documentRecordId(clientId) : undefined;
   const clients = useMemo(() => (id ? [id] : []), [id]);
   const titles = useCargoFolderTitles(clients);
   const requestScope = useMemo(() => (orderId ? { cargoOrderId: orderId } : null), [orderId]);
@@ -26,8 +27,8 @@ export function CargoOrderDocuments({
     <ScopedDocuments
       key={orderId}
       requestScope={requestScope}
-      title={'Карго / ' + titles.title(requestScope.cargoOrderId, id)}
-      titleAsHeading
+      title={inline ? 'Документы заказа' : 'Карго / ' + titles.title(requestScope.cargoOrderId, id)}
+      titleAsHeading={inline ? 'card' : true}
       folderActionsInMenu
       showRefresh={false}
     >

@@ -30,7 +30,7 @@ export function RunDocuments({
   return (
     <ScopedDocuments
       title="Документы ТС"
-      titleAsHeading
+      titleAsHeading="section"
       requestScope={scope}
       readOnly={readOnly}
       allowUpload={allowUpload}

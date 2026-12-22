@@ -92,6 +92,7 @@ function FormFolderUploadComponent({ children, ...source }: FormDocumentSource &
       );
     return (
       <DocumentBrowser
+        variant="section"
         back={folder ? () => setFolder(breadcrumbs.at(-2)?.id ?? null) : undefined}
         title={shipmentDraft ? 'Документы ДТ' : 'Документы ТС'}
       >

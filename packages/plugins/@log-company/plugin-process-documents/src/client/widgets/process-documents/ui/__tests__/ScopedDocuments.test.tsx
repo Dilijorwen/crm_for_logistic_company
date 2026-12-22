@@ -226,6 +226,22 @@ describe('Доступ к открытой папке', () => {
     expect(screen.queryByText(/Иванов/)).toBeNull();
   });
 
+  it('в процессе показывает документы заказа без повторного запроса имени и подписи заказа', async () => {
+    loadShipmentWithOrder();
+    render(<CargoOrderDocuments orderId="25" clientId="7" inline />);
+    expect(await screen.findByText('Счёт.pdf')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Документы заказа' })).toBeVisible();
+    expect(screen.queryByText(/Карго \/|КГ-25|Иванов/)).toBeNull();
+    expect(listClients).not.toHaveBeenCalled();
+  });
+
+  it('при запрете доступа к документам заказа в процессе не оставляет пустую панель', async () => {
+    request.mockRejectedValue({ response: { status: 403 } });
+    const { container } = render(<CargoOrderDocuments orderId="25" clientId="7" inline />);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(listClients).not.toHaveBeenCalled();
+  });
+
   it('после отвязки в блоке заказов убирает папку заказа и возвращает черновики поставки', async () => {
     loadShipmentWithOrder();
     render(

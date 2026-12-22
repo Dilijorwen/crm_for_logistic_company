@@ -56,7 +56,7 @@ export function ScopedDocuments({
 }: {
   requestScope: DocumentRequestScope | null;
   title?: string;
-  titleAsHeading?: boolean;
+  titleAsHeading?: boolean | 'section' | 'card';
   rootFolderId?: DocumentIdentifier | null;
   readOnly?: boolean;
   allowUpload?: boolean;
@@ -181,6 +181,7 @@ export function ScopedDocuments({
       gesture={navigation.gesture}
       back={navigation.back}
       title={titleAsHeading ? navigation.rootLabel : undefined}
+      variant={typeof titleAsHeading === 'string' ? titleAsHeading : undefined}
     >
       {modalHolder}
       {archive.dialog}
@@ -195,7 +196,7 @@ export function ScopedDocuments({
       />
       <ScopedFolderHeader
         navigation={navigation}
-        titleAsHeading={titleAsHeading}
+        titleAsHeading={Boolean(titleAsHeading)}
         showRefresh={showRefresh}
         folderActionsInMenu={folderActionsInMenu}
         uploads={uploads}
