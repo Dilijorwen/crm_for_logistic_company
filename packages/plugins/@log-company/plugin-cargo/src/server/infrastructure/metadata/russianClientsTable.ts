@@ -7,13 +7,16 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { directoryProcessItem } from './directoryProcessColumn';
+import { clientProfiles, processPreview, profileDisplay, profileDisplaySettings, profileGrid } from './clientProfile';
 import { cargoTableTools } from './cargoTableTools';
 
+const profile = clientProfiles[1];
 const resource = { dataSourceKey: 'main', collectionName: 'russian_clients' };
 const selectedClient = { ...resource, filterByTk: '{{ctx.view.inputArgs.filterByTk}}' };
 const prefix = 'lccargoclients';
 const editableFields = ['name', 'contact_info', 'comment', 'is_active'] as const;
-type ClientField = (typeof editableFields)[number] | 'cargo_orders';
+type ClientField = (typeof editableFields)[number];
 
 export interface ClientDirectoryModel {
   uid: string;
@@ -29,7 +32,6 @@ function fieldSettings(fieldPath: ClientField) {
 
 function displayModel(name: ClientField) {
   if (name === 'is_active') return 'DisplayCheckboxFieldModel';
-  if (name === 'cargo_orders') return 'DisplayNumberFieldModel';
   return 'DisplayTextFieldModel';
 }
 
@@ -55,6 +57,22 @@ function popup(id: string, title: string, block: ClientDirectoryModel) {
 
 function clientForm(edit: boolean) {
   const id = prefix + (edit ? 'editform' : 'form');
+  const preview = processPreview(profile);
+  const items = editableFields.map((name) => {
+    const fieldId = id + name;
+    const input = {
+      name: 'InputFieldModel',
+      contact_info: 'InputFieldModel',
+      comment: 'TextareaFieldModel',
+      is_active: 'CheckboxFieldModel',
+    }[name];
+    return {
+      uid: fieldId,
+      use: 'FormItemModel',
+      stepParams: { fieldSettings: fieldSettings(name) },
+      subModels: { field: { uid: !edit && name === 'name' ? prefix + 'input' : fieldId + 'input', use: input } },
+    };
+  });
   return {
     uid: id,
     use: edit ? 'EditFormModel' : 'CreateFormModel',
@@ -63,25 +81,8 @@ function clientForm(edit: boolean) {
       grid: {
         uid: id + 'grid',
         use: 'FormGridModel',
-        subModels: {
-          items: editableFields.map((name) => {
-            const fieldId = id + name;
-            const input = {
-              name: 'InputFieldModel',
-              contact_info: 'InputFieldModel',
-              comment: 'TextareaFieldModel',
-              is_active: 'CheckboxFieldModel',
-            }[name];
-            return {
-              uid: fieldId,
-              use: 'FormItemModel',
-              stepParams: { fieldSettings: fieldSettings(name) },
-              subModels: {
-                field: { uid: !edit && name === 'name' ? prefix + 'input' : fieldId + 'input', use: input },
-              },
-            };
-          }),
-        },
+        ...(edit && { stepParams: profileGrid(items, preview.uid) }),
+        subModels: { items: edit ? [...items, preview] : items },
       },
       actions: [
         {
@@ -106,23 +107,18 @@ function displayField(name: ClientField, id: string) {
   return {
     uid: id,
     use: displayModel(name),
-    ...(name === 'cargo_orders' && {
-      stepParams: {
-        popupSettings: {
-          openView: {
-            dataSourceKey: 'main',
-            collectionName: 'cargo_orders',
-            associationName: 'russian_clients.cargo_orders',
-          },
-        },
-      },
-    }),
   };
 }
 
 function clientDetails() {
   const id = prefix + 'details';
   const edit = prefix + 'edit';
+  const items = editableFields.map((name) => ({
+    uid: id + name,
+    use: 'DetailsItemModel',
+    stepParams: { fieldSettings: fieldSettings(name), detailItemSettings: profileDisplaySettings },
+    subModels: { field: { uid: id + name + 'value', use: profileDisplay } },
+  }));
   return {
     uid: id,
     use: 'DetailsBlockModel',
@@ -131,17 +127,8 @@ function clientDetails() {
       grid: {
         uid: id + 'grid',
         use: 'DetailsGridModel',
-        subModels: {
-          items: ([...editableFields, 'cargo_orders'] as const).map((name) => ({
-            uid: id + name,
-            use: 'DetailsItemModel',
-            stepParams: {
-              fieldSettings: fieldSettings(name),
-              detailItemSettings: { model: { use: displayModel(name) } },
-            },
-            subModels: { field: displayField(name, id + name + 'value') },
-          })),
-        },
+        stepParams: profileGrid(items, profile.detail),
+        subModels: { items: [...items, directoryProcessItem(profile)] },
       },
       actions: [
         {
@@ -149,7 +136,7 @@ function clientDetails() {
           use: 'EditActionModel',
           stepParams: {
             popupSettings: {
-              openView: { ...resource, mode: 'dialog', size: 'small', uid: edit, filterByTk: '{{ ctx.record.id }}' },
+              openView: { ...resource, mode: 'dialog', size: 'large', uid: edit, filterByTk: '{{ ctx.record.id }}' },
             },
           },
           subModels: popup(edit, 'Редактировать', clientForm(true)),
@@ -162,7 +149,7 @@ function clientDetails() {
 const createId = prefix + 'create';
 const createButton = { title: 'Добавить новый', type: 'primary', icon: 'PlusOutlined' };
 const tools = cargoTableTools(prefix);
-const columns = ['name', 'contact_info', 'is_active', 'cargo_orders'] as const;
+const columns = ['name', 'contact_info', 'is_active'] as const;
 
 export const russianClientsTable: ClientDirectoryModel = {
   uid: prefix + 'table',
@@ -189,7 +176,7 @@ export const russianClientsTable: ClientDirectoryModel = {
               ? {
                   ...field,
                   stepParams: {
-                    popupSettings: { openView: { ...resource, mode: 'dialog', size: 'medium', uid: field.uid } },
+                    popupSettings: { openView: { ...resource, mode: 'dialog', size: 'large', uid: field.uid } },
                     displayFieldSettings: { clickToOpen: { clickToOpen: true } },
                     textCopySettings: { displayCopyButton: { displayCopyButton: true } },
                   },

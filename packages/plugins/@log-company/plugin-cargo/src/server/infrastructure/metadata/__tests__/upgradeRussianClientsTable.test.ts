@@ -56,12 +56,16 @@ describe('обновление справочника «Русские»', () =>
         'custom-contact',
         'lccargoclientsname',
         'lccargoclientsis_active',
-        'lccargoclientscargo_orders',
       ]);
       expect(result.subModels.columns[1].stepParams.tableColumnSettings.width.width).toBe(399);
       const details =
         result.subModels.columns[1].subModels.field.subModels.page.subModels.tabs[0].subModels.grid.subModels.items[0];
       expect(details.use).toBe('DetailsBlockModel');
+      expect(details.subModels.grid.subModels.items[4]).toMatchObject({
+        uid: 'lccargoclientsdetailscargo_orders',
+        use: 'DetailsItemModel',
+        subModels: { field: { use: 'ClientProcessLinksFieldModel', props: { orders: true } } },
+      });
       expect(details.subModels.actions[0].use).toBe('EditActionModel');
       expect(result.subModels.actions.map((item: { use: string }) => item.use)).toEqual([
         'CollectionSearchActionModel',
