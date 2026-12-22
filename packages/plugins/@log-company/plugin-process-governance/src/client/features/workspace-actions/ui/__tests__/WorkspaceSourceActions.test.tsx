@@ -701,6 +701,11 @@ describe('FlowEngine permissions and shared native detach action', () => {
     expect(screen.getByRole('textbox')).toBe(original);
   });
 
+  async function openOwners() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Общая карточка ДТ' }));
+    return screen.findByRole('group', { name: 'Общая карточка ДТ' });
+  }
+
   it('открывает именно общую карточку у второго ТС без повторной загрузки и сохраняет незавершённый ввод', async () => {
     const { request } = await mountUnifiedForm({ vehicles: true, editing: true, sharedCard: true });
     const currentTab = (name: string) => screen.getByRole('tab', { name });
@@ -709,9 +714,9 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await screen.findByDisplayValue('INV-11');
     await screen.findByDisplayValue('INV-12');
     await screen.findByDisplayValue('INV-10');
-    expect(screen.queryByRole('group', { name: 'Общая карточка ДТ' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Общая карточка ДТ' })).toBeNull();
     fireEvent.click(currentTab('Карточка №2'));
-    await screen.findByRole('group', { name: 'Общая карточка ДТ' });
+    await openOwners();
     expect(within(common()).getByText('AUTO-10')).toHaveAttribute('aria-current', 'true');
     expect(within(common()).queryByText('AUTO-12')).toBeNull();
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'МОЯ ПРАВКА' } });
@@ -720,7 +725,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     expect(currentTab('Карточка №2')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('textbox')).toHaveValue('МОЯ ПРАВКА');
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'ИЗ ВТОРОГО ТС' } });
-    fireEvent.click(within(common()).getByText('AUTO-10'));
+    fireEvent.click(within(await openOwners()).getByText('AUTO-10'));
     expect(screen.getByRole('textbox')).toHaveValue('ИЗ ВТОРОГО ТС');
     expect(calls()).toHaveLength(3);
   });
@@ -756,15 +761,15 @@ describe('FlowEngine permissions and shared native detach action', () => {
     const { request } = await mountUnifiedForm({ vehicles: true, editing: true, sharedCard: true });
     await screen.findByDisplayValue('INV-11');
     fireEvent.click(await screen.findByRole('tab', { name: 'Карточка №2' }));
-    const peer = (n: number) => within(screen.getByRole('group', { name: 'Общая карточка ДТ' })).getByText('AUTO-' + n);
+    const peer = async (n: number) => within(await openOwners()).getByText('AUTO-' + n);
     const updates = () => httpRequests(request, 'transport_runs:update');
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Первый' } });
-    fireEvent.click(peer(11));
+    fireEvent.click(await peer(11));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Общий' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     await waitFor(() => expect(updates()).toHaveLength(1));
     await waitFor(() => expect(httpRequests(request, 'logistics_work_items:list').length).toBeGreaterThan(1));
-    fireEvent.click(peer(10));
+    fireEvent.click(await peer(10));
     expect(screen.getByRole('textbox')).toHaveValue('Общий');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     await waitFor(() => expect(updates()).toHaveLength(2));
@@ -778,14 +783,17 @@ describe('FlowEngine permissions and shared native detach action', () => {
     const { request } = await mountUnifiedForm({ vehicles: true, editing: true, sharedCard: true });
     await screen.findByDisplayValue('INV-11');
     fireEvent.click(await screen.findByRole('tab', { name: 'Карточка №2' }));
-    fireEvent.click(within(await screen.findByRole('group', { name: 'Общая карточка ДТ' })).getByText('AUTO-11'));
+    fireEvent.click(within(await openOwners()).getByText('AUTO-11'));
     fireEvent.click(screen.getByRole('button', { name: /Отвязать$/ }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Отвязать' }));
-    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Карточка №2' })).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Карточка №2' })).toHaveAttribute('title', 'Карточка №2 · ТС AUTO-10'),
+    );
+    expect(screen.getByRole('tab', { name: 'Карточка №2' })).toHaveAttribute('aria-selected', 'false');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     await waitFor(() => expect(screen.queryByRole('tab', { name: /AUTO-11/ })).toBeNull());
     expect(screen.getByRole('tab', { name: /AUTO-10/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.queryByRole('group', { name: 'Общая карточка ДТ' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Общая карточка ДТ' })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Карточка №1' }));
     expect(screen.getByRole('textbox')).toHaveValue('INV-10');
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Изменение' } });
@@ -804,7 +812,10 @@ describe('FlowEngine permissions and shared native detach action', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Карточка №2' }));
     fireEvent.click(screen.getByRole('button', { name: /Отвязать$/ }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Отвязать' }));
-    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Карточка №2' })).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Карточка №2' })).toHaveAttribute('title', 'Карточка №2 · ТС AUTO-11'),
+    );
+    expect(screen.getByRole('tab', { name: 'Карточка №2' })).toHaveAttribute('aria-selected', 'false');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     fireEvent.click(await screen.findByRole('tab', { name: 'AUTO-11 · вне процесса' }));
     expect(screen.getByText(/ТС больше не входит/)).toBeVisible();
@@ -831,6 +842,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     });
     await screen.findByRole('tab', { name: /AUTO-11/ });
     fireEvent.click(await screen.findByRole('tab', { name: 'Карточка №2' }));
+    await openOwners();
     const peer = () => screen.getByRole('button', { name: 'Показать эту карточку · AUTO-11' });
     expect(peer()).toBeDisabled();
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Пока загружается' } });

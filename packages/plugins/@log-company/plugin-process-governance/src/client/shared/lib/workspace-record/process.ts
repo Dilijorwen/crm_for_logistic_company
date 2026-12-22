@@ -44,6 +44,8 @@ export async function fetchWorkspaceProcess(api: Pick<APIClient, 'resource'>, ru
       'status',
       'chinese_client_name',
       'invoice_number',
+      'invoice_value',
+      'customs_payments_amount',
       'application_number',
       'declaration_number',
     ],

@@ -24,7 +24,7 @@ export class LogisticsWorkspaceShipmentFieldsGridModel extends FormGridModel {
     }
   }
 
-  private isVisibleField(field: FlowModel): boolean {
+  protected isVisibleField(field: FlowModel): boolean {
     // Match the native renderer's row fork and observe its hidden state before ACL runs.
     const key = `${this.context.fieldKey}:${field.uid}`;
     const current = this.context.fieldIndex == null ? field : field.getFork(key) ?? field.createFork({}, key);

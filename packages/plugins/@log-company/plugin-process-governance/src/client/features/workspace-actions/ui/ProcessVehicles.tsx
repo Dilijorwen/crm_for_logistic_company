@@ -22,12 +22,16 @@ import React, {
   useState,
 } from 'react';
 import type { WorkspaceProcessVehicle } from '../../../../shared/workspace';
+import { ProcessRelations } from './ProcessRelations';
 import {
   NativeBlockTemplates,
   ScopedNativeBlock,
   VehiclePanel,
   SharedShipmentNavigation,
   VehicleKeyContext,
+  transportIcon,
+  useShipmentNavigation,
+  useWorkspaceCargo,
 } from '../../../shared/ui';
 import {
   bindVehicleForm,
@@ -67,13 +71,24 @@ const isDraft = (key: string) => key.startsWith('draft-');
 export function ProcessEditor({
   host,
   runId,
+  back,
   children,
-}: React.PropsWithChildren<{ host: WorkspaceViewHost; runId: string }>) {
+}: React.PropsWithChildren<{ host: WorkspaceViewHost; runId: string; back?: React.ReactNode }>) {
   const { token } = theme.useToken();
   const { data, error, retry } = useWorkspaceProcess(host, runId);
   return (
     <VehicleEditor host={host} runId={runId} data={data}>
-      <header style={{ padding: token.padding }}>
+      <nav
+        aria-label="Навигация по процессу"
+        style={{
+          display: 'flex',
+          gap: token.marginSM,
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          paddingBlock: token.paddingXS,
+        }}
+      >
+        {back}
         {error ? (
           <Alert
             type="warning"
@@ -81,13 +96,22 @@ export function ProcessEditor({
             action={<Button onClick={retry}>Повторить</Button>}
           />
         ) : data ? (
-          <Typography.Text strong style={{ fontSize: token.fontSizeHeading4 }}>
+          <Typography.Text
+            strong
+            style={{
+              fontSize: token.fontSizeHeading4,
+              ...(back && {
+                paddingInlineStart: token.paddingSM,
+                borderInlineStart: '1px solid ' + token.colorBorderSecondary,
+              }),
+            }}
+          >
             Процесс{data.trip.number ? ' №' + data.trip.number : ''}
           </Typography.Text>
         ) : (
           <Skeleton.Input active />
         )}
-      </header>
+      </nav>
       {children}
     </VehicleEditor>
   );
@@ -238,34 +262,43 @@ export function ProcessForm({ children }: React.PropsWithChildren) {
   const vehicles = vehicleTabs(editor);
   return (
     <SharedShipmentNavigation
+      graph={Boolean(editor.runId && editor.data?.trip.vehicles?.length && !editor.detached.length)}
       cardNumbers={editor.data?.trip.cardNumbers}
       vehicles={vehicles}
       selectVehicle={editor.select}
       edits={editor.group.edits}
     >
-      <NativeBlockTemplates>
-        {[...keys].map((key) => (
-          <VehicleKeyContext.Provider key={key} value={key}>
-            <VehiclePanel
-              active={editor.active === key}
-              saving={editor.saving || (editor.active === key && !editor.panels.includes(key))}
-            >
-              {key === (editor.runId ?? firstDraft) ? (
-                children
-              ) : isDraft(key) ? (
-                <VehicleDraft editor={editor} />
-              ) : (
-                <ScopedNativeBlock
-                  host={editor.host}
-                  templateUid="lcwsrunform"
-                  runId={key}
-                  errorActions={<VehicleNavigation />}
-                />
-              )}
-            </VehiclePanel>
-          </VehicleKeyContext.Provider>
-        ))}
-      </NativeBlockTemplates>
+      <ProcessRelations
+        host={editor.host}
+        editing={Boolean(editor.runId)}
+        data={editor.data}
+        active={editor.active}
+        saving={editor.saving}
+      >
+        <NativeBlockTemplates>
+          {[...keys].map((key) => (
+            <VehicleKeyContext.Provider key={key} value={key}>
+              <VehiclePanel
+                active={editor.active === key}
+                saving={editor.saving || (editor.active === key && !editor.panels.includes(key))}
+              >
+                {key === (editor.runId ?? firstDraft) ? (
+                  children
+                ) : isDraft(key) ? (
+                  <VehicleDraft editor={editor} />
+                ) : (
+                  <ScopedNativeBlock
+                    host={editor.host}
+                    templateUid="lcwsrunform"
+                    runId={key}
+                    errorActions={<VehicleNavigation />}
+                  />
+                )}
+              </VehiclePanel>
+            </VehicleKeyContext.Provider>
+          ))}
+        </NativeBlockTemplates>
+      </ProcessRelations>
     </SharedShipmentNavigation>
   );
 }
@@ -297,10 +330,12 @@ export function ProcessTree({ children }: React.PropsWithChildren) {
 
 export class LogisticsWorkspaceVehicleSectionModel extends DividerItemModel {
   vehicleForms?: VehicleDraftGroup;
+  cargoModified = false;
 
   // NocoBase walks the original page when closing. Scoped sibling forms live outside that tree.
   getUserModifiedFields() {
     const changed = new Set<string>();
+    if (this.cargoModified) changed.add('cargo_orders');
     this.vehicleForms?.forms.forEach(({ model, resource }, key) => {
       if (model.getUserModifiedFields().size || vehicleDocumentTokens(resource)) changed.add(key);
     });
@@ -311,7 +346,7 @@ export class LogisticsWorkspaceVehicleSectionModel extends DividerItemModel {
     return (
       <>
         <VehicleSection section={this} resource={this.context.resource} model={this.context.blockModel} />
-        {super.render()}
+        <div className="lc-vehicle-divider">{super.render()}</div>
       </>
     );
   }
@@ -329,6 +364,13 @@ function VehicleSection({
   const editor = useContext(EditorContext);
   const key = useContext(VehicleKeyContext);
   const group = editor?.group;
+  const cargo = useWorkspaceCargo();
+  useLayoutEffect(() => {
+    section.cargoModified = Boolean(cargo?.dirty || cargo?.saving);
+    return () => {
+      section.cargoModified = false;
+    };
+  }, [cargo?.dirty, cargo?.saving, section]);
   const reserved = !editor?.panels.includes(key);
   useLayoutEffect(() => {
     if (reserved || !group || !model || !resource) return;
@@ -368,6 +410,7 @@ function vehicleTabs({ data, panels }: ProcessState) {
 }
 
 function ProcessVehicles(editor: ProcessState) {
+  const graph = useShipmentNavigation()?.graph;
   const { data, runId, active, requested, allowed, select, add, remove } = editor;
   const { token } = theme.useToken();
   const items = [
@@ -381,44 +424,61 @@ function ProcessVehicles(editor: ProcessState) {
   const links = data ? reexportLinks(data.trip, active) : [];
   return (
     <section aria-label="Транспортные средства процесса" aria-busy={requested !== active} style={{ minWidth: 0 }}>
-      <Space wrap>
-        {allowed && (
-          <Button aria-label="Добавить ТС" icon={<PlusOutlined />} onClick={add}>
-            Добавить ТС
-          </Button>
+      <div className={graph ? 'lc-process-cap' : undefined}>
+        {graph && (
+          <h3 className="lc-process-title">
+            {transportIcon(data?.trip.vehicles?.find((vehicle) => vehicle.id === active)?.transport_type)}
+            {isDraft(active) ? 'Новое ТС' : 'Транспортное средство'}
+          </h3>
         )}
-        {isDraft(active) && (runId || active !== firstDraft) && (
-          <Popconfirm
-            title="Убрать черновик ТС?"
-            description="Введённые данные и файлы этого ТС не сохранятся."
-            okText="Убрать"
-            cancelText="Отмена"
-            onConfirm={() => remove(active)}
-          >
-            <Button>Убрать черновик</Button>
-          </Popconfirm>
-        )}
-        {requested !== active && (
-          <Typography.Text type="secondary" role="status">
-            Загрузка ТС…
-          </Typography.Text>
-        )}
-      </Space>
-      {items.length > 0 && <Tabs activeKey={active} onTabClick={select} items={items} />}
+        <Space wrap>
+          {allowed && (
+            <Button
+              aria-label="Добавить ТС"
+              type={graph ? 'primary' : 'default'}
+              ghost={graph}
+              icon={<PlusOutlined />}
+              onClick={add}
+            >
+              Добавить ТС
+            </Button>
+          )}
+          {isDraft(active) && (runId || active !== firstDraft) && (
+            <Popconfirm
+              title="Убрать черновик ТС?"
+              description="Введённые данные и файлы этого ТС не сохранятся."
+              okText="Убрать"
+              cancelText="Отмена"
+              onConfirm={() => remove(active)}
+            >
+              <Button>Убрать черновик</Button>
+            </Popconfirm>
+          )}
+          {requested !== active && (
+            <Typography.Text type="secondary" role="status">
+              Загрузка ТС…
+            </Typography.Text>
+          )}
+        </Space>
+      </div>
+      {!graph && items.length > 0 && <Tabs activeKey={active} onTabClick={select} items={items} />}
       {outside && (
         <Alert
           type="warning"
           message="ТС больше не входит в этот процесс. Сохраните оставшиеся правки отдельно для этого ТС."
         />
       )}
-      {links.map((link) => (
-        <Typography.Link key={link.id} onClick={() => select(link.id)}>
-          {link.title}
-        </Typography.Link>
-      ))}
-      <Typography.Title level={5} style={{ margin: token.marginSM + 'px 0 0' }}>
-        {isDraft(active) ? 'Новое ТС' : 'Транспортное средство'}
-      </Typography.Title>
+      {!graph &&
+        links.map((link) => (
+          <Typography.Link key={link.id} onClick={() => select(link.id)}>
+            {link.title}
+          </Typography.Link>
+        ))}
+      {!graph && (
+        <Typography.Title level={5} style={{ margin: token.marginSM + 'px 0 0' }}>
+          {isDraft(active) ? 'Новое ТС' : 'Транспортное средство'}
+        </Typography.Title>
+      )}
     </section>
   );
 }

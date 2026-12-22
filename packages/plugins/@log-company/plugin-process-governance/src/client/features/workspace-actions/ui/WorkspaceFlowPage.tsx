@@ -16,6 +16,8 @@ import { ProcessEditor } from './ProcessVehicles';
 import { ProcessListButton } from './WorkspaceReturnButton';
 import { useWorkspaceViewModel } from '../model/useWorkspaceViewModel';
 
+const retiredRunTabs = ['lcwsshiptab', 'lcwsruntreetab'];
+
 /** Keep native page models, designer settings and openView's unsaved-form close handler. */
 export function WorkspaceFlowPage({
   parentId,
@@ -33,7 +35,7 @@ export function WorkspaceFlowPage({
   const runId = workspaceAnchors(ctx.view?.inputArgs).runId;
   const isRun = parentId === WORKSPACE_RUN_VIEW_UID;
   useEffect(() => {
-    if (isRun && tabUid === 'lcwsshiptab') {
+    if (isRun && tabUid && retiredRunTabs.includes(tabUid)) {
       navigation?.changeTo({ tabUid: 'lcwsruntab' });
     }
   }, [navigation, isRun, tabUid]);
@@ -41,7 +43,15 @@ export function WorkspaceFlowPage({
     () => ({ parentId, use: pageModelClass, async: true, subKey: 'page', subType: 'object' as const }),
     [parentId, pageModelClass],
   );
-  const { model, error, retry } = useWorkspaceViewModel(options, onModelLoaded);
+  const { model, error, retry } = useWorkspaceViewModel(options, (uid, page) => {
+    const tabs = page.subModels?.tabs;
+    if (isRun && Array.isArray(tabs)) {
+      for (const tab of tabs) {
+        if (retiredRunTabs.includes(tab.uid)) tab.setHidden(true);
+      }
+    }
+    onModelLoaded?.(uid, page);
+  });
   if (error)
     return (
       <Alert
@@ -67,20 +77,19 @@ export function WorkspaceFlowPage({
   ) : (
     <Skeleton active />
   );
+  const back = (isRun || parentId === WORKSPACE_CREATE_RUN_VIEW_UID) && (
+    <ProcessListButton onBack={() => ctx.view.close()} />
+  );
+  if (isRun && runId && model)
+    return (
+      <ProcessEditor key={runId} host={model} runId={runId} back={back}>
+        {page}
+      </ProcessEditor>
+    );
   return (
     <>
-      {(isRun || parentId === WORKSPACE_CREATE_RUN_VIEW_UID) && (
-        <nav aria-label="Навигация по процессу">
-          <ProcessListButton onBack={() => ctx.view.close()} />
-        </nav>
-      )}
-      {isRun && runId && model ? (
-        <ProcessEditor key={runId} host={model} runId={runId}>
-          {page}
-        </ProcessEditor>
-      ) : (
-        page
-      )}
+      {back && <nav aria-label="Навигация по процессу">{back}</nav>}
+      {page}
     </>
   );
 }

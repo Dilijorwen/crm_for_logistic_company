@@ -10,9 +10,14 @@
 export { NativeBlockTemplates, ScopedNativeBlock } from './ScopedNativeBlock';
 export { DecimalInput, formatDecimal } from './DecimalInput';
 export { VehiclePanel, VehicleDocuments } from './VehiclePanel';
+export { transportIcon } from './transportIcon';
+export { WorkspaceCargoProvider, useWorkspaceCargo } from './WorkspaceCargo';
+export type { CargoCardDetails, CargoWorkspaceProps, WorkspaceCargoData, WorkspaceCargoOrder } from './WorkspaceCargo';
 export {
   SharedShipmentNavigation,
   SharedShipmentLinks,
   VehicleKeyContext,
   useProcessCardNumbers,
+  useShipmentNavigation,
 } from './SharedShipmentNavigation';
+export type { ProcessCardTab, ShipmentNavigation } from './SharedShipmentNavigation';

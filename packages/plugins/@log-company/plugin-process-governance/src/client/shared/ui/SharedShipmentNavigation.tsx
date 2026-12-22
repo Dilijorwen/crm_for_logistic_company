@@ -8,10 +8,10 @@
  */
 
 import { ArrowRightOutlined, LinkOutlined } from '@ant-design/icons';
-import { Button, Space, Typography, theme, type FormInstance } from 'antd';
+import { Button, Popover, Space, Typography, theme, type FormInstance } from 'antd';
 import type { CreateFormModel } from '@nocobase/client';
 import type { SharedShipmentEdits } from '../lib';
-import React, { createContext, useCallback, useContext, useLayoutEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
 
 interface VehicleTab {
   key: string;
@@ -19,12 +19,22 @@ interface VehicleTab {
   shipmentIds: string[];
 }
 
+export interface ProcessCardTab {
+  key: string;
+  shipmentId?: string;
+  label: string;
+  invoice?: string;
+}
+
 interface CardTabs {
   ids: ReadonlySet<string>;
+  cards: ProcessCardTab[];
+  currentKey?: string;
   select(id: string): void;
 }
 
-interface Navigation {
+export interface ShipmentNavigation {
+  graph?: boolean;
   cardNumbers?: Readonly<Record<string, number>>;
   vehicles: VehicleTab[];
   edits: SharedShipmentEdits;
@@ -34,19 +44,26 @@ interface Navigation {
 }
 
 export const VehicleKeyContext = createContext('');
-const CardNavigation = createContext<Navigation | null>(null);
+const CardNavigation = createContext<ShipmentNavigation | null>(null);
+
+export function useShipmentNavigation() {
+  return useContext(CardNavigation);
+}
 
 export function useProcessCardNumbers() {
   return useContext(CardNavigation)?.cardNumbers;
 }
 
 export function SharedShipmentNavigation({
+  graph,
   cardNumbers,
   vehicles,
   edits,
   selectVehicle,
   children,
-}: React.PropsWithChildren<Pick<Navigation, 'vehicles' | 'selectVehicle' | 'edits' | 'cardNumbers'>>) {
+}: React.PropsWithChildren<
+  Pick<ShipmentNavigation, 'vehicles' | 'selectVehicle' | 'edits' | 'cardNumbers' | 'graph'>
+>) {
   const [tabs, setTabs] = useState<ReadonlyMap<string, CardTabs>>(() => new Map());
   const bind = useCallback((key: string, cards: CardTabs) => {
     setTabs((current) => new Map(current).set(key, cards));
@@ -60,7 +77,7 @@ export function SharedShipmentNavigation({
     };
   }, []);
   return (
-    <CardNavigation.Provider value={{ cardNumbers, vehicles, selectVehicle, tabs, bind, edits }}>
+    <CardNavigation.Provider value={{ graph, cardNumbers, vehicles, selectVehicle, tabs, bind, edits }}>
       {children}
     </CardNavigation.Provider>
   );
@@ -69,12 +86,16 @@ export function SharedShipmentNavigation({
 export function SharedShipmentLinks({
   shipmentId,
   rows,
+  currentKey,
+  items,
   select,
   form,
   emitter,
 }: {
   shipmentId?: number | string;
-  rows?: { id?: number | string }[];
+  rows?: { id?: number | string; invoice_number?: string }[];
+  currentKey?: string;
+  items: { key: string; label: string }[];
   form: FormInstance;
   emitter: CreateFormModel['emitter'];
   select(id: string): void;
@@ -82,9 +103,18 @@ export function SharedShipmentLinks({
   const navigation = useContext(CardNavigation);
   const key = useContext(VehicleKeyContext);
   const { token } = theme.useToken();
+  const [showOwners, setShowOwners] = useState(false);
   const bind = navigation?.bind;
   // Only saved record IDs identify a common card. Draft keys are local to a vehicle.
   const ids = rows?.flatMap((row) => (row?.id == null ? [] : [String(row.id)])).join(',');
+  const cards = useMemo(
+    () =>
+      items.map((item, index) => {
+        const row = rows?.[index];
+        return { ...item, shipmentId: row?.id == null ? undefined : String(row.id), invoice: row?.invoice_number };
+      }),
+    [items, rows],
+  );
   const edits = navigation?.edits;
   useLayoutEffect(() => {
     if (key && edits) return edits.bind(form, emitter);
@@ -92,8 +122,11 @@ export function SharedShipmentLinks({
   useLayoutEffect(() => {
     if (!key || ids == null || !bind) return;
     edits?.restore(form);
-    return bind(key, { ids: new Set(ids ? ids.split(',') : []), select });
-  }, [key, ids, bind, select, edits, form]);
+  }, [key, ids, bind, edits, form]);
+  useLayoutEffect(() => {
+    if (!key || ids == null || !bind) return;
+    return bind(key, { ids: new Set(ids ? ids.split(',') : []), select, currentKey, cards });
+  }, [key, ids, bind, select, currentKey, cards]);
   if (!navigation || shipmentId == null) return null;
   const id = String(shipmentId);
   const current = navigation.vehicles.find((vehicle) => vehicle.key === key);
@@ -102,7 +135,7 @@ export function SharedShipmentLinks({
       vehicle.key !== key && (navigation.tabs.get(vehicle.key)?.ids.has(id) ?? vehicle.shipmentIds.includes(id)),
   );
   if (!current || !others.length) return null;
-  return (
+  const peers = (
     <div
       role="group"
       aria-label="Общая карточка ДТ"
@@ -131,6 +164,7 @@ export function SharedShipmentLinks({
             disabled={!navigation.tabs.has(vehicle.key)}
             aria-label={'Показать эту карточку · ' + vehicle.label}
             onClick={() => {
+              setShowOwners(false);
               navigation.tabs.get(vehicle.key)?.select(id);
               navigation.selectVehicle(vehicle.key);
             }}
@@ -140,5 +174,25 @@ export function SharedShipmentLinks({
         ))}
       </Space>
     </div>
+  );
+  if (!navigation.graph) return peers;
+  return (
+    <Popover
+      open={showOwners}
+      onOpenChange={setShowOwners}
+      trigger={['hover', 'click']}
+      content={peers}
+      destroyTooltipOnHide
+    >
+      <Button
+        size="small"
+        type="link"
+        aria-label="Общая карточка ДТ"
+        aria-expanded={showOwners}
+        icon={<LinkOutlined />}
+      >
+        {others.length + 1} ТС
+      </Button>
+    </Popover>
   );
 }

@@ -10,7 +10,7 @@
 import React from 'react';
 import { App, ConfigProvider } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { Application, FlowRoute, openView, RouteModel } from '@nocobase/client';
+import { Application, BasePageTabModel, ChildPageModel, FlowRoute, openView, RouteModel } from '@nocobase/client';
 import {
   FlowEngineProvider,
   FlowEngineGlobalsContextProvider,
@@ -45,6 +45,7 @@ const Content = observer(({ model }: { model: FlowModel }) => {
         <input aria-label="Поиск рабочего списка" />
         <button onClick={() => openWorkspaceRun(model, '10')}>ТС 30</button>
         <button onClick={() => openWorkspaceRun(model, '11')}>ТС 35</button>
+        <button onClick={() => openWorkspaceRun(model, '10', '10:101', 'lcwsruntreetab')}>Ссылка на дерево</button>
       </section>
     );
   if (uid === 'lcwsrecordpopup')
@@ -75,7 +76,7 @@ class ContentPage extends FlowModel {
   }
 }
 
-function fixture() {
+function fixture({ nativeRunTabs = false } = {}) {
   const engine = new Application().flowEngine;
   engine.registerModels({ RouteModel, ContentPage, LogisticsWorkspacePopupActionModel });
   engine.registerActions({ openView });
@@ -112,7 +113,30 @@ function fixture() {
   // hide/close/beforeClose and route diffing all execute their real implementation.
   vi.spyOn(engine, 'loadOrCreateModel').mockImplementation(async function (this: FlowEngine, options) {
     const uid = `content-${options.parentId}`;
-    return this.getModel(uid) || this.createModel({ uid, use: ContentPage });
+    const existing = this.getModel(uid);
+    if (existing) return existing;
+    if (nativeRunTabs && options.parentId === 'lcwsrecordpopup') {
+      return this.createModel({
+        uid,
+        use: ChildPageModel,
+        stepParams: { pageSettings: { general: { enableTabs: true } } },
+        subModels: {
+          tabs: [
+            ['lcwsruntab', 'Процесс'],
+            ['lcwsshiptab', 'Карточки ДТ'],
+            ['lcwsrundiscussiontab', 'Обсуждение'],
+            ['lcwsruntreetab', 'Дерево'],
+            ['lcwsrunhistorytab', 'История'],
+            ['custom-tab', 'Моё дерево'],
+          ].map(([uid, title]) => ({
+            uid,
+            use: BasePageTabModel,
+            stepParams: { pageTabSettings: { tab: { title } } },
+          })),
+        },
+      });
+    }
+    return this.createModel({ uid, use: ContentPage });
   });
   function Ready() {
     const [ready, setReady] = React.useState(false);
@@ -134,6 +158,20 @@ function fixture() {
 }
 
 describe('native CRM view lifecycle without a browser', () => {
+  it('opens legacy tree links on the process tab and preserves discussion, history and custom tabs', async () => {
+    const { route } = fixture({ nativeRunTabs: true });
+    fireEvent.click(await screen.findByText('Ссылка на дерево'));
+    await screen.findByRole('tab', { name: 'Процесс', selected: true });
+    expect(screen.queryByRole('tab', { name: 'Дерево' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Карточки ДТ' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Моё дерево' })).toBeInTheDocument();
+    expect(route.value.pathname).toContain('/tab/lcwsruntab/filterbytk/10%3A101');
+    fireEvent.click(screen.getByRole('tab', { name: 'Обсуждение' }));
+    await screen.findByRole('tab', { name: 'Обсуждение', selected: true });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    await screen.findByRole('tab', { name: 'История', selected: true });
+  });
+
   it('opens a shipment as a page, returns to the same run tab and preserves list and run state repeatedly', async () => {
     const { route } = fixture();
     const search = await screen.findByRole('textbox', { name: 'Поиск рабочего списка' });

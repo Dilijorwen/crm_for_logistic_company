@@ -154,7 +154,7 @@ export class LogisticsWorkspaceRecordFieldModel extends DisplayTextFieldModel {
     const shipmentId =
       current?.shipmentId || (recordId(this.context.record) ? String(recordId(this.context.record)) : null);
     return shipmentId ? (
-      <Space direction={current ? 'vertical' : 'horizontal'} size={current ? 0 : 4}>
+      <Space size={4}>
         {rendered}
         <WorkspaceSharedShipmentBadge host={this} shipmentId={shipmentId} runId={current?.runId} />
       </Space>
