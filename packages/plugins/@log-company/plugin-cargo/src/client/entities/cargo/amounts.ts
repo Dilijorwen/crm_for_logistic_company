@@ -29,3 +29,9 @@ export function calculateChinaCost(amount: Amount, rate: Amount): string | null 
 export function totalPayments(payments: ReadonlyArray<Pick<CargoPayment, 'amount'>>): string {
   return payments.reduce((sum, payment) => sum.plus(payment.amount), new Money(0)).toFixed(2);
 }
+
+export function paymentBalance(billed: Amount, received: string) {
+  if (billed == null || !/^\d+(?:\.\d+)?$/.test(String(billed))) return null;
+  const difference = new Money(billed).minus(received);
+  return { overpaid: difference.lt(0), amount: difference.abs().toFixed(2) };
+}
