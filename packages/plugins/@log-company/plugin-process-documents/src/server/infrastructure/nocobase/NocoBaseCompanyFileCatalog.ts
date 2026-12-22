@@ -21,6 +21,7 @@ import type { CatalogItem } from '../../../contracts/documentCatalog';
 import type { DocumentSection } from '../../../contracts/processDocuments';
 import { documentSectionRulesCollection } from '../../collections/processDocumentSectionRules';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
+import { readProcessRows } from './readProcessRows';
 import { catalogAttachment, catalogMetadata, openCatalogAttachment } from './catalogAttachment';
 
 const authorFields = ['createdBy.nickname', 'createdBy.username'];
@@ -143,6 +144,10 @@ export class NocoBaseCompanyFileCatalog {
       filter: { 'runs.id': runId, company_id: null },
     });
     return rows.map((row) => String(row.get('id')));
+  }
+
+  processRows() {
+    return readProcessRows(this.database);
   }
 
   async runFolders(companyId: string) {

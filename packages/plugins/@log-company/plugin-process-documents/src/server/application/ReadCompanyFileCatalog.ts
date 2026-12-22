@@ -17,6 +17,7 @@ import {
 } from '../../contracts/processDocuments';
 import { allowsSectionOperation } from '../domain/documents/DocumentAccessRules';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
+import { processCatalogFolders, type ProcessCatalogRow } from './ProcessCatalog';
 import type { DocumentActor } from './ports/ProcessDocumentsRepository';
 
 export type CatalogListQuery =
@@ -49,14 +50,15 @@ interface CatalogReader {
     visibility?: CatalogCompanyVisibility,
   ): Promise<{ rows: CatalogItem[]; total: number }>;
   orphanRunShipments(runId: string): Promise<string[]>;
+  processRows(): Promise<ProcessCatalogRow[]>;
   runFolders(companyId: string): Promise<CatalogFolder[]>;
   open(companyId: string, contractId: string, attachmentId: string): Promise<{ filename: string; content: unknown }>;
 }
 
 interface CatalogAccess {
+  readableOrphans(kind: 'run' | 'shipment', ids: string[], actor: DocumentActor): Promise<string[]>;
   catalogDownload(section: 'contracts', companyId: string, actor: DocumentActor): Promise<boolean>;
   sectionPermissions(companyId: string, actor: DocumentActor): Promise<SectionPermissions>;
-  assertAccess(shipmentId: string, operation: 'read', actor: DocumentActor): Promise<void>;
   assertRunAccess(runId: string, operation: 'read', actor: DocumentActor, companyId: string | null): Promise<void>;
 }
 
@@ -79,20 +81,11 @@ export class ReadCompanyFileCatalog {
       const sections = query.kind === 'companies' && !query.runId ? catalogCompanySections : (['ved'] as const);
       const { visibility, visibleSections } = await this.companyVisibility(sections, actor);
       if (query.kind === 'shipments' && query.runId && visibility.defaultVisible && !actor.isRoot) {
-        const readableOrphans: string[] = [];
-        for (const id of await this.reader.orphanRunShipments(query.runId)) {
-          try {
-            await this.access.assertAccess(id, 'read', actor);
-            readableOrphans.push(id);
-          } catch (error) {
-            if (
-              !(error instanceof ProcessDocumentsError) ||
-              !['SHIPMENT_ACCESS_DENIED', 'SHIPMENT_NOT_FOUND', 'DOCUMENT_ACCESS_DENIED'].includes(error.code)
-            )
-              throw error;
-          }
-        }
-        visibility.readableOrphans = readableOrphans;
+        visibility.readableOrphans = await this.access.readableOrphans(
+          'shipment',
+          await this.reader.orphanRunShipments(query.runId),
+          actor,
+        );
       }
       const result = await this.reader.list(query, page, visibility);
       if (query.kind !== 'companies' || query.runId) return result;
@@ -107,6 +100,37 @@ export class ReadCompanyFileCatalog {
     if (query.kind !== 'contractAttachments') return result;
     const canDownload = await this.access.catalogDownload('contracts', query.companyId, actor);
     return { ...result, rows: result.rows.map((item) => ({ ...item, canDownload })) };
+  }
+
+  async processFolders(actor: DocumentActor) {
+    const { visibility } = await this.companyVisibility(['ved'], actor);
+    if (!visibility.defaultVisible && !visibility.exceptions.length) return [];
+    const exceptions = new Set(visibility.exceptions);
+    const rows = await this.reader.processRows();
+    const runs = new Set<string>();
+    const cards = new Set<string>();
+    const orphanRuns = new Set<string>();
+    const orphanCards = new Set<string>();
+    const assigned = new Set<string>();
+    for (const { companyId, runId, shipmentId } of rows) {
+      if (companyId) {
+        if (runId) assigned.add(runId);
+        if (visibility.defaultVisible === exceptions.has(companyId)) continue;
+      } else if (!actor.isRoot) {
+        if (runId) orphanRuns.add(runId);
+        if (shipmentId) orphanCards.add(shipmentId);
+        continue;
+      }
+      if (runId) runs.add(runId);
+      if (shipmentId) cards.add(shipmentId);
+    }
+    // An unassigned owner additionally requires access to the underlying record.
+    if (visibility.defaultVisible) {
+      const unassigned = [...orphanRuns].filter((id) => !assigned.has(id));
+      for (const id of await this.access.readableOrphans('run', unassigned, actor)) runs.add(id);
+      for (const id of await this.access.readableOrphans('shipment', [...orphanCards], actor)) cards.add(id);
+    }
+    return processCatalogFolders(rows, runs, cards);
   }
 
   async runFolders(companyId: string, actor: DocumentActor) {

@@ -10,7 +10,10 @@
 import { randomUUID } from 'node:crypto';
 import { Database } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ReadCompanyFileCatalog } from '../../../application/ReadCompanyFileCatalog';
+import { NocoBaseCompanyFileCatalog } from '../NocoBaseCompanyFileCatalog';
+import { catalogNodeTitle } from '../../../../contracts/documentCatalog';
 import { DocumentSectionAccess } from '../../../application/DocumentSectionAccess';
 import { DocumentScopeService } from '../../../application/DocumentScopeService';
 import { ReadDocumentAccessJournal } from '../../../application/ReadDocumentAccessJournal';
@@ -59,6 +62,38 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
       fields: [
         { name: 'name', type: 'string' },
         { name: 'is_active', type: 'boolean' },
+      ],
+    });
+    database.collection({
+      name: 'shipments',
+      timestamps: false,
+      fields: [
+        { name: 'company_id', type: 'bigInt' },
+        { name: 'shipment_number', type: 'integer' },
+      ],
+    });
+    database.collection({
+      name: 'transport_runs',
+      timestamps: false,
+      fields: [
+        { name: 'vehicle_id', type: 'bigInt' },
+        { name: 'run_number', type: 'integer' },
+        {
+          name: 'shipments',
+          type: 'belongsToMany',
+          target: 'shipments',
+          through: 'transport_run_shipments',
+          foreignKey: 'transport_run_id',
+          otherKey: 'shipment_id',
+        },
+      ],
+    });
+    database.collection({
+      name: 'transport_run_shipments',
+      timestamps: false,
+      fields: [
+        { name: 'transport_run_id', type: 'bigInt' },
+        { name: 'shipment_id', type: 'bigInt' },
       ],
     });
     database.collection(sectionRules);
@@ -113,5 +148,58 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
     expect((await lookup('Альфа / Акт_1.pdf')).rows.map((row) => row.id)).toEqual(['41']);
     expect((await lookup('Бета Акт')).rows).toEqual([]);
     expect((await lookup('Акт%')).rows).toEqual([]);
+  });
+
+  it('группирует по сохранённой дате процесса, исключает чужие и отвязанные ДТ и находит общую ДТ один раз', async () => {
+    await database.sequelize.query(`
+      CREATE TABLE vehicles (id bigint PRIMARY KEY, registration_number text);
+      CREATE TABLE logistics_trip_memberships (transport_run_id bigint, trip_number integer);
+      CREATE TABLE logistics_process_dates (trip_number integer, created_at timestamptz);
+      CREATE TABLE logistics_process_cards (trip_number integer, shipment_id bigint, card_number integer);
+      INSERT INTO vehicles VALUES (1,'А123ВС'),(2,'В456АА');
+      INSERT INTO transport_runs(id,vehicle_id,run_number) VALUES (70,1,87),(71,2,88),(72,2,89),(73,2,90);
+      INSERT INTO shipments(id,company_id,shipment_number) VALUES (80,10,1042),(81,11,1043),(82,10,1044);
+      INSERT INTO transport_run_shipments(transport_run_id,shipment_id,"createdAt","updatedAt") VALUES (70,80,now(),now()),(71,80,now(),now()),(71,81,now(),now()),(72,81,now(),now());
+      INSERT INTO logistics_trip_memberships VALUES (70,1),(71,1),(72,1);
+      INSERT INTO logistics_process_dates VALUES (1,'2026-10-31 14:01:00+00');
+      INSERT INTO logistics_process_cards VALUES (1,80,1),(1,81,2),(1,82,3);
+      INSERT INTO process_documents(id, shipment_id, title, original_filename, storage_key, "createdAt","updatedAt")
+      VALUES(43,80,'Инвойс.pdf','doc.pdf','folder/doc3',now(),now()), (44,81,'Инвойс.pdf','doc.pdf','folder/doc4',now(),now());
+    `);
+    const plugin = { db: database } as unknown as Plugin;
+    const rules = new NocoBaseDocumentSectionRules(plugin);
+    const access = new NocoBaseProcessDocumentAccess(plugin, new DocumentSectionAccess(rules));
+    const catalog = new ReadCompanyFileCatalog(
+      new NocoBaseCompanyFileCatalog(database, { getFileStream: vi.fn() }),
+      access,
+    );
+    expect(await catalog.processFolders(actor)).toEqual([]);
+    await rules.save('ved', null, [{ kind: 'role', subject: 'manager', rights: { read: true } }]);
+    await rules.save('ved', '11', [{ kind: 'role', subject: 'manager', rights: { read: false } }]);
+    const tree = await catalog.processFolders(actor);
+    expect(tree).toMatchObject([
+      {
+        title: '2026',
+        children: [
+          {
+            title: 'Ноябрь',
+            children: [
+              {
+                title: 'Процесс №1',
+                items: [{ title: 'ТС №87 - А123ВС' }, { title: 'ТС №88 - В456АА' }],
+                cards: [{ id: '80', title: 'ДТ №1' }],
+              },
+            ],
+          },
+        ],
+      },
+      { title: 'Карточки ДТ без ТС', cards: [{ id: '82' }] },
+    ]);
+    const result = await search.execute({ path: [], includeFolders: true, query: 'Инвойс' }, actor);
+    expect(result.rows.map((row) => row.id)).toEqual(['43']);
+    expect(result.rows[0].nodes.map(catalogNodeTitle)).toEqual(['ВЭД', '2026', 'Ноябрь', 'Процесс №1', 'ДТ №1']);
+    expect((await catalog.processFolders({ ...actor, isRoot: true })).map(({ title }) => title)).toContain(
+      'ТС без процесса',
+    );
   });
 });

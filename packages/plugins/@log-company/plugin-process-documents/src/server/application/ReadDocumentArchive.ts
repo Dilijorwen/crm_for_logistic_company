@@ -59,13 +59,13 @@ export class ReadDocumentArchive {
       !Array.isArray(path) ||
       !path.length ||
       !path.every((key) => typeof key === 'string' && key.length) ||
-      !documentRecordId(path[0].split(':')[1])
+      (path[0] !== 'ved' && !documentRecordId(path[0].split(':')[1]))
     ) {
       throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Выберите папку компании.');
     }
     assertDepth(path.length);
     const company = path[0].startsWith('company:');
-    let current = company ? this.drive.companies() : this.drive.direct(path[0]);
+    let current = company ? this.drive.companies() : path[0] === 'ved' ? this.drive.ved() : this.drive.direct(path[0]);
     let allowed = true;
     for (const childKey of company ? path : path.slice(1)) {
       this.signal?.throwIfAborted();

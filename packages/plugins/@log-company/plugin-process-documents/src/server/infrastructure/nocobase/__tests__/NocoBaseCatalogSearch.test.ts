@@ -281,6 +281,11 @@ describe('Файловые права в общем поиске', () => {
       hasCollection: (name: string) => Object.prototype.hasOwnProperty.call(repositories, name),
       getCollection: (name: string) => (name === 'contracts' ? { getField: () => ({}) } : undefined),
       getRepository: (name: keyof typeof repositories) => repositories[name],
+      sequelize: {
+        query: async () => [
+          { processNumber: 3, createdAt: '2026-01-15', runId: '40', shipmentId: '50', cardNumber: 1 },
+        ],
+      },
     } as unknown as Database;
     const permissionFilter = vi.fn(async () => null);
     const access = {
@@ -291,7 +296,10 @@ describe('Файловые права в общем поиске', () => {
       })),
     } as unknown as NocoBaseProcessDocumentAccess;
     const scopes = {
-      resolve: vi.fn(async () => ({})),
+      resolve: vi.fn(async () => {
+        if (!section) throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к ВЭД.');
+        return {};
+      }),
       assertFolderAccess: vi.fn(async (id: string | null) => {
         if (id && !folder) throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к папке.');
       }),
@@ -339,16 +347,23 @@ describe('Файловые права в общем поиске', () => {
     expect(await fixture({ section: false }).reader().locations(contractFile)).toEqual([]);
   });
 
-  it('показывает файлы машины и поставки только в ветке разрешённой компании и скрывает закрытые подпапки', async () => {
+  it('показывает файлы машины и поставки в одном процессе ВЭД и скрывает закрытые подпапки', async () => {
     for (const owner of [{ runId: '40' }, { shipmentId: '50' }]) {
       const { reader, permissionFilter } = fixture();
       const locations = await reader().locations({ ...file, ...owner, folderId: '61' });
       expect(locations).toHaveLength(1);
-      expect(locations[0].nodes[0]).toMatchObject({ type: 'company', company: { id: '10' } });
+      expect(locations[0].nodes).toMatchObject([
+        { type: 'ved' },
+        { type: 'processGroup', folder: { title: '2026' } },
+        { type: 'processGroup', folder: { title: 'Январь' } },
+        { type: 'processGroup', folder: { title: 'Процесс №3' } },
+        'shipmentId' in owner ? { type: 'shipment', shipment: { title: 'ДТ №1' } } : { type: 'run' },
+      ]);
       const groupFields = locations[0].nodes.flatMap((node) =>
-        node.type === 'runGroup' ? [Object.keys(node.folder).sort()] : [],
+        node.type === 'processGroup' ? [Object.keys(node.folder).sort()] : [],
       );
       expect(groupFields).toEqual([
+        ['id', 'title'],
         ['id', 'title'],
         ['id', 'title'],
       ]);

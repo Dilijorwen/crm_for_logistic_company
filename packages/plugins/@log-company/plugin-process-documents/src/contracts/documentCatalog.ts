@@ -28,15 +28,22 @@ export interface CatalogItem {
   author?: string;
   file_size?: number;
 }
+export function hasCompanyFiles(company: CatalogItem): boolean {
+  return !company.visibleSections || company.visibleSections.some((key) => key !== 'ved');
+}
+
 export interface CatalogFolder {
   id: string;
   title: string;
   children?: CatalogFolder[];
   items?: CatalogItem[];
+  cards?: CatalogItem[];
   attachments?: CatalogId[];
 }
 export type CatalogNode =
   | { type: 'catalog' }
+  | { type: 'ved' }
+  | { type: 'processGroup'; folder: CatalogFolder }
   | { type: 'company' | 'customs' | 'unassigned' | 'permits'; company: CatalogItem }
   | { type: 'contracts'; company: CatalogItem }
   | { type: 'contractStatus'; company: CatalogItem; active: boolean }
@@ -53,6 +60,7 @@ export function catalogNodeTitle(node: CatalogNode): string {
       return 'Компании';
     case 'company':
       return node.company.title;
+    case 'ved':
     case 'customs':
       return 'ВЭД';
     case 'corporate':
@@ -71,6 +79,7 @@ export function catalogNodeTitle(node: CatalogNode): string {
       return 'Доп. соглашение';
     case 'run':
       return node.run.title;
+    case 'processGroup':
     case 'runGroup':
     case 'permitGroup':
       return node.folder.title;
@@ -86,7 +95,8 @@ export function catalogNodeKey(node: CatalogNode): string {
   if (node.type === 'run') return `run:${node.run.id}`;
   if (node.type === 'shipment') return `shipment:${node.shipment.id}`;
   if (node.type === 'permit') return `permit:${node.permit.id}`;
-  if (node.type === 'runGroup' || node.type === 'permitGroup') return `${node.type}:${node.folder.id}`;
+  if (node.type === 'processGroup' || node.type === 'runGroup' || node.type === 'permitGroup')
+    return `${node.type}:${node.folder.id}`;
   if (node.type === 'contract' || node.type === 'agreements') return `${node.type}:${node.contract.id}`;
   if (node.type === 'contractStatus') return `contractStatus:${node.active}`;
   return companyId === undefined ? node.type : `${node.type}:${companyId}`;

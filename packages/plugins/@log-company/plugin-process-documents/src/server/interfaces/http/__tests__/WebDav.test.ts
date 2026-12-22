@@ -65,7 +65,26 @@ async function setup() {
               : [];
       return { rows, total: rows.length };
     }),
-    runFolders: async () => [{ title: '2026', children: [{ title: 'Ноябрь', items: [{ id: '30', title: 'ТС №7' }] }] }],
+    processFolders: async () => [
+      {
+        title: '2026',
+        id: '2026',
+        children: [
+          {
+            title: 'Ноябрь',
+            id: '2026-11',
+            children: [
+              {
+                title: 'Процесс №1',
+                id: 'process-1',
+                items: [{ id: '30', title: 'ТС №7' }],
+                cards: [{ id: '20', title: 'ДТ №1' }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
   };
   const permitCatalog = {
     open: vi.fn(open),
@@ -198,16 +217,42 @@ describe('WebDAV раздела «Файлы»', () => {
       .expect(404);
     await dav('LOCK', '/').expect(405);
     expect(actions.companyFileCatalog.list).not.toHaveBeenCalled();
-    const root = await dav('PROPFIND', '/').expect(207);
-    expect(root.text).toContain('Компании');
-    const result = await dav('PROPFIND', '/Компании/').set('Depth', '1').expect(207);
-    expect(result.text).toContain('ООО «Море &amp; К»');
-    expect(result.text).toContain(encodeURIComponent('ООО «Море & К»').replace(/&/g, '&amp;'));
+    const root = await dav('PROPFIND', '/').set('Depth', '0').expect(207);
+    expect(root.text).toContain('<D:displayname>CRM</D:displayname>');
+    expect(actions.companyFileCatalog.list).not.toHaveBeenCalled();
+    const top = await dav('PROPFIND', '/').set('Depth', '1').expect(207);
+    expect(top.text).toContain('Компании');
+    expect(top.text).toContain('ВЭД');
+    expect(top.text).not.toContain('Другая');
+    const result = await dav('PROPFIND', '/Компании').set('Depth', '1').expect(207);
+    expect(result.text).toContain('<D:displayname>Другая</D:displayname>');
+    expect(result.text).toContain('<D:displayname>ООО «Море &amp; К»</D:displayname>');
+    expect(result.text).toContain(
+      '<D:href>/' + company.slice(1).split('/').map(encodeURIComponent).join('/') + '/</D:href>',
+    );
+    expect(actions.list.execute).not.toHaveBeenCalled();
     expect(actions.companyFileCatalog.list).toHaveBeenLastCalledWith(
       { kind: 'companies' },
       2,
       expect.objectContaining({ userId: '8', roles: ['manager'], isRoot: false }),
     );
+  });
+
+  it('показывает ВЭД независимо от компаний и запрещает запись в корень', async () => {
+    const { dav, actions, sections } = await setup();
+    actions.companyFileCatalog.list.mockResolvedValue({ rows: [], total: 0 });
+    const vedOnly = await dav('PROPFIND', '/').expect(207);
+    expect(vedOnly.text).toContain('ВЭД');
+    expect(vedOnly.text).not.toContain('Компании');
+    sections.ved = false;
+    await dav('PROPFIND', '/ВЭД').expect(404);
+    const root = await dav('PROPFIND', '/').expect(207);
+    expect(root.text.match(/<D:response>/g)).toHaveLength(1);
+    expect(root.text).toContain('<D:href>/</D:href>');
+    await dav('PROPFIND', company).expect(404);
+    await dav('MKCOL', '/Новая папка').expect(403);
+    await dav('PUT', '/Файл.txt').send('test').expect(403);
+    expect(actions.uploadFiles.execute).not.toHaveBeenCalled();
   });
 
   it('сохраняет независимые разделы на диске при пропаже сетевой папки и блокирует запись в неё', async () => {
@@ -220,7 +265,7 @@ describe('WebDAV раздела «Файлы»', () => {
     const listing = await dav('PROPFIND', company).expect(207);
     expect(actions.list.execute).toHaveBeenCalledWith(expect.objectContaining({ companyId: '10' }), true);
     expect(listing.text).toContain('Контракты');
-    expect(listing.text).toContain('ВЭД');
+    expect(listing.text).not.toContain('ВЭД');
     expect(listing.text).not.toContain('Акт.txt');
     await dav('PUT', company + '/Акт.txt')
       .send('test')
@@ -272,8 +317,9 @@ describe('WebDAV раздела «Файлы»', () => {
     const { dav, actions } = await setup();
     await dav('GET', company + '/Разрешительные документы/Архив/Приостановлен/142/Документ.pdf').expect(200);
     expect(actions.permitCatalog.open).toHaveBeenCalledWith('10', '50', '60', expect.objectContaining({ userId: '8' }));
-    for (const group of ['2026/Ноябрь/ТС №7', 'Поставки без ТС']) {
-      const file = company + '/ВЭД/' + group + '/Поставка №5/Акт.txt';
+    await dav('PROPFIND', company + '/ВЭД').expect(404);
+    for (const group of ['ТС №7', 'ДТ №1']) {
+      const file = '/ВЭД/2026/Ноябрь/Процесс №1/' + group + '/Акт.txt';
       await dav('GET', file).expect(200);
       await dav('PUT', file).send('test').expect(403);
       await dav('DELETE', file).expect(403);

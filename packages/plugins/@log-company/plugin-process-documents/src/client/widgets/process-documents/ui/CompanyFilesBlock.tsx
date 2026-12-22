@@ -79,7 +79,9 @@ function Contents({
   permissions,
   editSections,
   editOwner,
+  inProcess,
 }: {
+  inProcess: boolean;
   node: CatalogNode;
   api: DocumentsCatalogApi;
   open: (node: CatalogNode) => void;
@@ -141,6 +143,32 @@ function Contents({
       );
     case 'agreements':
       return <ContractAgreements company={node.company} contract={node.contract} readOnly={readOnly} />;
+    case 'ved':
+      return <ProcessYears api={api} open={open} />;
+    case 'processGroup': {
+      const nodes: CatalogNode[] = [
+        ...(node.folder.children ?? []).map((folder) => ({ type: 'processGroup' as const, folder })),
+        ...(node.folder.items ?? []).map((run) => ({ type: 'run' as const, run })),
+        ...(node.folder.cards ?? []).map((shipment) => ({ type: 'shipment' as const, shipment })),
+      ];
+      const byId = new Map(nodes.map((child) => [catalogNodeKey(child), child]));
+      const members = node.folder.items || node.folder.cards;
+      return (
+        <CatalogRows
+          rows={nodes.map((child) => ({ id: catalogNodeKey(child), title: title(child), author: 'Система' }))}
+          editAccess={
+            members && editOwner
+              ? ({ id }) => {
+                  const child = byId.get(String(id));
+                  if (child?.type === 'run') editOwner({ runId: child.run.id }, child.run.title);
+                  if (child?.type === 'shipment') editOwner({ shipmentId: child.shipment.id }, child.shipment.title);
+                }
+              : undefined
+          }
+          {...actions.rows(({ id }) => byId.get(String(id)))}
+        />
+      );
+    }
     case 'customs':
       return <StandardFolders api={api} company={node.company} kind="runs" open={open} />;
     case 'unassigned':
@@ -153,6 +181,7 @@ function Contents({
         />
       );
     case 'run':
+      if (inProcess) return <RunDocuments runId={node.run.id} readOnly />;
       return (
         <RunDocuments runId={node.run.id} companyId={node.company?.id} readOnly>
           <Typography.Text strong>Карточки ДТ ТС</Typography.Text>
@@ -225,9 +254,7 @@ function CompanyHome({
 }) {
   const scope = useMemo(() => ({ companyId: company.id, companyArea: 'company' as const }), [company.id]);
   const actions = useCatalogFolderActions(open);
-  const links = (['customs', 'permits', 'contracts'] as const).filter(
-    (type) => permissions.sections[type === 'customs' ? 'ved' : type],
-  );
+  const links = (['permits', 'contracts'] as const).filter((type) => permissions.sections[type]);
   const extraFolders = links.map((type) => {
     const node: CatalogNode = { type, company };
     return {
@@ -235,7 +262,7 @@ function CompanyHome({
       node,
       title: title(node),
       ...actions.folder(node),
-      editAccess: editSections && (() => editSections(company, type === 'customs' ? 'ved' : type)),
+      editAccess: editSections && (() => editSections(company, type)),
     };
   });
   return permissions.sections.company ? (
@@ -252,6 +279,47 @@ function CompanyHome({
       rows={extraFolders.map((folder) => ({ ...folder, author: 'Система' }))}
       editAccess={editSections && ((row) => extraFolders.find(({ id }) => id === row.id)?.editAccess?.())}
       {...actions.rows((row) => extraFolders.find(({ id }) => id === row.id)?.node)}
+    />
+  );
+}
+
+function ProcessYears({ api, open }: { api: DocumentsCatalogApi; open: (node: CatalogNode) => void }) {
+  const [folders, setFolders] = useState<CatalogFolder[]>();
+  const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  const actions = useCatalogFolderActions(open);
+  useEffect(() => {
+    let current = true;
+    setError(undefined);
+    api
+      .folders('processes')
+      .then((rows) => {
+        if (current) setFolders(rows);
+      })
+      .catch((reason) => {
+        if (current) setError(getDocumentErrorText(reason, 'Не удалось открыть ВЭД.'));
+      });
+    return () => {
+      current = false;
+    };
+  }, [api, attempt]);
+  if (error)
+    return (
+      <Alert
+        showIcon
+        type="error"
+        message={error}
+        action={<Button onClick={() => setAttempt(attempt + 1)}>Повторить</Button>}
+      />
+    );
+  if (!folders) return <Spin size="small" />;
+  return (
+    <CatalogRows
+      rows={folders.map(({ id, title }) => ({ id, title, author: 'Система' }))}
+      {...actions.rows(({ id }) => {
+        const folder = folders.find((item) => item.id === id);
+        return folder && { type: 'processGroup', folder };
+      })}
     />
   );
 }
@@ -434,6 +502,7 @@ export function CompanyFilesBlock({
     root.type === 'catalog' ? (
       <CompanyFileWindows
         readOnly={readOnly}
+        renderVed={() => <CatalogBrowser root={{ type: 'ved' }} readOnly={readOnly} />}
         renderCompany={(company) => <CatalogBrowser root={{ type: 'company', company }} readOnly={readOnly} />}
       />
     ) : (
@@ -569,11 +638,11 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
                   {index > 0 ? <span aria-hidden="true">/</span> : null}
                   {index === breadcrumbs.length - 1 ? (
                     <Typography.Text strong aria-current="page">
-                      {panel && !index ? 'Главная' : crumb.title}
+                      {panel && root.type === 'company' && !index ? 'Главная' : crumb.title}
                     </Typography.Text>
                   ) : (
                     <Button type="link" size="small" onClick={crumb.open}>
-                      {panel && !index ? 'Главная' : crumb.title}
+                      {panel && root.type === 'company' && !index ? 'Главная' : crumb.title}
                     </Button>
                   )}
                 </React.Fragment>
@@ -661,6 +730,7 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
                 key={locationChange}
                 api={api}
                 node={node}
+                inProcess={root.type === 'ved'}
                 readOnly={readOnly}
                 editOwner={
                   !readOnly && currentAccess?.permissions?.canManageAccess

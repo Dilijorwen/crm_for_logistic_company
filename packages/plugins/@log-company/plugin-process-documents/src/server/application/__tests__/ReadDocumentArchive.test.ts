@@ -17,7 +17,7 @@ import type { CatalogListQuery } from '../ReadCompanyFileCatalog';
 
 const actor = { userId: '4', isRoot: false, authorizationContext: {} };
 const company = 'company:10';
-const run = [company, 'customs:10', 'runGroup:2026', 'run:7'];
+const run = ['ved', 'processGroup:2026', 'processGroup:2026-11', 'processGroup:process-1'];
 const cargo = [...run, 'shipment:8', 'folder:2'];
 const contract = [company, 'contracts:10', 'contractStatus:true', 'contract:40'];
 const permit = [company, 'permits:10', 'permitGroup:active', 'permitGroup:145'];
@@ -108,7 +108,29 @@ function setup() {
       companyFileCatalog: {
         list: catalog,
         open: openContract,
-        runFolders: async () => [{ id: '2026', title: '2026', items: [{ id: '7', title: 'Рейс №7' }] }],
+        processFolders: async () =>
+          sections.ved
+            ? [
+                {
+                  id: '2026',
+                  title: '2026',
+                  children: [
+                    {
+                      id: '2026-11',
+                      title: 'Ноябрь',
+                      children: [
+                        {
+                          id: 'process-1',
+                          title: 'Процесс №1',
+                          items: [{ id: '7', title: 'ТС №7' }],
+                          cards: [{ id: '8', title: 'ДТ №1' }],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ]
+            : [],
       },
       permitCatalog: {
         folders: async () => [
@@ -190,6 +212,15 @@ describe('Содержимое архива файлового менеджер�
     await expect(read([company, 'contracts:10', 'contractStatus:false', 'contract:40'])).rejects.toMatchObject({
       code: 'FOLDER_NOT_FOUND',
     });
+  });
+
+  it('архивирует ТС и ДТ рядом, отдельно от компании, и повторно проверяет доступ', async () => {
+    const { read, sections } = setup();
+    expect((await read(run)).children.map(({ title }) => title)).toEqual(['ТС №7', 'ДТ №1']);
+    expect((await read([company])).children.map(({ title }) => title)).not.toContain('ВЭД');
+    await expect(read([...run, 'run:7', 'shipment:8'])).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
+    sections.ved = false;
+    await expect(read(run)).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
   });
 
   it('включает только связанные заказы карго и сохраняет запрет родителя при выборе самого заказа', async () => {

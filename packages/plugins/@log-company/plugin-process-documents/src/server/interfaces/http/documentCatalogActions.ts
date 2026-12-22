@@ -23,7 +23,12 @@ export function documentCatalogActions(
     }),
 
     catalogRunFolders: documentAction(async (context, actor) => {
-      const companyId = catalogIdentifier(actionValues(context).companyId);
+      const values = actionValues(context);
+      if (values.processes === true && values.companyId === undefined) {
+        context.body = { folders: await actions.companyFileCatalog.processFolders(actor) };
+        return;
+      }
+      const companyId = catalogIdentifier(values.companyId);
       context.body = { folders: await actions.companyFileCatalog.runFolders(companyId, actor) };
     }),
 

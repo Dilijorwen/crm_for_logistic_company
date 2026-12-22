@@ -28,8 +28,11 @@ export async function searchLocation(api: DocumentsCatalogApi, root: CatalogNode
   const trail = file.nodes.slice(index + 1);
   let groups: CatalogFolder[] | undefined;
   for (const [position, entry] of trail.entries()) {
-    if (entry.type !== 'runGroup' && entry.type !== 'permitGroup') continue;
-    groups ??= await api.folders(entry.type === 'runGroup' ? 'runs' : 'permits', entry.company.id);
+    if (entry.type !== 'runGroup' && entry.type !== 'permitGroup' && entry.type !== 'processGroup') continue;
+    groups ??=
+      entry.type === 'processGroup'
+        ? await api.folders('processes')
+        : await api.folders(entry.type === 'runGroup' ? 'runs' : 'permits', entry.company.id);
     const folder = groups.find(({ id }) => id === entry.folder.id);
     if (!folder) throw new Error('Папка была перемещена или недоступна.');
     trail[position] = { ...entry, folder };

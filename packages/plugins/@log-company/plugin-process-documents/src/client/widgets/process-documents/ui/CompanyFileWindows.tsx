@@ -10,7 +10,7 @@
 import { DocumentIntegrityDialog } from './DocumentIntegrityDialog';
 import React, { createContext, useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Dropdown, Empty, Spin, Typography, message } from 'antd';
-import { ArrowLeftOutlined, DownOutlined, LockOutlined, RightOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, DownOutlined, FolderOutlined, LockOutlined, RightOutlined } from '@ant-design/icons';
 import { useAPIClient } from '@nocobase/client';
 import {
   catalogPageSize,
@@ -19,7 +19,7 @@ import {
   getDocumentErrorText,
   type CatalogItem,
 } from '../../../entities/process-document';
-import { catalogNodeKey, type CatalogSearchHit } from '../../../../contracts/documentCatalog';
+import { hasCompanyFiles, catalogNodeKey, type CatalogSearchHit } from '../../../../contracts/documentCatalog';
 import { DocumentSectionAccessDialog } from './DocumentSectionAccessDialog';
 import { CatalogFileSearchResults, CatalogSearchInput } from './CatalogFileSearchResults';
 import { useCatalogSearchNavigation, type CatalogSearchLocation } from '../model/useCatalogSearchNavigation';
@@ -108,7 +108,9 @@ function CompanyWindow({
 export function CompanyFileWindows({
   readOnly,
   renderCompany,
+  renderVed,
 }: {
+  renderVed: () => React.ReactNode;
   readOnly: boolean;
   renderCompany: (company: CatalogItem) => React.ReactNode;
 }) {
@@ -118,6 +120,8 @@ export function CompanyFileWindows({
   const style = useDocumentsTheme();
   const archive = useDocumentArchive();
   const [companies, setCompanies] = useState<CatalogItem[]>();
+  const [showVed, setShowVed] = useState(false);
+  const [vedAllowed, setVedAllowed] = useState(false);
   const [checking, setChecking] = useState(false);
   const [canManage, setCanManage] = useState(false);
   const [editing, setEditing] = useState<{ company?: CatalogItem }>();
@@ -143,7 +147,7 @@ export function CompanyFileWindows({
       if (loading || document.hidden) return;
       loading = true;
       try {
-        const { canManageAccess } = await documents.sectionPermissions();
+        const { canManageAccess, sections } = await documents.sectionPermissions();
         if (!current) return;
         setCanManage(canManageAccess && !readOnly);
         const rows = new Map<string, CatalogItem>();
@@ -154,7 +158,9 @@ export function CompanyFileWindows({
           if (!result.rows.length || rows.size >= result.total || page * catalogPageSize >= result.total) break;
         }
         if (!current) return;
-        const next = Array.from(rows.values());
+        const all = Array.from(rows.values());
+        setVedAllowed(!!sections.ved || all.some((row) => row.visibleSections?.includes('ved')));
+        const next = all.filter(hasCompanyFiles);
         setCompanies((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
         setError(undefined);
       } catch (reason) {
@@ -183,14 +189,15 @@ export function CompanyFileWindows({
 
   async function openLocation(file: CatalogSearchHit) {
     const home = file.nodes[0];
-    if (home?.type !== 'company') return;
-    const id = String(home.company.id);
+    if (home?.type !== 'company' && home?.type !== 'ved') return;
+    const id = home.type === 'ved' ? 'ved' : String(home.company.id);
     await navigation.open(home, file, (location) => {
       setLocations((previous) => ({ ...previous, [id]: location }));
       setVisitedCompany(id);
     });
   }
 
+  const inVed = vedAllowed && (visiting ? visitedCompany === 'ved' : showVed || !companies?.length);
   const focused = companies?.find((company) => String(company.id) === visitedCompany);
   function group(key: 'active' | 'inactive', title: string) {
     const rows = companies?.filter((company) => (company.isActive !== false) === (key === 'active')) ?? [];
@@ -243,9 +250,34 @@ export function CompanyFileWindows({
   return (
     <div className={companyWindowsClass} style={style}>
       <div className="companies-header">
-        <Typography.Text strong style={{ fontSize: 18, marginInlineEnd: 'auto' }}>
-          Файлы
-        </Typography.Text>
+        <div role="group" aria-label="Разделы файлов" className="companies-filters" style={{ marginInlineEnd: 'auto' }}>
+          {!!companies?.length && (
+            <Button
+              icon={<FolderOutlined />}
+              aria-pressed={!inVed && !searching}
+              type={!inVed && !searching ? 'primary' : 'default'}
+              onClick={() => {
+                changeQuery('');
+                setShowVed(false);
+              }}
+            >
+              Компании
+            </Button>
+          )}
+          {vedAllowed && (
+            <Button
+              icon={<FolderOutlined />}
+              aria-pressed={inVed && !searching}
+              type={inVed && !searching ? 'primary' : 'default'}
+              onClick={() => {
+                changeQuery('');
+                setShowVed(true);
+              }}
+            >
+              ВЭД
+            </Button>
+          )}
+        </div>
         {visiting && (
           <Button icon={<ArrowLeftOutlined aria-hidden="true" />} onClick={() => setVisitedCompany(undefined)}>
             К результатам поиска
@@ -287,11 +319,31 @@ export function CompanyFileWindows({
         <Alert showIcon type="error" message={error} action={<Button onClick={onAccessChanged}>Повторить</Button>} />
       ) : !companies ? (
         <Spin />
-      ) : !companies.length ? (
-        <Empty description="Нет доступных компаний" />
+      ) : !companies.length && !vedAllowed ? (
+        <Empty description="Нет доступных папок" />
       ) : (
         <>
-          <div hidden={searching}>
+          {inVed && (
+            <section hidden={searching} className="company-window" aria-label="ВЭД">
+              <div className="company-body">
+                <CompanyWindowContext.Provider
+                  value={{
+                    canManage,
+                    toolbar: null,
+                    openArchive: archive.open,
+                    onAccessChanged,
+                    onDocumentsChanged,
+                    location: visiting ? locations.ved : undefined,
+                  }}
+                >
+                  <React.Fragment key={JSON.stringify([revision, visiting && locations.ved?.revision])}>
+                    {renderVed()}
+                  </React.Fragment>
+                </CompanyWindowContext.Provider>
+              </div>
+            </section>
+          )}
+          <div hidden={searching || inVed}>
             {group('active', 'Активные компании')}
             {group('inactive', 'Неактивные компании')}
           </div>

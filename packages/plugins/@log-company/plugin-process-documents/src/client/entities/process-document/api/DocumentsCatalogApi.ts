@@ -37,12 +37,13 @@ function catalogResponse(data: unknown): Record<string, unknown> {
 }
 
 function isCatalogFolder(value: unknown): value is CatalogFolder {
-  const { id, title, children, items, attachments } = record(value);
+  const { id, title, children, items, cards, attachments } = record(value);
   return (
     typeof id === 'string' &&
     typeof title === 'string' &&
     (children === undefined || (Array.isArray(children) && children.every(isCatalogFolder))) &&
     (items === undefined || (Array.isArray(items) && items.every(isCatalogFile))) &&
+    (cards === undefined || (Array.isArray(cards) && cards.every(isCatalogFile))) &&
     (attachments === undefined ||
       (Array.isArray(attachments) && attachments.every((value) => catalogIdentifier(value) !== undefined)))
   );
@@ -66,11 +67,11 @@ function isCatalogFile(value: unknown): value is CatalogItem {
 export class DocumentsCatalogApi {
   constructor(private readonly api: APIClient) {}
 
-  async folders(kind: 'runs' | 'permits', companyId: CatalogId): Promise<CatalogFolder[]> {
+  async folders(...[kind, companyId]: ['runs' | 'permits', CatalogId] | ['processes']): Promise<CatalogFolder[]> {
     const { data } = await this.api.request({
       url: kind === 'permits' ? 'processDocuments:permitCatalogFolders' : 'processDocuments:catalogRunFolders',
       method: 'post',
-      data: { companyId },
+      data: kind === 'processes' ? { processes: true } : { companyId },
     });
     const { folders } = catalogResponse(data);
     if (!Array.isArray(folders) || !folders.every(isCatalogFolder))

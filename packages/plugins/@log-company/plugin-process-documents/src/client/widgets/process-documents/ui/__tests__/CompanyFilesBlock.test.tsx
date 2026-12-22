@@ -92,35 +92,92 @@ vi.mock('../ScopedDocuments', () => ({
 
 describe('Действия с документами из общего файлового менеджера', () => {
   it.each([false, true])('открывает ТС и поставку для просмотра (%s)', async (readOnly) => {
-    client.request.mockResolvedValue({
-      data: { data: { sections: { company: true, corporate: true, permits: true, ved: true } } },
+    client.request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: { ved: true } } };
+      if (url === 'processDocuments:catalogList')
+        return {
+          data: { data: [{ id: '10', title: 'Компания', visibleSections: ['contracts', 'ved'] }], meta: { total: 1 } },
+        };
+      throw new Error(url);
     });
-    vi.spyOn(DocumentsCatalogApi.prototype, 'folders').mockResolvedValueOnce([
+    const folders = vi.spyOn(DocumentsCatalogApi.prototype, 'folders').mockResolvedValueOnce([
       {
         id: '2026',
         title: '2026',
-        children: [{ id: '2026-11', title: 'Ноябрь', items: [{ id: '87', title: 'ТС №87 - А123ВС' }] }],
+        children: [
+          {
+            id: '2026-11',
+            title: 'Ноябрь',
+            children: [
+              {
+                id: 'process-1',
+                title: 'Процесс №1',
+                items: [{ id: '87', title: 'ТС №87 - А123ВС' }],
+                cards: [{ id: '87', title: 'ДТ №1' }],
+              },
+            ],
+          },
+        ],
       },
     ]);
-    render(
-      <CompanyFilesBlock root={{ type: 'company', company: { id: '10', title: 'Компания' } }} readOnly={readOnly} />,
-    );
-
+    render(<CompanyFilesBlock root={{ type: 'catalog' }} readOnly={readOnly} />);
+    const company = await screen.findByRole('region', { name: 'Компания' });
+    expect(within(company).queryByText('ВЭД')).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: /ВЭД/ }));
     fireEvent.click(await screen.findByRole('button', { name: '2026' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ноябрь' }));
+    expect(folders).toHaveBeenCalledWith('processes');
+    fireEvent.click(screen.getByRole('button', { name: 'Процесс №1' }));
+    expect(screen.getByRole('button', { name: 'ДТ №1' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'ТС №87 - А123ВС' }));
-    expect(JSON.parse(screen.getByRole('status').textContent || '')).toEqual({ companyId: '10', runId: '87' });
+    expect(screen.queryByText('ДТ №1')).toBeNull();
+    expect(JSON.parse(screen.getByRole('status').textContent || '')).toEqual({ runId: '87' });
     expect(screen.queryByRole('button', { name: 'Загрузить' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Поставка №1042' }));
-    expect(screen.getByRole('status')).toHaveTextContent('{"shipmentId":"42"}');
+    fireEvent.click(screen.getByRole('button', { name: 'Процесс №1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ДТ №1' }));
+    expect(screen.getByRole('status')).toHaveTextContent('{"shipmentId":"87"}');
     expect(screen.queryByRole('button', { name: 'Загрузить' })).toBeNull();
+  });
+
+  it('открывает из общего поиска папку ДТ без доступа к компаниям', async () => {
+    const path = [
+      { id: '2026', title: '2026' },
+      { id: '2026-11', title: 'Ноябрь' },
+      { id: 'process-7', title: 'Процесс №7' },
+    ];
+    const shipment = { id: '26', title: 'ДТ №1' };
+    const nodes = [
+      { type: 'ved' },
+      ...path.map((folder) => ({ type: 'processGroup', folder })),
+      { type: 'shipment', shipment },
+    ];
+    client.request.mockImplementation(async ({ url, data }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: { ved: true } } };
+      if (url === 'processDocuments:catalogList') return { data: { data: [], meta: { total: 0 } } };
+      if (url === 'processDocuments:catalogRunFolders' && data.processes)
+        return {
+          data: {
+            folders: [{ ...path[0], children: [{ ...path[1], children: [{ ...path[2], cards: [shipment] }] }] }],
+          },
+        };
+      if (url === 'processDocuments:search')
+        return { data: { data: [{ id: '88', title: 'Инвойс.pdf', nodes, folders: [], target: { kind: 'scoped' } }] } };
+      throw new Error(url);
+    });
+    render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
+    await screen.findByRole('button', { name: '2026' });
+    expect(screen.queryByRole('button', { name: 'Компании' })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по файлам' }), { target: { value: 'инвойс' } });
+    fireEvent.click(await screen.findByRole('button', { name: '2026 / Ноябрь / Процесс №7 / ДТ №1' }));
+    expect(await screen.findByText('{"shipmentId":"26"}')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Процесс №7' }));
+    expect(screen.getByRole('button', { name: 'ДТ №1' })).toBeVisible();
   });
 
   it('группирует все страницы компаний, не сбрасывает папки и замечает новую компанию при возврате', async () => {
     const first = { id: '1', title: 'Восток', isActive: true, visibleSections: ['contracts'] };
-    const second = { id: '2', title: 'Север', isActive: false, visibleSections: ['ved'] };
+    const second = { id: '2', title: 'Север', isActive: false, visibleSections: ['contracts'] };
     let added = false;
     client.request.mockImplementation(async ({ url, data }) => {
       if (url === 'processDocuments:sectionPermissions') return { data: { sections: {} } };

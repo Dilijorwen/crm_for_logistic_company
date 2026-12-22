@@ -8,7 +8,9 @@
  */
 
 import type { Database, Filter } from '@nocobase/database';
-import { runCatalogFolders, runCatalogTitle } from '../../../contracts/catalogFolders';
+import { readProcessRows } from './readProcessRows';
+import { processPath } from '../../application/ProcessCatalog';
+import { runCatalogTitle } from '../../../contracts/catalogFolders';
 import { isCatalogCompanyVisible } from '../../../contracts/documentCatalog';
 import type {
   CatalogFileLocation,
@@ -108,7 +110,7 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     const scope = this.request.path;
     const scopedOnly =
       this.request.folderId ||
-      scope.some((key) => /^(corporate:|customs:|unassigned:|run:|shipment:|agreements:)/.test(key));
+      scope.some((key) => /^(ved$|processGroup:|corporate:|customs:|unassigned:|run:|shipment:|agreements:)/.test(key));
     const nativeOnly = scope.some((key) => /^(permit:|permitGroup:)/.test(key));
     const scoped: Candidate[] = [];
     if (!nativeOnly && cursor?.source !== 'attachment') {
@@ -195,6 +197,7 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
         ? `transport_run_id in (select transport_run_id from ${runLinkTable} where shipment_id in (${companyShipments}))`
         : 'transport_run_id is not null';
     const ownerFilter = [
+      isScoped && scopes[0] === 'ved' && 'and (transport_run_id is not null or shipment_id is not null)',
       shipmentId && 'and shipment_id = :shipmentId',
       contractId && 'and company_area = :contractArea',
       runId &&
@@ -263,25 +266,9 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
 
   private async scopedLocations(file: Candidate): Promise<CatalogFileLocation[]> {
     const { companyId, companyArea, runId, shipmentId, folderId } = file;
-    let sections = await this.memo(['scoped', companyId, companyArea, runId, shipmentId], () => this.scopedPaths(file));
-    if (runId && folderId && !this.actor.isRoot && (this.actor.roles?.length ?? 0) > 1) {
-      // The same run may be visible through different roles in different companies.
-      const visible: CatalogNode[][] = [];
-      for (const nodes of sections) {
-        const owner = nodes[0]?.type === 'company' ? String(nodes[0].company.id) : null;
-        const allowed = await this.memo(['runFolder', runId, folderId, owner], async () => {
-          try {
-            await this.scopes.folderActors(folderId, { mode: 'run', runId }, 'read', this.actor, undefined, owner);
-            return true;
-          } catch (error) {
-            if (error instanceof ProcessDocumentsError && unavailableCodes.has(error.code)) return false;
-            throw error;
-          }
-        });
-        if (allowed) visible.push(nodes);
-      }
-      sections = visible;
-    }
+    const sections = await this.memo(['scoped', companyId, companyArea, runId, shipmentId], () =>
+      this.scopedPaths(file),
+    );
     if (!sections.length) return [];
 
     const folders = await this.memo(['folders', companyId, companyArea, runId, shipmentId, folderId], async () => {
@@ -350,12 +337,16 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
   }
 
   private async scopedPaths({ companyId, companyArea, runId, shipmentId }: Candidate): Promise<CatalogNode[][]> {
+    if ((runId || shipmentId) && !this.request.path[0]?.match(/^(run|shipment):/)) {
+      if (this.request.path.length && this.request.path[0] !== 'ved') return [];
+      const [row] = await readProcessRows(this.database, { runId, shipmentId });
+      return row ? [processPath(row, runId ? 'run' : 'shipment')] : [];
+    }
     if (runId) return this.runPaths(runId);
     if (shipmentId) {
       const standaloneRun = this.pathRecordId(this.request.path.slice(0, 1), /^run:/);
       const shipment = await this.readOne('shipments', shipmentId, {
         fields: ['id', 'shipment_number', 'company_id'],
-        appends: standaloneRun ? undefined : ['runs.id'],
         filter: standaloneRun ? { 'runs.id': standaloneRun } : undefined,
       });
       if (!shipment) return [];
@@ -368,25 +359,7 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
         const paths = await this.runPaths(standaloneRun);
         return paths.map((path) => [...path, node]);
       }
-      const runs = rows(shipment.runs);
-      const owner = await this.company(documentRecordId(shipment.company_id));
-      if (!owner || !(await this.companySections(String(owner.id))).sections.ved) return [];
-      if (!runs.length)
-        return [
-          [
-            { type: 'company', company: owner },
-            { type: 'customs', company: owner },
-            { type: 'unassigned', company: owner },
-            node,
-          ],
-        ];
-      const paths = await Promise.all(
-        runs.map(async (run) => {
-          const id = documentRecordId(run.id);
-          return id ? this.runPaths(id, String(owner.id)) : [];
-        }),
-      );
-      return paths.flat().map((path) => [...path, node]);
+      return [];
     }
     const company = await this.company(companyId);
     if (!company) return [];
@@ -406,32 +379,13 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     return [];
   }
 
-  private runPaths(runId: string, companyId?: string): Promise<CatalogNode[][]> {
-    return this.memo(['run', runId, companyId], async () => {
-      const run = await this.readOne('transport_runs', runId, {
-        fields: ['id', 'run_number'],
-        appends: ['shipments.id', 'shipments.createdAt', 'shipments.company_id', 'vehicle.registration_number'],
-      });
-      if (!run) return [];
-      const item = { id: runId, title: runCatalogTitle(run) };
-      if (this.request.path[0] === `run:${runId}` && !companyId) return [[{ type: 'run', run: item }]];
-      const companies = new Set(rows(run.shipments).map((shipment) => documentRecordId(shipment.company_id)));
-      const folders = locateFolder(runCatalogFolders([run]), (folder) => !!folder.items);
-      if (!folders) return [];
-      const paths: CatalogNode[][] = [];
-      for (const id of companies) {
-        if (!id || (companyId && id !== companyId)) continue;
-        const company = await this.company(id);
-        if (!company || !(await this.companySections(id)).sections.ved) continue;
-        paths.push([
-          { type: 'company', company },
-          { type: 'customs', company },
-          ...folders.map(({ id, title }): CatalogNode => ({ type: 'runGroup', company, folder: { id, title } })),
-          { type: 'run', company, run: item },
-        ]);
-      }
-      return paths;
+  private async runPaths(runId: string): Promise<CatalogNode[][]> {
+    if (this.request.path[0] !== 'run:' + runId) return [];
+    const run = await this.readOne('transport_runs', runId, {
+      fields: ['id', 'run_number'],
+      appends: ['vehicle.registration_number'],
     });
+    return run ? [[{ type: 'run', run: { id: runId, title: runCatalogTitle(run) } }]] : [];
   }
 
   private contractPaths(id: string, company: CatalogItem): Promise<ContractPath[]> {

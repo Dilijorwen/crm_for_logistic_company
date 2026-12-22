@@ -19,6 +19,7 @@ it('проверяет авторизацию и идентификаторы д
     open: vi.fn(async () => ({ filename: 'Пример.pdf', content: Buffer.from('PDF') })),
   };
   const companyCatalog = {
+    processFolders: vi.fn(async () => [{ id: '2026', title: '2026' }]),
     runFolders: catalog.folders,
     open: catalog.open,
     list: vi.fn(async () => ({ rows: [], total: 0 })),
@@ -88,6 +89,14 @@ it('проверяет авторизацию и идентификаторы д
   expect(catalog.folders).not.toHaveBeenCalled();
   expect(catalog.files).not.toHaveBeenCalled();
   expect(catalog.open).not.toHaveBeenCalled();
+  await expect(call('catalogRunFolders', { processes: true }, false)).rejects.toMatchObject({ status: 401 });
+  await expect(call('catalogRunFolders', { processes: 'true' })).rejects.toMatchObject({ status: 400 });
+  expect((await call('catalogRunFolders', { processes: true })).body).toEqual({
+    folders: [{ id: '2026', title: '2026' }],
+  });
+  expect(companyCatalog.processFolders).toHaveBeenCalledWith(
+    expect.objectContaining({ roles: ['certifier'], isRoot: false }),
+  );
   expect((await call('catalogRunFolders', ids)).body).toEqual({ folders: [] });
   const contractFile = await call('openCatalogAttachment', ids);
   expect(contractFile.set).toHaveBeenCalledWith('Cache-Control', 'private, no-store');

@@ -363,6 +363,21 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
   private companyKey(value: unknown): string | null {
     return typeof value === 'string' || typeof value === 'number' ? String(value) : null;
   }
+  // The catalogue already checked the global ВЭД rule. Apply the same record filter
+  // as canAccess in one query per kind, even when many records have no company.
+  async readableOrphans(kind: 'run' | 'shipment', ids: string[], actor: DocumentActor): Promise<string[]> {
+    if (!ids.length || actor.isRoot) return ids;
+    const resource = kind === 'run' ? 'transport_runs' : SHIPMENTS_COLLECTION;
+    const filter = await this.permissionFilter(resource, 'get', actor);
+    if (filter === null) return [];
+    if (!Object.keys(filter).length) return ids;
+    const rows: Model[] = await this.plugin.db.getRepository(resource).find({
+      fields: ['id'],
+      filter: { $and: [{ id: { $in: ids } }, filter] },
+    });
+    return rows.map((row) => String(row.get('id')));
+  }
+
   private async canAccess(
     resource: string,
     id: string,

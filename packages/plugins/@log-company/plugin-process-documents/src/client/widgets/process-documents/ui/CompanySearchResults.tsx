@@ -68,7 +68,6 @@ function groupMatches(companies: CatalogItem[], results: CatalogSearchHit[], que
     };
     add(home);
     for (const section of company.visibleSections ?? []) {
-      if (section === 'ved') add({ type: 'customs', company });
       if (section === 'permits' || section === 'contracts') add({ type: section, company });
     }
   }
@@ -84,7 +83,7 @@ function groupMatches(companies: CatalogItem[], results: CatalogSearchHit[], que
     .sort((a, b) => Number(a.company.isActive === false) - Number(b.company.isActive === false));
 }
 
-const filters = { all: 'Все компании', active: 'Активные', inactive: 'Неактивные' } as const;
+const filters = { all: 'Все', ved: 'ВЭД', active: 'Активные', inactive: 'Неактивные' } as const;
 
 export function CompanySearchResults({
   companies,
@@ -111,11 +110,13 @@ export function CompanySearchResults({
   const [grid, setGrid] = useState(false);
   const all = useMemo(() => groupMatches(companies, results, query), [companies, results, query]);
   const groups = all.filter(
-    ({ company }) => filter === 'all' || (filter === 'inactive') === (company.isActive === false),
+    ({ company }) => filter === 'all' || (filter !== 'ved' && (filter === 'inactive') === (company.isActive === false)),
   );
-  const count = groups.reduce((sum, group) => sum + group.hits.length, 0);
+  const vedHits = results.filter((file) => file.nodes[0]?.type === 'ved');
+  const ved = filter === 'all' || filter === 'ved' ? vedHits : [];
+  const count = groups.reduce((sum, group) => sum + group.hits.length, ved.length);
 
-  function row(file: CatalogSearchHit, company: CatalogItem) {
+  function row(file: CatalogSearchHit, company?: CatalogItem) {
     const folder = file.target.kind === 'folder';
     const home = folder && file.id === 'company';
     const path = [...file.nodes.slice(1).map(catalogNodeTitle), ...file.folders.map((item) => item.title)];
@@ -135,7 +136,7 @@ export function CompanySearchResults({
       ],
     };
     return (
-      <Dropdown key={[company.id, file.target.kind, file.id].join('/')} menu={menu} trigger={['contextMenu']}>
+      <Dropdown key={[company?.id ?? 'ved', file.target.kind, file.id].join('/')} menu={menu} trigger={['contextMenu']}>
         <div className="company-hit">
           <div>
             <Button
@@ -163,8 +164,8 @@ export function CompanySearchResults({
           </div>
           {!grid && (
             <div className="company-hit-owner">
-              <span>{company.title}</span>
-              <CompanyStatus company={company} />
+              <span>{company?.title ?? 'ВЭД'}</span>
+              {company && <CompanyStatus company={company} />}
             </div>
           )}
           <Typography.Text type="secondary">
@@ -179,17 +180,19 @@ export function CompanySearchResults({
   return (
     <section aria-label="Результаты поиска" aria-busy={loading}>
       <div className="companies-header">
-        <div role="group" aria-label="Статус компании" className="companies-filters">
-          {(Object.keys(filters) as Array<keyof typeof filters>).map((key) => (
-            <Button
-              key={key}
-              type={filter === key ? 'primary' : 'text'}
-              aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
-            >
-              {filters[key]}
-            </Button>
-          ))}
+        <div role="group" aria-label="Раздел и статус компании" className="companies-filters">
+          {(Object.keys(filters) as Array<keyof typeof filters>)
+            .filter((key) => key !== 'ved' || vedHits.length)
+            .map((key) => (
+              <Button
+                key={key}
+                type={filter === key ? 'primary' : 'text'}
+                aria-pressed={filter === key}
+                onClick={() => setFilter(key)}
+              >
+                {filters[key]}
+              </Button>
+            ))}
         </div>
         {loading ? (
           <Spin size="small" />
@@ -217,14 +220,24 @@ export function CompanySearchResults({
           />
         </div>
       </div>
-      {!groups.length ? (
+      {!count ? (
         !loading && (
           <Empty description={incomplete ? 'В этой части выдачи нет совпадений' : 'Ничего не найдено'}>
-            {!!all.length && <Button onClick={() => setFilter('all')}>Показать все компании</Button>}
+            {!!(all.length || vedHits.length) && (
+              <Button onClick={() => setFilter('all')}>Показать все результаты</Button>
+            )}
           </Empty>
         )
       ) : grid ? (
         <div className="companies-grid">
+          {!!ved.length && (
+            <section className="company-window">
+              <div className="company-title">
+                <Typography.Text strong>ВЭД</Typography.Text>
+              </div>
+              <div className="company-hit-list">{ved.map((file) => row(file))}</div>
+            </section>
+          )}
           {groups.map(({ company, hits }) => {
             const download = openArchive && (() => openArchive([catalogNodeKey({ type: 'company', company })]));
             const menu = download && companyActionsMenu(download);
@@ -250,9 +263,10 @@ export function CompanySearchResults({
         <div className="company-hit-list">
           <div className="company-hit company-hit-heading">
             <span>Название и путь</span>
-            <span>Компания</span>
+            <span>Раздел или компания</span>
             <span>Размер</span>
           </div>
+          {ved.map((file) => row(file))}
           {groups.flatMap(({ hits, company }) => hits.map((file) => row(file, company)))}
         </div>
       )}

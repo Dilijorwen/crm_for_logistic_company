@@ -81,6 +81,20 @@ export function runCatalogFolders(rows: Record<string, unknown>[]): CatalogFolde
   return folders;
 }
 
+export function processPeriod(date: Date | string | null) {
+  const time = date instanceof Date ? date.getTime() : date ? Date.parse(date) : NaN;
+  if (!Number.isFinite(time)) return [{ id: 'undated', title: 'Без даты' }];
+  const parts = calendar.formatToParts(time);
+  const year = parts.find(({ type }) => type === 'year')?.value;
+  const month = parts.find(({ type }) => type === 'month')?.value;
+  if (!year || !month) return [{ id: 'undated', title: 'Без даты' }];
+  const title = months.format(time);
+  return [
+    { id: year, title: year },
+    { id: year + '-' + month, title: title[0].toUpperCase() + title.slice(1) },
+  ];
+}
+
 type CatalogPermit = { id: CatalogId; type: string; number: string };
 
 export function permitCatalogFolders(

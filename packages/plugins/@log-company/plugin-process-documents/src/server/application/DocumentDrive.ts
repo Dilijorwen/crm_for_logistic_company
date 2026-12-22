@@ -8,6 +8,7 @@
  */
 
 import {
+  hasCompanyFiles,
   catalogNodeKey,
   catalogNodeTitle,
   type CatalogFolder,
@@ -75,7 +76,7 @@ export interface DriveListing {
 
 export type RecordListing = (id: string, actor: DocumentActor) => Promise<DriveListing>;
 interface CatalogActions {
-  companyFileCatalog: Pick<ReadCompanyFileCatalog, 'list' | 'runFolders' | 'open'>;
+  companyFileCatalog: Pick<ReadCompanyFileCatalog, 'list' | 'processFolders' | 'open'>;
   permitCatalog: Pick<ReadPermitCatalog, 'folders' | 'files' | 'open'>;
   list: Pick<ListProcessDocuments, 'execute'> & Partial<Pick<ListProcessDocuments, 'assertCargoParent'>>;
   permitRecord?: RecordListing;
@@ -91,20 +92,55 @@ function folder(node: CatalogNode | { title: string; key: string }, list: DriveF
 export class DocumentDrive {
   constructor(
     private readonly actions: CatalogActions,
-    private readonly sectionPermissions: (companyId: string, actor: DocumentActor) => Promise<SectionPermissions>,
+    private readonly sectionPermissions: (
+      companyId: string | null,
+      actor: DocumentActor,
+    ) => Promise<SectionPermissions>,
     private readonly actor: DocumentActor,
     private readonly cargoOrders?: (shipmentId: string, actor: DocumentActor) => Promise<CatalogItem[]>,
   ) {}
 
   root(): DriveFolder {
-    return folder({ title: 'CRM', key: 'root' }, async () => ({ entries: [this.companies()] }));
+    return folder({ title: 'CRM', key: 'root' }, async () => {
+      const companies = await this.all({ kind: 'companies' });
+      const entries: DriveFolder[] = [];
+      if (companies.some(hasCompanyFiles)) entries.push(this.companies(companies));
+      if (
+        companies.some((company) => company.visibleSections?.includes('ved')) ||
+        (await this.sectionPermissions(null, this.actor)).sections.ved
+      )
+        entries.push(this.ved());
+      return { entries };
+    });
   }
 
-  companies(): DriveFolder {
+  companies(companies?: CatalogItem[]): DriveFolder {
     return folder({ type: 'catalog' }, async (options) => ({
-      entries: (await this.all({ kind: 'companies' }, options)).map((company) =>
-        folder({ type: 'company', company }, ({ childKey } = {}) => this.company(company, childKey)),
+      entries: (companies ?? (await this.all({ kind: 'companies' }, options)))
+        .filter(hasCompanyFiles)
+        .map((company) => folder({ type: 'company', company }, ({ childKey } = {}) => this.company(company, childKey))),
+    }));
+  }
+
+  ved(): DriveFolder {
+    return folder({ type: 'ved' }, async () => ({
+      entries: (await this.actions.companyFileCatalog.processFolders(this.actor)).map((group) =>
+        this.processGroup(group),
       ),
+    }));
+  }
+
+  private processGroup(group: CatalogFolder): DriveFolder {
+    return folder({ type: 'processGroup', folder: group }, async () => ({
+      entries: [
+        ...(group.children ?? []).map((child) => this.processGroup(child)),
+        ...(group.items ?? []).map((run) =>
+          folder({ type: 'run', run }, () => this.scoped({ runId: String(run.id), shipmentId: null }, null)),
+        ),
+        ...(group.cards ?? []).map((shipment) =>
+          folder({ type: 'shipment', shipment }, () => this.scoped({ shipmentId: String(shipment.id) }, null)),
+        ),
+      ],
     }));
   }
 
@@ -150,19 +186,6 @@ export class DocumentDrive {
     const companyId = String(company.id);
     const { sections } = await this.sectionPermissions(companyId, this.actor);
     const entries: DriveEntry[] = [];
-    if (sections.ved) {
-      entries.push(
-        folder({ type: 'customs', company }, async () => {
-          const groups = await this.actions.companyFileCatalog.runFolders(companyId, this.actor);
-          return {
-            entries: [
-              ...this.groups(company, 'runGroup', groups),
-              folder({ type: 'unassigned', company }, (options) => this.shipments(companyId, undefined, options)),
-            ],
-          };
-        }),
-      );
-    }
     if (sections.permits) {
       entries.push(
         folder({ type: 'permits', company }, async (options) => {
@@ -226,7 +249,7 @@ export class DocumentDrive {
     };
   }
 
-  private groups(company: CatalogItem, type: 'runGroup' | 'permitGroup', groups: CatalogFolder[]): DriveFolder[] {
+  private groups(company: CatalogItem, type: 'permitGroup', groups: CatalogFolder[]): DriveFolder[] {
     const companyId = String(company.id);
     return groups.map((group) =>
       folder({ type, company, folder: group }, async (options) => {
@@ -242,15 +265,6 @@ export class DocumentDrive {
               ),
             );
           }
-        }
-        for (const run of group.items ?? []) {
-          const runId = String(run.id);
-          entries.push(
-            folder({ type: 'run', run, company }, async (options) => {
-              const shipments = await this.shipments(companyId, runId, options);
-              return this.scoped({ runId, companyId, shipmentId: null }, null, shipments.entries, options?.childKey);
-            }),
-          );
         }
         return { entries };
       }),

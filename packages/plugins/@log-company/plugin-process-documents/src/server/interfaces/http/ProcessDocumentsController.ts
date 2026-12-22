@@ -177,7 +177,7 @@ export class ProcessDocumentsController {
         : this.actions,
       (id, user) => this.access.sectionPermissions(id, user),
       actor,
-      purpose === 'archive' ? (id, user) => this.access.cargoOrders(id, user) : undefined,
+      (id, user) => this.access.cargoOrders(id, user),
     );
   }
 
