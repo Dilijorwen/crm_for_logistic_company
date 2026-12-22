@@ -41,11 +41,17 @@ set -eu
 printf '%s\\n' "$*" >> "$HOME/calls"
 test "$1" = -q
 test "$(cat)" = 'user = "crm:test.example.signature"' || exit 22
-printf '<D:displayname>%s</D:displayname>\\n%s' "$FOLDER" "$STATUS"
+printf '<D:multistatus xmlns:D="DAV:">'
+for path in / "$FOLDER"; do
+  test -n "$path" || continue
+  printf '<D:response><D:href>%s</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>' "$path"
+  printf '<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>'
+done
+printf '</D:multistatus>\\n%s' "$STATUS"
 `,
       { mode: 0o700 },
     );
-    function run(input = '', args: string[] = [], status = 207, folder = 'Компании') {
+    function run(input = '', args: string[] = [], status = 207, folder = '/ООО%20Море/') {
       const result = spawnSync('bash', ['-x', join(deploy, 'check-webdav.sh'), ...args], {
         env: { HOME: home, PATH: home + ':' + process.env.PATH, STATUS: String(status), FOLDER: folder },
         input,
@@ -69,6 +75,7 @@ printf '<D:displayname>%s</D:displayname>\\n%s' "$FOLDER" "$STATUS"
       expect(request).toContain('--cacert /etc/log-company/webdav/localhost.crt');
       expect(request).toContain('--resolve localhost:8443:127.0.0.1');
       expect(request).toContain('PROPFIND');
+      expect(request).toContain('Depth: 1');
       expect(request).toContain('https://localhost:8443/');
     }
     expect(run('', ['--forget-key']).status).toBe(0);
@@ -88,9 +95,14 @@ printf '<D:displayname>%s</D:displayname>\\n%s' "$FOLDER" "$STATUS"
     expect(readFileSync(file, 'utf8')).toBe('CRM_FILES_API_KEY=previous.test.signature\n');
   });
 
+  it('accepts a legacy listing during the pre-upgrade check', () => {
+    const { run } = fixture();
+    expect(run('test.example.signature\n', [], 207, '/Компании/').status).toBe(0);
+  });
+
   it('does not save a key when PROPFIND returns only the root folder', () => {
     const { file, run } = fixture();
-    expect(run('test.example.signature\n', [], 207, 'CRM').status).not.toBe(0);
+    expect(run('test.example.signature\n', [], 207, '').status).not.toBe(0);
     expect(existsSync(file)).toBe(false);
   });
 

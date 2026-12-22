@@ -55,7 +55,27 @@ response=$(
 ) || fail 'Не удалось подключиться к WebDAV. Проверьте Caddy и сертификат.'
 status=${response##*$'\n'}
 case "$status" in
-  207) [[ "$response" == *'>Компании<'* ]] || fail 'HTTP 207. В корне WebDAV нет папки «Компании».' ;;
+  207)
+    # The root is itself a collection. Require a second, accessible folder, regardless of its name.
+    printf '%s' "${response%$'\n'*}" | python3 -c '
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.stdin).getroot()
+except ET.ParseError:
+    sys.exit(1)
+for item in root.findall("{DAV:}response"):
+    path = item.findtext("{DAV:}href", "").strip("/")
+    if not path or "/" in path:
+        continue
+    for prop in item.findall("{DAV:}propstat"):
+        collection = prop.find("{DAV:}prop/{DAV:}resourcetype/{DAV:}collection")
+        if collection is not None and " 200 " in prop.findtext("{DAV:}status", ""):
+            sys.exit(0)
+sys.exit(1)
+' || fail 'HTTP 207. Не найдены доступные папки в корне WebDAV. Проверьте права на документы.'
+    ;;
   401|403) fail "HTTP $status. Проверьте роль и срок ключа. Для замены запустите bash deploy/check-webdav.sh --set-key." ;;
   *) fail "WebDAV вернул HTTP $status вместо HTTP 207." ;;
 esac
@@ -67,4 +87,4 @@ if [[ "$mode" == --set-key ]]; then
   mv -f -- "$temporary" "$file"
   echo "Ключ сохранён в $file."
 fi
-echo 'HTTP 207. Папка «Компании» доступна через WebDAV.'
+echo 'HTTP 207. В корне WebDAV доступны папки.'
