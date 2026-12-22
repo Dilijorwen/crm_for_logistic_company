@@ -138,6 +138,42 @@ wait_for_app() {
   fail 'NocoBase did not become healthy within 360 seconds'
 }
 
+wait_for_webdav() {
+  local method=OPTIONS deadline=$((SECONDS + 60)) remaining response status last_error='OPTIONS не выполнен'
+  local probe=(curl -q --silent --noproxy '*' --cacert /etc/log-company/webdav/localhost.crt
+    --resolve localhost:8443:127.0.0.1 -o /dev/null -D - -w '%{http_code}')
+
+  echo 'Ожидание готовности WebDAV (до 60 секунд)...'
+  while (( (remaining = deadline - SECONDS) > 0 )); do
+    if response=$("${probe[@]}" --max-time "$((remaining < 10 ? remaining : 10))" -X "$method" https://localhost:8443/); then
+      status=${response##*$'\n'}
+      case "$method:$status" in
+        OPTIONS:2??)
+          grep -Eiq '^dav:[[:space:]]*1[[:space:]]*(,|$)' <<< "$response" ||
+            fail 'В ответе OPTIONS нет заголовка DAV: 1. Проверьте конфигурацию Caddy и плагин документов.'
+          method=PROPFIND
+          probe+=(-H 'Depth: 0')
+          last_error='PROPFIND не выполнен'
+          continue
+          ;;
+        PROPFIND:401) return 0 ;;
+        *:408|*:429|*:500|*:502|*:503|*:504) last_error="$method — HTTP $status" ;;
+        PROPFIND:*) fail "WebDAV вернул HTTP $status на PROPFIND без ключа. Ожидается HTTP 401." ;;
+        *) fail "WebDAV вернул HTTP $status на OPTIONS. Проверьте Caddy и плагин документов." ;;
+      esac
+    else
+      status=$?
+      # Docker can accept TCP before Caddy completes its first TLS handshake (curl 35).
+      case "$status" in
+        7|28|35|52|55|56) last_error="$method — curl $status" ;;
+        *) fail "Ошибка WebDAV при запросе $method (curl $status). Проверьте Caddy и сертификат." ;;
+      esac
+    fi
+    if (( SECONDS < deadline )); then sleep 1; fi
+  done
+  fail "WebDAV не готов за 60 секунд. Последняя проверка $last_error. Проверьте журналы Caddy и приложения."
+}
+
 build_runtime_image() {
   local package name output
   for package in packages/core/* packages/presets/* packages/plugins/@nocobase/*; do
@@ -281,13 +317,7 @@ wait_for_app
 echo 'Starting the public HTTPS reverse proxy...'
 "${compose[@]}" up -d --no-deps --force-recreate --pull never caddy
 if [[ ${smb_enabled} == true ]]; then
-  dav_probe=(curl --silent --show-error --noproxy '*' --max-time 10 --retry 5 --retry-connrefused
-    --cacert /etc/log-company/webdav/localhost.crt --resolve localhost:8443:127.0.0.1
-    -o /dev/null https://localhost:8443/)
-  "${dav_probe[@]}" --fail -X OPTIONS -D - | grep -i '^dav: 1' >/dev/null ||
-    fail 'WebDAV не ответил на OPTIONS. Проверьте конфигурацию Caddy и плагин документов.'
-  [[ "$("${dav_probe[@]}" -X PROPFIND -H 'Depth: 0' -w '%{http_code}')" == 401 ]] ||
-    fail 'Проверьте авторизацию WebDAV. Для запроса без ключа ожидается HTTP 401.'
+  wait_for_webdav
   echo 'WebDAV готов на https://localhost:8443/. Для доступа нужен ключ API пользователя CRM.'
 fi
 "${compose[@]}" ps

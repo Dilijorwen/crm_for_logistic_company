@@ -120,6 +120,88 @@ printf '</D:multistatus>\\n%s' "$STATUS"
   });
 });
 
+describe('WebDAV readiness after Caddy starts', () => {
+  function probe(replies: string[], smb = true) {
+    const directory = tempDirectory();
+    const script = readFileSync(join(deploy, 'deploy.sh'), 'utf8');
+    const functions = script.match(/^(?:fail|wait_for_webdav)\(\) \{\n[\s\S]*?^\}/gm) ?? [];
+    const check = script.slice(
+      script.lastIndexOf('if [[ ${smb_enabled} == true ]]; then'),
+      script.lastIndexOf('"${compose[@]}" ps'),
+    );
+    const result = spawnSync(
+      'bash',
+      [
+        '-euc',
+        `set -o pipefail
+${functions.join('\n')}
+smb_enabled=${smb}
+SECONDS=0
+sleep() { SECONDS=$((SECONDS + $1)); }
+curl() {
+  echo "$*" >> calls
+  read -r reply || return 35
+  case "$reply" in
+    curl-*) return "\${reply#curl-}" ;;
+    dav) printf 'HTTP/2 200\\r\\ndav: 1\\r\\n\\r\\n200' ;;
+    *) printf 'HTTP/2 %s\\r\\n\\r\\n%s' "$reply" "$reply" ;;
+  esac
+}
+${check}`,
+      ],
+      { cwd: directory, input: replies.join('\n') + '\n', encoding: 'utf8', timeout: 5000 },
+    );
+    const log = join(directory, 'calls');
+    const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+    return { ...result, calls };
+  }
+
+  it('retries a TLS handshake failure and a temporary upstream error, keeping certificate checks', () => {
+    const result = probe(['curl-35', 'dav', '503', '401']);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.calls.map((call) => call.match(/-X (\w+)/)?.[1])).toEqual([
+      'OPTIONS',
+      'OPTIONS',
+      'PROPFIND',
+      'PROPFIND',
+    ]);
+    for (const call of result.calls) {
+      expect(call).toContain('--cacert /etc/log-company/webdav/localhost.crt');
+      expect(call).toContain('--resolve localhost:8443:127.0.0.1');
+      expect(call).not.toMatch(/--insecure|\s-k\b/);
+    }
+    expect(result.calls[3]).toContain('Depth: 0');
+  });
+
+  it.each([
+    { method: 'OPTIONS', replies: ['curl-35'] },
+    { method: 'PROPFIND', replies: [...Array<string>(30).fill('curl-7'), 'dav', 'curl-35'] },
+  ])('shares the time limit across both probes when $method times out', ({ method, replies }) => {
+    const result = probe(replies);
+    expect(result.status).toBe(1);
+    expect(result.calls.length).toBeGreaterThan(50);
+    expect(result.calls.length).toBeLessThanOrEqual(61);
+    expect(result.calls.at(-1)).toMatch(/--max-time [1-9]\b/);
+    expect(result.stderr).toContain(`${method} — curl 35`);
+  });
+
+  it.each([['curl-60'], ['200'], ['dav', '207']])(
+    'rejects invalid TLS, missing DAV or anonymous access (%s)',
+    (...replies) => {
+      const result = probe(replies);
+      expect(result.status).toBe(1);
+      expect(result.calls).toHaveLength(replies.length);
+    },
+  );
+
+  it('skips WebDAV when SMB is disabled', () => {
+    const result = probe([], false);
+    expect(result.status).toBe(0);
+    expect(result.calls).toHaveLength(0);
+  });
+});
+
 describe('VM deployment', () => {
   it.each([
     ['21.0.0', 1],

@@ -198,9 +198,10 @@ sudo bash deploy/deploy.sh
 ### Диск Z в Проводнике через WebDAV
 
 При `PROCESS_DOCUMENTS_SMB_ENABLED=true` обычный деплой включает «Ключи API» и публикует WebDAV на
-`127.0.0.1:8443` внутри Ubuntu. Caddy принимает HTTPS для имени `localhost`. Деплой проверяет конфигурацию
-Caddy, ответ OPTIONS и требование авторизации для PROPFIND. После обновления исходников на VM
-выполните из `/opt/log-company` следующие команды.
+`127.0.0.1:8443` внутри Ubuntu. Caddy принимает HTTPS для имени `localhost`. После запуска Caddy скрипт
+отводит до 60 секунд на обе проверки WebDAV. OPTIONS должен вернуть заголовок `DAV: 1`, а PROPFIND
+без ключа — HTTP 401. При временном сбое соединения скрипт повторяет запрос через секунду.
+После обновления исходников на VM выполните команды из `/opt/log-company`.
 
 ```bash
 sudo bash deploy/deploy.sh --check
