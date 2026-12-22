@@ -16,10 +16,12 @@ export async function uploadChatAttachments(
   chatId: string,
   text: string,
   files: File[],
+  replyToMessageId?: string,
 ): Promise<ChatMessage> {
   const data = new FormData();
   data.append('chatId', chatId);
   data.append('text', text);
+  if (replyToMessageId) data.append('replyToMessageId', replyToMessageId);
   files.forEach((file) => data.append('files', file, file.name));
   return unwrapResponse<ChatMessage>(await api.request({ url: 'chatAttachments:upload', method: 'post', data }));
 }

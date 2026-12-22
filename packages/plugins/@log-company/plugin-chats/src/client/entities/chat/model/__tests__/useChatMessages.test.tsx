@@ -34,6 +34,25 @@ afterEach(() => {
 });
 
 describe('useChatMessages', () => {
+  it('sends the original message id with both text and multipart replies', async () => {
+    api.request
+      .mockResolvedValueOnce(page(1, 1))
+      .mockResolvedValueOnce({})
+      .mockResolvedValue({ data: page(2, 1).data.items[0] });
+    const { result } = renderHook(() => useChatMessages('100'));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => result.current.send('Ответ', [], '1'));
+    expect(api.request).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        url: 'chatMessages:send',
+        data: { chatId: '100', text: 'Ответ', replyToMessageId: '1' },
+      }),
+    );
+    await act(async () => result.current.send('', [new File(['test'], 'test.txt')], '1'));
+    const upload = api.request.mock.calls.at(-1)?.[0];
+    expect(upload.url).toBe('chatAttachments:upload');
+    expect(upload.data.get('replyToMessageId')).toBe('1');
+  });
   it('sorts equal dates like the numeric server cursor without rounding large identifiers', async () => {
     const ids = ['10000000000000001', '10000000000000000', '9999999999999999', '10', '9'];
     const items = ids.map((id) => ({ id, createdAt: new Date(0).toISOString() }));

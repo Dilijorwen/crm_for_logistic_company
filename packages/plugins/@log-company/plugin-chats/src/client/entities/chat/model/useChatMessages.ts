@@ -115,11 +115,11 @@ export function useChatMessages(chatId: string | null) {
   }, [api, chatId, loadingOlder, nextCursor]);
 
   const send = useCallback(
-    async (text: string, files: File[]) => {
+    async (text: string, files: File[], replyToMessageId?: string) => {
       if (!chatId) return;
       const message = files.length
-        ? await uploadChatAttachments(api, chatId, text, files)
-        : await sendChatMessage(api, chatId, text);
+        ? await uploadChatAttachments(api, chatId, text, files, replyToMessageId)
+        : await sendChatMessage(api, chatId, text, replyToMessageId);
       if (activeChatId.current === chatId) {
         setMessages((current) => mergeMessages(current, [message]));
       }
@@ -134,7 +134,15 @@ export function useChatMessages(chatId: string | null) {
       setMessages((current) =>
         current.map((message) =>
           message.id === messageId
-            ? { ...message, text: null, attachments: [], deletedAt: new Date().toISOString(), canDelete: false }
+            ? {
+                ...message,
+                text: null,
+                attachments: [],
+                reply: null,
+                forwardedFrom: null,
+                deletedAt: new Date().toISOString(),
+                canDelete: false,
+              }
             : message,
         ),
       );
