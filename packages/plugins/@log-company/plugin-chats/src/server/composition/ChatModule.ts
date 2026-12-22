@@ -17,6 +17,7 @@ import { DeleteChatMessage } from '../application/DeleteChatMessage';
 import { DeleteChat } from '../application/DeleteChat';
 import { DownloadChatAttachment } from '../application/DownloadChatAttachment';
 import { GetChat } from '../application/GetChat';
+import { ForwardChatMessage } from '../application/ForwardChatMessage';
 import { GetChatMessages } from '../application/GetChatMessages';
 import { GetUnreadChatsCount } from '../application/GetUnreadChatsCount';
 import { GetUserChats } from '../application/GetUserChats';
@@ -79,6 +80,18 @@ export class ChatModule {
       updateGroup: new UpdateGroupChat(access, chats, messages, users, transactions, clock, ids),
       searchUsers: new SearchChatUsers(users),
       sendMessage: new SendChatMessage(access, chats, messages, users, transactions, clock, ids),
+      forwardMessage: new ForwardChatMessage(
+        access,
+        chats,
+        messages,
+        attachments,
+        users,
+        storage,
+        logger,
+        transactions,
+        clock,
+        ids,
+      ),
       deleteMessage: new DeleteChatMessage(access, messages, transactions, clock),
       deleteChat: new DeleteChat(access, chats, transactions, clock),
       getMessages: new GetChatMessages(access, messages, attachments),

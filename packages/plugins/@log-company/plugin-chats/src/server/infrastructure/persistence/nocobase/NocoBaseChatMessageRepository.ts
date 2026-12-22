@@ -24,6 +24,11 @@ interface MessageRow {
   chat_id: string | number | bigint;
   author_id: string | number | bigint | null;
   author_name: string;
+  forwarded_from: string | null;
+  quoted_id?: string | null;
+  quoted_name?: string;
+  quoted_text?: string | null;
+  quoted_deleted?: boolean;
   text: string | null;
   message_type: ChatMessageType;
   reply_to_message_id: string | number | bigint | null;
@@ -39,13 +44,13 @@ export class NocoBaseChatMessageRepository implements ChatMessageRepository {
     const [rows] = (await this.plugin.db.sequelize.query(
       `
         insert into chat_messages
-          (id, chat_id, author_id, author_name, text, message_type, reply_to_message_id, created_at, deleted_at, deleted_by_id)
+          (id, chat_id, author_id, author_name, text, message_type, reply_to_message_id, created_at, forwarded_from, forward_key)
         values
-          (:id, :chatId, :authorId, :authorName, :text, :messageType, :replyToMessageId, :createdAt, null, null)
+          (:id, :chatId, :authorId, :authorName, :text, :messageType, :replyToMessageId, :createdAt, :forwardedFrom, :forwardKey)
         returning *
       `,
       {
-        replacements: { ...input },
+        replacements: { ...input, forwardedFrom: input.forwardedFrom ?? null, forwardKey: input.forwardKey ?? null },
         transaction: NocoBaseTransactionManager.asTransaction(transaction),
       },
     )) as unknown as [MessageRow[], unknown];
@@ -68,22 +73,48 @@ export class NocoBaseChatMessageRepository implements ChatMessageRepository {
     return rows[0] ? this.mapMessage(rows[0], null) : null;
   }
 
-  async list(chatId: string, cursor: MessageCursor | null, limit: number, actorId: string): Promise<ChatMessageDto[]> {
+  async findForward(forwardKey: string, transaction: TransactionContext) {
+    const [rows] = (await this.plugin.db.sequelize.query(
+      'select * from chat_messages where forward_key = :forwardKey limit 1',
+      {
+        replacements: { forwardKey },
+        transaction: NocoBaseTransactionManager.asTransaction(transaction),
+      },
+    )) as unknown as [MessageRow[], unknown];
+    return rows[0] ? this.mapMessage(rows[0], null) : null;
+  }
+
+  async list(
+    chatId: string,
+    cursor: MessageCursor | null,
+    limit: number,
+    actorId: string,
+    attachmentsOnly = false,
+  ): Promise<ChatMessageDto[]> {
     const [rows] = (await this.plugin.db.sequelize.query(
       `
-        select *
-        from chat_messages
-        where chat_id = :chatId
+        select m.*, q.author_id::text as quoted_id, q.author_name as quoted_name,
+          q.deleted_at is not null as quoted_deleted,
+          case when q.deleted_at is null then coalesce(left(q.text, 200),
+            (select file_name from chat_message_attachments where message_id = q.id order by id limit 1))
+          end as quoted_text
+        from chat_messages m
+        left join chat_messages q on q.id = m.reply_to_message_id and q.chat_id = m.chat_id
+          and q.message_type <> 'system' and m.deleted_at is null
+        where m.chat_id = :chatId
+          and (not :attachmentsOnly or (m.deleted_at is null and exists
+            (select 1 from chat_message_attachments a where a.message_id = m.id)))
           and (
             :cursorCreatedAt::timestamptz is null
-            or (created_at, id) < (:cursorCreatedAt::timestamptz, :cursorId::bigint)
+            or (m.created_at, m.id) < (:cursorCreatedAt::timestamptz, :cursorId::bigint)
           )
-        order by created_at desc, id desc
+        order by m.created_at desc, m.id desc
         limit :limit
       `,
       {
         replacements: {
           chatId,
+          attachmentsOnly,
           cursorCreatedAt: cursor?.createdAt || null,
           cursorId: cursor?.id || null,
           limit,
@@ -136,6 +167,16 @@ export class NocoBaseChatMessageRepository implements ChatMessageRepository {
       chatId: String(row.chat_id),
       authorId,
       authorName: row.author_name,
+      forwardedFrom: deleted ? null : row.forwarded_from,
+      reply:
+        row.quoted_name && !deleted
+          ? {
+              authorId: row.quoted_id ?? null,
+              authorName: row.quoted_name,
+              text: row.quoted_deleted ? null : row.quoted_text ?? null,
+              deleted: Boolean(row.quoted_deleted),
+            }
+          : null,
       text: deleted || row.message_type === 'system' ? null : row.text,
       messageType: row.message_type,
       systemEvent: deleted || row.message_type !== 'system' ? null : parseSystemMessage(row.text),

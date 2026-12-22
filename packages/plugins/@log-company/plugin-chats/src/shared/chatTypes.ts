@@ -20,6 +20,7 @@ export interface SystemMessageEvent {
 }
 
 export interface LastChatMessage<TDate = string> {
+  authorId?: string | null;
   text: string | null;
   authorName: string;
   createdAt: TDate;
@@ -29,6 +30,7 @@ export interface LastChatMessage<TDate = string> {
 }
 
 export interface ChatListItem<TDate = string> {
+  peerId?: string | null;
   id: string;
   type: ChatType;
   title: string;
@@ -64,6 +66,13 @@ export interface ChatAttachment {
   size: number;
 }
 
+export interface ChatQuote {
+  authorId: string | null;
+  authorName: string;
+  text: string | null;
+  deleted: boolean;
+}
+
 export interface ChatMessage<TDate = string> {
   id: string;
   chatId: string;
@@ -73,6 +82,8 @@ export interface ChatMessage<TDate = string> {
   messageType: ChatMessageType;
   systemEvent: SystemMessageEvent | null;
   replyToMessageId: string | null;
+  reply?: ChatQuote | null;
+  forwardedFrom?: string | null;
   createdAt: TDate;
   deletedAt: TDate | null;
   deletedById: string | null;

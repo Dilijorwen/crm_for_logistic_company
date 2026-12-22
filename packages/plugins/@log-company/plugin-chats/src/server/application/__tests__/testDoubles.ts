@@ -148,6 +148,7 @@ export function memberRepository(overrides: Partial<ChatMemberRepository> = {}):
 
 export function messageRepository(overrides: Partial<ChatMessageRepository> = {}): ChatMessageRepository {
   return {
+    findForward: async () => null,
     create: async () => unexpected(),
     findById: async () => null,
     list: async () => [],
@@ -159,6 +160,7 @@ export function messageRepository(overrides: Partial<ChatMessageRepository> = {}
 
 export function attachmentRepository(overrides: Partial<ChatAttachmentRepository> = {}): ChatAttachmentRepository {
   return {
+    listForCopy: async () => [],
     create: async () => unexpected(),
     findById: async () => null,
     listByMessageIds: async () => new Map(),

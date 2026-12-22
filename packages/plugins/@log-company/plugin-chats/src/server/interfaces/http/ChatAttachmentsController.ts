@@ -57,6 +57,7 @@ export class ChatAttachmentsController {
           chatId: this.http.requiredId(values.chatId),
           actorId: this.http.actorId(context),
           text: typeof values.text === 'string' ? values.text : null,
+          replyToMessageId: values.replyToMessageId == null ? undefined : this.http.requiredId(values.replyToMessageId),
           files: detected,
         });
         await next();

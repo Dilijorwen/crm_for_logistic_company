@@ -53,8 +53,10 @@ export class ChatHttpSupport {
     if (value === null || value === undefined || value === '') {
       return null;
     }
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') return null;
     const id = String(value);
-    return /^\d+$/.test(id) && id !== '0' ? id : null;
+    if (!/^[1-9]\d{0,18}$/.test(id) || (id.length === 19 && id > '9223372036854775807')) return null;
+    return id;
   }
 
   identifierArray(value: unknown): string[] {

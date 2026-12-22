@@ -27,6 +27,7 @@ export class ChatMessagesController {
         cursor: typeof values.cursor === 'string' ? values.cursor : null,
         beforeId: this.http.optionalId(values.beforeId),
         limit: this.http.integer(values.limit, CHAT_LIMITS.defaultMessagePageSize),
+        attachmentsOnly: values.attachmentsOnly === true || values.attachmentsOnly === 'true',
       });
       await next();
     });
@@ -39,8 +40,23 @@ export class ChatMessagesController {
         chatId: this.http.requiredId(values.chatId),
         actorId: this.http.actorId(context),
         text: this.http.requiredString(values.text),
-        replyToMessageId: this.http.optionalId(values.replyToMessageId),
+        replyToMessageId: values.replyToMessageId == null ? null : this.http.requiredId(values.replyToMessageId),
       });
+      await next();
+    });
+  };
+
+  private readonly forward = async (context: Context, next: Next): Promise<void> => {
+    await this.http.handle(context, async () => {
+      const values = this.http.values(context);
+      await this.chatActions.forwardMessage.execute({
+        actorId: this.http.actorId(context),
+        sourceChatId: this.http.requiredId(values.sourceChatId),
+        chatId: this.http.requiredId(values.chatId),
+        messageId: this.http.requiredId(values.messageId),
+        requestId: this.http.requiredString(values.requestId),
+      });
+      context.body = true;
       await next();
     });
   };
@@ -73,6 +89,7 @@ export class ChatMessagesController {
   readonly actions = {
     list: this.listMessages,
     send: this.sendMessage,
+    forward: this.forward,
     delete: this.deleteMessage,
     markRead: this.markRead,
   };

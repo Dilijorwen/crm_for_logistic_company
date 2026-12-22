@@ -27,6 +27,7 @@ export interface CreateChatAttachmentInput {
 }
 
 export interface ChatAttachmentRepository {
+  listForCopy(messageId: string, transaction: TransactionContext): Promise<ChatAttachmentRecord[]>;
   create(input: CreateChatAttachmentInput, transaction: TransactionContext): Promise<ChatAttachmentRecord>;
   findById(attachmentId: string, transaction?: TransactionContext): Promise<ChatAttachmentRecord | null>;
   listByMessageIds(messageIds: string[]): Promise<Map<string, ChatAttachmentDto[]>>;

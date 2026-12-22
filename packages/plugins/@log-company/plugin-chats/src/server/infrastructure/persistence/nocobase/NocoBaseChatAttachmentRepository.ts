@@ -58,6 +58,14 @@ export class NocoBaseChatAttachmentRepository implements ChatAttachmentRepositor
     return rows[0] ? this.mapAttachment(rows[0]) : null;
   }
 
+  async listForCopy(messageId: string, transaction: TransactionContext) {
+    const [rows] = (await this.plugin.db.sequelize.query(
+      'select * from chat_message_attachments where message_id = :messageId order by id',
+      { replacements: { messageId }, transaction: NocoBaseTransactionManager.asTransaction(transaction) },
+    )) as unknown as [AttachmentRow[], unknown];
+    return rows.map((row) => this.mapAttachment(row));
+  }
+
   async listByMessageIds(messageIds: string[]): Promise<Map<string, ChatAttachmentDto[]>> {
     const result = new Map<string, ChatAttachmentDto[]>();
     if (!messageIds.length) {

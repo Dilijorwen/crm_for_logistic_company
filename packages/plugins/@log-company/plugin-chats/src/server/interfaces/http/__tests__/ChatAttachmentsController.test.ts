@@ -32,7 +32,7 @@ function uploadContext(): TestUploadContext {
     action: {
       resourceName: 'chatAttachments',
       actionName: 'upload',
-      params: { values: { chatId: '100' } },
+      params: { values: { chatId: '100', replyToMessageId: '55' } },
     },
     query: {},
     request: {},
@@ -107,6 +107,7 @@ describe('ChatAttachmentsController', () => {
       expect(execute).toHaveBeenCalledWith({
         chatId: '100',
         actorId: '1',
+        replyToMessageId: '55',
         text: null,
         files: [
           {

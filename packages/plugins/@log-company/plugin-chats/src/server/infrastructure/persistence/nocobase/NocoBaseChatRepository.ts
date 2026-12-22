@@ -30,6 +30,8 @@ interface ChatRow {
 }
 
 interface ChatListRow extends ChatRow {
+  peer_id: string | null;
+  last_author_id: string | null;
   display_title: string;
   unavailable: boolean;
   unread_count: string | number | bigint;
@@ -145,6 +147,7 @@ export class NocoBaseChatRepository implements ChatRepository {
       `
         select
           c.*,
+          case when c.type = 'direct' then other_member.user_id::text end as peer_id,
           case when c.type = 'group' then coalesce(c.title, '') else coalesce(other_member.member_name, '') end
             as display_title,
           case
@@ -154,6 +157,7 @@ export class NocoBaseChatRepository implements ChatRepository {
           (select count(*) ${UNREAD_MESSAGES_FOR_MEMBER}) as unread_count,
           last_message.text as last_text,
           last_message.author_name as last_author_name,
+          last_message.author_id::text as last_author_id,
           last_message.created_at as last_created_at,
           last_message.deleted_at as last_deleted_at,
           last_message.message_type as last_message_type
@@ -170,7 +174,7 @@ export class NocoBaseChatRepository implements ChatRepository {
           limit 1
         ) other_member on true
         left join lateral (
-          select text, author_name, created_at, deleted_at, message_type
+          select text, author_id, author_name, created_at, deleted_at, message_type
           from chat_messages message
           where message.chat_id = c.id
           order by message.created_at desc, message.id desc
@@ -207,6 +211,7 @@ export class NocoBaseChatRepository implements ChatRepository {
       id: String(row.id),
       type: row.type,
       title: row.display_title,
+      peerId: row.peer_id,
       unavailable: Boolean(row.unavailable),
       lastMessage: this.mapLastMessage(row),
       unreadCount: Number(row.unread_count),
@@ -222,6 +227,7 @@ export class NocoBaseChatRepository implements ChatRepository {
     return {
       text: deleted || row.last_message_type === 'system' ? null : row.last_text,
       authorName: row.last_author_name || '',
+      authorId: row.last_author_id,
       createdAt: row.last_created_at,
       deleted,
       messageType: row.last_message_type,

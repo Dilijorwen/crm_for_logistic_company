@@ -14,6 +14,7 @@ import type { DeleteChatMessage } from '../../application/DeleteChatMessage';
 import type { DeleteChat } from '../../application/DeleteChat';
 import type { DownloadChatAttachment } from '../../application/DownloadChatAttachment';
 import type { GetChat } from '../../application/GetChat';
+import type { ForwardChatMessage } from '../../application/ForwardChatMessage';
 import type { GetChatMessages } from '../../application/GetChatMessages';
 import type { GetUnreadChatsCount } from '../../application/GetUnreadChatsCount';
 import type { GetUserChats } from '../../application/GetUserChats';
@@ -38,6 +39,7 @@ export interface ChatActions {
   updateGroup: UpdateGroupChat;
   searchUsers: SearchChatUsers;
   sendMessage: SendChatMessage;
+  forwardMessage: ForwardChatMessage;
   deleteMessage: DeleteChatMessage;
   deleteChat: DeleteChat;
   getMessages: GetChatMessages;

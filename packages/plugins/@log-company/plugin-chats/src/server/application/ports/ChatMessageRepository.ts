@@ -19,6 +19,8 @@ export interface CreateChatMessageInput {
   text: string | null;
   messageType: ChatMessageType;
   replyToMessageId: string | null;
+  forwardedFrom?: string;
+  forwardKey?: string;
   createdAt: Date;
 }
 
@@ -30,7 +32,14 @@ export interface MessageCursor {
 export interface ChatMessageRepository {
   create(input: CreateChatMessageInput, transaction: TransactionContext): Promise<ChatMessageDto>;
   findById(messageId: string, transaction?: TransactionContext): Promise<ChatMessageDto | null>;
-  list(chatId: string, cursor: MessageCursor | null, limit: number, actorId: string): Promise<ChatMessageDto[]>;
+  findForward(forwardKey: string, transaction: TransactionContext): Promise<ChatMessageDto | null>;
+  list(
+    chatId: string,
+    cursor: MessageCursor | null,
+    limit: number,
+    actorId: string,
+    attachmentsOnly?: boolean,
+  ): Promise<ChatMessageDto[]>;
   softDelete(messageId: string, actorId: string, deletedAt: Date, transaction: TransactionContext): Promise<void>;
   anonymizeUser(userId: string, transaction: TransactionContext): Promise<void>;
 }

@@ -21,6 +21,7 @@ export interface GetChatMessagesInput {
   cursor: string | null;
   beforeId: string | null;
   limit: number;
+  attachmentsOnly?: boolean;
 }
 
 export class GetChatMessages {
@@ -43,7 +44,7 @@ export class GetChatMessages {
       }
       cursor = { createdAt: new Date(message.createdAt).toISOString(), id: message.id };
     }
-    const rows = await this.messages.list(input.chatId, cursor, input.limit + 1, input.actorId);
+    const rows = await this.messages.list(input.chatId, cursor, input.limit + 1, input.actorId, input.attachmentsOnly);
     const hasMore = rows.length > input.limit;
     const items = hasMore ? rows.slice(0, input.limit) : rows;
     const attachmentMap = await this.attachments.listByMessageIds(items.map((message) => message.id));
