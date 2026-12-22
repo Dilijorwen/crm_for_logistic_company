@@ -132,6 +132,8 @@ export class LogisticsWorkspaceActions {
     if (grouped) {
       requested.push(
         'shipment_number',
+        'additional_check_response_deadline',
+        'additional_check_response_deadline_60_days',
         ...LOGISTICS_WORKSPACE_FIELD_SOURCES.filter((field) => field.resource === 'transport_runs').map(
           (field) => field.name,
         ),

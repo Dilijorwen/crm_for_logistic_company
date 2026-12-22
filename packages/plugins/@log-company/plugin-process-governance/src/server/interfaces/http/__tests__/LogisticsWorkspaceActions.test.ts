@@ -86,6 +86,8 @@ describe('logistics workspace authorization and live search', () => {
           process_card_number: 2,
           registration_number: 'AB123',
           manager_comment: 'Скрытая заметка',
+          additional_check_response_deadline: '2026-12-10',
+          additional_check_response_deadline_60_days: '2027-01-29',
           status: 'queue',
         },
         {
@@ -216,6 +218,19 @@ describe('logistics workspace authorization and live search', () => {
     expect(rows[0]).not.toHaveProperty('shipment');
     const selected = await list(context({ fields: ['run_number'] }));
     expect(Object.keys(selected[0]).sort()).toEqual(['id', 'run_number']);
+  });
+
+  it('добавляет к строке индикатора только доступные сроки, даже если пользователь скрыл колонки дат', async () => {
+    const request = context(
+      { workspaceGroupByRun: true, fields: ['shipment_number'] },
+      { shipments: { params: { except: ['additional_check_response_deadline_60_days'] } } },
+    );
+    await authorize(request, () => groupedList(request, async () => undefined));
+    const { rows } = request.body as { rows: Record<string, unknown>[] };
+    const row = rows.find((item) => item.id === '10:100');
+    expect(row).toMatchObject({ additional_check_response_deadline: '2026-12-10' });
+    expect(row).not.toHaveProperty('additional_check_response_deadline_60_days');
+    expect(row).not.toHaveProperty('manager_comment');
   });
 
   it('applies excluded source fields to grouped labels, row values, filters, sorting and search', async () => {
