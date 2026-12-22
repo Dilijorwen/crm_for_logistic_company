@@ -12,6 +12,8 @@ import { FlowEngineContext } from '@nocobase/flow-engine';
 import { useAPIClient, useApp } from '@nocobase/client';
 import type { Identifier, OrderValues } from '../../entities/cargo';
 
+export const CARGO_ORDERS_CHANGED = 'log-company:cargo-orders-changed';
+
 const orderFields: (keyof OrderValues)[] = [
   'client_id',
   'status',

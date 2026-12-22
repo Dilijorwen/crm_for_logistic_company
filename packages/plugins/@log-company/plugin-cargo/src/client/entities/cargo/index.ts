@@ -9,3 +9,4 @@
 
 export * from './api';
 export * from './amounts';
+export * from './directoryLinks';
