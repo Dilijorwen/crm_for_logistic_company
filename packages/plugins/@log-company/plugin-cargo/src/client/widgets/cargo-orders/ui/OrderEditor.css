@@ -16,6 +16,29 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
   column-gap: 16px;
 }
+.lc-process-order-editor .cargo-order-editor-columns {
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+}
+.lc-process-order-editor .cargo-order-editor-columns > :only-child {
+  grid-column: 1/-1;
+}
+.lc-process-order-editor .ant-form-item {
+  margin-bottom: 12px;
+}
+.lc-process-order-editor .ant-card-head-title,
+.lc-process-orders .ant-card-head-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lc-process-order-editor .ant-card-head-wrapper,
+.lc-process-orders .ant-card-head-wrapper {
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-block: 8px;
+}
+.lc-process-order-editor .ant-card-head-title {
+  flex-basis: 180px;
+}
 
 .cargo-order-editor-columns {
   display: grid;

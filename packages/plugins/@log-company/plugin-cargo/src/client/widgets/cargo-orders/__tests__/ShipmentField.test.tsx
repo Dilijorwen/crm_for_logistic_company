@@ -23,7 +23,8 @@ const shipment = {
   ],
   chinese_client: [],
 };
-vi.mock('@nocobase/client', () => ({
+vi.mock('@nocobase/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nocobase/client')>()),
   useAPIClient: () => ({}),
   useRequest: (_request: unknown, options: { ready?: boolean }) => ({
     data: 'ready' in options ? (options.ready ? shipment : undefined) : { data: [shipment], meta: { count: 1 } },

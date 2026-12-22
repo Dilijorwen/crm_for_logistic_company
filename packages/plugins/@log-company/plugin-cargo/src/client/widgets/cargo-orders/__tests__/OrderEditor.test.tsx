@@ -99,6 +99,19 @@ describe('карточка карго', () => {
     await waitFor(() => expect(saved).toHaveBeenCalledWith(8));
     expect(create).toHaveBeenCalledWith({ values: { client_id: '12', goods: [{ name: 'Лампа', quantity: 1 }] } });
   });
+  it('создаёт заказ из карточки ДТ с привязкой в том же запросе', async () => {
+    create.mockResolvedValueOnce({ data: { data: { ...order, shipment_id: '510' } } });
+    const saved = vi.fn();
+    render(<OrderEditor shipmentId="510" onSaved={saved} />);
+    fireEvent.change(await screen.findByLabelText('Клиент'), { target: { value: '12' } });
+    fireEvent.change(screen.getByLabelText('Товар'), { target: { value: 'Лампа' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Создать заказ' }));
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(8));
+    expect(create).toHaveBeenCalledWith({
+      values: { client_id: '12', shipment_id: '510', goods: [{ name: 'Лампа', quantity: 1 }] },
+    });
+    expect(update).not.toHaveBeenCalled();
+  });
   it('оставляет ввод и не подтверждает создание без номера заказа в ответе', async () => {
     create.mockResolvedValueOnce({ data: { data: {} } });
     const saved = vi.fn();

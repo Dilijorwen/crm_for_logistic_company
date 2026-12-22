@@ -9,19 +9,26 @@
 
 import { useRef, useState } from 'react';
 import { Form } from 'antd';
-import { useAPIClient } from '@nocobase/client';
+import { useAPIClient, useApp } from '@nocobase/client';
 import {
   CargoSaveError,
+  CargoOrderConflict,
   createOrder,
   updateOrder,
   type Identifier,
   type Order,
   type OrderValues,
 } from '../../entities/cargo';
-import { changedOrderValues, useCargoAccess } from './model';
+import { CARGO_ORDERS_CHANGED, changedOrderValues, useCargoAccess } from './model';
 
-export function useOrderForm(order: Order | undefined, onSaved: (id: Identifier) => void) {
+export function useOrderForm(
+  order: Order | undefined,
+  onSaved: (id: Identifier) => void,
+  shipmentId?: Identifier,
+  onSaving?: (value: boolean) => void,
+) {
   const api = useAPIClient();
+  const { flowEngine } = useApp();
   const [form] = Form.useForm<OrderValues>();
   const {
     canRead,
@@ -34,6 +41,7 @@ export function useOrderForm(order: Order | undefined, onSaved: (id: Identifier)
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState<string>();
+  const [conflict, setConflict] = useState(false);
   const show = (name: string) => (order ? canRead(name) : hasWriteAccess(name));
   const canWrite = (name: string) => !saving && hasWriteAccess(name);
   const dirtyFields = useRef(new Set<string>());
@@ -49,18 +57,28 @@ export function useOrderForm(order: Order | undefined, onSaved: (id: Identifier)
   async function save(values: OrderValues) {
     if (pending.current || !canSave) return;
     pending.current = true;
+    onSaving?.(true);
     setSaving(true);
     setError(undefined);
     try {
       if (!order) {
-        const created = await createOrder(api, { client_id: values.client_id, goods: values.goods });
+        const created = await createOrder(api, {
+          client_id: values.client_id,
+          goods: values.goods,
+          ...(shipmentId != null && { shipment_id: shipmentId }),
+        });
+        flowEngine.emitter.emit(CARGO_ORDERS_CHANGED);
         onSaved(created.id);
       } else {
         const patch = changedOrderValues(values, (field) => dirtyFields.current.has(field), hasWriteAccess);
-        if (Object.keys(patch).length) await updateOrder(api, order, patch);
+        if (Object.keys(patch).length) {
+          await updateOrder(api, order, patch, shipmentId == null ? undefined : String(shipmentId));
+          flowEngine.emitter.emit(CARGO_ORDERS_CHANGED);
+        }
         onSaved(order.id);
       }
     } catch (error) {
+      setConflict(error instanceof CargoOrderConflict);
       setError(
         error instanceof CargoSaveError
           ? error.message
@@ -68,9 +86,24 @@ export function useOrderForm(order: Order | undefined, onSaved: (id: Identifier)
       );
     } finally {
       pending.current = false;
+      onSaving?.(false);
       setSaving(false);
     }
   }
 
-  return { form, canRead, canWrite, canSave, show, loading, accessError, retry, saving, error, save, onValuesChange };
+  return {
+    form,
+    canRead,
+    canWrite,
+    canSave,
+    show,
+    loading,
+    accessError,
+    retry,
+    saving,
+    error,
+    conflict,
+    save,
+    onValuesChange,
+  };
 }

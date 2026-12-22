@@ -9,9 +9,11 @@
 
 import React from 'react';
 import { FlowEngine } from '@nocobase/flow-engine';
+import { App } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CargoOrders, CargoShipmentOrders } from '../ui/CargoOrders';
+import { CargoWorkspace } from '../ui/CargoWorkspace';
 
 const shipmentId = '510';
 const orders = [
@@ -21,8 +23,16 @@ const orders = [
 const list = vi.fn();
 const get = vi.fn();
 const update = vi.fn();
+const createOrder = vi.fn();
 const resource = vi.fn((name: string) => {
-  if (name === 'cargo_orders') return { list, get, update };
+  if (name === 'cargo_orders') return { list, get, update, create: createOrder };
+  if (name === 'russian_clients' || name === 'our_companies') {
+    const record = name === 'russian_clients' ? { id: '32', name: 'ИП Петров' } : { id: '3', name: 'ООО Вектор' };
+    return {
+      list: async () => ({ data: { data: [record], meta: { count: 1 } } }),
+      get: async (): Promise<{ data: { data: typeof record } }> => ({ data: { data: record } }),
+    };
+  }
   if (name === 'shipments') return { get: async () => ({ data: { data: { id: shipmentId, shipment_number: 8 } } }) };
   throw new Error('Неожиданный ресурс: ' + name);
 });
@@ -32,8 +42,8 @@ const engine = new FlowEngine();
 engine.context.defineProperty('api', { value: api });
 const app = { flowEngine: engine, context: engine.context, getComponent: () => undefined };
 let readableShipmentField: string | null;
-function roleResponse(editable = false) {
-  const fields = readableShipmentField ? ['goods', readableShipmentField] : ['goods'];
+function roleResponse(editable = false, extraFields: string[] = []) {
+  const fields = ['goods', ...(readableShipmentField ? [readableShipmentField] : []), ...extraFields];
   return {
     data: {
       data: {
@@ -49,7 +59,8 @@ vi.mock(
   '@log-company/plugin-process-governance/client',
   () => import('../../../../../../plugin-process-governance/src/client/shared/ui/DecimalInput'),
 );
-vi.mock('@nocobase/client', async () => ({
+vi.mock('@nocobase/client', async (importOriginal) => ({
+  DatePicker: (await importOriginal<typeof import('@nocobase/client')>()).DatePicker,
   useApp: () => app,
   useAPIClient: () => api,
   useRequest: (await import('ahooks')).useRequest,
@@ -63,6 +74,47 @@ async function expandOrders(count = 2) {
   expect(section.getAttribute('aria-expanded')).toBe('true');
 }
 
+function allowOrderCreation() {
+  readableShipmentField = 'shipment_id';
+  const role = roleResponse(true);
+  checkRole.mockResolvedValue({
+    data: {
+      data: {
+        ...role.data.data,
+        actions: {
+          ...role.data.data.actions,
+          'cargo_orders:create': { fields: ['client_id', 'goods', 'shipment_id'] },
+        },
+      },
+    },
+  });
+}
+
+function ProcessWithOrders({ showOrders = true }: { showOrders?: boolean }) {
+  return (
+    <App>
+      <CargoWorkspace
+        inline
+        shipmentIds={[shipmentId, '511']}
+        cardNumbers={{ [shipmentId]: 7, '511': 8 }}
+        cards={
+          new Map([
+            [shipmentId, { label: 'Карточка №7', vehicle: 'А123ВС', vehicles: ['А123ВС'], invoice: 'INV-567' }],
+            ['511', { label: 'Карточка №8', vehicles: ['В456АА'], invoice: 'INV-888' }],
+          ])
+        }
+        render={(data) => (
+          <>
+            {data?.creation}
+            <div hidden={!!data?.activeOrderId}>{showOrders && <CargoShipmentOrders shipmentId={shipmentId} />}</div>
+            {data?.editor}
+          </>
+        )}
+      />
+    </App>
+  );
+}
+
 describe('заказы карго в карточке поставки', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -70,6 +122,324 @@ describe('заказы карго в карточке поставки', () => {
     checkRole.mockImplementation(async () => roleResponse());
     list.mockResolvedValue({ data: { data: orders, meta: { count: orders.length } } });
     get.mockResolvedValue({ data: { data: orders[1], meta: { allowedActions: { update: [] } } } });
+  });
+
+  it('загружает один список для нескольких карточек и скрывает закрытые поля и чужие заказы', async () => {
+    readableShipmentField = 'shipment_id';
+    list.mockResolvedValueOnce({
+      data: {
+        data: [
+          { ...orders[0], client: { name: 'Скрытый клиент' }, status: 'issued' },
+          orders[1],
+          { id: 45, shipment_id: '511' },
+          { id: 46, shipment_id: '999' },
+        ],
+        meta: { count: 4 },
+      },
+    });
+    render(
+      <CargoWorkspace
+        shipmentIds={['510', '511', '510']}
+        render={(data) => (
+          <>
+            <CargoShipmentOrders shipmentId={shipmentId} />
+            <span>{data?.byShipment.get('511')?.[0]?.label}</span>
+            <span>{data?.byShipment.get('999')?.[0]?.label}</span>
+          </>
+        )}
+      />,
+    );
+    expect(await screen.findByText('КГ-21')).toBeTruthy();
+    expect(screen.getByText('КГ-22')).toBeTruthy();
+    expect(screen.getByText('КГ-45')).toBeTruthy();
+    expect(screen.queryByText(/КГ-46|Скрытый клиент|Выдан|Создать заказ карго/)).toBeNull();
+    expect(list).toHaveBeenCalledOnce();
+    expect(list).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fields: ['id', 'shipment_id'],
+        appends: [],
+        filter: { shipment_id: { $in: ['510', '511'] } },
+      }),
+    );
+    fireEvent.click(screen.getByText('КГ-22'));
+    expect(await screen.findByRole('dialog', { name: 'Заказ КГ-22' })).toBeTruthy();
+  });
+
+  it('загружает все страницы заказов и показывает повторную попытку после ошибки', async () => {
+    readableShipmentField = 'shipment_id';
+    const first = Array.from({ length: 100 }, (_, index) => ({ id: index + 1, shipment_id: shipmentId }));
+    list
+      .mockRejectedValueOnce(new Error('Ошибка сети'))
+      .mockResolvedValueOnce({ data: { data: first, meta: { count: 101 } } })
+      .mockResolvedValueOnce({ data: { data: [{ id: 101, shipment_id: shipmentId }], meta: { count: 101 } } });
+    render(
+      <CargoWorkspace
+        shipmentIds={[shipmentId]}
+        render={(data) => (
+          <>
+            {data?.retry && <button onClick={data.retry}>Повторить</button>}
+            <output>{data?.byShipment.get(shipmentId)?.length}</output>
+          </>
+        )}
+      />,
+    );
+    fireEvent.click(await screen.findByText('Повторить'));
+    expect(await screen.findByText('101')).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+  });
+
+  it('не заменяет данные текущей страницы запоздалым ответом предыдущей', async () => {
+    readableShipmentField = 'shipment_id';
+    let finish!: () => void;
+    list.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ data: { data: orders, meta: { count: 2 } } });
+        }),
+    );
+    list.mockResolvedValueOnce({ data: { data: [{ id: '88', shipment_id: '515' }], meta: { count: 1 } } });
+    const page = (id: string) => (
+      <CargoWorkspace
+        shipmentIds={[id]}
+        render={(data) => <>{[...(data?.byShipment.values() ?? [])].flat().map((order) => order.label)}</>}
+      />
+    );
+    const view = render(page('510'));
+    await waitFor(() => expect(list).toHaveBeenCalledOnce());
+    view.rerender(page('515'));
+    expect(await screen.findByText('КГ-88')).toBeTruthy();
+    await act(async () => finish());
+    expect(screen.queryByText(/КГ-21/)).toBeNull();
+    expect(screen.getByText('КГ-88')).toBeTruthy();
+  });
+
+  it('при отсутствии прав не запрашивает заказы для таблицы и графа', async () => {
+    readableShipmentField = null;
+    render(
+      <CargoWorkspace
+        shipmentIds={[shipmentId]}
+        render={(data) => (
+          <>
+            {data && <span>Карго</span>}
+            <CargoShipmentOrders shipmentId={shipmentId} />
+          </>
+        )}
+      />,
+    );
+    await waitFor(() => expect(checkRole).toHaveBeenCalled());
+    expect(screen.queryByText(/Карго|карго/)).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('предлагает создать заказ для пустой карточки с правами на создание и привязку', async () => {
+    checkRole.mockImplementation(async () => ({ data: { data: { allowAll: true } } }));
+    list.mockResolvedValueOnce({ data: { data: [], meta: { count: 0 } } });
+    render(
+      <CargoWorkspace
+        shipmentIds={[shipmentId]}
+        cardNumbers={{ [shipmentId]: 7 }}
+        render={() => <CargoShipmentOrders shipmentId={shipmentId} />}
+      />,
+    );
+    const create = await screen.findByRole('button', { name: /Создать заказ карго/ });
+    await waitFor(() => expect(create).toBeEnabled());
+    fireEvent.click(create);
+    expect(await screen.findByRole('dialog', { name: 'Новый заказ карго · Карточка №7' })).toBeTruthy();
+  });
+
+  it('в процессе сразу показывает только заказы выбранной карточки и суммы поступлений без запросов по одному заказу', async () => {
+    checkRole.mockResolvedValue({ data: { data: { allowAll: true } } });
+    const rows = [
+      {
+        ...orders[0],
+        client_id: '32',
+        client: { name: 'Лишняя подпись' },
+        status: 'transit',
+        billed_rub: '2377.07',
+        payments: [{ amount: '987.65' }, { amount: '12.42' }],
+      },
+      { ...orders[1], shipment_id: '511' },
+    ];
+    list.mockResolvedValueOnce({ data: { data: rows, meta: { count: rows.length } } });
+    const { container } = render(<ProcessWithOrders />);
+    expect(await screen.findByText(/КГ-21/)).toBeVisible();
+    expect(container).toHaveTextContent('ИП Петров');
+    expect(container).not.toHaveTextContent('Лишняя подпись');
+    expect(container).toHaveTextContent('В пути');
+    expect(container).toHaveTextContent('2 377,07 ₽');
+    expect(container).toHaveTextContent('1 000,07 ₽');
+    expect(container).not.toHaveTextContent('КГ-22');
+    expect(list).toHaveBeenCalledOnce();
+    expect(list).toHaveBeenCalledWith(
+      expect.objectContaining({ fields: expect.arrayContaining(['billed_rub', 'payments']) }),
+    );
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('в процессе скрывает закрытые суммы и открывает заказ без диалога с одним возвратом к ДТ и ТС', async () => {
+    readableShipmentField = 'shipment_id';
+    const row = { ...orders[1], billed_rub: '725.58', payments: [{ amount: '158.79' }] };
+    list.mockResolvedValueOnce({ data: { data: [row], meta: { count: 1 } } });
+    const { container } = render(<ProcessWithOrders />);
+    const select = await screen.findByText(/КГ-22/);
+    expect(container).not.toHaveTextContent(/Выставлено|Получено|725,58|158,79|Создать заказ/);
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ fields: ['id', 'shipment_id'] }));
+    fireEvent.click(select);
+    expect(await screen.findByRole('textbox', { name: 'Товар' })).toHaveValue('Стол');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /Назад|Закрыть заказ|Сохранить заказ|Сохранить изменения/ }),
+    ).toBeNull();
+    expect(container).toHaveTextContent('Карточка №7');
+    expect(container).toHaveTextContent('INV-567');
+    expect(container).not.toHaveTextContent('INV-888');
+    fireEvent.click(screen.getByRole('button', { name: /Вернуться к ДТ и ТС/ }));
+    expect(screen.queryByRole('button', { name: /Вернуться к ДТ и ТС/ })).toBeNull();
+    expect(screen.getByText(/КГ-22/)).toBeVisible();
+  });
+
+  it('сохраняет правки в памяти при возврате к карточке ДТ без автоматического сохранения заказа', async () => {
+    readableShipmentField = 'shipment_id';
+    checkRole.mockImplementation(async () => roleResponse(true));
+    get.mockResolvedValue({ data: { data: orders[1], meta: { allowedActions: { update: [22] } } } });
+    render(<ProcessWithOrders />);
+    fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
+    const goods = await screen.findByRole('textbox', { name: 'Товар' });
+    expect(goods).toBeEnabled();
+    fireEvent.change(goods, { target: { value: 'Стол складной' } });
+    expect(goods).toHaveValue('Стол складной');
+    fireEvent.click(screen.getByRole('button', { name: /Вернуться к ДТ и ТС/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'КГ-22' }));
+    expect(await screen.findByRole('textbox', { name: 'Товар' })).toHaveValue('Стол складной');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('при конфликте сохраняет локальный ввод до подтверждения загрузки актуального заказа', async () => {
+    readableShipmentField = 'shipment_id';
+    checkRole.mockImplementation(async () => roleResponse(true));
+    const meta = { allowedActions: { update: [22] } };
+    const latest = { ...orders[1], goods: [{ name: 'Стол раздвижной', quantity: 2 }] };
+    get
+      .mockResolvedValueOnce({ data: { data: orders[1], meta } })
+      .mockResolvedValueOnce({ data: { data: latest, meta } });
+    update.mockRejectedValueOnce({ response: { status: 409 } });
+    render(<ProcessWithOrders />);
+    fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
+    const goods = await screen.findByRole('textbox', { name: 'Товар' });
+    fireEvent.change(goods, { target: { value: 'Стол обеденный' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Загрузить актуальный заказ/ }));
+    const confirm = await screen.findByRole('button', { name: 'Загрузить' });
+    expect(goods).toHaveValue('Стол обеденный');
+    expect(get).toHaveBeenCalledOnce();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Товар' })).toHaveValue('Стол раздвижной'));
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: /Загрузить актуальный заказ/ })).toBeNull();
+  });
+
+  it('позволяет вернуться к ДТ и ТС из недоступного заказа в том же окне', async () => {
+    readableShipmentField = 'shipment_id';
+    get.mockResolvedValueOnce({ data: { data: null } });
+    render(<ProcessWithOrders />);
+    fireEvent.click(await screen.findByText(/КГ-22/));
+    expect(await screen.findByText(/Не удалось открыть заказ/)).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Вернуться к ДТ и ТС/ }));
+    expect(screen.getByText(/КГ-21/)).toBeVisible();
+  });
+
+  it('меняет поступление в заказе, пересчитывает остаток и отправляет обе строки только при сохранении заказа', async () => {
+    readableShipmentField = 'shipment_id';
+    checkRole.mockImplementation(async () => roleResponse(true, ['billed_rub', 'payments']));
+    const payments = [
+      { date: '2026-11-12', number: '0041', amount: '100.70', company_id: '3' },
+      { date: '2026-11-15', number: '0042', amount: '400.15', company_id: '3' },
+    ];
+    const order = { ...orders[1], payments, billed_rub: '2000.00' };
+    get.mockResolvedValueOnce({ data: { data: order, meta: { allowedActions: { update: [22] } } } });
+    update.mockResolvedValueOnce({ data: { data: [{ id: 22 }] } });
+    render(<ProcessWithOrders />);
+    fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
+    const row = await screen.findByRole('row', { name: /15\.11\.2026.*0042.*ООО Вектор/ });
+    fireEvent.click(within(row).getByRole('button', { name: 'Изменить поступление №0042' }));
+    fireEvent.change(screen.getByLabelText('Сумма, ₽'), { target: { value: '1 250,00 ₽' } });
+    fireEvent.change(screen.getByLabelText('Описание платежа'), { target: { value: 'Доплата' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Готово' }));
+    expect(await screen.findByText('Доплата')).toBeVisible();
+    expect(screen.getByText('1 250,00 ₽')).toBeVisible();
+    expect(screen.getByText('649,30 ₽')).toBeVisible();
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() => expect(update).toHaveBeenCalledOnce());
+    expect(update).toHaveBeenCalledWith({
+      filterByTk: 22,
+      filter: { shipment_id: shipmentId },
+      values: {
+        payments: [payments[0], { ...payments[1], amount: '1250.00', description: 'Доплата' }],
+        cargoOriginalRows: { payments },
+      },
+    });
+  });
+
+  it('создаёт заказ прямо в пустой карточке ДТ и передаёт её идентификатор вместе с товарами', async () => {
+    allowOrderCreation();
+    list.mockResolvedValueOnce({ data: { data: [], meta: { count: 0 } } });
+    createOrder.mockResolvedValueOnce({ data: { data: { id: 22 } } });
+    render(<ProcessWithOrders />);
+    const add = await screen.findByRole('button', { name: /Создать заказ/ });
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    const goods = await screen.findByLabelText('Товар');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.change(goods, { target: { value: 'Стол' } });
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Клиент' }));
+    fireEvent.click(await screen.findByText('ИП Петров'));
+    fireEvent.click(screen.getByRole('button', { name: 'Создать заказ' }));
+    await waitFor(() => expect(createOrder).toHaveBeenCalledOnce());
+    expect(createOrder).toHaveBeenCalledWith({
+      values: { client_id: '32', goods: [{ name: 'Стол', quantity: 1 }], shipment_id: shipmentId },
+    });
+    expect(await screen.findByRole('button', { name: /Вернуться к ДТ и ТС/ })).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('сохраняет черновик создания после повторного открытия списка заказов этой же карточки ДТ', async () => {
+    allowOrderCreation();
+    const { rerender } = render(<ProcessWithOrders />);
+    await screen.findByRole('button', { name: 'КГ-21' });
+    fireEvent.click(screen.getByRole('button', { name: /Создать заказ/ }));
+    const goods = await screen.findByRole('textbox', { name: 'Товар' });
+    fireEvent.change(goods, { target: { value: 'Стул складной' } });
+    rerender(<ProcessWithOrders showOrders={false} />);
+    expect(screen.queryByRole('button', { name: 'КГ-21' })).toBeNull();
+    rerender(<ProcessWithOrders />);
+    expect(await screen.findByRole('textbox', { name: 'Товар' })).toHaveValue('Стул складной');
+    expect(createOrder).not.toHaveBeenCalled();
+  });
+
+  it('создаёт ещё один заказ из редактора и при отмене возвращает незаписанные правки прежнего заказа', async () => {
+    allowOrderCreation();
+    get.mockResolvedValue({ data: { data: orders[1], meta: { allowedActions: { update: [22] } } } });
+    render(<ProcessWithOrders />);
+    fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
+    const goods = await screen.findByRole('textbox', { name: 'Товар' });
+    fireEvent.change(goods, { target: { value: 'Стол письменный' } });
+    fireEvent.click(screen.getByRole('button', { name: /Заказ карго/ }));
+    expect(await screen.findByRole('button', { name: 'КГ-22' })).toBeVisible();
+    const newGoods = await screen.findByRole('textbox');
+    expect(newGoods.id).not.toBe(goods.id);
+    expect(newGoods).toHaveAccessibleName('Товар');
+    expect(newGoods).toHaveValue('');
+    expect(screen.getByRole('button', { name: /Создать заказ/ })).toBeEnabled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+    expect(await screen.findByRole('textbox', { name: 'Товар' })).toHaveValue('Стол письменный');
+    expect(screen.getByRole('button', { name: /Вернуться к ДТ и ТС/ })).toBeVisible();
+    expect(createOrder).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it.each(['shipment_id', 'shipment'])(

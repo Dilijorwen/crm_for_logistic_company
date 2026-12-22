@@ -14,7 +14,8 @@ import ruRU from 'antd/locale/ru_RU';
 import { describe, expect, it, vi } from 'vitest';
 import { ReferenceSelect } from '../ui/ReferenceSelect';
 
-vi.mock('@nocobase/client', () => ({
+vi.mock('@nocobase/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@nocobase/client')>()),
   useAPIClient: () => ({}),
   useRequest: () => ({ data: { data: [], meta: { count: 0 } }, loading: false }),
 }));

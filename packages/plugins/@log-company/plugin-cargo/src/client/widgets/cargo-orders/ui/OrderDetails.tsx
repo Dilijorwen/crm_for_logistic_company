@@ -16,11 +16,12 @@ import type { OrderValues } from '../../../entities/cargo';
 import { ChinaCost, decimalRule, GoodsFields, PaymentFields } from './OrderElements';
 
 interface OrderDetailsProps {
+  inline?: boolean;
   show: (field: string) => boolean;
   canWrite: (field: string) => boolean;
 }
 
-export function OrderDetails({ show, canWrite }: OrderDetailsProps) {
+export function OrderDetails({ show, canWrite, inline }: OrderDetailsProps) {
   const { token } = theme.useToken();
   const money = (name: keyof OrderValues, label: string, precision = 2) =>
     show(name) && (
@@ -38,11 +39,11 @@ export function OrderDetails({ show, canWrite }: OrderDetailsProps) {
     );
   const hasBilling = ['billed_rub', 'billed_usd', 'upd_number', 'upd_date'].some(show);
   const hasExpenses = ['china_payment', 'china_currency', 'china_purchase_rate', 'russia_costs'].some(show);
-  const goods = show('goods') && <GoodsFields editable={canWrite('goods')} />;
+  const goods = !inline && show('goods') && <GoodsFields editable={canWrite('goods')} />;
 
   return (
     <div className="cargo-order-editor-columns" style={{ gap: token.margin }}>
-      {(hasBilling || show('payments')) && (
+      {(hasBilling || (!inline && show('payments'))) && (
         <Flex vertical gap="middle">
           {hasBilling && (
             <Card title="Расчёты с клиентом">
@@ -70,7 +71,7 @@ export function OrderDetails({ show, canWrite }: OrderDetailsProps) {
               </div>
             </Card>
           )}
-          {show('payments') && <PaymentFields editable={canWrite('payments')} />}
+          {!inline && show('payments') && <PaymentFields editable={canWrite('payments')} />}
         </Flex>
       )}
       {(hasExpenses || goods) && (

@@ -9,13 +9,13 @@
 
 import React, { useState } from 'react';
 import { useAPIClient, useRequest } from '@nocobase/client';
-import { Alert, App, Button, Collapse, Empty, Modal, Space, Spin, Table, Tag, Typography, theme } from 'antd';
+import { Alert, App, Button, Collapse, Empty, Space, Spin, Table, Tag, Typography, theme } from 'antd';
 import { CARGO_STATUS_LABELS } from '../../../../contracts/cargo';
 import { Identifier, listOrders, Order, Page, totalPayments } from '../../../entities/cargo';
 import { useCargoAccess } from '../model';
-import { OrderEditor } from './OrderEditor';
+import { OrderDialog } from './OrderDialog';
 import { OrderLoadError, Rubles } from './OrderElements';
-import { SavedOrder } from './SavedOrder';
+import { LinkedOrders } from './CargoWorkspace';
 
 interface CargoOrdersProps {
   shipmentId?: Identifier;
@@ -150,28 +150,7 @@ function OrderList({
           items={[{ key: 'orders', label: 'Заказы карго · ' + count, children: table }]}
         />
       )}
-      {editor && (
-        <Modal
-          open
-          onCancel={() => setEditor(null)}
-          title={editor.id != null ? 'Заказ КГ-' + editor.id : 'Новый заказ карго'}
-          width="min(1200px, 96vw)"
-          footer={null}
-          maskClosable={false}
-        >
-          {editor.id != null ? (
-            <SavedOrder
-              key={String(editor.id)}
-              id={editor.id}
-              inModal
-              onSaved={onSaved}
-              onClose={() => setEditor(null)}
-            />
-          ) : (
-            <OrderEditor onSaved={onSaved} onClose={() => setEditor(null)} />
-          )}
-        </Modal>
-      )}
+      {editor && <OrderDialog editor={editor} onSaved={onSaved} onClose={() => setEditor(null)} />}
     </>
   );
 }
@@ -185,5 +164,9 @@ export function CargoOrders({ shipmentId, onOrderSaved }: CargoOrdersProps) {
   return <OrderList key={shipmentId ?? 'all'} shipmentId={shipmentId} onOrderSaved={onOrderSaved} access={access} />;
 }
 export function CargoShipmentOrders({ shipmentId, onOrderSaved }: React.PropsWithChildren<CargoOrdersProps>) {
-  return shipmentId != null ? <CargoOrders shipmentId={shipmentId} onOrderSaved={onOrderSaved} /> : null;
+  return shipmentId != null ? (
+    <LinkedOrders shipmentId={String(shipmentId)} onOrderSaved={onOrderSaved}>
+      <CargoOrders shipmentId={shipmentId} onOrderSaved={onOrderSaved} />
+    </LinkedOrders>
+  ) : null;
 }

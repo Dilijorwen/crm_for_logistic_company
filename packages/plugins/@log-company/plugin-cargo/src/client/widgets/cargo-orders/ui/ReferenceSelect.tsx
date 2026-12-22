@@ -17,12 +17,14 @@ export function ReferenceSelect({
   value,
   onChange,
   disabled,
+  onLabelChange,
   id,
 }: {
   directory: Directory;
   value?: Identifier;
   onChange?: (id: Identifier) => void;
   disabled?: boolean;
+  onLabelChange?: (label?: string) => void;
   id?: string;
 }) {
   const api = useAPIClient();
@@ -44,6 +46,10 @@ export function ReferenceSelect({
   const rows = options.data?.data ?? [];
   const selectedText = String(selected.data?.id) === String(value) ? selected.data?.name : undefined;
   const choices = rows.map((item) => ({ label: item.name, value: String(item.id) }));
+  const name = choices.find((option) => option.value === String(value))?.label ?? selectedText;
+  React.useEffect(() => {
+    onLabelChange?.(name);
+  }, [name, onLabelChange]);
   if (value != null && !choices.some((option) => option.value === String(value))) {
     choices.push({
       value: String(value),
