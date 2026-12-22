@@ -184,6 +184,19 @@ describe('personal column catalog identifiers', () => {
       'declarant_comment',
     ]);
     expect(result.defaultSettings?.hiddenColumnUids.map((uid) => fields.get(uid))).toEqual(['declarant_comment']);
+    db.collection({ name: 'cargo_orders', fields: [{ name: 'shipment_id', type: 'bigInt' }] });
+    const identity = { tableUid: 'group-table', referencePath: [] };
+    const hidden = await configuration.authorize(identity);
+    expect(hidden.columns.map((column) => column.uid)).not.toContain('workspace-cargo');
+    can.mockImplementation(({ resource }) =>
+      resource === 'cargo_orders'
+        ? { params: { fields: ['shipment_id'] } }
+        : { params: { fields: [...business, ...reserved] } },
+    );
+    const visible = await configuration.authorize(identity);
+    expect(visible.resizableColumnUids).toContain('workspace-cargo');
+    expect(visible.defaultSettings?.hiddenColumnUids).not.toContain('workspace-cargo');
+    expect(visible.defaultSettings?.columnOrder[3]).toBe('workspace-cargo');
   });
 
   it('continues to reject inaccessible history collections', async () => {

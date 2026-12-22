@@ -62,7 +62,15 @@ export function projectTableColumns(
         ]
       : [];
   });
-  const rendered = applyColumnLayout([...columns, ...additional], settings).map((column, index) =>
+  // The workspace wrapper renders these cells. They have no field to fetch from this collection.
+  const projections = (data?.columns ?? [])
+    .filter((column) => column.source === 'projection')
+    .map((column) => ({
+      uid: column.uid,
+      canPersonalize: true,
+      props: { key: column.uid, title: column.title },
+    }));
+  const rendered = applyColumnLayout([...columns, ...additional, ...projections], settings).map((column, index) =>
     data && column.canPersonalize && allowed.has(column.uid)
       ? withColumnDrag(data, column.uid, column.props, index)
       : column.props,
@@ -91,5 +99,5 @@ export function personalizationChoices(table: TableBlockModel, data: TablePerson
     ...column,
     title: table.collection.getField(column.fieldPath)?.title || column.title,
   }));
-  return [...configured, ...additional];
+  return [...configured, ...additional, ...data.columns.filter((column) => column.source === 'projection')];
 }

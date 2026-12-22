@@ -43,7 +43,7 @@ export interface PersonalizableColumn {
   title: string;
   fieldPath: string;
   fixed: FixedGroup;
-  source?: 'collection';
+  source?: 'collection' | 'projection';
 }
 
 export interface TablePersonalization {

@@ -88,6 +88,28 @@ function fixture() {
 }
 
 describe('FlowEngine table personalization integration', () => {
+  it('перемещает и скрывает колонку карго без запроса поля у коллекции процессов', async () => {
+    const { table, data, request } = fixture();
+    const cargo = {
+      uid: 'workspace-cargo',
+      title: 'Карго',
+      fieldPath: 'workspace-cargo',
+      fixed: 'normal',
+      source: 'projection',
+    } as const;
+    data.columns.push(cargo);
+    data.settings = { version: 1, hiddenColumnUids: [], columnOrder: ['second', cargo.uid, 'first'] };
+    const controller = table.personalization;
+    await controller.activate(table.getPersonalizationIdentity(), table.getPersonalizationOwner());
+    expect(table.getPersonalizableColumns()).toContainEqual(cargo);
+    expect(table.getColumns().map((column) => column.key)).toEqual(['second', cargo.uid, 'first', 'empty']);
+    expect(table.getColumns()[1]).not.toHaveProperty('dataIndex');
+    const settings = { ...data.settings, hiddenColumnUids: [cargo.uid] };
+    request.mockResolvedValueOnce({ data: { data: { ...data, settings } } });
+    expect(await controller.save(settings)).toBe(true);
+    expect(table.getColumns().map((column) => column.key)).not.toContain(cargo.uid);
+  });
+
   it('resizes a projected header with the native keyboard controls and restores it in designer mode', async () => {
     const { table, data, request, setDesigner } = fixture();
     data.resizableColumnUids = ['workspace-vehicle'];

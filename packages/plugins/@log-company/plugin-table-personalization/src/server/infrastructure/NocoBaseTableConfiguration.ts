@@ -36,6 +36,7 @@ const PROCESS_DEFAULTS = [
   'invoice_number',
   'declaration_number',
   'application_number',
+  'workspace-cargo',
 ];
 
 interface SavedModel {
@@ -134,6 +135,20 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
       // The process and vehicle cells are projected by the wrapper, outside the list of configurable fields.
       existingColumnUids.push('workspace-trip', 'workspace-vehicle');
       resizableColumnUids.push('workspace-trip', 'workspace-vehicle');
+      existingColumnUids.push('workspace-cargo');
+      if (
+        this.canReadField(dataSourceKey, 'cargo_orders', 'shipment_id') ||
+        this.canReadField(dataSourceKey, 'cargo_orders', 'shipment')
+      ) {
+        resizableColumnUids.push('workspace-cargo');
+        columns.push({
+          uid: 'workspace-cargo',
+          title: 'Карго',
+          fieldPath: 'workspace-cargo',
+          fixed: 'normal',
+          source: 'projection',
+        });
+      }
     }
     const structuralColumns: unknown[] = [];
     const configuredPaths = new Set<string>();
