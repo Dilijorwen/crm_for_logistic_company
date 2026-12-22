@@ -19,6 +19,16 @@ const rows: WorkspaceRow[] = [
 ];
 
 describe('workspace run groups', () => {
+  it('на узком экране сохраняет заголовок процесса и объединение ТС при сворачивании', () => {
+    const trip = { number: 7, runIds: ['10', '11'], shipmentCount: 2 };
+    const groups = workspaceGroups(rows.slice(0, 3), { trips: [trip] });
+    const key = processKey(trip);
+    const open = groupedTableRows(groups, new Set(), true);
+    expect(open.rows.map((row) => row.id)).toEqual([key, '10:100', '10:101', '11:100']);
+    expect(open.cells.get('10:100')?.vehicleSpan).toBe(2);
+    expect(groupedTableRows(groups, new Set([key]), true).rows).toEqual([{ id: key, workspaceHeader: true }]);
+  });
+
   it('groups shipments by their run and retains an empty run', () => {
     const groups = workspaceGroups(rows);
     expect(groups.map((group) => [group.id, group.shipments.length, group.total])).toEqual([

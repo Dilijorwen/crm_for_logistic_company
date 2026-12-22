@@ -12,9 +12,11 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { DATA_SOURCE_DIRTY_EVENT, FlowEngine, FlowModel } from '@nocobase/flow-engine';
 import type { TableBlockModel } from '@nocobase/client';
 import { it, expect, vi } from 'vitest';
+import dayjs from 'dayjs';
 import { Table, type TableProps } from 'antd';
 import type { WorkspaceRow } from '../../../../../shared/workspace';
 import { WorkspaceSharedShipmentBadge } from '../../../../features/workspace-actions';
+import { WorkspaceCargoProvider, type CargoWorkspaceProps } from '../../../../shared/ui';
 import { WorkspaceTableProjection } from '../WorkspaceTableProjection';
 import { WorkspaceTableContext } from '../../model/WorkspaceTableContext';
 import { workspaceGroups } from '../../model/workspaceGroups';
@@ -114,7 +116,7 @@ function renderProcesses(hiddenRunId?: string) {
     />
   );
   const renderTable = () => (
-    <WorkspaceTableContext.Provider value={value}>
+    <WorkspaceTableContext.Provider value={{ ...value }}>
       <WorkspaceTableProjection table={table} native={native} />
     </WorkspaceTableContext.Provider>
   );
@@ -189,6 +191,149 @@ it.each([
   checkWidth();
 });
 
+it('показывает один заказ у двух ТС и из панели открывает редактор на выбранном ТС и карточке', async () => {
+  const { value, navigateTo } = fixture();
+  const { table, groups } = value;
+  const open = vi.fn();
+  function Orders({ render }: CargoWorkspaceProps) {
+    return (
+      <>
+        {render({
+          loading: false,
+          byShipment: new Map([['102', [{ id: '51', label: 'КГ-51 — Заказчик', status: 'В пути' }]]]),
+          open,
+        })}
+      </>
+    );
+  }
+  Object.assign(table.context, { app: { getComponent: () => Orders } });
+  function TableWithPanel() {
+    const [selected, setSelected] = React.useState<{
+      id?: string;
+      target?: string;
+      view?: 'process' | 'cargo' | 'vehicle';
+    }>({});
+    const native = (
+      <NativeContent
+        model={table}
+        dataSource={groups.map((group) => group.row)}
+        columns={[
+          { dataIndex: 'shipment_number', title: 'Карточка ДТ' },
+          { key: 'workspace-cargo', title: 'Карго' },
+        ]}
+      />
+    );
+    return (
+      <WorkspaceTableContext.Provider
+        value={{
+          ...value,
+          selectedRunId: selected.id,
+          selectedView: selected.view,
+          overviewRequest: selected.target ? { target: selected.target } : undefined,
+          selectRun: (id, view, target) => setSelected({ id, view, target }),
+        }}
+      >
+        <WorkspaceCargoProvider host={table} shipmentIds={['102', '108']}>
+          <WorkspaceTableProjection native={native} table={table} />
+          {selected.id && <WorkspaceRunSidebar />}
+        </WorkspaceCargoProvider>
+      </WorkspaceTableContext.Provider>
+    );
+  }
+  render(<TableWithPanel />);
+  expect(screen.getAllByRole('columnheader', { name: 'Карго' })).toHaveLength(1);
+  const buttons = (expanded: boolean) =>
+    screen.getAllByRole('button', { name: 'Заказы карго · КГ-51 — Заказчик', expanded });
+  expect(buttons(false)).toHaveLength(2);
+  fireEvent.click(buttons(false)[1]);
+  expect(document.querySelectorAll('td.lc-workspace-vehicle[data-lc-trace="card"]')).toHaveLength(2);
+  fireEvent.click(buttons(true)[1]);
+  expect(screen.queryByRole('complementary', { name: 'Заказы карго' })).toBeNull();
+  fireEvent.click(buttons(false)[1]);
+  const panel = within(screen.getByRole('complementary', { name: 'Заказы карго' }));
+  expect(panel.getByText('Альфа')).toBeVisible();
+  expect(panel.getByText('В пути')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: 'КГ-51 — Заказчик' }));
+  expect(open).toHaveBeenCalledWith('51');
+  expect(navigateTo).not.toHaveBeenCalled();
+  fireEvent.click(panel.getByRole('button', { name: 'Редактировать процесс' }));
+  await waitFor(() =>
+    expect(navigateTo).toHaveBeenCalledWith(expect.objectContaining({ filterByTk: '900:102', tabUid: 'lcwsruntab' })),
+  );
+});
+
+it('открывает именно карточку с сегодняшним сроком и скрывает часы в остальные дни', async () => {
+  const { value, page, renderTable, navigateTo } = renderProcesses();
+  const row = value.groups[1].shipments[0];
+  row.additional_check_response_deadline = dayjs().add(1, 'day').format('YYYY-MM-DD');
+  row.additional_check_response_deadline_60_days = dayjs().format('YYYY-MM-DD');
+  page.rerender(renderTable());
+  fireEvent.click(screen.getByRole('button', { name: /Срок ответа сегодня.*60 дней/ }));
+  await waitFor(() =>
+    expect(navigateTo).toHaveBeenCalledWith(expect.objectContaining({ filterByTk: '910:102', tabUid: 'lcwsruntab' })),
+  );
+  row.additional_check_response_deadline_60_days = null;
+  page.rerender(renderTable());
+  expect(screen.queryByRole('button', { name: /Срок ответа сегодня/ })).toBeNull();
+});
+
+it('при нажатии на реэкспорт выделяет только пару ТС и их строки, без перехода к третьему ТС по общей ДТ', () => {
+  const { selectRun } = renderProcesses();
+  const source = screen.getByRole('button', { name: 'Реэкспорт из ТС А 317 КМ125' });
+  fireEvent.click(source);
+  expect(source).toHaveAttribute('aria-pressed', 'true');
+  const vehicles = document.querySelectorAll('td.lc-workspace-vehicle[data-lc-trace="reexport"]');
+  expect(vehicles).toHaveLength(2);
+  expect(vehicles[0]).toHaveTextContent('М 582 РТ25');
+  expect(vehicles[1]).toHaveTextContent('А 317 КМ125');
+  expect(screen.getAllByText('Альфа')[1].closest('td')).not.toHaveAttribute('data-lc-trace');
+  expect(selectRun).not.toHaveBeenCalled();
+  fireEvent.click(source);
+  expect(document.querySelectorAll('[data-lc-trace]')).toHaveLength(0);
+  fireEvent.click(source);
+  fireEvent.click(screen.getByRole('button', { name: 'Свернуть процесс №12' }));
+  expect(screen.queryByText(/Реэкспорт/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Развернуть процесс №12' }));
+  expect(document.querySelectorAll('[data-lc-trace]')).toHaveLength(0);
+});
+
+it('показывает источник реэкспорта сбоку, если строка скрыта фильтром', () => {
+  const { selectRun } = renderProcesses('910');
+  fireEvent.click(screen.getByRole('button', { name: 'Реэкспорт из ТС А 317 КМ125' }));
+  expect(selectRun).toHaveBeenCalledWith('990', 'vehicle', '910');
+});
+
+it('закрепляет карточку кликом или клавиатурой, снимает повторным нажатием и Escape', () => {
+  const { selectRun, navigateTo } = renderProcesses();
+  const cell = screen.getAllByText('Альфа')[0];
+  const number = screen.getAllByText('№2')[0].closest('td');
+  if (!number) throw new Error('В таблице нет ячейки с номером карточки');
+  fireEvent.click(cell);
+  fireEvent.mouseLeave(cell);
+  expect(document.querySelectorAll('td.lc-workspace-vehicle[data-lc-trace="card"]')).toHaveLength(2);
+  expect(number).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText('Бета').closest('td')).not.toHaveAttribute('data-lc-trace');
+  fireEvent.click(screen.getAllByText('Альфа')[1]);
+  expect(document.querySelectorAll('[data-lc-trace]')).toHaveLength(0);
+  fireEvent.keyDown(number, { key: 'Enter' });
+  expect(number).toHaveAttribute('aria-selected', 'true');
+  fireEvent.keyDown(number, { key: 'Escape' });
+  expect(number).toHaveAttribute('aria-selected', 'false');
+  expect(selectRun).not.toHaveBeenCalled();
+  expect(navigateTo).not.toHaveBeenCalled();
+});
+
+it('подсвечивает все вхождения общей карточки и их ТС при наведении на любую ячейку карточки', () => {
+  renderProcesses();
+  const cell = screen.getAllByText('Альфа')[1];
+  fireEvent.mouseEnter(cell);
+  expect(document.querySelectorAll('tr[data-lc-peer]')).toHaveLength(2);
+  expect(document.querySelectorAll('td[data-lc-peer]')).toHaveLength(2);
+  expect(screen.getByText('Бета').closest('tr')).not.toHaveAttribute('data-lc-peer');
+  fireEvent.mouseLeave(cell);
+  expect(document.querySelectorAll('[data-lc-peer]')).toHaveLength(0);
+});
+
 it('подсвечивает только прямую связь и переходит к той же карточке без редактора', () => {
   const { selectRun, navigateTo } = renderProcesses();
   const peer = screen.getByRole('button', { name: 'Ещё в М 800 СВ25' });
@@ -218,7 +363,7 @@ it('сохраняет подсветку клавиатурного фокус�
   fireEvent.mouseLeave(second);
   expect(first.closest('tr')).toHaveAttribute('data-lc-peer');
   expect(second.closest('tr')).toHaveAttribute('data-lc-peer');
-  expect(document.querySelectorAll('td[data-lc-peer]')).toHaveLength(1);
+  expect(document.querySelectorAll('td[data-lc-peer]')).toHaveLength(2);
   act(() => first.blur());
   expect(document.querySelectorAll('[data-lc-peer]')).toHaveLength(0);
 });

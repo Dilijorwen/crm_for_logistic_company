@@ -7,65 +7,60 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { Typography } from 'antd';
+import { Button, Tooltip, Typography } from 'antd';
 import React from 'react';
 import { TRANSPORT_TYPE_LABELS, type TransportType } from '../../../../shared/transport';
+import { transportIcon } from '../../../shared/ui';
 import { openWorkspaceRun } from '../../../features/workspace-actions';
 import type { WorkspaceRunGroup } from '../model/workspaceGroups';
 import { useWorkspaceTable } from '../model/WorkspaceTableContext';
 
-export function transportIcon(type: unknown): React.ReactNode {
-  const paths =
-    type === 'rail' ? (
-      <>
-        <rect x="6" y="2" width="12" height="16" rx="3" />
-        <path d="M6 10h12M12 3v7M8 21l2-3m6 3-2-3" />
-        <circle cx="9" cy="14" r=".6" />
-        <circle cx="15" cy="14" r=".6" />
-      </>
-    ) : type === 'air' ? (
-      <path d="m21 3-6 9 1 7-2 2-3-7-5 4-2-1 4-6-6-3 2-2 7 1 8-6Z" />
-    ) : type === 'sea' ? (
-      <>
-        <path d="M3 13l9-4 9 4-3 6H6Zm4-2V6h10v5M10 6V3h4v3M2 21l3-1 3 1 4-1 4 1 3-1 3 1" />
-      </>
-    ) : (
-      <>
-        <path d="M2 5h12v12H2Zm12 5h4l4 4v3h-8M17 10v4h5" />
-        <circle cx="6" cy="18" r="2" />
-        <circle cx="18" cy="18" r="2" />
-      </>
-    );
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      style={{ display: 'block' }}
-      width="1.25em"
-      height="1.25em"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {paths}
-    </svg>
-  );
-}
+export { transportIcon };
 
 export function rowText(row: Record<string, unknown>, field: string, fallback = '—'): string {
   const value = row[field];
   return typeof value === 'string' || typeof value === 'number' ? String(value) : fallback;
 }
 
-export function WorkspaceRunHeader({ group }: { group: WorkspaceRunGroup }) {
+interface RunHeaderProps {
+  group: WorkspaceRunGroup;
+  folded?: boolean;
+  sourceSelected?: string;
+  onReexport?(source: string): void;
+}
+
+export function WorkspaceRunHeader({ group, folded, sourceSelected, onReexport }: RunHeaderProps) {
   const state = useWorkspaceTable();
   const { row } = group;
   const selected =
     state.selectedView === 'vehicle' && (state.overviewRequest?.target ?? state.selectedRunId) === group.id;
   const plate = rowText(row, 'registration_number', 'ТС');
   const type = row.transport_type as TransportType;
+  if (state.client) {
+    const vehicle =
+      rowText(row, 'registration_number', '').trim() || (row.run_number ? 'ТС №' + row.run_number : 'ТС без номера');
+    const { openRow } = state.client;
+    if (!openRow)
+      return (
+        <span data-run-id={group.id} className="lc-client-vehicle">
+          {type && transportIcon(type)}
+          <span>{vehicle}</span>
+        </span>
+      );
+    return (
+      <Button
+        type="link"
+        size="small"
+        data-run-id={group.id}
+        icon={type && transportIcon(type)}
+        onClick={() => openRow(row)}
+      >
+        {vehicle}
+      </Button>
+    );
+  }
+  const vehicles = group.trip?.vehicles ?? [];
+  const sources = vehicles.find((vehicle) => vehicle.id === group.id)?.sourceIds ?? [];
   const open = () => openWorkspaceRun(state.table, group.id, row.id);
   return (
     <div className={`lc-workspace-run-group${selected ? ' is-selected' : ''}`}>
@@ -102,6 +97,29 @@ export function WorkspaceRunHeader({ group }: { group: WorkspaceRunGroup }) {
           >
             {plate}
           </Typography.Link>
+          {!folded &&
+            vehicles
+              .filter((vehicle) => sources.includes(vehicle.id))
+              .map((source) => {
+                const label = 'Реэкспорт из ТС' + (source.registration_number ? ' ' + source.registration_number : '');
+                return (
+                  <Tooltip title={label} key={source.id}>
+                    <button
+                      type="button"
+                      className="lc-workspace-reexport"
+                      aria-label={label}
+                      aria-pressed={sourceSelected === source.id}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (onReexport) onReexport(source.id);
+                        else state.selectRun(group.id, 'vehicle', source.id);
+                      }}
+                    >
+                      ↳ Реэкспорт
+                    </button>
+                  </Tooltip>
+                );
+              })}
         </div>
       </div>
     </div>

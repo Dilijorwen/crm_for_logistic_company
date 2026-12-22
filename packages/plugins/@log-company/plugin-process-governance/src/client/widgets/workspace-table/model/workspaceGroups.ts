@@ -18,7 +18,7 @@ export interface WorkspaceRunGroup {
   trip?: WorkspaceTrip;
 }
 
-export function workspaceGroups(rows: WorkspaceRow[], meta?: WorkspaceTableMeta): WorkspaceRunGroup[] {
+export function workspaceGroups(rows: WorkspaceRow[], meta?: Partial<WorkspaceTableMeta>): WorkspaceRunGroup[] {
   const groups = new Map<string, WorkspaceRunGroup>();
   const trips = new Map(meta?.trips?.flatMap((trip) => trip.runIds.map((id) => [id, trip] as const)));
   for (const row of rows) {
@@ -31,7 +31,7 @@ export function workspaceGroups(rows: WorkspaceRow[], meta?: WorkspaceTableMeta)
     }
     if (ids.shipmentId) group.shipments.push(row);
   }
-  for (const group of groups.values()) group.total = meta?.runTotals[group.id] ?? group.shipments.length;
+  for (const group of groups.values()) group.total = meta?.runTotals?.[group.id] ?? group.shipments.length;
   return [...groups.values()];
 }
 
@@ -40,17 +40,17 @@ export function processKey(trip: WorkspaceTrip) {
   return 'process:' + (trip.number ?? '') + ':' + [...trip.runIds].sort().join(',');
 }
 
-export function groupedTableRows(groups: WorkspaceRunGroup[], collapsed: ReadonlySet<string>) {
+export function groupedTableRows(groups: WorkspaceRunGroup[], collapsed: ReadonlySet<string>, showHeaders = false) {
   const rows: WorkspaceRow[] = [];
   const cells = new Map<string, { group: WorkspaceRunGroup; tripSpan: number; vehicleSpan: number }>();
   let first: { group: WorkspaceRunGroup; tripSpan: number } | undefined;
   for (const group of groups) {
     const key = group.trip && processKey(group.trip);
+    if (key && (showHeaders || collapsed.has(key)) && !cells.has(key)) {
+      rows.push({ id: key, workspaceHeader: true });
+      cells.set(key, { group, tripSpan: 1, vehicleSpan: 0 });
+    }
     if (key && collapsed.has(key)) {
-      if (!cells.has(key)) {
-        rows.push({ id: key, workspaceHeader: true });
-        cells.set(key, { group, tripSpan: 1, vehicleSpan: 0 });
-      }
       first = undefined;
       continue;
     }

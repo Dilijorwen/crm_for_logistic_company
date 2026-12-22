@@ -8,16 +8,18 @@
  */
 
 import React from 'react';
-import type { TableBlockModel } from '@nocobase/client';
+import type { WorkspaceViewHost } from '../../../shared/lib';
+import type { WorkspaceRow } from '../../../../shared/workspace';
 import type { WorkspaceRunGroup } from './workspaceGroups';
 
 export interface WorkspaceTableState {
-  table: TableBlockModel;
+  table: WorkspaceViewHost;
+  client?: { openRow?(row: WorkspaceRow): void };
   groups: WorkspaceRunGroup[];
   selectedRunId?: string;
   overviewRequest?: { target: string };
-  selectedView?: 'vehicle' | 'process';
-  selectRun(id?: string, view?: 'vehicle' | 'process', target?: string): void;
+  selectedView?: 'vehicle' | 'process' | 'cargo';
+  selectRun(id?: string, view?: 'vehicle' | 'process' | 'cargo', target?: string): void;
 }
 
 export const WorkspaceTableContext = React.createContext<WorkspaceTableState | null>(null);

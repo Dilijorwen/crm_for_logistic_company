@@ -122,8 +122,14 @@ describe('native table row projection', () => {
     expect(vehicle.onCell?.(rows[1], 1)).toMatchObject({ rowSpan: 0 });
     expect(vehicle.onCell?.(rows[2], 2)).toMatchObject({ rowSpan: 1 });
     const columns = result?.columns.slice(2);
-    expect(columns?.[0].onCell?.(rows[0], 1)).toEqual({ title: 'native cell', editable: false });
-    expect(columns?.[1].onCell?.(rows[0], 1)).toMatchObject({ editable: true });
+    expect(columns?.[0].onCell?.(rows[0], 1)).toEqual({
+      title: 'native cell',
+      editable: false,
+      'aria-selected': false,
+      'data-lc-card': '100',
+      tabIndex: 0,
+    });
+    expect(columns?.[1].onCell?.(rows[0], 1)).toEqual({ title: 'native cell', editable: false });
     expect(columns?.[2].onCell?.(rows[0], 1)).toMatchObject({ editable: false });
     expect(columns?.[0].onCell?.(rows[3], 3)).toMatchObject({ colSpan: 3 });
     expect(columns?.[1].onCell?.(rows[3], 3)).toMatchObject({ colSpan: 0 });

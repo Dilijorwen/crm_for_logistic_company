@@ -22,6 +22,7 @@ import { useWorkspaceTable } from '../model/WorkspaceTableContext';
 import type { WorkspaceRunGroup } from '../model/workspaceGroups';
 import { useRunSummary } from '../model/useRunSummary';
 import { ProcessSidebar } from './ProcessSidebar';
+import { CargoSidebar } from './WorkspaceCargo';
 import { rowText, transportIcon } from './WorkspaceRunHeader';
 
 function Overview({ group }: { group: WorkspaceRunGroup }) {
@@ -142,6 +143,8 @@ function Overview({ group }: { group: WorkspaceRunGroup }) {
 export function WorkspaceRunSidebar() {
   const state = useWorkspaceTable();
   const group = state.groups.find((item) => item.id === state.selectedRunId);
+  if (group && state.selectedView === 'cargo' && state.overviewRequest)
+    return <CargoSidebar group={group} shipmentId={state.overviewRequest.target} />;
   if (group?.trip) return <ProcessSidebar key={group.id} group={group} />;
   if (!group)
     return (

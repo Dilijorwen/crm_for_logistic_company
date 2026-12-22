@@ -14,10 +14,12 @@ import {
   SortDescendingOutlined,
 } from '@ant-design/icons';
 import type { TableBlockModel } from '@nocobase/client';
-import { Button, Space, Tooltip, Typography } from 'antd';
+import { Button, Flex, Space, Tooltip, Typography } from 'antd';
 import React, { useState } from 'react';
 import type { WorkspaceTripOrder, WorkspaceTrip } from '../../../../shared/workspace';
 import { openWorkspaceRun } from '../../../features/workspace-actions';
+import { uniqueShipmentCount, vehicleCount, workspaceRecordIds } from '../../../shared/lib';
+import { processKey } from '../model/workspaceGroups';
 import { WorkspaceRunHeader } from './WorkspaceRunHeader';
 import { useWorkspaceTable } from '../model/WorkspaceTableContext';
 
@@ -63,15 +65,53 @@ export function WorkspaceVehicleSort({ table }: { table: TableBlockModel }) {
   );
 }
 
-export function ProcessSummary({ trip }: { trip: WorkspaceTrip }) {
+export function ClientProcessToolbar({
+  folded,
+  setFolded,
+}: {
+  folded: ReadonlySet<string>;
+  setFolded(keys: ReadonlySet<string>): void;
+}) {
   const { groups } = useWorkspaceTable();
+  const keys = new Set(groups.flatMap(({ trip }) => (trip ? [processKey(trip)] : [])));
+  const collapsed = [...keys].every((key) => folded.has(key));
+  const form = new Intl.PluralRules('ru').select(keys.size);
+  const label = form === 'one' ? 'процесс' : form === 'few' ? 'процесса' : 'процессов';
+  return (
+    <Flex wrap align="center" justify="space-between" gap="small" className="lc-process-toolbar">
+      <Space wrap>
+        <Typography.Text strong style={{ fontSize: 16 }}>
+          Процессы
+        </Typography.Text>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {keys.size} {label} · {vehicleCount(groups.length)}
+        </Typography.Text>
+      </Space>
+      <Button size="small" type="link" onClick={() => setFolded(collapsed ? new Set() : keys)}>
+        {collapsed ? 'Развернуть все' : 'Свернуть все'}
+      </Button>
+    </Flex>
+  );
+}
+
+export function ProcessSummary({ trip }: { trip: WorkspaceTrip }) {
+  const { groups, client } = useWorkspaceTable();
+  const visible = groups.filter((group) => group.trip === trip);
+  if (client) {
+    const cards = new Set(
+      visible.flatMap((group) => group.shipments.map((row) => workspaceRecordIds(row.id)?.shipmentId)),
+    );
+    return (
+      <Typography.Text type="secondary">
+        {vehicleCount(visible.length)} · {uniqueShipmentCount(cards.size)}
+      </Typography.Text>
+    );
+  }
   return (
     <Space wrap size={4}>
-      {groups
-        .filter((group) => group.trip === trip)
-        .map((group) => (
-          <WorkspaceRunHeader key={group.id} group={group} />
-        ))}
+      {visible.map((group) => (
+        <WorkspaceRunHeader key={group.id} group={group} folded />
+      ))}
     </Space>
   );
 }
@@ -83,15 +123,17 @@ export function TripCell({ trip, folded, toggle }: { trip?: WorkspaceTrip; folde
   const visible = state.groups.find((group) => trip.runIds.includes(group.id));
   return (
     <>
-      <button
-        type="button"
-        className="lc-process-overview"
-        aria-label={'Краткая информация · ' + title}
-        onClick={(event) => {
-          event.stopPropagation();
-          state.selectRun(visible?.id);
-        }}
-      />
+      {!state.client && (
+        <button
+          type="button"
+          className="lc-process-overview"
+          aria-label={'Краткая информация · ' + title}
+          onClick={(event) => {
+            event.stopPropagation();
+            state.selectRun(visible?.id);
+          }}
+        />
+      )}
       <div className="lc-process-title">
         <Button
           type="text"
@@ -104,16 +146,22 @@ export function TripCell({ trip, folded, toggle }: { trip?: WorkspaceTrip; folde
             toggle();
           }}
         />
-        <Button
-          type="link"
-          size="small"
-          onClick={(event) => {
-            event.stopPropagation();
-            return openWorkspaceRun(state.table, trip.runIds[0]);
-          }}
-        >
-          {title}
-        </Button>
+        {state.client && !state.client.openRow ? (
+          <strong>{trip.number ? '№' + trip.number : title}</strong>
+        ) : (
+          <Button
+            type="link"
+            size="small"
+            aria-label={title}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (state.client) return visible && state.client.openRow?.(visible.row);
+              return openWorkspaceRun(state.table, trip.runIds[0]);
+            }}
+          >
+            {state.client && trip.number ? '№' + trip.number : title}
+          </Button>
+        )}
       </div>
     </>
   );

@@ -8,6 +8,7 @@
  */
 
 import { ArrowLeftOutlined, CloseOutlined, LinkOutlined } from '@ant-design/icons';
+import { CargoCount } from './WorkspaceCargo';
 import { Alert, Button, Card, Empty, Skeleton, Space, Tabs, Tag, Typography, theme } from 'antd';
 import React from 'react';
 import { LOGISTICS_STATUS_COLORS, LOGISTICS_STATUS_LABELS, type LogisticsStatus } from '../../../../shared/logistics';
@@ -137,6 +138,7 @@ function Overview({ trip, rows, active, onVehicle }: OverviewProps) {
                 </Space>
                 {'invoice_number' in row && <div>Инвойс · {rowText(row, 'invoice_number')}</div>}
                 {declaration ? <div>ДТ · {declaration}</div> : application ? <div>ЗВ · {application}</div> : null}
+                <CargoCount shipmentId={id} runId={active?.id ?? owners[0]?.id} compact />
                 {peers.length > 0 && (
                   <Space wrap size="small">
                     {owners.length > 1 && (

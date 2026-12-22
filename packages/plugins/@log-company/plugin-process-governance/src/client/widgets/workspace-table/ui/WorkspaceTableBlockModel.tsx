@@ -19,6 +19,8 @@ import {
 import { theme } from 'antd';
 import React from 'react';
 import type { WorkspaceRow, WorkspaceTableMeta } from '../../../../shared/workspace';
+import { workspaceRecordIds } from '../../../shared/lib';
+import { WorkspaceCargoProvider } from '../../../shared/ui';
 import { workspaceGroups } from '../model/workspaceGroups';
 import { WorkspaceTableContext } from '../model/WorkspaceTableContext';
 import { WorkspaceTableProjection } from './WorkspaceTableProjection';
@@ -48,27 +50,39 @@ const WorkspaceGroupedTable = observer(
           },
         }}
       >
-        <div className={scope}>
-          <style>{`
+        <WorkspaceCargoProvider
+          host={table}
+          shipmentIds={rows.flatMap((row) => workspaceRecordIds(row.id)?.shipmentId ?? [])}
+        >
+          <div className={scope}>
+            <style>{`
         .${scope} .lc-workspace-layout{display:grid;grid-template-columns:minmax(0,1fr) ${
           selected ? '360px' : ''
         };gap:${token.margin}px;align-items:start;}
         .${scope} .lc-workspace-list{min-width:0;}
         .${scope} .lc-workspace-list th.ant-table-selection-column{padding-inline:0!important;}
         .${scope} .lc-workspace-list td.lc-workspace-trip.ant-table-cell-fix-left{left:0!important;}
-        .${scope} td.lc-workspace-trip{position:relative;background:${
-          token.colorPrimaryBg
-        }!important;box-shadow:inset 3px 0 ${token.colorPrimary};font-size:${
+        .${scope} td.lc-workspace-trip{position:relative;background:${token.colorBgContainer}!important;font-size:${
           token.fontSizeSM
         }px;text-align:center;white-space:normal;line-height:1.55;color:${token.colorTextSecondary};}
         .${scope} td.lc-workspace-trip button{font-weight:600;}
         .${scope} .lc-process-title{display:flex;justify-content:center;align-items:center;}
         .${scope} .lc-process-title button{position:relative;white-space:normal;height:auto;overflow-wrap:anywhere;}
-        .${scope} td.lc-workspace-trip.is-folded{background:${token.colorBgContainer}!important;box-shadow:none;}
+        .${scope} td.lc-workspace-trip.is-selected{background:${
+          token.colorPrimaryBg
+        }!important;box-shadow:inset 3px 0 ${token.colorPrimary};}
         .${scope} .lc-workspace-summary{padding:0!important;}
         .${scope} .lc-workspace-list tr[data-lc-peer]>td:not(.lc-workspace-vehicle):not(.lc-workspace-trip),
         .${scope} .lc-workspace-list td[data-lc-peer]{background:${token.colorPrimaryBg}!important;}
         .${scope} .lc-workspace-list td[data-lc-peer]{box-shadow:inset 3px 0 ${token.colorPrimary};}
+        .${scope} .lc-workspace-list td[data-lc-card]{cursor:pointer;}
+        .${scope} .lc-workspace-list td[data-lc-card]:focus-visible{outline:2px solid ${
+          token.colorPrimary
+        };outline-offset:-2px;}
+        .${scope} .lc-workspace-list td[data-lc-trace="card"]{background:${token.colorPrimaryBg}!important;}
+        .${scope} .lc-workspace-list td[data-lc-trace="reexport"]{background:${token.colorWarningBg}!important;}
+        .${scope} td.lc-workspace-vehicle[data-lc-trace="card"]{box-shadow:inset 3px 0 ${token.colorPrimary};}
+        .${scope} td.lc-workspace-vehicle[data-lc-trace="reexport"]{box-shadow:inset 3px 0 ${token.colorWarning};}
         .${scope} .lc-process-overview{position:absolute;inset:0;cursor:pointer;background:transparent;border:0;}
         .${scope} .lc-process-overview:hover{background:${token.colorFillTertiary};}
         .${scope} td.lc-workspace-vehicle{padding:0!important;white-space:normal;border-right:1px solid ${
@@ -89,6 +103,11 @@ const WorkspaceGroupedTable = observer(
         }px;padding:${token.paddingSM}px ${token.paddingXS}px;cursor:pointer;}
         .${scope} .lc-workspace-run-title{flex:1 1 0;min-width:0;overflow-wrap:anywhere;}
         .${scope} .lc-workspace-run-title a{font-size:${token.fontSize}px;}
+        .${scope} .lc-workspace-reexport{display:block;color:${
+          token.colorTextSecondary
+        };cursor:pointer;background:transparent;
+          border:0;padding:0;white-space:normal;font-size:${token.fontSizeSM}px;}
+        .${scope} .lc-workspace-reexport:hover{color:${token.colorPrimaryText};}
         .${scope} .lc-workspace-transport-icon{font-size:18px;color:${token.colorPrimary};}
         .${scope} .lc-workspace-empty-run{padding:${token.paddingSM}px;color:${token.colorTextTertiary};}
         .${scope} .lc-workspace-sidebar{padding:${token.paddingSM}px;border:1px solid ${
@@ -107,13 +126,14 @@ const WorkspaceGroupedTable = observer(
         .${scope} .ant-collapse-content-box{padding:${token.paddingSM}px!important;}
         @media(max-width:1100px){.${scope} .lc-workspace-layout{grid-template-columns:minmax(0,1fr);}.${scope} .lc-workspace-sidebar{position:static;max-height:none;}}
       `}</style>
-          <div className="lc-workspace-layout">
-            <div className="lc-workspace-list">
-              <FlowModelRenderer model={table as unknown as FlowModel} showFlowSettings={true} />
+            <div className="lc-workspace-layout">
+              <div className="lc-workspace-list">
+                <FlowModelRenderer model={table as unknown as FlowModel} showFlowSettings={true} />
+              </div>
+              {selected && <WorkspaceRunSidebar />}
             </div>
-            {selected && <WorkspaceRunSidebar />}
           </div>
-        </div>
+        </WorkspaceCargoProvider>
       </WorkspaceTableContext.Provider>
     );
   },
@@ -123,7 +143,7 @@ const WorkspaceGroupedTable = observer(
 export class LogisticsWorkspaceTableBlockModel extends BlockModel {
   readonly workspaceState = observable.deep({
     selectedRunId: undefined as string | undefined,
-    selectedView: 'process' as 'vehicle' | 'process',
+    selectedView: 'process' as 'vehicle' | 'process' | 'cargo',
     overviewRequest: undefined as { target: string } | undefined,
   });
   private readonly initialized = new WeakSet<MultiRecordResource>();

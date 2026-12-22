@@ -7,4 +7,5 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+export { ClientProcessTable, ShipmentStatus } from './ui/ClientProcessTable';
 export { LogisticsWorkspaceTableBlockModel } from './ui/WorkspaceTableBlockModel';
