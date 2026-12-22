@@ -11,3 +11,6 @@ export { CargoOrdersBlockModel } from './ui/CargoOrdersBlockModel';
 export { CargoOrderEditorBlockModel } from './ui/CargoOrderEditorBlockModel';
 export { CargoPaymentTotalFieldModel } from './ui/CargoPaymentTotalFieldModel';
 export { CargoShipmentOrders } from './ui/CargoOrders';
+export { CargoWorkspace } from './ui/CargoWorkspace';
+export { ClientProfileValueModel } from './ui/ClientProfileValueModel';
+export { ClientProcessLinksFieldModel, ClientProcessPreviewModel } from './ui/ClientProcessLinksFieldModel';

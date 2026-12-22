@@ -13,11 +13,22 @@ import {
   CargoOrdersBlockModel,
   CargoPaymentTotalFieldModel,
   CargoShipmentOrders,
+  CargoWorkspace,
+  ClientProcessLinksFieldModel,
+  ClientProcessPreviewModel,
+  ClientProfileValueModel,
 } from '../widgets/cargo-orders';
 
 export default class PluginCargoClient extends Plugin {
   async afterAdd() {
-    this.flowEngine.registerModels({ CargoOrdersBlockModel, CargoOrderEditorBlockModel, CargoPaymentTotalFieldModel });
-    this.app.addComponents({ CargoShipmentOrders });
+    this.flowEngine.registerModels({
+      CargoOrdersBlockModel,
+      CargoOrderEditorBlockModel,
+      CargoPaymentTotalFieldModel,
+      ClientProcessLinksFieldModel,
+      ClientProcessPreviewModel,
+      ClientProfileValueModel,
+    });
+    this.app.addComponents({ CargoShipmentOrders, CargoWorkspace });
   }
 }
