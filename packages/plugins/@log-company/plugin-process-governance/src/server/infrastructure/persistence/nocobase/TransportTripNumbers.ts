@@ -118,13 +118,24 @@ export async function synchronizeTripNumbers(
     });
   }
   if (updates.length) {
+    // Older migrations also allocate numbers, before the historical dates have been backfilled.
+    const [schema] = await db.sequelize.query<{ dates: string | null }>(
+      "SELECT to_regclass('logistics_process_dates') AS dates",
+      { transaction, type: QueryTypes.SELECT },
+    );
+    const registerDates = schema.dates
+      ? `, registered AS (
+           INSERT INTO logistics_process_dates(trip_number)
+           SELECT number FROM changes ON CONFLICT (trip_number) DO NOTHING
+         )`
+      : '';
     // Allocate one value for each new component, even when it contains many vehicles.
     await db.sequelize.query(
       `WITH changes AS MATERIALIZED (
        SELECT COALESCE((item->>'number')::integer,nextval('logistics_trip_number_seq')::integer) AS number, item->'runIds' AS ids
        FROM jsonb_array_elements(CAST(:updates AS jsonb)) WITH ORDINALITY AS source(item,ordinal)
        ORDER BY ordinal
-     )
+     )${registerDates}
      INSERT INTO logistics_trip_memberships(transport_run_id,trip_number)
      SELECT id::bigint,number FROM changes CROSS JOIN LATERAL jsonb_array_elements_text(ids) AS run(id)
      ON CONFLICT(transport_run_id) DO UPDATE SET trip_number=excluded.trip_number`,

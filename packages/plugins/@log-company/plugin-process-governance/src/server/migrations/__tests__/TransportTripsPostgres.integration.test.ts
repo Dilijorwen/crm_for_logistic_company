@@ -24,6 +24,7 @@ import ProcessMigration, { processLabels } from '../20261216010000-workspace-pro
 import { creatingProcess, processAnchor } from '../../interfaces/processAnchor';
 import Migration, { vehicleLabelPatch } from '../20261215020000-transport-trips';
 import { registerTransportTripHooks } from '../../interfaces/hooks/TransportTripHooks';
+import ProcessDatesMigration from '../20261221020000-process-dates';
 import ProcessCardMigration from '../20261218010000-process-card-numbers';
 import {
   joinProcess,
@@ -128,6 +129,12 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
       FROM transport_runs run LEFT JOIN transport_run_shipments link ON run.id=link.transport_run_id
       ${WORKSPACE_PROCESS_CARD_JOIN_SQL}
     `);
+    const dates = new ProcessDatesMigration(migrationContext(db));
+    await dates.up();
+    const [history] = await db.sequelize.query(`
+      SELECT d.trip_number FROM logistics_process_dates d
+      JOIN transport_runs r ON r.id=101 WHERE d.trip_number=1 AND d.created_at = r."createdAt"`);
+    expect(history).toEqual([{ trip_number: 1 }]);
     const localNumbers = (...ids: string[]) => db.sequelize.transaction((tx) => readProcessCardNumbers(db, tx, ids));
     expect(await localNumbers('101', '102', '103')).toEqual(
       new Map([
@@ -219,6 +226,11 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
     expect((await numbers()).get('103')).not.toBe(1);
     const afterDetach = (await numbers()).get('103');
     expect(afterDetach).toBeGreaterThan(2);
+    await dates.up();
+    const [registered] = await db.sequelize.query(`
+      SELECT trip_number FROM logistics_process_dates
+      WHERE created_at > NOW() - interval '1 minute' ORDER BY trip_number DESC LIMIT 1`);
+    expect(registered).toEqual([{ trip_number: afterDetach }]);
     await db.sequelize.query('UPDATE transport_runs SET "updatedAt"=NOW() WHERE id=103');
     expect((await page()).rows.map((row) => row.id)).toEqual(['104:20', '102:20', '101:20']);
     await expect(
