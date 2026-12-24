@@ -7,10 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+export { WorkspaceRegistryLayout } from './WorkspaceRegistryLayout';
 export { NativeBlockTemplates, ScopedNativeBlock } from './ScopedNativeBlock';
 export { DecimalInput, formatDecimal } from './DecimalInput';
 export { VehiclePanel, VehicleDocuments } from './VehiclePanel';
 export { transportIcon } from './transportIcon';
+export { ProcessCardSummary } from './ProcessCardSummary';
 export { WorkspaceCargoProvider, useWorkspaceCargo } from './WorkspaceCargo';
 export type { CargoCardDetails, CargoWorkspaceProps, WorkspaceCargoData, WorkspaceCargoOrder } from './WorkspaceCargo';
 export {

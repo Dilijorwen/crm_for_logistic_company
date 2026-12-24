@@ -460,6 +460,33 @@ it('обновляет открытую краткую карточку посл
   expect(panel.queryByText(/Бета/)).toBeNull();
 });
 
+it('сохраняет пустые поля в краткой карточке ТС и скрывает отсутствующие в ответе поля', async () => {
+  const { value, list } = fixture();
+  const response = await list();
+  Object.assign(response.data.data[0], {
+    invoice_number: null,
+    application_number: ' ',
+    declaration_number: null,
+    invoice_value: null,
+    customs_payments_amount: null,
+  });
+  list.mockResolvedValue(response);
+  render(<SidebarFixture value={value} />);
+  const panel = within(screen.getByRole('complementary'));
+  await panel.findByText(/Бета/);
+  // Only one of the two cards has permission to show these fields.
+  expect(panel.getByText('Инвойс · —')).toBeVisible();
+  expect(panel.getByText('ЗВ · —')).toBeVisible();
+  expect(panel.queryByText(/^ДТ ·/)).toBeNull();
+  expect(panel.getByText('Стоимость по инвойсу · —')).toBeVisible();
+  expect(panel.getByText('Таможенные платежи · —')).toBeVisible();
+  fireEvent.click(panel.getByRole('button', { name: 'Краткая карточка ТС · М 582 РТ25' }));
+  expect(panel.getByText('ЗВ · —')).toBeVisible();
+  expect(panel.getByText('Стоимость по инвойсу · —')).toBeVisible();
+  expect(panel.getByText('Таможенные платежи · —')).toBeVisible();
+  expect(panel.queryByText('М 582 РТ25')).toBeNull();
+});
+
 it('показывает в составе все доступные ТС и карточки без повторов и открывает выбранное ТС в редакторе', async () => {
   const { value, list, navigateTo } = fixture();
   const response = await list();
@@ -469,6 +496,8 @@ it('показывает в составе все доступные ТС и к�
     Object.assign(row, {
       transport_type: 'road',
       invoice_number: 'INV-2',
+      invoice_value: row.id.startsWith('990:') ? '685263.41' : 0,
+      customs_payments_amount: row.id.startsWith('990:') ? 2377.07 : '0.00',
       declaration_number: row.id.startsWith('990:') ? ' ' : 'ДЕКЛАРАЦИЯ',
       application_number: row.id.startsWith('990:') ? '112' : '111',
     }),
@@ -490,6 +519,8 @@ it('показывает в составе все доступные ТС и к�
         'declarant_names',
         'declaration_number',
         'application_number',
+        'invoice_value',
+        'customs_payments_amount',
       ]),
     }),
   );
@@ -501,6 +532,10 @@ it('показывает в составе все доступные ТС и к�
   expect(panel.getByText('Общая')).toBeVisible();
   expect(panel.getByText('ДТ · ДЕКЛАРАЦИЯ')).toBeVisible();
   expect(panel.getByText('ЗВ · 112')).toBeVisible();
+  expect(panel.getByText('Стоимость по инвойсу · 685 263,41')).toBeVisible();
+  expect(panel.getByText('Таможенные платежи · 2 377,07 ₽')).toBeVisible();
+  expect(panel.getByText('Стоимость по инвойсу · 0,00')).toBeVisible();
+  expect(panel.getByText('Таможенные платежи · 0,00 ₽')).toBeVisible();
   expect(panel.queryByText(/ЗВ · 111/)).toBeNull();
   fireEvent.click(panel.getByRole('button', { name: 'Краткая карточка ТС · М 582 РТ25' }));
   expect(panel.queryByText(/Альфа/)).toBeNull();

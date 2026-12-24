@@ -1,0 +1,53 @@
+/**
+ * This file is part of the NocoBase (R) project.
+ * Copyright (c) 2020-2024 NocoBase Co., Ltd.
+ * Authors: NocoBase Team.
+ *
+ * This project is dual-licensed under AGPL-3.0 and NocoBase Commercial License.
+ * For more information, please refer to: https://www.nocobase.com/agreement.
+ */
+
+.lc-workspace-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--lc-registry-gap);
+  align-items: start;
+}
+.lc-workspace-layout > .lc-workspace-list {
+  min-width: 0;
+}
+.lc-workspace-layout > .lc-workspace-sidebar {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: var(--lc-registry-inset);
+  border: 1px solid var(--lc-registry-border);
+  border-radius: var(--lc-registry-radius);
+  background: var(--lc-registry-surface);
+  max-height: calc(100vh - 180px);
+  overflow: auto;
+  position: sticky;
+  top: var(--lc-registry-gap);
+}
+.lc-workspace-sidebar-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--lc-registry-inset);
+}
+.lc-workspace-sidebar .lc-workspace-secondary {
+  color: var(--lc-registry-muted);
+  font-size: var(--lc-registry-small);
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1101px) {
+  .lc-workspace-layout:has(> .lc-workspace-sidebar) {
+    grid-template-columns: minmax(0, 1fr) 360px;
+  }
+}
+@media (max-width: 1100px) {
+  .lc-workspace-layout > .lc-workspace-sidebar {
+    position: static;
+    max-height: none;
+    grid-row: 1;
+  }
+}

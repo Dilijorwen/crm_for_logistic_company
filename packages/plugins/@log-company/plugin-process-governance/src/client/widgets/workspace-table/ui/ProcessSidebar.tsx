@@ -9,9 +9,9 @@
 
 import { ArrowLeftOutlined, CloseOutlined, LinkOutlined } from '@ant-design/icons';
 import { CargoCount } from './WorkspaceCargo';
-import { Alert, Button, Card, Empty, Skeleton, Space, Tabs, Tag, Typography, theme } from 'antd';
+import { Alert, Button, Card, Empty, Skeleton, Space, Tabs, Typography, theme } from 'antd';
 import React from 'react';
-import { LOGISTICS_STATUS_COLORS, LOGISTICS_STATUS_LABELS, type LogisticsStatus } from '../../../../shared/logistics';
+import { formatDecimal, ProcessCardSummary } from '../../../shared/ui';
 import { TRANSPORT_TYPE_LABELS, type TransportType } from '../../../../shared/transport';
 import type { WorkspaceProcessVehicle, WorkspaceRow, WorkspaceTrip } from '../../../../shared/workspace';
 import { ScopedNativeBlock } from '../../../features/scoped-native-block';
@@ -53,6 +53,11 @@ function VehicleDetails({ row, trip, id }: { row: WorkspaceRow; trip: WorkspaceT
       ))}
     </Space>
   );
+}
+
+function amount(value: unknown, suffix = '') {
+  const formatted = formatDecimal(typeof value === 'string' ? value.trim() : typeof value === 'number' ? value : null);
+  return formatted ? formatted + suffix : '—';
 }
 
 interface OverviewProps {
@@ -118,26 +123,25 @@ function Overview({ trip, rows, active, onVehicle }: OverviewProps) {
       {[...cards]
         .sort(([a], [b]) => (numberOf(a) ?? Infinity) - (numberOf(b) ?? Infinity))
         .map(([id, row]) => {
-          const status = row.status as LogisticsStatus;
           const owners = vehicles.filter((vehicle) => vehicle.shipmentIds.includes(id));
           const peers = owners.filter((vehicle) => vehicle.id !== active?.id);
-          const declaration = rowText(row, 'declaration_number', '').trim();
-          const application = rowText(row, 'application_number', '').trim();
-          const number = numberOf(id);
           return (
             <Card key={id} size="small">
               <Space direction="vertical" size={4} style={{ width: '100%' }}>
-                <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
-                  <Typography.Text strong>
-                    {number == null ? 'Карточка ДТ' : 'Карточка №' + number}
-                    {row.chinese_client_name ? ' · ' + rowText(row, 'chinese_client_name') : ''}
-                  </Typography.Text>
-                  {status && (
-                    <Tag color={LOGISTICS_STATUS_COLORS[status]}>{LOGISTICS_STATUS_LABELS[status] ?? status}</Tag>
-                  )}
-                </Space>
-                {'invoice_number' in row && <div>Инвойс · {rowText(row, 'invoice_number')}</div>}
-                {declaration ? <div>ДТ · {declaration}</div> : application ? <div>ЗВ · {application}</div> : null}
+                <ProcessCardSummary
+                  processCardNumber={numberOf(id)}
+                  chineseClientName={rowText(row, 'chinese_client_name', '')}
+                  status={row.status}
+                  invoiceNumber={'invoice_number' in row ? rowText(row, 'invoice_number') : undefined}
+                  declarationNumber={rowText(row, 'declaration_number', '')}
+                  applicationNumber={
+                    'application_number' in row ? rowText(row, 'application_number', '').trim() || '—' : undefined
+                  }
+                />
+                {'invoice_value' in row && <div>Стоимость по инвойсу · {amount(row.invoice_value)}</div>}
+                {'customs_payments_amount' in row && (
+                  <div>Таможенные платежи · {amount(row.customs_payments_amount, ' ₽')}</div>
+                )}
                 <CargoCount shipmentId={id} runId={active?.id ?? owners[0]?.id} compact />
                 {peers.length > 0 && (
                   <Space wrap size="small">

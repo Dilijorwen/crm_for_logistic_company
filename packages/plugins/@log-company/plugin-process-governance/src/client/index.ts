@@ -10,9 +10,16 @@
 export { default } from './app/plugin';
 export * from './app/plugin';
 export * from './shared/lib';
-export { DecimalInput, formatDecimal, VehicleDocuments } from './shared/ui';
+export {
+  WorkspaceRegistryLayout,
+  DecimalInput,
+  formatDecimal,
+  ProcessCardSummary,
+  transportIcon,
+  VehicleDocuments,
+} from './shared/ui';
 export type { CargoCardDetails, CargoWorkspaceProps, WorkspaceCargoData, WorkspaceCargoOrder } from './shared/ui';
 export * from './features/change-process-status';
-export { openWorkspaceShipment } from './features/workspace-actions';
+export { openWorkspaceRun, openWorkspaceShipment } from './features/workspace-actions';
 export { ClientProcessTable, ShipmentStatus } from './widgets/workspace-table';
 export type { WorkspaceRow, WorkspaceTrip } from '../shared/workspace';
