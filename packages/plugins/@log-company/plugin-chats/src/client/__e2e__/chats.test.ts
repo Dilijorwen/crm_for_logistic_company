@@ -113,7 +113,8 @@ test.describe('CRM chats', () => {
       buffer: contents,
     });
     await page.getByRole('button', { name: 'Send' }).click();
-    await page.getByText('shipping-note.txt').click({ button: 'right' });
+    const messages = page.getByRole('log', { name: 'Messages' });
+    await messages.getByText('shipping-note.txt', { exact: true }).click({ button: 'right' });
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('menuitem', { name: 'Скачать' }).click(),
