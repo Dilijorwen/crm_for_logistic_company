@@ -145,6 +145,48 @@ describe('Действия с документами из общего файл�
     expect(screen.queryByRole('button', { name: 'Загрузить' })).toBeNull();
   });
 
+  it('после отзыва ВЭД у одной компании не показывает её открытую ветку при возврате из компаний', async () => {
+    let revoked = false;
+    client.request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: {} } };
+      if (url === 'processDocuments:catalogList') {
+        const rows = [
+          { id: '1', title: 'Восток', visibleSections: revoked ? ['contracts'] : ['contracts', 'ved'] },
+          { id: '2', title: 'Север', visibleSections: ['contracts', 'ved'] },
+        ];
+        return { data: { data: rows, meta: { total: rows.length } } };
+      }
+      if (url === 'processDocuments:catalogRunFolders') {
+        const east = { id: '1', title: 'Процесс Востока', items: [{ id: '87', title: 'ТС №87' }] };
+        const north = { id: '2', title: 'Процесс Севера' };
+        return { data: { folders: revoked ? [north] : [east, north] } };
+      }
+      throw new Error(url);
+    });
+    vi.mocked(ProcessDocumentsApi.prototype.list).mockResolvedValue({
+      ...empty,
+      files: [{ id: '51', title: 'Документ Востока.pdf' }],
+    });
+    render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ВЭД' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Процесс Востока' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ТС №87' }));
+    expect(await screen.findByText('Документ Востока.pdf')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Компании' }));
+    await act(async () => {
+      fireEvent.focus(window);
+    });
+    expect(screen.getByText('Документ Востока.pdf')).not.toBeVisible();
+    revoked = true;
+    await act(async () => {
+      fireEvent.focus(window);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'ВЭД' }));
+    expect(await screen.findByRole('button', { name: 'Процесс Севера' })).toBeVisible();
+    expect(screen.queryByText('Документ Востока.pdf')).toBeNull();
+    expect(screen.queryByText('Процесс Востока')).toBeNull();
+  });
+
   it('открывает из общего поиска папку ДТ без доступа к компаниям', async () => {
     const path = [
       { id: '2026', title: '2026' },

@@ -133,6 +133,7 @@ export function CompanyFileWindows({
   const [showVed, setShowVed] = useState(false);
   const [visitedVed, setVisitedVed] = useState(false);
   const [vedAllowed, setVedAllowed] = useState(false);
+  const [vedRevision, setVedRevision] = useState(0);
   const [checking, setChecking] = useState(false);
   const [canManage, setCanManage] = useState(false);
   const [editing, setEditing] = useState<{ company?: CatalogItem }>();
@@ -166,6 +167,7 @@ export function CompanyFileWindows({
   useEffect(() => {
     let current = true;
     let loading = false;
+    let vedAccess: string | undefined;
     async function refresh() {
       if (loading || document.hidden) return;
       loading = true;
@@ -182,7 +184,20 @@ export function CompanyFileWindows({
         }
         if (!current) return;
         const all = Array.from(rows.values());
-        setVedAllowed(!!sections.ved || all.some((row) => row.visibleSections?.includes('ved')));
+        const vedCompanies = all
+          .filter((row) => row.visibleSections?.includes('ved'))
+          .map((row) => String(row.id))
+          .sort();
+        const nextVedAccess = JSON.stringify([!!sections.ved, vedCompanies]);
+        // Скрытая вкладка и переход из поиска сохраняют дерево, пока доступен тот же набор компаний.
+        if (vedAccess !== undefined && vedAccess !== nextVedAccess) {
+          cancelSearch();
+          setLocations(({ ved, ...rest }) => rest);
+          setVisitedCompany((id) => (id === 'ved' ? undefined : id));
+          setVedRevision((value) => value + 1);
+        }
+        vedAccess = nextVedAccess;
+        setVedAllowed(!!sections.ved || vedCompanies.length > 0);
         const next = all.filter(hasCompanyFiles);
         setCompanies((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
         setError(undefined);
@@ -202,7 +217,7 @@ export function CompanyFileWindows({
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [catalog, documents, revision, readOnly]);
+  }, [catalog, documents, revision, readOnly, cancelSearch]);
 
   function changeQuery(value: string) {
     navigation.cancel();
@@ -389,7 +404,7 @@ export function CompanyFileWindows({
                     location: locations.ved,
                   }}
                 >
-                  <React.Fragment key={JSON.stringify([revision, locations.ved?.revision])}>
+                  <React.Fragment key={JSON.stringify([revision, vedRevision, locations.ved?.revision])}>
                     {renderVed()}
                   </React.Fragment>
                 </CompanyWindowContext.Provider>
@@ -403,7 +418,7 @@ export function CompanyFileWindows({
           {!!query && (
             <div hidden={!searching}>
               <CatalogFileSearchResults
-                key={JSON.stringify([query, revision, filesRevision])}
+                key={JSON.stringify([query, revision, vedRevision, filesRevision])}
                 request={{ query, path: [], includeFolders: true }}
                 companies={companies}
                 api={documents}
