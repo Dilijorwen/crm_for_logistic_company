@@ -17,6 +17,7 @@ import {
   isSharedDocumentKey,
   sharedDocumentKey,
   type DocumentShare,
+  type RegisterFolderRollback,
   type SharedEntryChange,
 } from './ports/DocumentShare';
 import type { ApplicationLogger, IdentifierGenerator } from './ports/DocumentStorage';
@@ -58,10 +59,15 @@ export class SharedProcessDocuments {
     return scope.mode !== 'draft';
   }
 
-  async ensureFolder(scope: DocumentScope, folderId: string, transaction?: TransactionContext) {
+  async ensureFolder(
+    scope: DocumentScope,
+    folderId: string,
+    transaction?: TransactionContext,
+    onRollback?: RegisterFolderRollback,
+  ) {
     if (!this.supports(scope)) return;
     const path = await this.path(scope, folderId, transaction);
-    if (!(await this.share.ensureFolder(path, this.canCreate(scope, folderId, transaction)))) {
+    if (!(await this.share.ensureFolder(path, this.canCreate(scope, folderId, transaction), onRollback))) {
       throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
     }
   }

@@ -14,6 +14,14 @@ export interface FormDocumentReceipt {
   expires: number;
 }
 
+export type FormTransactionStatus = 'committed' | 'aborted' | 'unknown';
+
+export interface FormTransactionCheck {
+  transactionId: string;
+  readStatus(): Promise<FormTransactionStatus>;
+}
+
 export interface FormDocumentReceipts {
+  watch(transaction: TransactionContext): Promise<FormTransactionCheck>;
   claim(receipts: readonly FormDocumentReceipt[], transaction: TransactionContext): Promise<void>;
 }

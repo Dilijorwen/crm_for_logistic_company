@@ -15,15 +15,21 @@ export interface SharedDocumentFile {
 }
 
 export interface SharedEntryChange {
+  readonly recoveryId?: string;
   rollback(): Promise<void>;
   commit(): Promise<void>;
 }
 
 export type CanCreateFolder = (firstMissingSegment: number) => Promise<boolean>;
+export type RegisterFolderRollback = (cleanup: () => Promise<void>) => void;
 
 export interface DocumentShare {
   list(folder: readonly string[]): Promise<{ exists: boolean; files: SharedDocumentFile[]; present: string[] }>;
-  ensureFolder(folder: readonly string[], canCreate: CanCreateFolder): Promise<boolean>;
+  ensureFolder(
+    folder: readonly string[],
+    canCreate: CanCreateFolder,
+    onRollback?: RegisterFolderRollback,
+  ): Promise<boolean>;
   store(path: readonly string[], source: string, canCreate: CanCreateFolder): Promise<() => Promise<void>>;
   open(
     path: readonly string[],

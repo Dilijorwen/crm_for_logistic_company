@@ -243,18 +243,14 @@ export class ProcessDocumentsModule {
           resource === 'permit_documents' ? 'permits' : resource === 'contracts' ? 'contracts' : 'corporate';
         await access.assertAttachmentSection(section, recordId, 'write', actor);
       },
-      async (target, actor, transaction, onRollback) => {
+      async (target, actor, transaction, recordChange) => {
         const { collection, recordId, field, attachmentId } = target;
         if (collection === 'our_companies' || collection === 'shipments' || collection === 'transport_runs') {
           const form: FormRemovalContext = {
             collection,
             recordId,
             transaction,
-            recordChange: (change) => {
-              if (!change || !shared) return;
-              onRollback(() => shared.finishChange(change, 'rollback'));
-              transaction.afterCommit(() => shared.finishChange(change, 'commit'));
-            },
+            recordChange,
           };
           const { deletionVersion } = target;
           if (field === 'folder')
@@ -273,6 +269,7 @@ export class ProcessDocumentsModule {
         }
         await actions.deleteAttachment.execute(target, actor, transaction);
       },
+      logger,
     ).register();
     new ProcessDocumentsHooks(
       this.plugin,

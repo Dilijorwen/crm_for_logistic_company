@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile, truncate } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -113,6 +113,24 @@ describe('MountedDocumentShare', () => {
     await writeFile(join(root, ...path), 'Новая версия из Проводника');
     await undoReupload();
     expect(await readFile(join(root, ...path), 'utf8')).toBe('Новая версия из Проводника');
+  });
+
+  it('при откате папки сохраняет существующие, подменённые и занятые каталоги', async () => {
+    const { root, share } = await fixture();
+    await writeFile(join(root, '.crm-smb-share'), '');
+    const parent = ['Поставки', '42'];
+    const path = join(root, ...parent);
+    await mkdir(join(path, 'Старая'), { recursive: true });
+    const cleanups: Array<() => Promise<void>> = [];
+    for (const name of ['Старая', 'Новая', 'Занятая', 'Подменённая']) {
+      await share.ensureFolder([...parent, name], async () => true, (cleanup) => cleanups.push(cleanup));
+    }
+    await writeFile(join(path, 'Занятая', 'Другой.txt'), 'Из Проводника');
+    await rename(join(path, 'Подменённая'), join(path, 'Перенесённая'));
+    await mkdir(join(path, 'Подменённая'));
+    for (const cleanup of cleanups.reverse()) await cleanup();
+    expect((await readdir(path)).sort()).toEqual(['Занятая', 'Перенесённая', 'Подменённая', 'Старая']);
+    expect(await readFile(join(path, 'Занятая', 'Другой.txt'), 'utf8')).toBe('Из Проводника');
   });
 
   it('повторно принимает идентичную копию, сохраняя файл при откате и при конфликте версий', async () => {

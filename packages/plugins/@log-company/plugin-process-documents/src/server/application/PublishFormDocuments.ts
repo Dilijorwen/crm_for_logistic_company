@@ -103,7 +103,8 @@ export class PublishFormDocuments {
           throw new ProcessDocumentsError('FORM_DRAFT_BUSY', 'У компании найдено несколько папок «По запросу».');
         }
         const requestFolder =
-          matches[0] ?? (await this.folders.create(scope, companyRequestFolderTitle, null, actor, transaction));
+          matches[0] ??
+          (await this.folders.create(scope, companyRequestFolderTitle, null, actor, transaction, outer.onRollback));
         await this.upload.assertDestination({ ...destination, folderId: requestFolder.id }, transaction);
         const type = companyRequestFolderTypes[resource];
         const typedFolders = (await this.repository.listFolders(scope, requestFolder.id, transaction)).filter(
@@ -113,7 +114,8 @@ export class PublishFormDocuments {
           throw new ProcessDocumentsError('FORM_DRAFT_BUSY', `У компании найдено несколько папок «${type}».`);
         }
         destination.folderId = (
-          typedFolders[0] ?? (await this.folders.create(scope, type, requestFolder.id, actor, transaction))
+          typedFolders[0] ??
+          (await this.folders.create(scope, type, requestFolder.id, actor, transaction, outer.onRollback))
         ).id;
         break;
       }

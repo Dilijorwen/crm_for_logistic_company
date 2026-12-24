@@ -114,6 +114,17 @@
 Нажмите «Отменить удаление», проверьте обновлённый список и повторите выбор. Добавленные в черновик файлы сохранятся.
 При удалении родительской папки повторно выбирать вложенные файлы не требуется.
 
+С версии `2.0.156` при сохранении формы CRM проверяет исход транзакции на основном сервере PostgreSQL 16
+через `pg_current_xact_id()` и `pg_xact_status()`. Сервер удаляет временную копию сетевого документа
+только после подтверждения записи. При откате он отменяет загрузки в обратном порядке и возвращает оригиналы.
+Если на прежнем месте уже появился другой файл, CRM оставляет его на месте и сохраняет оригинал отдельно.
+Вложенные транзакции Sequelize с `SAVEPOINT` отклоняются до изменения файлов.
+
+Если результат сохранения неизвестен, форма возвращает код 503. Перед повторной отправкой обновите карточку
+и проверьте документы. Для сверки администратор найдёт в журнале `transactionId` и имена служебных каталогов
+`recoveryIds` (при конфликте восстановления — `recoveryId`). Сначала скопируйте оставшиеся на SMB
+`.crm-change-*/entry`, затем сопоставьте их с записями в CRM. Сохраните обе версии при совпадении имён.
+
 Удаление из черновика поставки и привязка файлов к поставке используют общую блокировку.
 Если поставка уже сохранена, старый запрос удаления отклоняется. Удалять такой файл нужно из самой поставки.
 
@@ -287,7 +298,7 @@ yarn tar @log-company/plugin-file-storage @log-company/plugin-process-governance
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.63.tgz
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-governance-2.0.184.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.155.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.156.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```

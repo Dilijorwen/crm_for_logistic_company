@@ -15,6 +15,7 @@ import {
 } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { DocumentScope } from '../domain/documents/DocumentScope';
+import type { RegisterFolderRollback } from './ports/DocumentShare';
 import type { IdentifierGenerator } from './ports/DocumentStorage';
 import type {
   DocumentActor,
@@ -56,6 +57,7 @@ export class DocumentFolderService {
     parentFolderId: string | null,
     actor: DocumentActor,
     transaction?: TransactionContext,
+    onRollback?: RegisterFolderRollback,
   ): Promise<DocumentFolderRecord> {
     const parent = await this.scopeService.requireFolder(parentFolderId, scope, transaction);
     if (transaction && scope.mode === 'company' && scope.companyArea === 'company') {
@@ -92,7 +94,7 @@ export class DocumentFolderService {
       },
       transaction,
     );
-    await this.shared?.ensureFolder(scope, folder.id, transaction);
+    await this.shared?.ensureFolder(scope, folder.id, transaction, onRollback);
     return folder;
   }
 
@@ -103,6 +105,7 @@ export class DocumentFolderService {
     actor: DocumentActor,
     cache: Map<string, string>,
     transaction?: TransactionContext,
+    onRollback?: RegisterFolderRollback,
   ): Promise<{ folderId: string | null; created: DocumentFolderRecord[] }> {
     let currentParentId = parentFolderId;
     const created: DocumentFolderRecord[] = [];
@@ -135,7 +138,7 @@ export class DocumentFolderService {
         }
       }
 
-      const folder = await this.create(scope, folderName, currentParentId, actor, transaction);
+      const folder = await this.create(scope, folderName, currentParentId, actor, transaction, onRollback);
       created.push(folder);
       currentParentId = folder.id;
       cache.set(cacheKey, currentParentId);

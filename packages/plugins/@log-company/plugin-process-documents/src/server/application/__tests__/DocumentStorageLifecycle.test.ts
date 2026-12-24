@@ -22,6 +22,7 @@ import { DocumentDeletionVersions } from '../DocumentDeletionVersions';
 import { GetProcessDocumentFolderDeleteSummary } from '../GetProcessDocumentFolderDeleteSummary';
 import { DocumentFolderService } from '../DocumentFolderService';
 import { DocumentScopeService } from '../DocumentScopeService';
+import { FormDocumentChanges } from '../FormDocumentChanges';
 import { ListProcessDocuments } from '../ListProcessDocuments';
 import { RenameProcessDocumentEntry } from '../RenameProcessDocumentEntry';
 import { SharedProcessDocuments } from '../SharedProcessDocuments';
@@ -352,6 +353,47 @@ describe('document storage lifecycle', () => {
       await pending[0].rollback();
       expect((await stat(path)).mtime.getTime()).toBe(modified);
       expect(await readFile(path, 'utf8')).toBe('CRM');
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it('возвращает исходную папку, если в отменённой форме её заменили одноимённой папкой', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-form-replace-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), '');
+      const source = join(root, 'test.txt');
+      await writeFile(source, 'old');
+      const deps = dependencies(new MountedDocumentShare(root));
+      const owner = { shipmentId: '42', draftToken: null, folderId: null, actor };
+      const file = { path: source, originalName: 'Акты/Документ.txt', mimeType: 'text/plain', size: 3 };
+      const { folders } = await deps.upload.execute({ ...owner, files: [file] });
+      const folder = { folderId: folders[0].id, draftToken: null, actor };
+      const { deletionVersion } = await deps.summary.execute(folder);
+      const transaction = {};
+      const logger = { error: vi.fn(), warn: vi.fn() };
+      const changes = new FormDocumentChanges(
+        { claim: vi.fn(), watch: async () => ({ transactionId: '23', readStatus: async () => 'aborted' }) },
+        logger,
+      );
+      await changes.watch(transaction);
+      await deps.deleteFolder.execute(
+        { ...folder, deletionVersion },
+        { collection: 'shipments', recordId: '42', transaction, recordChange: changes.recordChange },
+      );
+      await writeFile(source, 'new');
+      await deps.upload.execute(
+        { ...owner, emptyFolders: ['Акты/Новая'], files: [file] },
+        { transaction, onRollback: changes.onRollback },
+      );
+      const parent = join(root, 'Поставки', '42');
+      const original = join(parent, 'Акты', 'Документ.txt');
+      expect(await readFile(original, 'utf8')).toBe('new');
+      await changes.finish();
+      expect(await readFile(original, 'utf8')).toBe('old');
+      expect(await readdir(parent)).toEqual(['Акты']);
+      expect(await readdir(join(parent, 'Акты'))).toEqual(['Документ.txt']);
+      expect(logger.error).not.toHaveBeenCalled();
     } finally {
       await rm(root, { force: true, recursive: true });
     }
@@ -807,7 +849,7 @@ describe('document storage lifecycle', () => {
       '/tmp/upload.txt',
       expect.any(Function),
     );
-    expect(ensureFolder).toHaveBeenCalledWith(['Поставки', '42', 'Акты'], expect.any(Function));
+    expect(ensureFolder).toHaveBeenCalledWith(['Поставки', '42', 'Акты'], expect.any(Function), undefined);
     expect(deps.storedKeys.size).toBe(0);
     snapshot.push({ title: 'Второй.txt', size: 5, updatedAt: new Date(), mimeType: 'text/plain' });
     const listed = await deps.list.execute({ ...input, folderId: folders[0].id });

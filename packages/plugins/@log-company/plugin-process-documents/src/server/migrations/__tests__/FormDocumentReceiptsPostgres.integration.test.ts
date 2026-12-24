@@ -51,6 +51,30 @@ describe.runIf(run)('использование токенов черновик�
     await database?.close();
   });
 
+  it('различает незавершённую, отменённую и подтверждённую транзакции на основном сервере', async () => {
+    const first = await database.sequelize.transaction();
+    let firstCheck: Awaited<ReturnType<typeof receipts.watch>>;
+    try {
+      firstCheck = await receipts.watch(first);
+      expect(await firstCheck.readStatus()).toBe('unknown');
+    } finally {
+      await first.rollback();
+    }
+    expect(await firstCheck.readStatus()).toBe('aborted');
+    const secondCheck = await database.sequelize.transaction((transaction) => receipts.watch(transaction));
+    expect(secondCheck.transactionId).not.toBe(firstCheck.transactionId);
+    expect(await secondCheck.readStatus()).toBe('committed');
+    expect(await firstCheck.readStatus()).toBe('aborted');
+  });
+
+  it('отклоняет SAVEPOINT до изменения файлов, так как его откат не отменяет внешнюю транзакцию', async () => {
+    await database.sequelize.transaction(async (parent) => {
+      await expect(
+        database.sequelize.transaction({ transaction: parent }, (nested) => receipts.watch(nested)),
+      ).rejects.toMatchObject({ code: 'FORM_DRAFT_BUSY' });
+    });
+  });
+
   it('повторно разрешает только несохранённый черновик после отката', async () => {
     const entries = [randomUUID(), randomUUID()].map((token) => ({ token, expires: Date.now() + 60_000 }));
     await expect(

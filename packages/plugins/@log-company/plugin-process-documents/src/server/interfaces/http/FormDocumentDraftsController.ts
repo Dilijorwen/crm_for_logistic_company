@@ -25,8 +25,10 @@ import {
 } from '../../../contracts/processDocuments';
 import type { FormDocumentSaveTarget } from '../../../contracts/processDocuments';
 import type { DocumentActor } from '../../application/ports/ProcessDocumentsRepository';
+import type { ApplicationLogger } from '../../application/ports/DocumentStorage';
 import type { FormDocumentReceipts } from '../../application/ports/FormDocumentReceipts';
-import type { DocumentScopeService } from '../../application/DocumentScopeService';
+import type { DocumentScopeService, FormRemovalContext } from '../../application/DocumentScopeService';
+import { FormDocumentChanges } from '../../application/FormDocumentChanges';
 import type { PublishFormDocuments } from '../../application/PublishFormDocuments';
 import { inspectDocumentUploads, type UploadedFile } from './documentUploads';
 import { assertSafeUploadName } from '../../domain/documents/DocumentName';
@@ -41,7 +43,7 @@ import {
 const RESOURCE = 'processDocumentDrafts';
 const tokenPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 type UploadContext = Context & { files?: UploadedFile[] };
-type HookTransaction = Transaction & { id: string };
+type FormDraftBatch = ReturnType<TemporaryDocumentDrafts['acquire']>;
 const captureWorkspaceShipment = Symbol('captureWorkspaceShipment');
 const permitDraft = Symbol.for('log-company.permit-documents.verified-draft');
 type WorkspaceDraftContext = Context & { [captureWorkspaceShipment]?: (tokens: unknown[], id: string) => void };
@@ -87,7 +89,7 @@ function formRemovals(header: string, form: FormDocumentSaveTarget) {
   });
 }
 
-type CommitDraft = (recordId: string, transaction: HookTransaction) => Promise<void>;
+type CommitDraft = (recordId: string, transaction: Transaction) => Promise<void>;
 
 export class FormDocumentDraftsController {
   private readonly workspaceCommits = new WeakMap<Context, CommitDraft>();
@@ -104,9 +106,10 @@ export class FormDocumentDraftsController {
     private readonly removeDocument: (
       target: ReturnType<typeof formRemovals>[number],
       actor: DocumentActor,
-      transaction: HookTransaction,
-      onRollback: (cleanup: () => Promise<void>) => void,
+      transaction: Transaction,
+      recordChange: FormRemovalContext['recordChange'],
     ) => Promise<void>,
+    private readonly logger: ApplicationLogger,
   ) {}
 
   register(): void {
@@ -314,9 +317,10 @@ export class FormDocumentDraftsController {
         index: number;
         resource: 'transport_runs' | 'shipments';
         key: string;
-        batch: ReturnType<TemporaryDocumentDrafts['acquire']>;
+        batch: FormDraftBatch;
       }> = [];
       let runIndex = 0;
+      const changes = new FormDocumentChanges(this.receipts, this.logger);
       let saved = false;
       context[captureWorkspaceShipment] = (tokens, id) => ids.set(this.tokens(tokens).join(','), id);
       try {
@@ -334,6 +338,7 @@ export class FormDocumentDraftsController {
           const current = batches.filter((item) => item.index === runIndex);
           runIndex += 1;
           if (!current.length) return;
+          await changes.watch(transaction);
           await this.receipts.claim(
             current.flatMap(({ batch }) => batch.receipts),
             transaction,
@@ -350,30 +355,28 @@ export class FormDocumentDraftsController {
                   ...destination,
                   actor: { ...actor, creatingOwner: { resource, recordId: id } },
                 },
-                {
-                  transaction,
-                  onRollback: (cleanup) => this.plugin.db.once(`transactionRollback:${transaction.id}`, cleanup),
-                },
+                { transaction, onRollback: changes.onRollback },
               );
             }
           }
-          transaction.afterCommit(() => {
-            saved = true;
-          });
         });
         if (multiple) await next();
-        else await this.publishOnSave(context, next);
-        if ((!saved || runIndex !== runs.length) && context.status < 400)
-          context.throw(409, 'Не удалось сохранить черновики документов.');
+        else await this.publishOnSave(context, next, changes);
       } finally {
         this.workspaceCommits.delete(context);
         delete context[captureWorkspaceShipment];
-        await Promise.all(batches.map(({ batch }) => batch.release(saved)));
+        saved = await this.finishSave(
+          context,
+          changes,
+          batches.map(({ batch }) => batch),
+        );
       }
+      if ((!saved || runIndex !== runs.length) && context.status < 400)
+        context.throw(409, 'Не удалось сохранить черновики документов.');
     });
   }
 
-  private async publishOnSave(context: Context, next: Next): Promise<void> {
+  private async publishOnSave(context: Context, next: Next, workspaceChanges?: FormDocumentChanges): Promise<void> {
     const header = context.get(FORM_DOCUMENT_DRAFT_HEADER);
     const removalHeader = context.get(FORM_DOCUMENT_REMOVALS_HEADER);
     const action = context.action;
@@ -394,22 +397,16 @@ export class FormDocumentDraftsController {
       const batch = header ? this.drafts.acquire(this.tokens(header.split(',')), actor.userId, form) : undefined;
       const state = context.state as { [permitDraft]?: string | null };
       this.ensureHook(form.resource);
+      const changes = workspaceChanges ?? new FormDocumentChanges(this.receipts, this.logger);
       let saved = false;
       let published = false;
       this.commits.set(context, async (recordId, transaction) => {
         if (published || (form.recordId !== null && form.recordId !== recordId))
           throw new ProcessDocumentsError('FORM_DRAFT_BUSY', 'Загрузка поддерживается для одной записи.');
         published = true;
+        await changes.watch(transaction);
         if (batch) await this.receipts.claim(batch.receipts, transaction);
-        // Restore the old network files only after undoing replacement uploads and parent folder removals.
-        const undo: Array<() => Promise<void>> = [];
-        const onRollback = (cleanup: () => Promise<void>) => {
-          undo.push(cleanup);
-        };
-        this.plugin.db.once(`transactionRollback:${transaction.id}`, async () => {
-          for (const cleanup of undo.reverse()) await cleanup();
-        });
-        for (const file of removals) await this.removeDocument(file, actor, transaction, onRollback);
+        for (const file of removals) await this.removeDocument(file, actor, transaction, changes.recordChange);
         for (const destination of batch?.destinations ?? []) {
           await this.publish.execute(
             {
@@ -419,27 +416,35 @@ export class FormDocumentDraftsController {
               actor:
                 form.recordId === null ? { ...actor, creatingOwner: { resource: form.resource, recordId } } : actor,
             },
-            { transaction, onRollback },
+            { transaction, onRollback: changes.onRollback },
           );
         }
-        transaction.afterCommit(() => {
-          saved = true;
-        });
       });
       try {
         if (form.resource === 'permit_documents' && batch?.destinations.some(({ files }) => files.length > 0)) {
           state[permitDraft] = form.recordId;
         }
         await next();
-        if (!saved && context.status < 400) {
-          context.throw(409, 'Файлы не сохранены. Проверьте, что блок подключён к штатной форме одной записи.');
-        }
       } finally {
         delete state[permitDraft];
         this.commits.delete(context);
-        await batch?.release(saved);
+        saved = await this.finishSave(context, changes, batch ? [batch] : []);
       }
+      if ((!published || !saved) && context.status < 400)
+        context.throw(409, 'Файлы не сохранены. Проверьте, что блок подключён к штатной форме одной записи.');
     });
+  }
+
+  private async finishSave(context: Context, changes: FormDocumentChanges, batches: FormDraftBatch[]) {
+    const status = await changes.finish();
+    const saved = status === 'committed';
+    await Promise.all(batches.map((batch) => batch.release(saved)));
+    if (status === 'unknown')
+      context.throw(
+        503,
+        'Не удалось подтвердить сохранение документов. Проверьте карточку и обратитесь к администратору.',
+      );
+    return saved;
   }
 
   private ensureHook(resource: string): void {
@@ -449,7 +454,7 @@ export class FormDocumentDraftsController {
       record: { get(key: string): unknown },
       options: {
         context?: Context;
-        transaction?: HookTransaction;
+        transaction?: Transaction;
       },
     ) => {
       if (!options.context) return;

@@ -8,7 +8,7 @@
  */
 
 import { createHash, type Hash } from 'node:crypto';
-import { constants, createWriteStream } from 'node:fs';
+import { constants, createWriteStream, type Stats } from 'node:fs';
 import {
   copyFile,
   lstat,
@@ -25,13 +25,14 @@ import {
   utimes,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { inspectUpload, InvalidUploadError } from '@log-company/plugin-file-storage';
 import { documentTransfer } from './documentTransfer';
 import type {
   CanCreateFolder,
   DocumentShare,
+  RegisterFolderRollback,
   SharedDocumentFile,
   SharedEntryChange,
 } from '../../application/ports/DocumentShare';
@@ -109,8 +110,12 @@ export class MountedDocumentShare implements DocumentShare {
     });
   }
 
-  async ensureFolder(segments: readonly string[], canCreate: CanCreateFolder): Promise<boolean> {
-    return !!(await this.run(() => this.directory(segments, canCreate)));
+  async ensureFolder(
+    segments: readonly string[],
+    canCreate: CanCreateFolder,
+    onRollback?: RegisterFolderRollback,
+  ): Promise<boolean> {
+    return !!(await this.run(() => this.directory(segments, canCreate, onRollback)));
   }
 
   async store(
@@ -347,7 +352,7 @@ export class MountedDocumentShare implements DocumentShare {
       } else await this.moveFolder(stagedPath, original);
       await commit();
     };
-    return { parent, original, stagedPath, entry, rollback, commit };
+    return { parent, original, stagedPath, entry, rollback, commit, recoveryId: basename(temporary) };
   }
 
   private async moveFolder(source: string, destination: string) {
@@ -394,7 +399,11 @@ export class MountedDocumentShare implements DocumentShare {
     }
   }
 
-  private async directory(segments: readonly string[], mode: CanCreateFolder | 'optional'): Promise<string | null> {
+  private async directory(
+    segments: readonly string[],
+    mode: CanCreateFolder | 'optional',
+    onRollback?: RegisterFolderRollback,
+  ): Promise<string | null> {
     this.validate(segments);
     let path = await realpath(this.mount);
     const markerPath = join(path, marker);
@@ -423,20 +432,43 @@ export class MountedDocumentShare implements DocumentShare {
         if (errorCode(error) === 'ENOENT') return null;
         throw error;
       });
+      let created = false;
       if (!stat) {
         if (mode === 'optional' || (!creating && !(await mode(index)))) return null;
         creating = true;
-        await mkdir(path).catch((error: unknown) => {
+        try {
+          await mkdir(path);
+          created = true;
+        } catch (error) {
           if (errorCode(error) !== 'EEXIST') throw error;
-        });
+        }
         stat = await lstat(path);
       }
       if (!stat.isDirectory() || (await realpath(path)) !== path) throw unavailable();
       if (!(await readdir(parent)).includes(segment)) {
         throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке уже есть каталог с таким именем.');
       }
+      if (created && onRollback && index === segments.length - 1) {
+        const original = stat;
+        onRollback(() => this.rollbackFolderCreation(segments, original));
+      }
     }
     return path;
+  }
+
+  private rollbackFolderCreation(segments: readonly string[], original: Stats) {
+    return this.run(async () => {
+      const directory = await this.directory(segments, 'optional');
+      if (!directory) return;
+      const current = await lstat(directory);
+      if (current.dev !== original.dev || current.ino !== original.ino || current.birthtimeMs !== original.birthtimeMs) {
+        return;
+      }
+      // rmdir refuses a non-empty directory even if another user writes a file during rollback.
+      await rmdir(directory).catch((error: unknown) => {
+        if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(errorCode(error) ?? '')) throw error;
+      });
+    });
   }
 
   private async run<T>(operation: () => Promise<T>): Promise<T> {

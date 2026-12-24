@@ -31,7 +31,8 @@ describe('Сохранение записи с временными докуме
   let stageMultipart: (context: Context, next: Next) => Promise<void>;
   let editFile: typeof stageMultipart;
   const upload = { execute: vi.fn() };
-  const receipts = { claim: vi.fn() };
+  const receipts = { claim: vi.fn(), watch: vi.fn() };
+  const logger = { error: vi.fn(), warn: vi.fn() };
   const removeAttachment = vi.fn();
   const scopes = { assertShipmentFormAccess: vi.fn(), assertRunFormAccess: vi.fn() };
   let shipmentPermissions: typeof stageMultipart;
@@ -39,6 +40,11 @@ describe('Сохранение записи с временными докуме
   beforeEach(async () => {
     upload.execute.mockReset();
     receipts.claim.mockReset();
+    receipts.watch.mockReset().mockImplementation(async (transaction: { finished?: string }) => ({
+      transactionId: '23',
+      readStatus: async () => (transaction.finished === 'commit' ? 'committed' : 'aborted'),
+    }));
+    logger.error.mockReset();
     removeAttachment.mockReset();
     scopes.assertShipmentFormAccess.mockReset();
     scopes.assertRunFormAccess.mockReset();
@@ -84,6 +90,7 @@ describe('Сохранение записи с временными докуме
       receipts,
       vi.fn(),
       removeAttachment,
+      logger,
     ).register();
   });
 
@@ -144,8 +151,8 @@ describe('Сохранение записи с временными докуме
       await expect(submit(header)).rejects.toMatchObject({ status: 403 });
       expect((await records.findOne()).get('title')).toBe('Исходное');
       const committed = vi.fn();
-      removeAttachment.mockImplementationOnce(async (_target, _actor, transaction) => {
-        transaction.afterCommit(committed);
+      removeAttachment.mockImplementationOnce(async (_target, _actor, _transaction, recordChange) => {
+        recordChange({ rollback: vi.fn(), commit: committed });
       });
       await submit(header);
       expect(removeAttachment).toHaveBeenCalledTimes(2);
@@ -194,9 +201,12 @@ describe('Сохранение записи с временными докуме
       expect(removeAttachment.mock.calls[0][2]).toBe(removeAttachment.mock.calls[1][2]);
 
       const restored: string[] = [];
-      removeAttachment.mockImplementation(async ({ field }, _actor, _transaction, onRollback) => {
-        onRollback(async () => {
-          restored.push(field);
+      removeAttachment.mockImplementation(async ({ field }, _actor, _transaction, recordChange) => {
+        recordChange({
+          rollback: async () => {
+            restored.push(field);
+          },
+          commit: vi.fn(),
         });
         if (field === 'folder') throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет права');
       });
@@ -506,6 +516,41 @@ describe('Сохранение записи с временными докуме
     expect(await readdir(root)).toEqual([]);
   });
 
+  it('при отмене общей формы ТС и поставки проверяет транзакцию и возвращает каждое вложение один раз', async () => {
+    const run = await stage(null, 'transport_runs');
+    const card = await stage();
+    const request = context(run.token);
+    request.action.resourceName = 'transport_runs';
+    request.action.params.values = { shipments: [{ title: 'Поставка', _workspaceShipmentDocuments: [card.token] }] };
+    const status = vi.fn(async () => 'aborted');
+    receipts.watch.mockResolvedValueOnce({ transactionId: '23', readStatus: status });
+    const undo: string[] = [];
+    upload.execute.mockImplementation(async ({ resource }, { onRollback }) => {
+      onRollback(async () => {
+        undo.push(resource);
+        if (resource === 'transport_runs') throw new Error('test cleanup failure');
+      });
+    });
+    await expect(
+      save(request, () =>
+        db.sequelize.transaction(async (transaction) => {
+          await db.getRepository('transport_runs').create({
+            values: request.action.params.values,
+            context: request,
+            updateAssociationValues: ['shipments'],
+            transaction,
+          });
+          throw new Error('Отмена сохранения');
+        }),
+      ),
+    ).rejects.toThrow('Отмена сохранения');
+    expect(receipts.watch).toHaveBeenCalledOnce();
+    expect(status).toHaveBeenCalledOnce();
+    expect(undo).toEqual(['transport_runs', 'shipments']);
+    expect(logger.error).toHaveBeenCalledOnce();
+    expect(await readdir(root)).toHaveLength(2);
+  });
+
   it('откатывает машину и поставки при сбое публикации черновика', async () => {
     const first = await stage();
     const second = await stage();
@@ -562,6 +607,66 @@ describe('Сохранение записи с временными докуме
     );
     expect(await db.getRepository('published_documents').count()).toBe(1);
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it.each(['unknown', 'offline', 'lost-commit'])(
+    'сохраняет обе копии при неопределённом исходе транзакции (%s)',
+    async (mode) => {
+      const records = db.getRepository('shipments');
+      await records.create({ values: { id: 7, title: 'Карточка' } });
+      const batch = await stage('7');
+      const deferred = { rollback: vi.fn(), commit: vi.fn() };
+      const undoUpload = vi.fn();
+      receipts.watch.mockResolvedValueOnce({
+        transactionId: '23',
+        readStatus: async () => {
+          if (mode !== 'unknown') throw new Error('test database unavailable');
+          return 'unknown';
+        },
+      });
+      removeAttachment.mockImplementationOnce(async (_target, _actor, _transaction, recordChange) =>
+        recordChange(deferred),
+      );
+      upload.execute.mockImplementationOnce(async (_input, { onRollback }) => onRollback(undoUpload));
+      const request = context(batch.token, '7');
+      const get = request.get;
+      request.get = (name: string) =>
+        name === FORM_DOCUMENT_REMOVALS_HEADER ? 'shipments,7,file:12:' + 'a'.repeat(64) : get(name);
+      await expect(
+        save(request, async () => {
+          await records.update({ filterByTk: 7, values: { title: 'Изменено' }, context: request });
+          if (mode === 'lost-commit') throw new Error('test COMMIT connection lost');
+        }),
+      ).rejects.toMatchObject({ status: 503 });
+      expect(deferred.commit).not.toHaveBeenCalled();
+      expect(deferred.rollback).not.toHaveBeenCalled();
+      expect(undoUpload).not.toHaveBeenCalled();
+      expect(logger.error).toHaveBeenCalledOnce();
+      const retained = drafts.acquire([batch.token], '1', { resource: 'shipments', recordId: '7' });
+      expect(retained.destinations[0].files).toHaveLength(1);
+      await retained.release(false);
+    },
+  );
+
+  it('сохраняет результат транзакции, если уже после записи вернулась ошибка HTTP', async () => {
+    const records = db.getRepository('shipments');
+    await records.create({ values: { id: 7, title: 'Карточка' } });
+    const request = context('', '7');
+    request.get = (name: string) =>
+      name === FORM_DOCUMENT_REMOVALS_HEADER ? 'shipments,7,file:12:' + 'a'.repeat(64) : '';
+    const deferred = { rollback: vi.fn(), commit: vi.fn() };
+    removeAttachment.mockImplementationOnce(async (_target, _actor, _transaction, recordChange) =>
+      recordChange(deferred),
+    );
+    await expect(
+      save(request, async () => {
+        await records.update({ filterByTk: 7, values: { title: 'Изменено' }, context: request });
+        throw new Error('Сбой ответа');
+      }),
+    ).rejects.toThrow('Сбой ответа');
+    expect(deferred.commit).toHaveBeenCalledOnce();
+    expect(deferred.rollback).not.toHaveBeenCalled();
+    expect((await records.findOne()).get('title')).toBe('Изменено');
   });
 
   it('прерывает повторную публикацию уже сохранённого черновика до записи файлов', async () => {

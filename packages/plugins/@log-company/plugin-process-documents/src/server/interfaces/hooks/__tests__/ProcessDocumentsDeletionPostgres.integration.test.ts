@@ -11,11 +11,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Context } from '@nocobase/actions';
+import type { Context, Next } from '@nocobase/actions';
 import { Database, type Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProcessDocumentsHooks } from '../ProcessDocumentsHooks';
+import { FormDocumentDraftsController } from '../../http/FormDocumentDraftsController';
+import { FORM_DOCUMENT_REMOVALS_HEADER } from '../../../../contracts/processDocuments';
+import { NocoBaseFormDocumentReceipts } from '../../../infrastructure/persistence/nocobase/NocoBaseFormDocumentReceipts';
 import { NocoBaseProcessDocumentsRepository } from '../../../infrastructure/persistence/nocobase/NocoBaseProcessDocumentsRepository';
 import { NocoBaseFolderPatternCatalog } from '../../../infrastructure/nocobase/NocoBaseFolderPatternCatalog';
 import { NocoBaseDocumentSectionRules } from '../../../infrastructure/nocobase/NocoBaseDocumentSectionRules';
@@ -25,6 +28,7 @@ import { ManageDocumentFolderPatterns } from '../../../application/ManageDocumen
 import { DocumentScopeService } from '../../../application/DocumentScopeService';
 import { DocumentDeletionVersions } from '../../../application/DocumentDeletionVersions';
 import { GetProcessDocumentFolderDeleteSummary } from '../../../application/GetProcessDocumentFolderDeleteSummary';
+import { DeleteProcessDocument } from '../../../application/DeleteProcessDocument';
 import { DeleteProcessDocumentFolder } from '../../../application/DeleteProcessDocumentFolder';
 import { DeleteProcessDocumentsForProcess } from '../../../application/DeleteProcessDocumentsForProcess';
 import type { DocumentStorage } from '../../../application/ports/DocumentStorage';
@@ -98,6 +102,7 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
     expect(identity).toEqual([{ name, schema }]);
     // Owner FKs match the production migrations: PostgreSQL deletes children before afterDestroy.
     await database.sequelize.query(`
+      create table users (id bigint primary key, nickname text, username text);
       create table process_document_folders (
         id bigint primary key, title text not null,
         shipment_id bigint references shipments(id) on delete cascade,
@@ -111,6 +116,9 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
         draft_token text, company_id bigint, company_area text, transport_run_id bigint, cargo_order_id bigint,
         folder_id bigint, storage_key text not null, mime_type text, file_size bigint,
         "createdAt" timestamptz, "updatedAt" timestamptz, "createdById" bigint, "updatedById" bigint
+      );
+      create table protected_documents (
+        document_id bigint constraint keep_document references process_documents(id) deferrable initially deferred
       );
       create table log_company_file_deletions (
         id bigserial primary key, application varchar(128) not null,
@@ -163,6 +171,7 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
   });
 
   beforeEach(async () => {
+    await rm(join(mount, 'Поставки'), { recursive: true, force: true });
     await database.sequelize.query(
       `truncate log_company_file_deletions, process_documents, process_document_folders,
         shipments, transport_runs, transport_run_shipments cascade`,
@@ -217,7 +226,7 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
     return (rows as Array<{ object_key: string }>).map((row) => row.object_key);
   }
 
-  it('keeps both files and their rows when a colleague adds a document before the form is saved', async () => {
+  async function createSharedFolder() {
     const scope = { mode: 'shipment' as const, shipmentId: '72001' };
     const scopes = new DocumentScopeService(repository, { assertAccess: vi.fn() });
     const versions = new DocumentDeletionVersions((value) => createHash('sha256').update(value).digest('hex'));
@@ -254,6 +263,11 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
         );
       });
     };
+    return { scope, scopes, summary, remove, versions, folder, directory, addFile };
+  }
+
+  it('keeps both files and their rows when a colleague adds a document before the form is saved', async () => {
+    const { scope, summary, remove, folder, directory, addFile } = await createSharedFolder();
     const save = (deletionVersion: string) =>
       shared.edit((transaction, recordChange) =>
         remove.execute(
@@ -565,5 +579,150 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
     } finally {
       enqueue.mockRestore();
     }
+  });
+
+  async function formRemoval(kind: 'file' | 'folder') {
+    const { scope, scopes, summary, remove, versions, folder, directory, addFile } = await createSharedFolder();
+    await addFile('73003', 'original.txt');
+    const removeFile = new DeleteProcessDocument(repository, scopes, storage, versions, shared);
+    const file = (await shared.refresh(scope, folder.folderId, folder.actor)).files[0];
+    const removal =
+      kind === 'file'
+        ? `file:${file.id}:${versions.file(file)}`
+        : `folder:${folder.folderId}:${(await summary.execute(folder)).deletionVersion}`;
+    const receipts = new NocoBaseFormDocumentReceipts(database);
+    const logger = { error: vi.fn(), warn: vi.fn() };
+    let save!: (request: Context, next: Next) => Promise<void>;
+    const plugin = {
+      db: database,
+      app: {
+        acl: { allow: vi.fn() },
+        resourceManager: {
+          define: vi.fn(),
+          use(handler: typeof save) {
+            save = handler;
+          },
+        },
+      },
+    } as unknown as Plugin;
+    new FormDocumentDraftsController(
+      plugin,
+      {} as ConstructorParameters<typeof FormDocumentDraftsController>[1],
+      {} as ConstructorParameters<typeof FormDocumentDraftsController>[2],
+      scopes,
+      receipts,
+      vi.fn(),
+      (target, actor, transaction, recordChange) => {
+        const form = { collection: 'shipments' as const, recordId: target.recordId, transaction, recordChange };
+        const input = { deletionVersion: target.deletionVersion, actor, draftToken: null };
+        return target.field === 'folder'
+          ? remove.execute({ ...input, folderId: target.attachmentId }, form)
+          : removeFile.execute({ ...input, documentId: target.attachmentId }, form);
+      },
+      logger,
+    ).register();
+    const shipments = database.getRepository('shipments');
+    const submit = (useRepositoryTransaction = false) => {
+      const values = { title: 'Updated shipment' };
+      const context = {
+        state: { currentUser: { id: 1 }, currentRole: 'root' },
+        action: { actionName: 'update', resourceName: 'shipments', params: { filterByTk: 72001, values } },
+        get: (name: string) => (name === FORM_DOCUMENT_REMOVALS_HEADER ? `shipments,72001,${removal}` : ''),
+        status: 200,
+        throw(status: number, message: string) {
+          throw Object.assign(new Error(message), { status });
+        },
+      } as unknown as Context;
+      return save(context, async () => {
+        if (useRepositoryTransaction) await shipments.update({ filterByTk: 72001, values, context });
+        else
+          await database.sequelize.transaction(async (transaction) => {
+            await shipments.update({ filterByTk: 72001, values, transaction, context });
+          });
+      });
+    };
+    return { submit, shipments, scope, folder, directory, receipts, logger };
+  }
+
+  it.each(['file', 'folder'] as const)(
+    'restores a network %s when PostgreSQL rejects COMMIT and allows the form to be retried',
+    async (kind) => {
+      const { submit, shipments, scope, folder, directory, logger } = await formRemoval(kind);
+      // The row deletion succeeds. Only COMMIT checks this reference.
+      await database.sequelize.query('insert into protected_documents values (73003)');
+      await expect(submit()).rejects.toMatchObject({ original: { code: '23503', constraint: 'keep_document' } });
+      expect(await readFile(join(mount, ...directory, 'original.txt'), 'utf8')).toBe('73003');
+      await expect(submit(true)).rejects.toThrow();
+      expect((await shipments.findOne({ filterByTk: 72001 })).get('title')).toBe('Synthetic shipment');
+      expect(await repository.findFolderById(folder.folderId)).toMatchObject({ shipmentId: scope.shipmentId });
+      expect(await repository.findDocumentById('73003')).toMatchObject({ folderId: folder.folderId });
+      expect(await readFile(join(mount, ...directory, 'original.txt'), 'utf8')).toBe('73003');
+      expect(await readdir(join(mount, 'Поставки', scope.shipmentId))).toEqual(['Акты']);
+      expect(await queuedKeys()).toEqual([]);
+
+      await database.sequelize.query('delete from protected_documents where document_id = 73003');
+      await submit(true);
+      expect(logger.error).not.toHaveBeenCalled();
+      expect((await shipments.findOne({ filterByTk: 72001 })).get('title')).toBe('Updated shipment');
+      expect(await repository.findDocumentById('73003')).toBeNull();
+      if (kind === 'folder') {
+        expect(await repository.findFolderById(folder.folderId)).toBeNull();
+        expect(await readdir(join(mount, 'Поставки', scope.shipmentId))).toEqual([]);
+      } else {
+        expect(await repository.findFolderById(folder.folderId)).toMatchObject({ shipmentId: scope.shipmentId });
+        expect(await readdir(join(mount, ...directory))).toEqual([]);
+      }
+    },
+  );
+
+  it('keeps both files if a colleague takes the original path before rollback can restore it', async () => {
+    const { submit, directory, receipts, logger } = await formRemoval('file');
+    const original = join(mount, ...directory, 'original.txt');
+    await database.sequelize.query('insert into protected_documents values (73003)');
+    const watch = receipts.watch.bind(receipts);
+    vi.spyOn(receipts, 'watch').mockImplementationOnce(async (transaction) => {
+      const observed = await watch(transaction);
+      return {
+        ...observed,
+        readStatus: async () => {
+          await writeFile(original, 'new file', { flag: 'wx' });
+          return observed.readStatus();
+        },
+      };
+    });
+    await expect(submit()).rejects.toMatchObject({ original: { code: '23503', constraint: 'keep_document' } });
+    expect(await repository.findDocumentById('73003')).toMatchObject({ title: 'original.txt' });
+    expect(await readFile(original, 'utf8')).toBe('new file');
+    const [backup] = (await readdir(join(mount, ...directory))).filter((name) => name.startsWith('.crm-change-'));
+    expect(await readFile(join(mount, ...directory, backup, 'entry'), 'utf8')).toBe('73003');
+    expect(logger.error).toHaveBeenCalledWith(expect.any(String), expect.any(String), {
+      transactionId: expect.stringMatching(/^\d+$/),
+      operation: 'rollback',
+      recoveryId: backup,
+    });
+  });
+
+  it('retains the staged bytes when the database cannot confirm a form submission', async () => {
+    const { submit, directory, receipts, logger } = await formRemoval('file');
+    const watch = receipts.watch.bind(receipts);
+    vi.spyOn(receipts, 'watch').mockImplementationOnce(async (transaction) => {
+      const observed = await watch(transaction);
+      return {
+        ...observed,
+        readStatus: async () => {
+          throw new Error('test connection lost');
+        },
+      };
+    });
+    await expect(submit(true)).rejects.toMatchObject({ status: 503 });
+    expect(logger.error).toHaveBeenCalledOnce();
+    expect(await repository.findDocumentById('73003')).toBeNull();
+    const entries = await readdir(join(mount, ...directory));
+    expect(entries).toEqual([expect.stringMatching(/^\.crm-change-/)]);
+    expect(logger.error).toHaveBeenCalledWith(expect.any(String), expect.any(String), {
+      transactionId: expect.stringMatching(/^\d+$/),
+      recoveryIds: entries,
+    });
+    expect(await readFile(join(mount, ...directory, entries[0], 'entry'), 'utf8')).toBe('73003');
   });
 });

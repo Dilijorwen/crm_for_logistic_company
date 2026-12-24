@@ -198,6 +198,7 @@ export class UploadProcessDocuments {
             input.actor,
             folderCache,
             transaction,
+            outer?.onRollback,
           );
           await checkExactName(
             parent.folderId,
@@ -206,7 +207,7 @@ export class UploadProcessDocuments {
           );
           createdFolders.push(
             ...parent.created,
-            await this.folderService.create(scope, title, parent.folderId, input.actor, transaction),
+            await this.folderService.create(scope, title, parent.folderId, input.actor, transaction, outer?.onRollback),
           );
           continue;
         }
@@ -217,6 +218,7 @@ export class UploadProcessDocuments {
           input.actor,
           folderCache,
           transaction,
+          outer?.onRollback,
         );
         createdFolders.push(...uploadedFolder.created);
       }
@@ -230,6 +232,7 @@ export class UploadProcessDocuments {
           input.actor,
           folderCache,
           transaction,
+          outer?.onRollback,
         );
         createdFolders.push(...uploadFolder.created);
 

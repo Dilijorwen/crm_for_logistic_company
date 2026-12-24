@@ -94,13 +94,21 @@ describe('Назначение файлов при сохранении карт
   it('создаёт недостающую папку компании только внутри сохранения', async () => {
     const { publish, documents, upload } = setup([{ id: '54', title: 'Учредительные' }]);
     await publish.execute({ resource: 'our_companies', recordId: '10', actor, files }, outer);
-    expect(documents.create).toHaveBeenCalledWith(companyScope, 'По запросу', null, actor, outer.transaction);
+    expect(documents.create).toHaveBeenCalledWith(
+      companyScope,
+      'По запросу',
+      null,
+      actor,
+      outer.transaction,
+      outer.onRollback,
+    );
     expect(documents.create).toHaveBeenCalledWith(
       companyScope,
       'Учредительные документы',
       'new',
       actor,
       outer.transaction,
+      outer.onRollback,
     );
     expect(upload.execute).toHaveBeenCalledWith(
       expect.objectContaining({ companyId: '10', folderId: 'typed', files }),
