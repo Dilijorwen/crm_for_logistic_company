@@ -22,17 +22,45 @@ export interface CatalogSearchLocation {
   revision: number;
 }
 
+export function processTrail(folders: CatalogFolder[], path: CatalogNode[]) {
+  const resolved: CatalogNode[] = [];
+  let groups = folders;
+  for (const entry of path) {
+    const parent = resolved.at(-1);
+    if (entry.type === 'processGroup') {
+      const folder = groups.find(({ id }) => id === entry.folder.id);
+      if (!folder) break;
+      resolved.push({ type: 'processGroup', folder });
+      groups = folder.children ?? [];
+    } else if (entry.type === 'run') {
+      const run =
+        parent?.type === 'processGroup' && parent.folder.items?.find(({ id }) => String(id) === String(entry.run.id));
+      if (!run) break;
+      resolved.push({ type: 'run', run });
+    } else if (entry.type === 'shipment') {
+      const cards =
+        parent?.type === 'run' ? parent.run.cards : parent?.type === 'processGroup' ? parent.folder.cards : undefined;
+      const shipment = cards?.find(({ id }) => String(id) === String(entry.shipment.id));
+      if (!shipment) break;
+      resolved.push({ type: 'shipment', shipment });
+    } else break;
+  }
+  return resolved;
+}
+
 export async function searchLocation(api: DocumentsCatalogApi, root: CatalogNode, file: CatalogSearchHit) {
   const index = file.nodes.findIndex((entry) => catalogNodeKey(entry) === catalogNodeKey(root));
   if (index < 0) throw new Error('Папка не относится к текущему разделу.');
   const trail = file.nodes.slice(index + 1);
+  if (root.type === 'ved') {
+    const resolved = processTrail(await api.folders('processes'), trail);
+    if (resolved.length !== trail.length) throw new Error('Папка была перемещена или недоступна.');
+    return { path: [root, ...resolved], folderId: file.folders.at(-1)?.id };
+  }
   let groups: CatalogFolder[] | undefined;
   for (const [position, entry] of trail.entries()) {
-    if (entry.type !== 'runGroup' && entry.type !== 'permitGroup' && entry.type !== 'processGroup') continue;
-    groups ??=
-      entry.type === 'processGroup'
-        ? await api.folders('processes')
-        : await api.folders(entry.type === 'runGroup' ? 'runs' : 'permits', entry.company.id);
+    if (entry.type !== 'runGroup' && entry.type !== 'permitGroup') continue;
+    groups ??= await api.folders(entry.type === 'runGroup' ? 'runs' : 'permits', entry.company.id);
     const folder = groups.find(({ id }) => id === entry.folder.id);
     if (!folder) throw new Error('Папка была перемещена или недоступна.');
     trail[position] = { ...entry, folder };

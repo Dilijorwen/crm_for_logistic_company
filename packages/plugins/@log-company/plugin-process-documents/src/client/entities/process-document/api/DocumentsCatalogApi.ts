@@ -42,7 +42,12 @@ function isCatalogFolder(value: unknown): value is CatalogFolder {
     typeof id === 'string' &&
     typeof title === 'string' &&
     (children === undefined || (Array.isArray(children) && children.every(isCatalogFolder))) &&
-    (items === undefined || (Array.isArray(items) && items.every(isCatalogFile))) &&
+    (items === undefined ||
+      (Array.isArray(items) &&
+        items.every((run) => {
+          const linked = record(run).cards;
+          return isCatalogFile(run) && (linked === undefined || (Array.isArray(linked) && linked.every(isCatalogFile)));
+        }))) &&
     (cards === undefined || (Array.isArray(cards) && cards.every(isCatalogFile))) &&
     (attachments === undefined ||
       (Array.isArray(attachments) && attachments.every((value) => catalogIdentifier(value) !== undefined)))

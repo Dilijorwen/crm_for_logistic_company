@@ -283,7 +283,7 @@ describe('Файловые права в общем поиске', () => {
       getRepository: (name: keyof typeof repositories) => repositories[name],
       sequelize: {
         query: async () => [
-          { processNumber: 3, createdAt: '2026-01-15', runId: '40', shipmentId: '50', cardNumber: 1 },
+          { processNumber: 3, createdAt: '2026-01-15', runId: '40', shipmentId: '50', cardNumber: 1, companyId: '10' },
         ],
       },
     } as unknown as Database;
@@ -357,7 +357,8 @@ describe('Файловые права в общем поиске', () => {
         { type: 'processGroup', folder: { title: '2026' } },
         { type: 'processGroup', folder: { title: 'Январь' } },
         { type: 'processGroup', folder: { title: 'Процесс №3' } },
-        'shipmentId' in owner ? { type: 'shipment', shipment: { title: 'ДТ №1' } } : { type: 'run' },
+        { type: 'run' },
+        ...('shipmentId' in owner ? [{ type: 'shipment', shipment: { title: 'ДТ №1' } }] : []),
       ]);
       const groupFields = locations[0].nodes.flatMap((node) =>
         node.type === 'processGroup' ? [Object.keys(node.folder).sort()] : [],

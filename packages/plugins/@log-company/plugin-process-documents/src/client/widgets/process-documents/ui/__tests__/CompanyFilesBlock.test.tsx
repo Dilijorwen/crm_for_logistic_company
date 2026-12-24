@@ -147,9 +147,11 @@ describe('Действия с документами из общего файл�
       { id: 'process-7', title: 'Процесс №7' },
     ];
     const shipment = { id: '26', title: 'ДТ №1' };
+    const run = { id: '48', title: 'ТС №8' };
     const nodes = [
       { type: 'ved' },
       ...path.map((folder) => ({ type: 'processGroup', folder })),
+      { type: 'run', run },
       { type: 'shipment', shipment },
     ];
     client.request.mockImplementation(async ({ url, data }) => {
@@ -158,7 +160,12 @@ describe('Действия с документами из общего файл�
       if (url === 'processDocuments:catalogRunFolders' && data.processes)
         return {
           data: {
-            folders: [{ ...path[0], children: [{ ...path[1], children: [{ ...path[2], cards: [shipment] }] }] }],
+            folders: [
+              {
+                ...path[0],
+                children: [{ ...path[1], children: [{ ...path[2], items: [{ ...run, cards: [shipment] }] }] }],
+              },
+            ],
           },
         };
       if (url === 'processDocuments:search')
@@ -169,9 +176,9 @@ describe('Действия с документами из общего файл�
     await screen.findByRole('button', { name: '2026' });
     expect(screen.queryByRole('button', { name: 'Компании' })).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по файлам' }), { target: { value: 'инвойс' } });
-    fireEvent.click(await screen.findByRole('button', { name: '2026 / Ноябрь / Процесс №7 / ДТ №1' }));
+    fireEvent.click(await screen.findByRole('button', { name: '2026 / Ноябрь / Процесс №7 / ТС №8 / ДТ №1' }));
     expect(await screen.findByText('{"shipmentId":"26"}')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Процесс №7' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ТС №8' }));
     expect(screen.getByRole('button', { name: 'ДТ №1' })).toBeVisible();
   });
 

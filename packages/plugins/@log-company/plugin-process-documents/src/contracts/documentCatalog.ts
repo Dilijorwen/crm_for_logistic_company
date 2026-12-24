@@ -32,11 +32,16 @@ export function hasCompanyFiles(company: CatalogItem): boolean {
   return !company.visibleSections || company.visibleSections.some((key) => key !== 'ved');
 }
 
+export interface CatalogRun extends CatalogItem {
+  cards?: CatalogItem[];
+}
+
 export interface CatalogFolder {
+  file_size?: number;
   id: string;
   title: string;
   children?: CatalogFolder[];
-  items?: CatalogItem[];
+  items?: CatalogRun[];
   cards?: CatalogItem[];
   attachments?: CatalogId[];
 }
@@ -49,7 +54,7 @@ export type CatalogNode =
   | { type: 'contractStatus'; company: CatalogItem; active: boolean }
   | { type: 'contract' | 'agreements'; company: CatalogItem; contract: CatalogItem }
   | { type: 'corporate'; company: CatalogItem; folderId?: CatalogItem['id']; companyArea?: 'company' }
-  | { type: 'run'; run: CatalogItem; company?: CatalogItem }
+  | { type: 'run'; run: CatalogRun; company?: CatalogItem }
   | { type: 'runGroup' | 'permitGroup'; company: CatalogItem; folder: CatalogFolder }
   | { type: 'shipment'; shipment: CatalogItem }
   | { type: 'permit'; permit: CatalogItem };

@@ -18,7 +18,7 @@ import type { CatalogListQuery } from '../ReadCompanyFileCatalog';
 const actor = { userId: '4', isRoot: false, authorizationContext: {} };
 const company = 'company:10';
 const run = ['ved', 'processGroup:2026', 'processGroup:2026-11', 'processGroup:process-1'];
-const cargo = [...run, 'shipment:8', 'folder:2'];
+const cargo = [...run, 'run:7', 'shipment:8', 'folder:2'];
 const contract = [company, 'contracts:10', 'contractStatus:true', 'contract:40'];
 const permit = [company, 'permits:10', 'permitGroup:active', 'permitGroup:145'];
 const stream = { filename: 'Акт.txt', content: 'abc', size: 3, mimeType: 'text/plain' };
@@ -122,8 +122,7 @@ function setup() {
                         {
                           id: 'process-1',
                           title: 'Процесс №1',
-                          items: [{ id: '7', title: 'ТС №7' }],
-                          cards: [{ id: '8', title: 'ДТ №1' }],
+                          items: [{ id: '7', title: 'ТС №7', cards: [{ id: '8', title: 'ДТ №1' }] }],
                         },
                       ],
                     },
@@ -214,11 +213,12 @@ describe('Содержимое архива файлового менеджер�
     });
   });
 
-  it('архивирует ТС и ДТ рядом, отдельно от компании, и повторно проверяет доступ', async () => {
+  it('архивирует ДТ внутри ТС, отдельно от компании, и повторно проверяет доступ', async () => {
     const { read, sections } = setup();
-    expect((await read(run)).children.map(({ title }) => title)).toEqual(['ТС №7', 'ДТ №1']);
+    expect((await read(run)).children.map(({ title }) => title)).toEqual(['ТС №7']);
+    expect((await read([...run, 'run:7'])).children.map(({ title }) => title)).toEqual(['ДТ №1']);
     expect((await read([company])).children.map(({ title }) => title)).not.toContain('ВЭД');
-    await expect(read([...run, 'run:7', 'shipment:8'])).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
+    await expect(read([...run, 'shipment:8'])).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
     sections.ved = false;
     await expect(read(run)).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
   });

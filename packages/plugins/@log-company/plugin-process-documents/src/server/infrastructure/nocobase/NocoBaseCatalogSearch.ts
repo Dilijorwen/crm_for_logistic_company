@@ -339,8 +339,23 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
   private async scopedPaths({ companyId, companyArea, runId, shipmentId }: Candidate): Promise<CatalogNode[][]> {
     if ((runId || shipmentId) && !this.request.path[0]?.match(/^(run|shipment):/)) {
       if (this.request.path.length && this.request.path[0] !== 'ved') return [];
-      const [row] = await readProcessRows(this.database, { runId, shipmentId });
-      return row ? [processPath(row, runId ? 'run' : 'shipment')] : [];
+      const rows = await readProcessRows(this.database, { runId, shipmentId });
+      if (runId) return rows.length ? [processPath(rows[0], 'run')] : [];
+      const paths: CatalogNode[][] = [];
+      for (const row of rows) {
+        if (row.runId && !row.companyId) {
+          try {
+            await this.memo(['readRun', row.runId], () =>
+              this.access.assertRunAccess(String(row.runId), 'read', this.actor, null),
+            );
+          } catch (error) {
+            if (error instanceof ProcessDocumentsError && unavailableCodes.has(error.code)) continue;
+            throw error;
+          }
+        }
+        paths.push(processPath(row, 'shipment'));
+      }
+      return paths;
     }
     if (runId) return this.runPaths(runId);
     if (shipmentId) {

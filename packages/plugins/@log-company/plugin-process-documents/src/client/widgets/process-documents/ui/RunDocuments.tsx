@@ -9,6 +9,7 @@
 
 import React, { useMemo } from 'react';
 import type { CatalogId } from '../../../entities/process-document';
+import type { ExtraDocumentFolder } from './DocumentsList';
 import { ScopedDocuments } from './ScopedDocuments';
 
 export function RunDocuments({
@@ -17,6 +18,7 @@ export function RunDocuments({
   readOnly,
   allowUpload,
   showRefresh,
+  extraFolders,
   children,
 }: {
   runId: CatalogId;
@@ -24,6 +26,7 @@ export function RunDocuments({
   readOnly?: boolean;
   allowUpload?: boolean;
   showRefresh?: boolean;
+  extraFolders?: ExtraDocumentFolder[];
   children?: React.ReactNode;
 }) {
   const scope = useMemo(() => ({ runId, companyId }), [runId, companyId]);
@@ -32,6 +35,7 @@ export function RunDocuments({
       title="Документы ТС"
       titleAsHeading="section"
       requestScope={scope}
+      extraFolders={extraFolders}
       readOnly={readOnly}
       allowUpload={allowUpload}
       showRefresh={showRefresh}

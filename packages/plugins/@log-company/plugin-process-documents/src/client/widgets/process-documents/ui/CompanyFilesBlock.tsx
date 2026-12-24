@@ -33,7 +33,7 @@ import type { DocumentPreviewTarget } from './DocumentPreviewDialog';
 import { CompanyFileWindows, CompanyWindowContext } from './CompanyFileWindows';
 import type { ExtraDocumentFolder } from './DocumentsList';
 import { CatalogFileSearchResults, CatalogSearchInput } from './CatalogFileSearchResults';
-import { useCatalogSearchNavigation } from '../model/useCatalogSearchNavigation';
+import { processTrail, useCatalogSearchNavigation } from '../model/useCatalogSearchNavigation';
 import {
   catalogNodeKey,
   catalogNodeTitle as title,
@@ -181,7 +181,19 @@ function Contents({
         />
       );
     case 'run':
-      if (inProcess) return <RunDocuments runId={node.run.id} readOnly />;
+      if (inProcess)
+        return (
+          <RunDocuments
+            runId={node.run.id}
+            readOnly
+            extraFolders={node.run.cards?.map((shipment) => ({
+              id: 'shipment:' + shipment.id,
+              title: shipment.title,
+              editAccess: editOwner && (() => editOwner({ shipmentId: shipment.id }, shipment.title)),
+              ...actions.folder({ type: 'shipment', shipment }),
+            }))}
+          />
+        );
       return (
         <RunDocuments runId={node.run.id} companyId={node.company?.id} readOnly>
           <Typography.Text strong>Карточки ДТ ТС</Typography.Text>

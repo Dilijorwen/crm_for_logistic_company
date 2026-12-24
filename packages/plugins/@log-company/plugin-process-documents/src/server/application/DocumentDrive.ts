@@ -131,15 +131,17 @@ export class DocumentDrive {
   }
 
   private processGroup(group: CatalogFolder): DriveFolder {
+    const card = (shipment: CatalogItem) =>
+      folder({ type: 'shipment', shipment }, () => this.scoped({ shipmentId: String(shipment.id) }, null));
     return folder({ type: 'processGroup', folder: group }, async () => ({
       entries: [
         ...(group.children ?? []).map((child) => this.processGroup(child)),
         ...(group.items ?? []).map((run) =>
-          folder({ type: 'run', run }, () => this.scoped({ runId: String(run.id), shipmentId: null }, null)),
+          folder({ type: 'run', run }, ({ childKey } = {}) =>
+            this.scoped({ runId: String(run.id), shipmentId: null }, null, (run.cards ?? []).map(card), childKey),
+          ),
         ),
-        ...(group.cards ?? []).map((shipment) =>
-          folder({ type: 'shipment', shipment }, () => this.scoped({ shipmentId: String(shipment.id) }, null)),
-        ),
+        ...(group.cards ?? []).map(card),
       ],
     }));
   }

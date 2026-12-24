@@ -77,8 +77,7 @@ async function setup() {
               {
                 title: 'Процесс №1',
                 id: 'process-1',
-                items: [{ id: '30', title: 'ТС №7' }],
-                cards: [{ id: '20', title: 'ДТ №1' }],
+                items: [{ id: '30', title: 'ТС №7', cards: [{ id: '20', title: 'ДТ №1' }] }],
               },
             ],
           },
@@ -318,7 +317,7 @@ describe('WebDAV раздела «Файлы»', () => {
     await dav('GET', company + '/Разрешительные документы/Архив/Приостановлен/142/Документ.pdf').expect(200);
     expect(actions.permitCatalog.open).toHaveBeenCalledWith('10', '50', '60', expect.objectContaining({ userId: '8' }));
     await dav('PROPFIND', company + '/ВЭД').expect(404);
-    for (const group of ['ТС №7', 'ДТ №1']) {
+    for (const group of ['ТС №7', 'ТС №7/ДТ №1']) {
       const file = '/ВЭД/2026/Ноябрь/Процесс №1/' + group + '/Акт.txt';
       await dav('GET', file).expect(200);
       await dav('PUT', file).send('test').expect(403);

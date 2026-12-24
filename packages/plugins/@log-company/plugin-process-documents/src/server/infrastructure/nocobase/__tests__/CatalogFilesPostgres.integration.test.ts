@@ -186,8 +186,10 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
             children: [
               {
                 title: 'Процесс №1',
-                items: [{ title: 'ТС №87 - А123ВС' }, { title: 'ТС №88 - В456АА' }],
-                cards: [{ id: '80', title: 'ДТ №1' }],
+                items: [
+                  { title: 'ТС №87 - А123ВС', cards: [{ id: '80', title: 'ДТ №1' }] },
+                  { title: 'ТС №88 - В456АА', cards: [{ id: '80', title: 'ДТ №1' }] },
+                ],
               },
             ],
           },
@@ -197,7 +199,24 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
     ]);
     const result = await search.execute({ path: [], includeFolders: true, query: 'Инвойс' }, actor);
     expect(result.rows.map((row) => row.id)).toEqual(['43']);
-    expect(result.rows[0].nodes.map(catalogNodeTitle)).toEqual(['ВЭД', '2026', 'Ноябрь', 'Процесс №1', 'ДТ №1']);
+    expect(result.rows[0].nodes.map(catalogNodeTitle)).toEqual([
+      'ВЭД',
+      '2026',
+      'Ноябрь',
+      'Процесс №1',
+      'ТС №87 - А123ВС',
+      'ДТ №1',
+    ]);
+    const second = await search.execute(
+      {
+        path: ['ved', 'processGroup:2026', 'processGroup:2026-11', 'processGroup:process-1', 'run:71'],
+        includeFolders: true,
+        query: 'Инвойс',
+      },
+      actor,
+    );
+    expect(second.rows.map(({ id }) => id)).toEqual(['43']);
+    expect(second.rows[0].nodes.map(catalogNodeTitle).slice(-2)).toEqual(['ТС №88 - В456АА', 'ДТ №1']);
     expect((await catalog.processFolders({ ...actor, isRoot: true })).map(({ title }) => title)).toContain(
       'ТС без процесса',
     );
