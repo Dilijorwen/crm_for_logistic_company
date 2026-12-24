@@ -116,6 +116,10 @@
 Если в папке или её подпапках есть черновики, сначала сохраните форму или уберите эти файлы из черновика.
 Чтобы добавить файлы в папку, отмеченную на удаление, сначала отмените её удаление.
 
+С версии `2.0.158` при импорте одноимённой папки в форме ТС, ДТ или компании черновик показывается
+отдельно с пометкой «новая папка». При сохранении сервер добавит номер, если имя занято.
+Чтобы добавить файлы в существующую папку, перетащите их прямо на её строку.
+
 С версии `2.0.157` при добавлении файлов в сохранённую подпапку учредительных документов форма передаёт
 её идентификатор. При переименовании этой папки файлы остаются привязанными к ней. Сервер проверяет компанию,
 раздел и право записи перед приёмом файлов и повторно при сохранении. Если папка удалена, сохранение
@@ -305,7 +309,7 @@ yarn tar @log-company/plugin-file-storage @log-company/plugin-process-governance
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.63.tgz
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-governance-2.0.184.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.157.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.158.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```

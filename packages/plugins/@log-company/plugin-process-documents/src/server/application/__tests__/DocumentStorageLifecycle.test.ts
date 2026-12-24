@@ -224,6 +224,28 @@ function dependencies(
 }
 
 describe('document storage lifecycle', () => {
+  it('создаёт отдельную папку при импорте одноимённого каталога, но сохраняет адресную загрузку в исходной', async () => {
+    const { upload } = dependencies();
+    const save = (originalName: string, folderId: string | null = null) =>
+      upload.execute(
+        {
+          shipmentId: '42',
+          draftToken: null,
+          folderId,
+          actor,
+          files: [{ path: 'source', originalName, mimeType: 'text/plain', size: 3 }],
+        },
+        { transaction: {}, onRollback: vi.fn() },
+      );
+    const original = await save('Акты/Первый.txt');
+    const imported = await save('Акты/Второй.txt');
+    const addressed = await save('Третий.txt', original.folders[0].id);
+    expect(imported.folders.map(({ title }) => title)).toEqual(['Акты (1)']);
+    expect(imported.files[0].folderId).toBe(imported.folders[0].id);
+    expect(imported.files[0].folderId).not.toBe(original.folders[0].id);
+    expect(addressed.files[0].folderId).toBe(original.folders[0].id);
+  });
+
   it('сохраняет новые вложения в подкаталоге и требует повторно проверить папку перед удалением', async () => {
     const deps = dependencies();
     const owner = { shipmentId: '42', draftToken: null, folderId: null, actor };

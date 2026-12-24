@@ -99,7 +99,7 @@ export function documentEntryMenu(actions: EntryActions): NonNullable<MenuProps[
       disabled: actions.deleteDisabled,
       title:
         actions.kind === 'folder' && actions.deleteDisabled
-          ? 'Сначала сохраните форму или уберите черновики из этой папки.'
+          ? 'Сначала сохраните форму или уберите связанные с папкой черновики.'
           : undefined,
       icon: <DeleteOutlined aria-hidden="true" />,
       onClick: actions.remove,

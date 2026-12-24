@@ -563,6 +563,36 @@ describe('Режимы документов в компании', () => {
     expect(screen.getByText('+1')).toBeVisible();
   });
 
+  it('показывает импортированную папку отдельно от одноимённой сохранённой папки', async () => {
+    const load = request.getMockImplementation();
+    const path = folder.title + '/Договор.txt';
+    request.mockImplementation((config) => {
+      if (config.url !== 'processDocumentDrafts:stage') return load?.(config);
+      return Promise.resolve({
+        data: { data: { token: 'batch', files: [{ id: 'draft-file', name: path, size: 4 }] } },
+      });
+    });
+    const resource = renderEditForm('transport_runs');
+    const saved = await screen.findByRole('button', { name: folder.title });
+    fireEvent.click(screen.getByRole('button', { name: 'Загрузить' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Загрузка документов' });
+    const input = dialog.querySelector('input[webkitdirectory]');
+    if (!input) throw new Error('Не найден выбор папки.');
+    const file = new File(['test'], 'Договор.txt');
+    Object.defineProperty(file, 'webkitRelativePath', { value: path });
+    fireEvent.change(input, { target: { files: [file] } });
+    await screen.findByText('При сохранении добавится 1 файл');
+    expect(screen.getAllByText('+1')).toHaveLength(1);
+    fireEvent.click(saved);
+    await waitFor(() => expect(screen.getAllByText('Устав.pdf')).toHaveLength(2));
+    expect(screen.queryByText('Договор.txt')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: folder.title + ' (новая папка)' }));
+    expect(screen.getAllByText('Договор.txt')).toHaveLength(1);
+    expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_DRAFT_HEADER]).toBe('batch');
+    fireEvent.contextMenu(saved);
+    expect(await screen.findByRole('menuitem', { name: 'Удалить' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('не направляет загрузку из корня в подпапку, уже отмеченную на удаление', async () => {
     const load = request.getMockImplementation();
     request.mockImplementation((config) => {

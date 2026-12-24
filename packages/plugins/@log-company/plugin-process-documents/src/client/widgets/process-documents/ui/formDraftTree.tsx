@@ -47,23 +47,34 @@ export function formDraftTree(
   ): FormDocumentListValue {
     // Не учитываем служебные папки выше корня этого блока.
     const realPath = path.length ? ancestors.slice(-path.length) : [];
-    const { files, folders } = draftFolderContents(batches, realPath, path, shipmentDraft);
+    // В формах с ID папок сервер создаёт для одноимённого импорта отдельную папку.
+    // У штатных вложений папка определяется только путём.
+    const localBatches = supportsFolders
+      ? batches.filter((batch) => String(batch.folderId ?? '') === String(id ?? ''))
+      : batches;
+    const { files, folders } = draftFolderContents(localBatches, realPath, path, shipmentDraft);
     const changes = new Map<string, number>();
+    const separateFolders = new Set<string>();
     for (const saved of savedFolders) {
       const match = folders.get(saved.title);
       if (!match) continue;
       changes.set(String(saved.id), match.drafts);
-      folders.delete(saved.title);
+      if (supportsFolders) separateFolders.add(saved.title);
+      else folders.delete(saved.title);
     }
     function folderChanges(folderId: DocumentIdentifier) {
       const key = 'folder:' + folderId;
-      let drafts = changes.get(String(folderId)) ?? 0;
+      let drafts = supportsFolders ? 0 : changes.get(String(folderId)) ?? 0;
       for (const batch of batches) {
         if (batch.folderId != null && batch.ancestors.includes(key)) {
           drafts += batch.files.length + (batch.emptyFolders?.length ?? 0);
         }
       }
-      return { drafts, removals: pendingRemovals.filter((item) => item.ancestors.includes(key)).length };
+      return {
+        drafts,
+        removals: pendingRemovals.filter((item) => item.ancestors.includes(key)).length,
+        nameConflict: supportsFolders && changes.has(String(folderId)),
+      };
     }
 
     function target(
@@ -96,7 +107,7 @@ export function formDraftTree(
         const nested = [...path, title];
         return {
           id: 'draft:' + nested.join('/'),
-          title,
+          title: separateFolders.has(title) ? title + ' (новая папка)' : title,
           file_size,
           changes: { drafts, removals: 0 },
           uploadTarget: stage && target(stage, id, realPath, nested),

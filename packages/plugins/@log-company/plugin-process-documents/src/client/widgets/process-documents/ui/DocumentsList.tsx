@@ -28,12 +28,14 @@ import { documentEntryMenu, uploadMenu } from './DocumentActionsButton';
 import { DocumentUploadPicker, type UploadPicker } from './DocumentUploadPicker';
 import { DocumentCatalogContext } from './DocumentCatalogContext';
 
+type FolderChanges = { drafts: number; removals: number; nameConflict?: boolean };
+
 export interface FormDocumentListValue {
   footer?: React.ReactNode;
   undoRemoval?: (key: string) => void;
   removalField?: string;
   draftFolders?: ExtraDocumentFolder[];
-  folderChanges?: (id: FolderItem['id']) => { drafts: number; removals: number };
+  folderChanges?: (id: FolderItem['id']) => FolderChanges;
   atFolder?: (
     id: FolderItem['id'] | null | undefined,
     ancestors: string[],
@@ -70,7 +72,7 @@ export interface ExtraDocumentFolder {
   open?(): void;
   children?: React.ReactNode;
   initiallyExpanded?: boolean;
-  changes?: { drafts: number; removals: number };
+  changes?: FolderChanges;
   download?(): void;
   editAccess?(): void;
   uploadScope?: DocumentRequestScope;
@@ -402,7 +404,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
                           ? () => renameFolder(folder)
                           : undefined,
                       editAccess: !system && editAccess ? () => editAccess(folder) : editVirtualAccess,
-                      deleteDisabled: !!changes?.drafts,
+                      deleteDisabled: !!changes?.drafts || !!changes?.nameConflict,
                       remove:
                         canUseActions && deleteFolder && folder.canDelete !== false
                           ? () => deleteFolder(folder)
