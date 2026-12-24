@@ -11,6 +11,7 @@ import { Plugin } from '@nocobase/client';
 import {
   CargoOrderEditorBlockModel,
   CargoOrdersBlockModel,
+  CargoRegistryBlockModel,
   CargoPaymentTotalFieldModel,
   CargoShipmentOrders,
   CargoWorkspace,
@@ -23,6 +24,7 @@ export default class PluginCargoClient extends Plugin {
   async afterAdd() {
     this.flowEngine.registerModels({
       CargoOrdersBlockModel,
+      CargoRegistryBlockModel,
       CargoOrderEditorBlockModel,
       CargoPaymentTotalFieldModel,
       ClientProcessLinksFieldModel,

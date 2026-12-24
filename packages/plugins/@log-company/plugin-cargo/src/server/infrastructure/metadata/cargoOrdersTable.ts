@@ -11,7 +11,17 @@ import { cargoTableTools } from './cargoTableTools';
 
 const resource = { dataSourceKey: 'main', collectionName: 'cargo_orders' };
 const popupSettings = { openView: { ...resource, mode: 'dialog', size: 'large' } };
-const createButton = { title: 'Добавить новый', type: 'primary', icon: 'PlusOutlined' };
+const createButton = { title: 'Новый заказ', type: 'primary', icon: 'PlusOutlined' };
+const widths: Record<string, number> = {
+  id: 148,
+  createdAt: 114,
+  client: 120,
+  goods: 146,
+  quantity: 134,
+  status: 140,
+  payments: 120,
+  shipment: 232,
+};
 
 function orderPage(prefix: string, create: boolean) {
   return {
@@ -38,8 +48,9 @@ function orderPage(prefix: string, create: boolean) {
   };
 }
 
-function orderColumn(prefix: string, fieldPath: string, title: string, use: string, relatedLabel?: string) {
-  const uid = prefix + 'col' + fieldPath;
+function orderColumn(prefix: string, name: string, title: string, use: string, relatedLabel?: string) {
+  const uid = prefix + 'col' + name;
+  const fieldPath = name === 'quantity' ? 'goods' : name;
   const orderNumber = fieldPath === 'id';
   return {
     uid,
@@ -48,6 +59,7 @@ function orderColumn(prefix: string, fieldPath: string, title: string, use: stri
       fieldSettings: { init: { ...resource, fieldPath } },
       tableColumnSettings: {
         model: { use },
+        width: { width: widths[name] },
         title: { title },
         ...(relatedLabel && { fieldNames: { label: relatedLabel } }),
       },
@@ -74,19 +86,30 @@ export function createCargoOrdersTable(uid: string) {
     use: 'TableBlockModel',
     stepParams: {
       resourceSettings: { init: resource },
-      tableSettings: { defaultSorting: { sort: [{ field: 'id', direction: 'desc' }] } },
+      tableSettings: {
+        showRowNumbers: { showIndex: false },
+        tableDensity: { size: 'middle' },
+        defaultSorting: { sort: [{ field: 'id', direction: 'desc' }] },
+      },
     },
     subModels: {
       columns: [
-        orderColumn(uid, 'id', 'Заказ', 'DisplayTextFieldModel'),
+        orderColumn(uid, 'id', 'Номер заказа', 'DisplayTextFieldModel'),
+        orderColumn(uid, 'createdAt', 'Дата заказа', 'DisplayDateTimeFieldModel'),
         orderColumn(uid, 'client', 'Клиент', 'DisplayTextFieldModel', 'name'),
-        orderColumn(uid, 'status', 'Этап', 'DisplayEnumFieldModel'),
-        orderColumn(uid, 'shipment', 'Поставка', 'DisplayNumberFieldModel', 'shipment_number'),
-        orderColumn(uid, 'payments', 'Поступило', 'CargoPaymentTotalFieldModel'),
+        orderColumn(uid, 'goods', 'Товары', 'DisplayJSONFieldModel'),
+        orderColumn(uid, 'quantity', 'Количество, шт.', 'DisplayJSONFieldModel'),
+        orderColumn(uid, 'status', 'Статус', 'DisplayEnumFieldModel'),
+        orderColumn(uid, 'payments', 'К оплате, ₽', 'CargoPaymentTotalFieldModel'),
+        orderColumn(uid, 'shipment', 'Перевозка', 'DisplayNumberFieldModel', 'shipment_number'),
       ],
       actions: [
         tools.filter,
-        tools.search,
+        {
+          ...tools.search,
+          props: { ...tools.search.props, searchPlaceholder: 'Поиск заказов' },
+          stepParams: { collectionSearchSettings: { appearance: { searchPlaceholder: 'Поиск заказов' } } },
+        },
         {
           uid: uid + 'create',
           use: 'AddNewActionModel',
@@ -101,3 +124,9 @@ export function createCargoOrdersTable(uid: string) {
 }
 
 export const cargoOrdersTable = createCargoOrdersTable('lccargoordersblock');
+
+export const cargoRegistry = {
+  uid: 'lccargoregistry',
+  use: 'CargoRegistryBlockModel',
+  subModels: { table: cargoOrdersTable },
+};

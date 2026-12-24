@@ -53,12 +53,12 @@ function setup(initialRoutes: Route[] = []) {
     },
   } as unknown as Parameters<typeof installCargoWorkspace>[0];
 
-  return { app, savedRoutes, routes };
+  return { app, savedRoutes, routes, models: repositories.flowModels };
 }
 
 describe('installCargoWorkspace', () => {
   it('creates both menu pages at the root without a logistics workspace and preserves them on re-enable', async () => {
-    const { app, savedRoutes, routes } = setup();
+    const { app, savedRoutes, routes, models } = setup();
 
     await installCargoWorkspace(app);
     await installCargoWorkspace(app);
@@ -68,6 +68,19 @@ describe('installCargoWorkspace', () => {
       'lcrussianclients',
     ]);
     expect(routes.create).toHaveBeenCalledTimes(4);
+    expect(models.upsertModel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        uid: 'lccargoorders',
+        subModels: {
+          page: {
+            uid: 'lccargoorderspage',
+            use: 'RootPageModel',
+            stepParams: { pageSettings: { general: { displayTitle: false } } },
+          },
+        },
+      }),
+      expect.anything(),
+    );
   });
 
   it.each([null, 5])('places pages after their anchors at menu level %s', async (parentId) => {

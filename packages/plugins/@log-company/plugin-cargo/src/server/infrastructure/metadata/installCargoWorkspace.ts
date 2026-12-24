@@ -11,7 +11,7 @@ import type { Application } from '@nocobase/server';
 import type { Transaction } from '@nocobase/database';
 import { Op } from 'sequelize';
 import { russianClientsTable } from './russianClientsTable';
-import { cargoOrdersTable } from './cargoOrdersTable';
+import { cargoRegistry } from './cargoOrdersTable';
 import { fillCargoPageModelParents } from './cargoPageModelParents';
 
 const pages = [
@@ -19,7 +19,7 @@ const pages = [
     uid: 'lccargoorders',
     title: 'Карго',
     afterTitle: 'Процессы',
-    block: cargoOrdersTable,
+    block: cargoRegistry,
   },
   { uid: 'lcrussianclients', title: 'Русские', afterTitle: 'Китайцы', block: russianClientsTable },
 ];
@@ -69,7 +69,13 @@ export async function installCargoWorkspace(app: Application) {
         {
           uid,
           use: 'RouteModel',
-          subModels: { page: { uid: uid + 'page', use: 'RootPageModel' } },
+          subModels: {
+            page: {
+              uid: uid + 'page',
+              use: 'RootPageModel',
+              ...(uid === 'lccargoorders' && { stepParams: { pageSettings: { general: { displayTitle: false } } } }),
+            },
+          },
         },
         { transaction },
       );

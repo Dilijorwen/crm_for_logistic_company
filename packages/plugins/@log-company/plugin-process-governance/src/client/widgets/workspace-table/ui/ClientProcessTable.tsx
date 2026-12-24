@@ -111,7 +111,7 @@ export function ClientProcessTable({ host, rows, trips, renderOrders, readOnly }
       },
     },
     {
-      title: renderOrders ? 'Заказ' : 'Инвойс',
+      title: renderOrders ? 'Номер заказа' : 'Инвойс',
       key: 'reference',
       hidden: stacked,
       render: (_, row) => reference(row),

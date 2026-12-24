@@ -8,6 +8,7 @@
  */
 
 export { CargoOrdersBlockModel } from './ui/CargoOrdersBlockModel';
+export { CargoRegistryBlockModel } from './ui/CargoRegistryBlockModel';
 export { CargoOrderEditorBlockModel } from './ui/CargoOrderEditorBlockModel';
 export { CargoPaymentTotalFieldModel } from './ui/CargoPaymentTotalFieldModel';
 export { CargoShipmentOrders } from './ui/CargoOrders';

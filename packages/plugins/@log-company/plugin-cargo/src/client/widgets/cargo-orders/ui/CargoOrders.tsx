@@ -41,7 +41,7 @@ function OrderList({
   });
   const columns = [
     {
-      title: 'Заказ',
+      title: 'Номер заказа',
       key: 'id',
       render: (_: unknown, order: Order) => (
         <Button type="link" onClick={() => setEditor({ id: order.id })}>

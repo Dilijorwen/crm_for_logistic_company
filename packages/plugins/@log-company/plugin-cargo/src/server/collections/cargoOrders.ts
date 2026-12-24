@@ -59,6 +59,19 @@ export default defineCollection({
   indexes: [{ fields: ['client_id'] }, { fields: ['shipment_id'] }],
   fields: [
     {
+      name: 'createdAt',
+      field: 'createdAt',
+      type: 'date',
+      interface: 'createdAt',
+      uiSchema: {
+        title: 'Дата заказа',
+        type: 'datetime',
+        'x-component': 'DatePicker',
+        'x-component-props': { dateFormat: 'DD.MM.YYYY', showTime: false },
+        'x-read-pretty': true,
+      },
+    },
+    {
       type: 'bigInt',
       name: 'id',
       interface: 'id',
