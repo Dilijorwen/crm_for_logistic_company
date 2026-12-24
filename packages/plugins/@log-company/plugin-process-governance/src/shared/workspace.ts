@@ -83,6 +83,8 @@ export const WORKSPACE_CREATE_SHIPMENT_VIEW_UID = 'lcwsnewshipment';
 export const WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD = '_workspaceDetachedShipmentIds';
 
 export const WORKSPACE_SHIPMENT_DOCUMENTS = '_workspaceShipmentDocuments';
+export const WORKSPACE_CARGO_ORDER_IDS = '_workspaceCargoOrderIds';
+export const WORKSPACE_CARGO_ORDERS = '_workspaceCargoOrders';
 
 export const WORKSPACE_DELETION_PATH = '/admin/logistics-delete';
 export const WORKSPACE_PATH = '/admin/lclogworkspace';

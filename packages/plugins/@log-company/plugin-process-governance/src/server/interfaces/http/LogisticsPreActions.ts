@@ -29,7 +29,12 @@ import {
 import { asRecord, httpError, type ResourceAction } from '../actionValues';
 import { parentLinks, parentSelection } from './parentLinks';
 import { LOGISTICS_COLLECTIONS, SHIPMENT_REFERENCE_FIELDS } from '../../../shared/logistics';
-import { WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD, WORKSPACE_SHIPMENT_DOCUMENTS } from '../../../shared/workspace';
+import {
+  WORKSPACE_CARGO_ORDER_IDS,
+  WORKSPACE_CARGO_ORDERS,
+  WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD,
+  WORKSPACE_SHIPMENT_DOCUMENTS,
+} from '../../../shared/workspace';
 import { logisticsErrorStatus } from '../logistics/LogisticsHttpError';
 
 import { creatingProcess, processAnchor } from '../processAnchor';
@@ -43,6 +48,7 @@ interface ActionContext {
 }
 
 const RUN_SHIPMENTS_FIELD = 'shipments';
+const cargoFields = [WORKSPACE_CARGO_ORDER_IDS, WORKSPACE_CARGO_ORDERS];
 
 export class LogisticsPreActions {
   constructor(
@@ -231,13 +237,16 @@ export class LogisticsPreActions {
       if (!Array.isArray(shipments) || shipments[0] == null) {
         throw httpError(403, 'Нет прав на сохранение одной из карточек ДТ ТС.');
       }
-      const row: unknown = shipments[0];
+      // These commands have separate permissions. Restore only the payload for this exact ACL-checked row.
+      const submitted = asRecord(submittedRows[index]);
+      const row = { ...asRecord(shipments[0]) };
+      for (const field of cargoFields) if (submitted[field] !== undefined) row[field] = submitted[field];
       const id = extractIdentifier(submittedRows[index]);
       if (id === null) {
-        const documents = asRecord(submittedRows[index])[WORKSPACE_SHIPMENT_DOCUMENTS];
-        return documents === undefined ? row : { ...asRecord(row), [WORKSPACE_SHIPMENT_DOCUMENTS]: documents };
+        const documents = submitted[WORKSPACE_SHIPMENT_DOCUMENTS];
+        return documents === undefined ? row : { ...row, [WORKSPACE_SHIPMENT_DOCUMENTS]: documents };
       }
-      const { id: checkedId, ...edits } = asRecord(row);
+      const { id: checkedId, ...edits } = row;
       return Object.keys(edits).length ? { ...edits, id } : id;
     });
     params.values = run;
@@ -260,7 +269,11 @@ export class LogisticsPreActions {
   }
 
   private normalizeUnifiedShipments(params: Record<string, unknown>, values: Record<string, unknown>): void {
+    const hasCargo =
+      Array.isArray(values.shipments) &&
+      values.shipments.some((row) => cargoFields.some((key) => key in asRecord(row)));
     if (!Array.isArray(params.updateAssociationValues) || !params.updateAssociationValues.includes('shipments')) {
+      if (hasCargo) throw httpError(400, 'Для привязки заказов сохраните карточки ДТ вместе с ТС.');
       this.normalizeRunShipmentReferences(params, values);
       return;
     }
@@ -271,13 +284,23 @@ export class LogisticsPreActions {
       delete values.shipments;
       return;
     }
+    if (hasCargo) {
+      // NocoBase combines duplicate association rows, which would discard one row's orders.
+      const ids = values.shipments
+        .map((row) => extractIdentifier(row))
+        .filter((id) => id !== null)
+        .map(String);
+      if (ids.length !== new Set(ids).size) {
+        throw httpError(400, 'Карточка ДТ указана у ТС несколько раз. Проверьте привязку заказов.');
+      }
+    }
     const scalarFields = this.plugin.db
       .getCollection('shipments')
       .getFields()
       .filter((field) => !field.target && !field.options.isForeignKey)
       .map((field) => field.name)
       .filter((name) => !['id', 'shipment_number', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'].includes(name));
-    const editableFields = new Set<string>(['id', ...scalarFields, ...SHIPMENT_REFERENCE_FIELDS]);
+    const editableFields = new Set<string>(['id', ...scalarFields, ...SHIPMENT_REFERENCE_FIELDS, ...cargoFields]);
     values.shipments = values.shipments
       .filter((item) => item != null)
       .map((item) => {

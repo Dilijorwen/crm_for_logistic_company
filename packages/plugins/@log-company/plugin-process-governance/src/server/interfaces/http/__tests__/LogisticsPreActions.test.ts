@@ -59,6 +59,22 @@ function setup(linkedRunCount = 0, genericHandlers: PreActionHandler[] = [], lin
 }
 
 describe('LogisticsPreActions', () => {
+  it('не теряет заказы при некорректной отправке одной ДТ несколько раз или без сохранения связей', async () => {
+    const { handlers } = setup();
+    const save = vi.fn();
+    const row = { id: '39', _workspaceCargoOrderIds: ['2'] };
+    for (const payload of [
+      { values: { shipments: [row] } },
+      { updateAssociationValues: ['shipments'], values: { shipments: [row, 39] } },
+    ]) {
+      const params = { workspaceUnified: true, ...payload };
+      await expect(
+        handlers.get('transport_runs:create')?.({ action: { actionName: 'create', params } }, save),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('unlinks only the explicitly removed shipment when saving the unified form', async () => {
     const { handlers } = setup(
       0,

@@ -22,6 +22,7 @@ import { ValidateShipmentDeletion } from '../../../application/logistics/Validat
 import type { LogisticsRepository } from '../../../application/logistics/ports/LogisticsRepository';
 import { DeleteWorkspaceShipments } from '../../../application/logistics/DeleteWorkspaceShipments';
 import { NocoBaseWorkspaceDeletion } from '../../../infrastructure/persistence/nocobase/NocoBaseWorkspaceDeletion';
+import { LogisticsHooks, type LogisticsHookActions } from '../../hooks/LogisticsHooks';
 import { LogisticsPreActions } from '../LogisticsPreActions';
 import { WorkspaceDeletionController } from '../WorkspaceDeletionController';
 
@@ -221,6 +222,77 @@ describe('LogisticsPreActions database integration', () => {
     );
     expect(linked).toHaveLength(2);
     expect((await shipments.findOne({ filterByTk: edited.get('id') })).get('private_note')).toBe('Исходная заметка');
+  });
+
+  it('сохраняет заказы строго со своей ДТ после проверки прав и откатывает ТС при конфликте', async () => {
+    const runs = db.getRepository('transport_runs');
+    const shipments = db.getRepository('shipments');
+    const run = await runs.create({ values: {} });
+    const selected = await shipments.create({ values: { display_name: 'Выбранная ДТ' } });
+    const repository = {
+      getTrackedFields: () => [],
+      getRunRegistrationNumbers: async () => new Map(),
+    } as unknown as LogisticsRepository;
+    const hooks = {
+      assignNumber: { execute: () => 1 },
+      captureSnapshot: { execute: vi.fn() },
+      normalizeShipmentNumericFields: { execute: () => ({}) },
+      recordCreated: { execute: vi.fn() },
+      recordFieldChanges: { execute: vi.fn() },
+      recordRelationChange: { execute: vi.fn() },
+      validateShipmentContract: { execute: vi.fn() },
+    } as unknown as LogisticsHookActions;
+    new LogisticsHooks({ db } as unknown as Plugin, repository, hooks).register();
+    const acl = new ACL();
+    acl.define({ role: 'operator', actions: { 'shipments:create': { whitelist: ['display_name'] } } });
+    const handlers = registerHandlers([
+      async ({ action }, next) => {
+        action.params.values = await PluginACLServer.prototype.sanitizeAssociationValues({
+          acl,
+          roles: ['operator'],
+          db,
+          resourceName: 'transport_runs',
+          actionName: 'update',
+          values: action.params.values,
+          updateAssociationValues: ['shipments'],
+          aclParams: { whitelist: ['shipments'] },
+        });
+        await next();
+      },
+    ]);
+    const draft = { client_id: '12', goods: [{ name: 'Груз', quantity: 1 }] };
+    const save = async () => {
+      const params = {
+        workspaceUnified: true,
+        filterByTk: run.get('id'),
+        updateAssociationValues: ['shipments'],
+        values: {
+          shipments: [
+            { display_name: 'Новая ДТ', _workspaceCargoOrders: [draft] },
+            { id: selected.get('id'), display_name: 'Скрытое изменение', _workspaceCargoOrderIds: ['2'] },
+          ],
+        },
+      };
+      const context = { action: { resourceName: 'transport_runs', actionName: 'update', params } };
+      await handlers.get('transport_runs:update')?.(context, async () => {
+        await runs.update({ ...params, context });
+      });
+    };
+    await expect(save()).rejects.toMatchObject({ status: 409 });
+    expect(await shipments.count()).toBe(1);
+    const handle = vi.fn();
+    db.on('logistics.saveShipmentCargo', handle);
+    await save();
+    const created = await shipments.findOne({ filter: { display_name: 'Новая ДТ' } });
+    expect(handle).toHaveBeenCalledTimes(2);
+    expect(handle).toHaveBeenCalledWith(
+      expect.objectContaining({ shipmentId: created.get('id'), drafts: [draft], transaction: expect.anything() }),
+    );
+    expect(handle).toHaveBeenCalledWith(
+      expect.objectContaining({ shipmentId: selected.get('id'), orderIds: ['2'], transaction: expect.anything() }),
+    );
+    expect(handle.mock.calls[0][0].transaction).toBe(handle.mock.calls[1][0].transaction);
+    expect((await shipments.findOne({ filterByTk: selected.get('id') })).get('display_name')).toBe('Выбранная ДТ');
   });
 
   it('rejects linking a shipment outside the read scope', async () => {

@@ -34,6 +34,7 @@ import { extractIdentifier, sameIdentifier, uniqueIdentifiers, type EntityId } f
 import { asRecord, httpError } from '../actionValues';
 import { registerRelationHooks } from './registerRelationHooks';
 import { DEFAULT_LOGISTICS_STATUS, LOGISTICS_COLLECTIONS } from '../../../shared/logistics';
+import { WORKSPACE_CARGO_ORDER_IDS, WORKSPACE_CARGO_ORDERS } from '../../../shared/workspace';
 import { asLogisticsHttpError } from '../logistics/LogisticsHttpError';
 
 interface NocoBaseModel {
@@ -266,6 +267,17 @@ export class LogisticsHooks {
             })
           : shipment;
         await this.plugin.db.emitAsync('shipments.afterSaveWithAssociations', storedShipment ?? shipment, options);
+        const input = asRecord(options.inputValues);
+        if (WORKSPACE_CARGO_ORDER_IDS in input || WORKSPACE_CARGO_ORDERS in input) {
+          const handled = await this.plugin.db.emitAsync('logistics.saveShipmentCargo', {
+            context: options.context,
+            transaction: options.transaction,
+            shipmentId: shipment.get('id'),
+            orderIds: WORKSPACE_CARGO_ORDER_IDS in input ? input[WORKSPACE_CARGO_ORDER_IDS] : [],
+            drafts: input[WORKSPACE_CARGO_ORDERS],
+          });
+          if (!handled) throw httpError(409, 'Модуль карго недоступен. Изменения отменены.');
+        }
         if (!this.preparedNewRecords.has(shipment)) {
           await this.plugin.db.emitAsync('shipments.afterUpdateWithAssociations', shipment, options);
         }
