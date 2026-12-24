@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   DocumentIdentifier,
   DocumentRequestScope,
@@ -50,11 +50,13 @@ export function useDocumentsList(
   const requestKey = JSON.stringify([scopeKey, folderId]);
   const [result, setResult] = useState<{
     key: string;
+    scopeKey: string;
     data: DocumentsListResponse;
     rootTitle?: string;
     rootPath?: string[];
   }>({
     key: '',
+    scopeKey: '',
     data: empty,
   });
   const [status, setStatus] = useState<{ key: string; loading: boolean; error: string | null; forbidden?: boolean }>({
@@ -86,10 +88,11 @@ export function useDocumentsList(
         data.breadcrumbs = data.breadcrumbs.slice(rootIndex + 1);
       }
       if (current !== generation.current) return;
-      setResult({ key: requestKey, data, rootTitle, rootPath });
+      setResult({ key: requestKey, scopeKey, data, rootTitle, rootPath });
       setStatus({ key: requestKey, loading: false, error: null });
     } catch (error) {
       if (current !== generation.current) return;
+      setResult({ key: requestKey, scopeKey, data: empty });
       setStatus({
         key: requestKey,
         loading: false,
@@ -97,7 +100,7 @@ export function useDocumentsList(
         forbidden: isDocumentAccessDenied(error),
       });
     }
-  }, [api, scope, folderId, requestKey, rootFolderId]);
+  }, [api, scope, folderId, requestKey, rootFolderId, scopeKey]);
 
   useEffect(() => {
     activeRequestKey.current = requestKey;
@@ -110,8 +113,20 @@ export function useDocumentsList(
 
   const data = result.key === requestKey ? result.data : empty;
   const currentStatus = status.key === requestKey ? status : { loading: !!scope, error: null, forbidden: false };
+  // Пока загружается родитель, следующий свайп должен видеть оставшуюся часть пути.
+  const breadcrumbs = useMemo(() => {
+    if (result.key === requestKey || !currentStatus.loading || result.scopeKey !== scopeKey || folderId == null) {
+      return data.breadcrumbs;
+    }
+    const trail = result.data.breadcrumbs;
+    const index = trail.findIndex(({ id }) => String(id) === String(folderId));
+    if (index >= 0) return trail.slice(0, index + 1);
+    const child = result.data.folders.find(({ id }) => String(id) === String(folderId));
+    return child ? [...trail, { id: child.id, title: child.title }] : empty.breadcrumbs;
+  }, [result, requestKey, scopeKey, folderId, currentStatus.loading, data.breadcrumbs]);
   return {
     ...data,
+    breadcrumbs,
     canWrite: !currentStatus.error && data.permissions.canWrite,
     canDelete: !currentStatus.error && data.permissions.canDelete,
     ...currentStatus,

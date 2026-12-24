@@ -9,7 +9,19 @@
 
 import { useEffect, useRef, type MutableRefObject } from 'react';
 
-export type FolderGesture = MutableRefObject<{ last: number; distance: number; consumed: boolean } | undefined>;
+const swipeDistance = 70;
+const gestureGapMs = 100;
+const momentumGuardMs = 120;
+const minRenewedDelta = 6;
+
+interface WheelGesture {
+  last: number;
+  distance: number;
+  consumedAt?: number;
+  minDelta: number;
+}
+
+export type FolderGesture = MutableRefObject<WheelGesture | undefined>;
 
 export function useFolderBack(back?: () => void, sharedGesture?: FolderGesture) {
   const ref = useRef<HTMLDivElement>(null);
@@ -35,17 +47,29 @@ export function useFolderBack(back?: () => void, sharedGesture?: FolderGesture) 
     }
     function wheel(event: WheelEvent) {
       if (event.ctrlKey || event.shiftKey || event.defaultPrevented || !canGoBack(event.target)) return;
-      if (!gesture.current || event.timeStamp - gesture.current.last > 220) {
-        gesture.current = { last: event.timeStamp, distance: 0, consumed: false };
-      }
-      const current = gesture.current;
-      current.last = event.timeStamp;
       if (event.deltaX >= 0 || -event.deltaX < Math.abs(event.deltaY) * 1.5) return;
       if (event.cancelable) event.preventDefault();
-      if (current.consumed) return;
-      current.distance += -event.deltaX * (event.deltaMode === 1 ? 16 : 1);
-      if (current.distance >= 70) {
-        current.consumed = true;
+      const step = -event.deltaX * (event.deltaMode === 1 ? 16 : 1);
+      const now = event.timeStamp;
+      let current = gesture.current;
+      // Трекпад может начать следующий свайп до окончания инерции предыдущего.
+      const renewed =
+        current?.consumedAt !== undefined &&
+        now - current.consumedAt >= momentumGuardMs &&
+        step >= Math.max(minRenewedDelta, current.minDelta * 2);
+      if (!current || now - current.last >= gestureGapMs || renewed) {
+        current = { last: now, distance: 0, minDelta: step };
+        gesture.current = current;
+      }
+      current.last = now;
+      if (current.consumedAt !== undefined) {
+        current.minDelta = Math.min(current.minDelta, step);
+        return;
+      }
+      current.distance += step;
+      if (current.distance >= swipeDistance) {
+        current.consumedAt = now;
+        current.minDelta = step;
         action.current?.();
       }
     }
@@ -60,7 +84,7 @@ export function useFolderBack(back?: () => void, sharedGesture?: FolderGesture) 
       const delta = touch.clientX - start.x;
       const vertical = Math.abs(touch.clientY - start.y);
       start = undefined;
-      if (delta > 70 && delta > vertical * 1.5) action.current?.();
+      if (delta > swipeDistance && delta > vertical * 1.5) action.current?.();
     }
     node.addEventListener('wheel', wheel, { passive: false });
     node.addEventListener('touchstart', touchStart, { passive: true });

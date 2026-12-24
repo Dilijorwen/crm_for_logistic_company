@@ -125,6 +125,91 @@ describe('Доступ к открытой папке', () => {
     expect(downloadFolder).toHaveBeenLastCalledWith('folder:8', 'order:25', 'folder:43');
   });
 
+  it('возвращается из ДТ до корня ВЭД отдельными свайпами, даже если инерция ещё не закончилась', async () => {
+    const processFolder = {
+      id: 'process-1',
+      title: 'Процесс №1',
+      items: [{ id: '3', title: 'ТС №7', cards: [{ id: '42', title: 'ДТ №1' }] }],
+    };
+    const month = { id: '2026-11', title: 'Ноябрь', children: [processFolder] };
+    const year = { id: '2026', title: '2026', children: [month] };
+    request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: { ved: true } } };
+      if (url === 'processDocuments:catalogRunFolders') return { data: { folders: [year] } };
+      return {
+        data: { folders: [folder], files: [], breadcrumbs: [], permissions: { canWrite: false, canDelete: false } },
+      };
+    });
+    render(<CompanyFilesBlock root={{ type: 'ved' }} readOnly />);
+    for (const name of ['2026', 'Ноябрь', 'Процесс №1', 'ТС №7', 'ДТ №1']) {
+      fireEvent.click(await screen.findByRole('button', { name }));
+    }
+    const path = screen.getByRole('navigation', { name: 'Путь к документам' });
+    function wheel(timeStamp: number, deltaX: number) {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX });
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+      fireEvent(path, event);
+    }
+    await screen.findByText(folder.title);
+    expect(path).toHaveTextContent(/ДТ №1$/);
+    for (const [index, title] of [
+      'ВЭД/2026/Ноябрь/Процесс №1/ТС №7',
+      'ВЭД/2026/Ноябрь/Процесс №1',
+      'ВЭД/2026/Ноябрь',
+      'ВЭД/2026',
+      'ВЭД',
+    ].entries()) {
+      const start = index * 240;
+      wheel(start, -28);
+      wheel(start + 16, -55);
+      expect(path.textContent).toBe(title);
+      for (const [step, delta] of [-88, -67, -33, -18, -8, -3, -1].entries()) {
+        wheel(start + 32 + step * 24, delta);
+      }
+      expect(path.textContent).toBe(title);
+    }
+    expect(await screen.findByRole('button', { name: '2026' })).toBeVisible();
+  });
+
+  it('сохраняет путь для следующего свайпа, пока родительская папка ещё загружается', async () => {
+    const nested = { id: '56', title: 'Инвойсы' };
+    const trail = [folder, nested];
+    let pauseParent = false;
+    let resume: () => void;
+    const pending = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    request.mockImplementation(async ({ url, data }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: { shipments: true } } };
+      if (pauseParent && data.folderId === folder.id) await pending;
+      const depth = trail.findIndex(({ id }) => id === data.folderId) + 1;
+      return {
+        data: {
+          breadcrumbs: trail.slice(0, depth),
+          folders: trail.slice(depth, depth + 1),
+          files: depth === trail.length ? [{ id: '90', title: 'Инвойс.pdf' }] : [],
+          permissions: { canWrite: false, canDelete: false },
+        },
+      };
+    });
+    render(<CompanyFilesBlock root={{ type: 'shipment', shipment: { id: '42', title: 'ДТ №1' } }} readOnly />);
+    const path = screen.getByRole('navigation', { name: 'Путь к документам' });
+    function swipe() {
+      fireEvent.touchStart(path, { touches: [{ clientX: 10, clientY: 30 }] });
+      fireEvent.touchEnd(path, { changedTouches: [{ clientX: 120, clientY: 30 }] });
+    }
+    for (const { title } of trail) fireEvent.click(await screen.findByText(title));
+    await screen.findByText('Инвойс.pdf');
+    pauseParent = true;
+    swipe();
+    expect(path).toHaveTextContent(/Декларантам$/);
+    expect(screen.queryByText('Инвойс.pdf')).toBeNull();
+    swipe();
+    await act(async () => resume());
+    expect(path).toHaveTextContent(/^ДТ №1$/);
+    expect(await screen.findByRole('button', { name: folder.title })).toBeVisible();
+  });
+
   it('показывает в Карго только папки связанной поставки и возвращается на один уровень свайпом', async () => {
     loadShipmentWithOrder();
     render(<ScopedDocuments requestScope={{ shipmentId: '10' }} title="Документы поставки" titleAsHeading />);

@@ -55,6 +55,29 @@ describe('document listing lifecycle', () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps only the known path while loading a folder and clears it on a scope change', async () => {
+    const child = { id: '5', title: 'Инвойсы' };
+    const pending = deferred();
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ ...response('first'), folders: [child] })
+      .mockReturnValue(pending.promise);
+    const api = new ProcessDocumentsApi({ request });
+    const { result, rerender } = renderHook(({ scope, initial }) => useDocumentsList(api, scope, null, initial), {
+      initialProps: { scope: shipment, initial: null as string | null },
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.setFolderId(child.id));
+    expect(result.current.loading).toBe(true);
+    expect(result.current.breadcrumbs).toEqual([child]);
+    expect(result.current.files).toEqual([]);
+    expect(result.current.canWrite).toBe(false);
+    rerender({ scope: { shipmentId: 'second' }, initial: child.id });
+    expect(result.current.breadcrumbs).toEqual([]);
+    await act(async () => pending.resolve(response('second')));
+    expect(result.current.files[0]?.id).toBe('second');
+  });
+
   it('ignores an old shipment response after the active shipment changes', async () => {
     const pending = deferred();
     const request = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(response('new'));
