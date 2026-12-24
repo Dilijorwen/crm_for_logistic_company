@@ -12,6 +12,7 @@ import { Plugin } from '@nocobase/server';
 import { installCargoWorkspace } from './infrastructure/metadata/installCargoWorkspace';
 import { installCargoConstraints } from './infrastructure/persistence/cargoSchema';
 import { registerCargoOrderHooks } from './interfaces/hooks/CargoOrderHooks';
+import { registerCargoBinding } from './interfaces/http/registerCargoBinding';
 import { registerRussianClientDeleteErrors } from './interfaces/http/registerRussianClientDeleteErrors';
 
 export default class CargoPlugin extends Plugin {
@@ -23,6 +24,7 @@ export default class CargoPlugin extends Plugin {
       context: { plugin: this },
     });
     registerCargoOrderHooks(this.db);
+    registerCargoBinding(this);
     registerRussianClientDeleteErrors(this.app);
   }
 

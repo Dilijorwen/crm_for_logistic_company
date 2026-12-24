@@ -8,6 +8,7 @@
  */
 
 export const CARGO_PURCHASE_RATE_SCALE = 3;
+export const CARGO_ORDER_BINDING_LIMIT = 200;
 
 export const CARGO_STATUS_LABELS = {
   calculation: 'На расчёте',

@@ -9,7 +9,7 @@
 
 import { ACL } from '@nocobase/acl';
 import actions from '@nocobase/actions';
-import { createMockDatabase, Database } from '@nocobase/database';
+import { createMockDatabase, Database, type Model } from '@nocobase/database';
 import { randomUUID } from 'node:crypto';
 import PluginACLServer from '@nocobase/plugin-acl';
 import { Resourcer } from '@nocobase/resourcer';
@@ -18,8 +18,12 @@ import bodyParser from 'koa-bodyparser';
 import { once } from 'node:events';
 import supertest from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BindCargoOrders } from '../../../application/BindCargoOrders';
 import cargoOrders from '../../../collections/cargoOrders';
 import russianClients from '../../../collections/russianClients';
+import { CargoOrderConflict } from '../../../domain/CargoOrder';
+import type { CargoContext } from '../../../infrastructure/persistence/CargoLinkAccess';
+import { NocoBaseShipmentOrders } from '../../../infrastructure/persistence/NocoBaseShipmentOrders';
 import { registerCargoOrderHooks } from '../CargoOrderHooks';
 
 describe('сохранение и доступ к связанным записям карго', () => {
@@ -126,6 +130,29 @@ describe('сохранение и доступ к связанным запис�
     expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
     const saved = await orders.findOne({ filterByTk });
     expect(saved.get('payments')).toEqual([{ ...payment, number: results[0].status === 'fulfilled' ? '1' : '2' }]);
+  });
+
+  it.runIf(postgres)('разрешает только одну конкурентную привязку заказов к разным ДТ', async () => {
+    await db.getRepository('shipments').create({ values: {} });
+    const orders = db.getRepository('cargo_orders');
+    await orders.create({
+      values: [
+        { client_id: 1, goods },
+        { client_id: 1, goods },
+      ],
+    });
+    const context = editContext({}) as unknown as CargoContext;
+    const bind = (id: string, ids: string[]) =>
+      db.sequelize.transaction((transaction) =>
+        new BindCargoOrders(new NocoBaseShipmentOrders(db, context, transaction)).execute(id, ids),
+      );
+    const results = await Promise.allSettled([bind('1', ['1', '2']), bind('2', ['2', '1'])]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: expect.any(CargoOrderConflict),
+    });
+    const target = results[0].status === 'fulfilled' ? '1' : '2';
+    expect((await orders.find()).map((order: Model) => String(order.get('shipment_id')))).toEqual([target, target]);
   });
 
   it('проверяет снимок при cargo_orders:update после очистки полей через ACL', async () => {

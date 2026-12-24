@@ -13,8 +13,27 @@ import type { Database, Filter, Model } from '@nocobase/database';
 import { QueryTypes, type Transaction } from 'sequelize';
 import type { CargoLinkCollection } from '../../application/AuthorizeCargoLinks';
 
+interface CargoPermission {
+  filter?: Filter;
+  fields?: string[];
+  appends?: string[];
+  except?: string[];
+  whitelist?: string[];
+  blacklist?: string[];
+}
+
 export interface CargoContext extends Context {
-  can?: (options: { resource: string; action: string }) => { params?: { filter?: Filter; fields?: string[] } } | null;
+  can?: (options: { resource: string; action: string }) => { params?: CargoPermission } | null;
+}
+
+function permitsField(params: CargoPermission = {}, field: string) {
+  const keys = field === 'shipment_id' || field === 'client_id' ? [field, field.slice(0, -3)] : [field];
+  if (keys.some((key) => params.except?.includes(key) || params.blacklist?.includes(key))) return false;
+  if (params.whitelist && !keys.some((key) => params.whitelist?.includes(key))) return false;
+  return (
+    (!params.fields && !params.appends) ||
+    keys.some((key) => params.fields?.includes(key) || params.appends?.includes(key))
+  );
 }
 
 export class CargoLinkAccess {
@@ -50,20 +69,25 @@ export class CargoLinkAccess {
     return matches.length > 0;
   }
 
+  canCreateOrders(context: CargoContext) {
+    const permission = context.can?.({ resource: 'cargo_orders', action: 'create' });
+    return !!permission && ['client_id', 'goods', 'shipment_id'].every((key) => permitsField(permission.params, key));
+  }
+
   async canLink(
     collection: CargoLinkCollection | 'cargo_orders',
     ids: string[],
     context?: CargoContext,
     transaction?: Transaction,
     requiredFields: string[] = [],
+    action: 'list' | 'update' | 'create' = 'list',
   ): Promise<boolean> {
     const idsFilter: Filter = { id: { $in: ids } };
     let filter = idsFilter;
     if (context) {
-      const permission = context.can?.({ resource: collection, action: 'list' });
+      const permission = context.can?.({ resource: collection, action });
       if (!permission || !context.state.currentUser) return false;
-      const fields = permission.params?.fields;
-      if (fields && requiredFields.some((field) => !fields.includes(field))) return false;
+      if (!requiredFields.every((field) => permitsField(permission.params, field))) return false;
       const scope = permission.params?.filter;
       if (scope) {
         try {
