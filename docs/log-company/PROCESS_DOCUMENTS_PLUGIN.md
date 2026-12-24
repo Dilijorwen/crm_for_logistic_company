@@ -116,6 +116,11 @@
 Если в папке или её подпапках есть черновики, сначала сохраните форму или уберите эти файлы из черновика.
 Чтобы добавить файлы в папку, отмеченную на удаление, сначала отмените её удаление.
 
+С версии `2.0.157` при добавлении файлов в сохранённую подпапку учредительных документов форма передаёт
+её идентификатор. При переименовании этой папки файлы остаются привязанными к ней. Сервер проверяет компанию,
+раздел и право записи перед приёмом файлов и повторно при сохранении. Если папка удалена, сохранение
+прерывается и файлы остаются в черновике.
+
 С версии `2.0.156` при сохранении формы CRM проверяет исход транзакции на основном сервере PostgreSQL 16
 через `pg_current_xact_id()` и `pg_xact_status()`. Сервер удаляет временную копию сетевого документа
 только после подтверждения записи. При откате он отменяет загрузки в обратном порядке и возвращает оригиналы.
@@ -300,7 +305,7 @@ yarn tar @log-company/plugin-file-storage @log-company/plugin-process-governance
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.63.tgz
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-governance-2.0.184.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.156.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.157.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```

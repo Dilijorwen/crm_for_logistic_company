@@ -593,6 +593,51 @@ describe('Режимы документов в компании', () => {
     }
   });
 
+  it('привязывает черновик к ID подпапки компании и сохраняет его в ней при переименовании', async () => {
+    const load = request.getMockImplementation();
+    let child = { id: '60', title: 'Архив' };
+    request.mockImplementation(async (config) => {
+      if (config.url === 'processDocuments:renameEntry') {
+        child = { ...child, title: config.data.title };
+        return { data: true };
+      }
+      if (config.url === 'processDocumentDrafts:stage') {
+        const [name] = JSON.parse(config.data.get('filePaths'));
+        return { data: { data: { token: 'batch', files: [{ id: 'draft-file', name, size: 4 }] } } };
+      }
+      if (config.url === 'processDocuments:list' && [child.id, corporateFolder.id].includes(config.data.folderId)) {
+        const inside = config.data.folderId === child.id;
+        return {
+          data: {
+            currentFolder: inside ? child : corporateFolder,
+            breadcrumbs: [folder, corporateFolder, ...(inside ? [child] : [])],
+            folders: inside ? [] : [child],
+            files: [],
+            permissions: { ...permissions, canRename: true },
+          },
+        };
+      }
+      return load?.(config);
+    });
+    const resource = renderEditForm('our_companies');
+    const row = await screen.findByRole('button', { name: child.title });
+    dropContract(row);
+    await screen.findByText('При сохранении добавится 1 файл');
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Переименовать' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('Новое имя'), { target: { value: 'Сканы' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Сохранить' }));
+    const renamed = await screen.findByRole('button', { name: 'Сканы' });
+    expect(screen.queryByRole('button', { name: 'Архив' })).toBeNull();
+    const staged = request.mock.calls.find(([config]) => config.url === 'processDocumentDrafts:stage')?.[0];
+    expect(staged.params).toEqual({ resource: 'our_companies', recordId: '10', folderId: '60' });
+    expect(staged.data.get('filePaths')).toBe(JSON.stringify(['Договор.txt']));
+    fireEvent.click(renamed);
+    expect(await screen.findByText('Договор.txt')).toBeVisible();
+    expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_DRAFT_HEADER]).toBe('batch');
+  });
+
   it('заменяет удаление файла удалением родителя и позволяет отменить его без потери загрузок', async () => {
     const resource = new SingleRecordResource(new FlowContext()).setResourceName('transport_runs');
     resource.setFilterByTk('10');

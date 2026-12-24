@@ -10,7 +10,7 @@
 import { observer } from '@formily/react';
 import { Alert, Button, Form, Modal, Spin, message } from 'antd';
 import React from 'react';
-import { supportsFormFolderUploads } from '../../../../contracts/processDocuments';
+import { supportsFormFolderTarget, supportsFormFolderUploads } from '../../../../contracts/processDocuments';
 import { getDocumentErrorText, type ProcessDocumentDto } from '../../../entities/process-document';
 import { draftSummary, type FormDocumentSource, type ShipmentDocumentDraftBinding } from '../model/formDocumentDraft';
 import { useFormDocumentDraft } from '../model/useFormDocumentDraft';
@@ -153,7 +153,7 @@ function FormFolderUploadComponent({ children, ...source }: FormDocumentSource &
       batches,
       pendingRemovals,
       shipmentDraft: Boolean(shipmentDraft),
-      supportsFolders,
+      supportsFolders: supportsFormFolderTarget(collection),
       stage: canStage && !busy ? stage : undefined,
       createFolder: supportsFolders ? createFolder : undefined,
     },

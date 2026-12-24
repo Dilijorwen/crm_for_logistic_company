@@ -11,11 +11,13 @@ import {
   companyRequestFolderTitle,
   companyRequestFolderTypes,
   isCompanyRequestFolder,
+  supportsFormFolderTarget,
   supportsFormFolderUploads,
   type DocumentFormResource,
 } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { DocumentFolderService } from './DocumentFolderService';
+import type { DocumentScopeService } from './DocumentScopeService';
 import type { DocumentActor, ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
 import type {
   UploadedDocumentFile,
@@ -49,12 +51,16 @@ export class PublishFormDocuments {
     private readonly repository: ProcessDocumentsRepository,
     private readonly folders: DocumentFolderService,
     private readonly upload: UploadProcessDocuments,
+    private readonly scopes: Pick<DocumentScopeService, 'assertCompanyFormAccess'>,
   ) {}
 
   async execute(input: FormDocumentsPublication, outer: FormDocumentsTransaction): Promise<void> {
     const { actor, files, recordId, resource } = input;
     const { transaction } = outer;
-    if ((input.folderId || input.emptyFolders?.length) && !supportsFormFolderUploads(resource)) {
+    if (
+      (input.folderId && !supportsFormFolderTarget(resource)) ||
+      (input.emptyFolders?.length && !supportsFormFolderUploads(resource))
+    ) {
       throw new ProcessDocumentsError(
         'INVALID_DOCUMENT_SCOPE',
         'Эта форма не поддерживает загрузку в выбранную папку.',
@@ -93,6 +99,10 @@ export class PublishFormDocuments {
         const companyId = recordId;
         destination.companyId = companyId;
         destination.companyArea = 'company';
+        if (input.folderId) {
+          await this.scopes.assertCompanyFormAccess(companyId, input.folderId, actor, transaction);
+          break;
+        }
         const scope = await this.upload.assertDestination(destination, transaction);
         // Serialize first uploads that would otherwise both create the shared folder.
         await this.repository.lockDocumentScope(scope, transaction);

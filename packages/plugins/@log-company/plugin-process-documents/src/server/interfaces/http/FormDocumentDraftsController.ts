@@ -21,6 +21,7 @@ import {
   documentRecordId,
   isDocumentDeletionVersion,
   isDocumentFormResource,
+  supportsFormFolderTarget,
   supportsFormFolderUploads,
 } from '../../../contracts/processDocuments';
 import type { FormDocumentSaveTarget } from '../../../contracts/processDocuments';
@@ -67,7 +68,7 @@ function formRemovals(header: string, form: FormDocumentSaveTarget) {
     entries.length > MAX_DOCUMENT_UPLOAD_ENTRIES
   )
     throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Не удалось определить карточку для удаления вложений.');
-  const scoped = collection === 'our_companies' || supportsFormFolderUploads(collection);
+  const scoped = supportsFormFolderTarget(collection);
   const unique = [...new Set(entries)];
   if (!scoped) unique.sort();
   return unique.map((entry) => {
@@ -183,7 +184,10 @@ export class FormDocumentDraftsController {
       const supportsFolders = supportsFormFolderUploads(form.resource);
       if (
         folderId !== undefined &&
-        (!supportsFolders || !form.recordId || typeof folderId !== 'string' || !/^[\w-]{1,128}$/.test(folderId))
+        (!supportsFormFolderTarget(form.resource) ||
+          !form.recordId ||
+          typeof folderId !== 'string' ||
+          !/^[\w-]{1,128}$/.test(folderId))
       ) {
         throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Не удалось определить папку записи.');
       }
@@ -191,6 +195,9 @@ export class FormDocumentDraftsController {
         context.throw(403, 'Нет права сохранять эту форму.');
       }
       if (form.recordId && !supportsFolders) await this.checkRecordUpload(form, actor);
+      if (form.resource === 'our_companies' && form.recordId && typeof folderId === 'string') {
+        await this.scopes.assertCompanyFormAccess(form.recordId, folderId, actor);
+      }
       if (form.resource === 'shipments') {
         await this.scopes.assertShipmentFormAccess(
           form.recordId,

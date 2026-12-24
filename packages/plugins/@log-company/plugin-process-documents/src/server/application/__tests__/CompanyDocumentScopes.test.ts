@@ -45,6 +45,7 @@ function fixture(rows: DocumentFolderRecord[] = []) {
   const assertAccess = vi.fn(async () => undefined);
   const listDocuments = vi.fn(async () => []);
   const repository = {
+    lockDocumentScope: vi.fn(),
     findDocumentById: vi.fn(async (id: string) => ({
       id,
       runId: '87',
@@ -74,6 +75,33 @@ function fixture(rows: DocumentFolderRecord[] = []) {
 }
 
 describe('Company and run document scopes', () => {
+  it('проверяет раздел, владельца и права записи при загрузке в подпапку формы компании и при сохранении', async () => {
+    const owner = { runId: null, companyId: '10', companyArea: 'company' as const };
+    const child = folder('33', { ...owner, title: 'Архив', parentFolderId: '31' });
+    const { scopes, allowsCompanyFolderSection } = fixture([
+      folder('30', { ...owner, title: 'По запросу' }),
+      folder('31', { ...owner, title: 'Учредительные документы', parentFolderId: '30' }),
+      folder('32', { ...owner, title: 'Контракт', parentFolderId: '30' }),
+      child,
+      folder('34', { ...owner, companyId: '11', parentFolderId: '31' }),
+    ]);
+    await scopes.assertCompanyFormAccess('10', child.id, actor);
+    child.title = 'Сканы';
+    await scopes.assertCompanyFormAccess('10', child.id, actor, {});
+    await expect(scopes.assertCompanyFormAccess('10', '32', { ...actor, isRoot: true })).rejects.toMatchObject({
+      code: 'CROSS_SCOPE_FOLDER',
+    });
+    await expect(scopes.assertCompanyFormAccess('10', '34', actor)).rejects.toMatchObject({
+      code: 'CROSS_SCOPE_FOLDER',
+    });
+    allowsCompanyFolderSection.mockImplementation(
+      async (section, _company, operation) => section !== 'corporate' || operation !== 'write',
+    );
+    await expect(scopes.assertCompanyFormAccess('10', child.id, actor, {})).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_DENIED',
+    });
+  });
+
   it('защищает только стандартные папки в корне поставки, не их содержимое', async () => {
     const owner = { shipmentId: '1042', runId: null };
     const department = folder('30', { ...owner, title: 'Карго' });

@@ -34,7 +34,7 @@ describe('Сохранение записи с временными докуме
   const receipts = { claim: vi.fn(), watch: vi.fn() };
   const logger = { error: vi.fn(), warn: vi.fn() };
   const removeAttachment = vi.fn();
-  const scopes = { assertShipmentFormAccess: vi.fn(), assertRunFormAccess: vi.fn() };
+  const scopes = { assertShipmentFormAccess: vi.fn(), assertRunFormAccess: vi.fn(), assertCompanyFormAccess: vi.fn() };
   let shipmentPermissions: typeof stageMultipart;
 
   beforeEach(async () => {
@@ -48,6 +48,7 @@ describe('Сохранение записи с временными докуме
     removeAttachment.mockReset();
     scopes.assertShipmentFormAccess.mockReset();
     scopes.assertRunFormAccess.mockReset();
+    scopes.assertCompanyFormAccess.mockReset();
     db = new Database({ dialect: 'sqlite', storage: ':memory:', logging: false });
     db.collection({ name: 'shipments', fields: [{ name: 'title', type: 'string' }] });
     db.collection({
@@ -393,6 +394,39 @@ describe('Сохранение записи с временными докуме
       expect.objectContaining({ roles: ['manager'] }),
     );
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it('проверяет подпапку учредительных документов до приёма данных и передаёт её ID в черновик', async () => {
+    db.collection({ name: 'our_companies', fields: [{ type: 'string', name: 'title' }] });
+    await db.sync();
+    const form = { resource: 'our_companies' as const, recordId: '42' };
+    const boundary = 'company-folder-draft';
+    const body = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="file.txt"\r\n` +
+        `Content-Type: text/plain\r\n\r\nhello\r\n--${boundary}--\r\n`,
+    );
+    const req = Object.assign(new PassThrough(), {
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}`, 'content-length': String(body.length) },
+    });
+    req.end(body);
+    const staged = {
+      ...context(''),
+      method: 'POST',
+      req,
+      query: { ...form, folderId: '60' },
+      request: { length: body.length },
+      can: () => true,
+    } as unknown as Context;
+    scopes.assertCompanyFormAccess.mockRejectedValueOnce(
+      new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к папке.'),
+    );
+    await expect(stageMultipart(staged, vi.fn())).rejects.toMatchObject({ status: 403 });
+    expect(await readdir(root)).toEqual([]);
+    await stageMultipart(staged, vi.fn());
+    expect(scopes.assertCompanyFormAccess).toHaveBeenCalledWith('42', '60', expect.objectContaining({ userId: '1' }));
+    const draft = drafts.acquire([staged.body.token], '1', form);
+    expect(draft.destinations).toMatchObject([{ folderId: '60', files: [{ originalName: 'file.txt' }] }]);
+    await draft.release();
   });
 
   it('сохраняет UTF-8 путь из 200 частей отдельно от заголовка файла', async () => {

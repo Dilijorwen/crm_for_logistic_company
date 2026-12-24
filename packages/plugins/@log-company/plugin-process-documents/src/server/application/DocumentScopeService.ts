@@ -170,6 +170,27 @@ export class DocumentScopeService {
     return scope;
   }
 
+  async assertCompanyFormAccess(
+    companyId: string,
+    folderId: string,
+    actor: DocumentActor,
+    transaction?: TransactionContext,
+  ) {
+    const scope = await this.resolve(
+      { companyId, companyArea: 'company', shipmentId: null, draftToken: null, operation: 'write', actor },
+      transaction,
+    );
+    if (transaction) await this.repository.lockDocumentScope(scope, transaction);
+    await this.assertCorporatePath(folderId, scope, transaction);
+    await this.assertFolderAccess(folderId, scope, 'write', actor, transaction);
+  }
+
+  private async assertCorporatePath(folderId: string | null, scope: DocumentScope, transaction?: TransactionContext) {
+    const path = await this.getBreadcrumbs(folderId, scope, transaction);
+    if (!isCompanyRequestFolder(path[0]?.title ?? '') || path[1]?.title !== companyRequestFolderTypes.our_companies)
+      throw new ProcessDocumentsError('CROSS_SCOPE_FOLDER', 'Документ не относится к редактируемой карточке.');
+  }
+
   async assertFormRemoval(form: FormRemovalContext, scope: DocumentScope, parentId: string | null) {
     if (form.collection === 'shipments' && scope.mode === 'shipment' && scope.shipmentId === form.recordId) return;
     if (form.collection === 'transport_runs' && scope.mode === 'run' && scope.runId === form.recordId) return;
@@ -179,9 +200,7 @@ export class DocumentScopeService {
       scope.companyArea === 'company' &&
       scope.companyId === form.recordId
     ) {
-      const path = await this.getBreadcrumbs(parentId, scope, form.transaction);
-      if (isCompanyRequestFolder(path[0]?.title ?? '') && path[1]?.title === companyRequestFolderTypes.our_companies)
-        return;
+      return this.assertCorporatePath(parentId, scope, form.transaction);
     }
     throw new ProcessDocumentsError('CROSS_SCOPE_FOLDER', 'Документ не относится к редактируемой карточке.');
   }

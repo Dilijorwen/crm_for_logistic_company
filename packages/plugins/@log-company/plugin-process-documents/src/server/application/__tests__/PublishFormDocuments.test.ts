@@ -37,13 +37,15 @@ function setup(
     listFolders: vi.fn(async (_scope, parent) => (parent === '52' ? children : folders)),
   };
   const documents = { create: vi.fn(async (_scope, title) => ({ id: title === 'По запросу' ? 'new' : 'typed' })) };
+  const scopes = { assertCompanyFormAccess: vi.fn() };
   const publish = new PublishFormDocuments(
     owners,
     repository as unknown as ProcessDocumentsRepository,
     documents as unknown as DocumentFolderService,
     upload as unknown as UploadProcessDocuments,
+    scopes,
   );
-  return { publish, owners, upload, repository, documents };
+  return { publish, owners, upload, repository, documents, scopes };
 }
 
 describe('Назначение файлов при сохранении карточки', () => {
@@ -89,6 +91,21 @@ describe('Назначение файлов при сохранении карт
     expect(owners.publishContract).toHaveBeenCalledWith({ resource: 'contracts', recordId: '40', actor, files }, outer);
     expect(upload.execute).not.toHaveBeenCalled();
     expect(documents.create).not.toHaveBeenCalled();
+  });
+
+  it('публикует в выбранную подпапку компании по ID после повторной проверки прав', async () => {
+    const { publish, scopes, documents, upload } = setup();
+    const draft = { resource: 'our_companies' as const, recordId: '10', folderId: '60', actor, files };
+    scopes.assertCompanyFormAccess.mockRejectedValueOnce(new Error('Нет доступа к папке.'));
+    await expect(publish.execute(draft, outer)).rejects.toThrow('Нет доступа к папке.');
+    expect(upload.execute).not.toHaveBeenCalled();
+    await publish.execute(draft, outer);
+    expect(scopes.assertCompanyFormAccess).toHaveBeenLastCalledWith('10', '60', actor, outer.transaction);
+    expect(documents.create).not.toHaveBeenCalled();
+    expect(upload.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: '10', companyArea: 'company', folderId: '60', files }),
+      outer,
+    );
   });
 
   it('создаёт недостающую папку компании только внутри сохранения', async () => {

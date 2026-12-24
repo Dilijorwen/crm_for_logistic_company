@@ -63,6 +63,10 @@ export function supportsFormFolderUploads(resource: DocumentFormResource): boole
   return resource === 'shipments' || resource === 'transport_runs';
 }
 
+export function supportsFormFolderTarget(resource: DocumentFormResource): boolean {
+  return resource === 'our_companies' || supportsFormFolderUploads(resource);
+}
+
 export type DocumentIdentifier = string | number;
 export type CompanyDocumentArea = 'company' | 'permits' | `contract:${string}`;
 export function contractAreaId(area: unknown): string | undefined {

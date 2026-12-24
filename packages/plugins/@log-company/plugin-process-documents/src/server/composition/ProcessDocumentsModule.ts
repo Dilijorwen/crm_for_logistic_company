@@ -234,6 +234,7 @@ export class ProcessDocumentsModule {
         repository,
         folderService,
         actions.uploadFiles,
+        scopeService,
       ),
       scopeService,
       new NocoBaseFormDocumentReceipts(this.plugin.db),
