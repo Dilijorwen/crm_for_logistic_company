@@ -29,6 +29,7 @@ import {
   formRemovalHeader,
   formRecordId,
   prepareFormRemoval,
+  targetsRemovedFolder,
   catalogAttachmentsChanged,
   recordAttachmentsChangedEvent,
   type DocumentFormBinding,
@@ -232,9 +233,13 @@ export function useFormDocumentDraft(source: FormDocumentSource) {
         const prefix = targetPath ? `${targetPath}/` : '';
         const folders = supportsFormFolderUploads(resource) ? emptyFolders?.map((name) => prefix + name) : undefined;
         if (!files.length && !folders?.length) throw new Error('В выбранной папке нет файлов.');
+        const uploads = prefix ? files.map((item) => ({ ...item, name: prefix + item.name })) : files;
+        const target = { folderId, ancestors, files: uploads, emptyFolders: folders };
+        if (session.current.removals.some((removal) => targetsRemovedFolder(removal, target)))
+          throw new Error('Сначала отмените удаление папки, в которую добавляете файлы.');
         const batch = await api.stage(
           { resource, recordId: recordId ?? null },
-          prefix ? files.map((item) => ({ ...item, name: prefix + item.name })) : files,
+          uploads,
           folderId,
           folders,
           access.companyId,
@@ -253,6 +258,7 @@ export function useFormDocumentDraft(source: FormDocumentSource) {
     fileId: DocumentIdentifier,
     deletionVersion?: string,
     ancestors: string[] = [],
+    folderPath?: string[],
   ) {
     const current = session.current;
     const form = findForm?.();
@@ -273,11 +279,15 @@ export function useFormDocumentDraft(source: FormDocumentSource) {
     ) {
       throw new Error('Для удаления откройте форму редактирования этой записи.');
     }
-    const next = prepareFormRemoval(collection, id, current.removals, {
+    const removal = {
       key: field + ':' + attachmentId,
       deletionVersion,
       ancestors,
-    });
+      folderPath,
+    };
+    if (current.batches.some((batch) => targetsRemovedFolder(removal, batch)))
+      throw new Error('Перед удалением папки сохраните форму или уберите черновики из этой папки.');
+    const next = prepareFormRemoval(collection, id, current.removals, removal);
     bind(form, id);
     form.resource.addRequestHeader(FORM_DOCUMENT_REMOVALS_HEADER, next.header);
     current.removals = next.removals;

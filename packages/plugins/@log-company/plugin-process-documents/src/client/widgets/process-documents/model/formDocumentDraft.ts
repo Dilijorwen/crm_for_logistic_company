@@ -42,11 +42,30 @@ export interface FormDocumentRemoval {
   key: string;
   deletionVersion?: string;
   ancestors: string[];
+  folderPath?: string[];
 }
 
 export interface StagedDocumentBatch extends FormDocumentBatch {
   folderId?: DocumentIdentifier | null;
   ancestors: string[];
+}
+
+export function targetsRemovedFolder(
+  removal: FormDocumentRemoval,
+  batch: Pick<StagedDocumentBatch, 'folderId' | 'ancestors' | 'emptyFolders'> & { files: { name: string }[] },
+) {
+  if (!removal.key.startsWith('folder:')) return false;
+  if (batch.ancestors.includes(removal.key) || 'folder:' + batch.folderId === removal.key) return true;
+  // A folder imported from above can merge into an existing branch without specifying its ID.
+  if (!removal.folderPath?.length) return false;
+  const index = batch.folderId == null ? -1 : removal.ancestors.indexOf('folder:' + batch.folderId);
+  if (batch.folderId != null && index < 0) return false;
+  const path = removal.folderPath.slice(index + 1).join('/');
+  const prefix = path + '/';
+  return (
+    batch.files.some(({ name }) => name.startsWith(prefix)) ||
+    !!batch.emptyFolders?.some((name) => name === path || name.startsWith(prefix))
+  );
 }
 
 export function formRemovalHeader(collection: DocumentFormResource, id: string, removals: FormDocumentRemoval[]) {

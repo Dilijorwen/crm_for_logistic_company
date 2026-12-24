@@ -50,8 +50,9 @@ type EntryActions = {
   download?: () => void;
   rename?: () => void;
   remove?: () => void;
+  deleteDisabled?: boolean;
 } & (
-  | { kind: 'file'; preview?: () => void; location?: () => void; deleteDisabled?: boolean }
+  | { kind: 'file'; preview?: () => void; location?: () => void }
   | { kind: 'folder'; expanded?: boolean; open: () => void; upload?: MenuProps['items']; editAccess?: () => void }
 );
 
@@ -95,7 +96,11 @@ export function documentEntryMenu(actions: EntryActions): NonNullable<MenuProps[
       key: 'delete',
       label: 'Удалить',
       danger: true,
-      disabled: actions.kind === 'file' ? actions.deleteDisabled : undefined,
+      disabled: actions.deleteDisabled,
+      title:
+        actions.kind === 'folder' && actions.deleteDisabled
+          ? 'Сначала сохраните форму или уберите черновики из этой папки.'
+          : undefined,
       icon: <DeleteOutlined aria-hidden="true" />,
       onClick: actions.remove,
     });

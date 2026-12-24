@@ -498,6 +498,101 @@ describe('Режимы документов в компании', () => {
     expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_DRAFT_HEADER]).toBe('batch');
   });
 
+  it.each(['transport_runs', 'shipments'] as const)(
+    'защищает папку с черновиком и её родителя от удаления в форме %s',
+    async (collection) => {
+      const parent = { id: '60', title: 'Документы перевозчика' };
+      const child = { id: '61', title: 'Инвойсы' };
+      const load = request.getMockImplementation();
+      request.mockImplementation((config) => {
+        if (config.url !== 'processDocuments:list') return load?.(config);
+        const nested = config.data.folderId === parent.id;
+        return Promise.resolve({
+          data: {
+            permissions,
+            currentFolder: nested ? parent : null,
+            breadcrumbs: nested ? [parent] : [],
+            folders: nested ? [child] : [parent],
+            files: [],
+          },
+        });
+      });
+      const resource = renderEditForm(collection);
+      fireEvent.click(await screen.findByRole('button', { name: parent.title }));
+      dropContract(await screen.findByRole('button', { name: child.title }));
+      await screen.findByText('При сохранении добавится 1 файл');
+      for (const title of [child.title, parent.title]) {
+        fireEvent.click(await screen.findByRole('button', { name: 'Действия: ' + title }));
+        const menu = within(await screen.findByRole('menu'));
+        expect(menu.getByRole('menuitem', { name: 'Удалить' })).toHaveAttribute('aria-disabled', 'true');
+        fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape', keyCode: 27 });
+        await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      }
+      expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_DRAFT_HEADER]).toBe('batch');
+      expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBeUndefined();
+      fireEvent.click(screen.getByRole('button', { name: 'Очистить черновик' }));
+      await waitFor(() => expect(screen.queryByText('При сохранении добавится 1 файл')).toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: 'Действия: ' + parent.title }));
+      expect(await screen.findByRole('menuitem', { name: 'Удалить' })).not.toHaveAttribute('aria-disabled', 'true');
+    },
+  );
+
+  it('повторно проверяет черновики после запоздалого подтверждения удаления папки', async () => {
+    const load = request.getMockImplementation();
+    let finishSummary: (() => void) | undefined;
+    request.mockImplementation((config) => {
+      if (config.url !== 'processDocuments:folderDeleteSummary') return load?.(config);
+      return new Promise((resolve) => {
+        finishSummary = () =>
+          resolve({ data: { title: folder.title, folders: 0, files: 0, deletionVersion: 'a'.repeat(64) } });
+      });
+    });
+    const resource = renderEditForm('transport_runs');
+    const row = await screen.findByRole('button', { name: folder.title });
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Удалить' }));
+    await waitFor(() => expect(finishSummary).toBeDefined());
+    dropContract(row);
+    await screen.findByText('При сохранении добавится 1 файл');
+    finishSummary?.();
+    const confirmation = within(await screen.findByRole('dialog'));
+    fireEvent.click(confirmation.getByRole('button', { name: 'Удалить папку' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBeUndefined();
+    expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_DRAFT_HEADER]).toBe('batch');
+    expect(screen.getByText('+1')).toBeVisible();
+  });
+
+  it('не направляет загрузку из корня в подпапку, уже отмеченную на удаление', async () => {
+    const load = request.getMockImplementation();
+    request.mockImplementation((config) => {
+      if (config.url !== 'processDocuments:folderDeleteSummary') return load?.(config);
+      return Promise.resolve({ data: { title: folder.title, folders: 0, files: 0, deletionVersion: 'a'.repeat(64) } });
+    });
+    const resource = renderEditForm('transport_runs');
+    fireEvent.contextMenu(await screen.findByRole('button', { name: folder.title }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Удалить' }));
+    const confirmation = within(await screen.findByRole('dialog'));
+    fireEvent.click(confirmation.getByRole('button', { name: 'Удалить папку' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const file = new File(['test'], 'Договор.txt');
+    Object.defineProperty(file, 'webkitRelativePath', { value: folder.title + '/Договор.txt' });
+    fireEvent.contextMenu(screen.getByRole('region', { name: 'Список документов' }));
+    const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+      fireEvent.change(this, { target: { files: [file] } });
+    });
+    try {
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Загрузить папку' }));
+      await screen.findByText(/Сначала отмените удаление папки|При сохранении добавится/);
+      expect(request.mock.calls.some(([config]) => config.url === 'processDocumentDrafts:stage')).toBe(false);
+      expect(screen.getByText('Сначала отмените удаление папки, в которую добавляете файлы.')).toBeVisible();
+      expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_DRAFT_HEADER]).toBeUndefined();
+      expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toContain('folder:' + folder.id);
+    } finally {
+      picker.mockRestore();
+    }
+  });
+
   it('заменяет удаление файла удалением родителя и позволяет отменить его без потери загрузок', async () => {
     const resource = new SingleRecordResource(new FlowContext()).setResourceName('transport_runs');
     resource.setFilterByTk('10');

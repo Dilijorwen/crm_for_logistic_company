@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { FORM_DOCUMENT_REMOVALS_HEADER } from '../../../../../contracts/processDocuments';
-import { draftFolderContents, draftSummary, prepareFormRemoval } from '../formDocumentDraft';
+import { draftFolderContents, draftSummary, prepareFormRemoval, targetsRemovedFolder } from '../formDocumentDraft';
 
 const deletionVersion = 'a'.repeat(64);
 
@@ -29,6 +29,16 @@ describe('Файлы черновика в дереве', () => {
     files: [{ id: '3', name: 'А/Б/2026/Скан.pdf', size: 42 }],
     emptyFolders: ['А/Б/Письма'],
   };
+  it('сопоставляет папку с адресными загрузками, путями и пустыми подпапками, не затрагивая соседние ветки', () => {
+    const removal = { key: 'folder:8', ancestors: branch.ancestors, folderPath: ['А', 'Б', '2026'] };
+    expect(targetsRemovedFolder({ key: 'folder:2', ancestors: [] }, branch)).toBe(true);
+    expect(targetsRemovedFolder(removal, branch)).toBe(true);
+    expect(targetsRemovedFolder(removal, root)).toBe(true);
+    expect(targetsRemovedFolder({ ...removal, folderPath: ['А', 'Б', 'Письма'] }, root)).toBe(true);
+    expect(targetsRemovedFolder({ ...removal, folderPath: ['А', 'Б', '202'] }, root)).toBe(false);
+    expect(targetsRemovedFolder({ ...removal, ancestors: ['folder:3', 'folder:9'] }, branch)).toBe(false);
+    expect(targetsRemovedFolder({ ...removal, key: 'file:8' }, root)).toBe(false);
+  });
   it('показывает файл в его папке и объединяет вложения разных загрузок по пути', () => {
     const staged = [branch, root];
     expect(draftFolderContents(staged, [], [], false).files).toEqual([]);

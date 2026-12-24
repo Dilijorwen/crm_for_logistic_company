@@ -402,6 +402,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
                           ? () => renameFolder(folder)
                           : undefined,
                       editAccess: !system && editAccess ? () => editAccess(folder) : editVirtualAccess,
+                      deleteDisabled: !!changes?.drafts,
                       remove:
                         canUseActions && deleteFolder && folder.canDelete !== false
                           ? () => deleteFolder(folder)

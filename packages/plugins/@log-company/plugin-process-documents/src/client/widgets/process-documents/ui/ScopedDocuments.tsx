@@ -193,8 +193,11 @@ export function ScopedDocuments({
     onChange: reportChange,
     stageRemoval:
       draft?.stageRemoval && owner
-        ? (kind, id, deletionVersion) =>
-            draft.stageRemoval?.(owner.resource, owner.id, kind, id, deletionVersion, archiveKeys)
+        ? (kind, id, deletionVersion) => {
+            const folder = kind === 'folder' && folders.find((entry) => String(entry.id) === String(id));
+            const folderPath = folder ? [...breadcrumbs.map(({ title }) => title), folder.title] : undefined;
+            draft.stageRemoval?.(owner.resource, owner.id, kind, id, deletionVersion, archiveKeys, folderPath);
+          }
         : undefined,
     closePreview: () => setPreview(undefined),
     reload: load,
