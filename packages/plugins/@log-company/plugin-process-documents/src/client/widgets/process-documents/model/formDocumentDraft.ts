@@ -77,6 +77,7 @@ export function draftFolderContents(batches: FormDocumentBatch[], folder: string
       id: parts.slice(0, index + 1).join('/'),
       title,
     })) ?? [];
+  const sizes = new Map<string, number>();
   const folderNames = new Set<string>(shipmentDraft && folder === null ? creationFolders : []);
   const files = batches.flatMap((batch) => {
     for (const path of batch.emptyFolders ?? []) {
@@ -88,12 +89,14 @@ export function draftFolderContents(batches: FormDocumentBatch[], folder: string
       const name = file.name.slice(prefix.length);
       const slash = name.indexOf('/');
       if (slash !== -1) {
-        folderNames.add(name.slice(0, slash));
+        const child = name.slice(0, slash);
+        folderNames.add(child);
+        sizes.set(child, (sizes.get(child) ?? 0) + file.size);
         return [];
       }
       return [draftFileRow(file, name)];
     });
   });
-  const folders = [...folderNames].map((title) => ({ id: prefix + title, title }));
+  const folders = [...folderNames].map((title) => ({ id: prefix + title, title, file_size: sizes.get(title) ?? 0 }));
   return { files, folders, breadcrumbs };
 }

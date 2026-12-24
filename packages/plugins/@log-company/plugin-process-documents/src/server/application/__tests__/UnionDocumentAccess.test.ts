@@ -13,6 +13,7 @@ import { folderPatternKey } from '../../domain/documents/FolderPattern';
 import { DocumentSectionAccess } from '../DocumentSectionAccess';
 import { DocumentScopeService } from '../DocumentScopeService';
 import { DownloadProcessDocument } from '../DownloadProcessDocument';
+import { sharedDocumentKey } from '../ports/DocumentShare';
 import { ListProcessDocuments } from '../ListProcessDocuments';
 import type { DocumentStorage } from '../ports/DocumentStorage';
 import type { DocumentFolderRecord, ProcessDocumentsRepository } from '../ports/ProcessDocumentsRepository';
@@ -36,7 +37,16 @@ function fixture() {
   const patterns = new Map<string, DocumentAccessRule[]>();
   const parent: DocumentFolderRecord = { ...target, id: '1', title: 'Отдел', parentFolderId: null, createdById: '1' };
   const child: DocumentFolderRecord = { ...parent, id: '2', title: 'Отчёты', parentFolderId: parent.id };
-  const file = { ...target, id: '3', title: 'Пример.pdf', folderId: child.id, storageKey: 'example', fileSize: 2 };
+  const file = {
+    ...target,
+    id: '3',
+    title: 'Пример.pdf',
+    folderId: child.id,
+    storageKey: 'example',
+    fileSize: 2,
+    createdById: '1' as string | null,
+    author: 'Менеджер',
+  };
   const folders = [parent, child];
   const repository = {
     findFolderById: async (id: string) => folders.find((item) => item.id === id) ?? null,
@@ -70,6 +80,30 @@ function fixture() {
 }
 
 describe('Файловый доступ при объединении ролей', () => {
+  it('отличает автоматически найденный сетевой файл от загруженного сотрудником', async () => {
+    const { file, child, list } = fixture();
+    file.storageKey = sharedDocumentKey(file.id);
+    expect((await list(child.id)).files[0].author).toBe('Менеджер');
+    file.createdById = null;
+    file.author = '';
+    expect((await list(child.id)).files[0].author).toBe('Система');
+    file.storageKey = 'example';
+    expect((await list(child.id)).files[0].author).toBe('');
+  });
+
+  it('показывает систему для стандартных папок и сохраняет автора пользовательских папок', async () => {
+    const { parent, child, sections, list } = fixture();
+    parent.title = 'По запросу';
+    parent.author = 'Менеджер';
+    child.author = 'Юрист';
+    sections.set('requests', [grant('manager')]);
+    sections.set('corporate', [grant('manager')]);
+    expect((await list(null)).folders[0]).toMatchObject({ author: 'Система', createdById: '1' });
+    expect((await list(parent.id)).folders[0].author).toBe('Юрист');
+    child.title = 'Учредительные документы';
+    expect((await list(parent.id)).folders[0].author).toBe('Система');
+  });
+
   it('не позволяет роли без доступа к компании снять запрет вложенной папки', async () => {
     const { parent, child, list, download, open, sections } = fixture();
     child.grants = { rules: [{ kind: 'role', subject: 'manager', rights: { download: false, write: false } }] };

@@ -16,6 +16,7 @@ import type {
 import { folderPatternKey } from '../domain/documents/FolderPattern';
 import { allowsFolderOperation } from '../domain/documents/FolderAccess';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
+import type { ReadFolderSizes } from './ReadFolderSizes';
 import { DocumentScopeService } from './DocumentScopeService';
 import type { SharedListing, SharedProcessDocuments } from './SharedProcessDocuments';
 import {
@@ -43,6 +44,7 @@ export class ListProcessDocuments {
     private readonly repository: ProcessDocumentsRepository,
     private readonly scopeService: DocumentScopeService,
     private readonly shared?: SharedProcessDocuments,
+    private readonly sizes?: Pick<ReadFolderSizes, 'listing'>,
   ) {}
 
   private async readFiles(
@@ -99,7 +101,7 @@ export class ListProcessDocuments {
     await this.scopeService.assertFolderAccess(folderId, scope, 'download', actor);
   }
 
-  async execute(input: ListProcessDocumentsInput, partial = false, purpose: 'browse' | 'archive' = 'browse') {
+  async execute(input: ListProcessDocumentsInput, partial = false, purpose: 'browse' | 'archive' | 'crm' = 'browse') {
     const scope = await this.scopeService.resolve({ ...input, operation: 'read' });
     let folderId = input.folderId;
     let currentFolder: DocumentFolderRecord | null = null;
@@ -132,9 +134,9 @@ export class ListProcessDocuments {
       this.repository.listFolders(scope, folderId),
       this.readFiles(scope, folderId, input.actor, partial, purpose === 'archive'),
       this.scopeService.getBreadcrumbs(folderId, scope),
-      purpose === 'browse' ? can('write') : [],
-      purpose === 'browse' ? can('delete') : [],
-      purpose === 'browse' ? can('rename') : [],
+      purpose !== 'archive' ? can('write') : [],
+      purpose !== 'archive' ? can('delete') : [],
+      purpose !== 'archive' ? can('rename') : [],
       can('download'),
     ]);
     const actors = { read, write, delete: remove, rename, download };
@@ -225,6 +227,7 @@ export class ListProcessDocuments {
         return [
           {
             ...folder,
+            ...(protectedFolder && { author: 'Система' }),
             canWrite: !blocked && canWrite && (await allowed('write')),
             canRename: !blocked && !protectedFolder && !section && canRename && (await allowed('rename')),
             canDelete: !blocked && !protectedFolder && canDelete && (await allowed('delete')),
@@ -232,15 +235,29 @@ export class ListProcessDocuments {
         ];
       }),
     );
+    const visible = visibleFolders.flat();
+    const inCargo = scope.mode === 'shipment' && currentFolder?.title === 'Карго' && !currentFolder.parentFolderId;
+    const totals =
+      purpose === 'crm' && (visible.length || inCargo)
+        ? await this.sizes?.listing(scope, input.actor, input.companyId)
+        : undefined;
+    const currentManaged =
+      currentFolder && (isShipmentDepartmentFolder(currentFolder) || isManagedCompanyFolder(scope, parentPath));
     return {
+      ...(inCargo && totals && { orderSizes: Object.fromEntries(totals.orders) }),
       currentFolder: currentFolder && {
         ...currentFolder,
-        canRename:
-          canRename && !isShipmentDepartmentFolder(currentFolder) && !isManagedCompanyFolder(scope, parentPath),
+        ...(currentManaged && { author: 'Система' }),
+        canRename: canRename && !currentManaged,
       },
       breadcrumbs,
-      folders: visibleFolders.flat(),
-      files: listing.files,
+      folders: visible.map((folder) => ({
+        ...folder,
+        ...(totals && { file_size: totals.folders.get(folder.id) ?? 0 }),
+      })),
+      files: listing.files.map((file) =>
+        file.createdById === null && isSharedDocumentKey(file.storageKey) ? { ...file, author: 'Система' } : file,
+      ),
       ...(purpose === 'archive' && {
         archive: scope,
         openShared: async (file: ProcessDocumentRecord, actor: DocumentActor) => {

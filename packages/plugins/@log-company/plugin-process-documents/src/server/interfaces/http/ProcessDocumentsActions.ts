@@ -20,6 +20,7 @@ import type { GetProcessDocumentFolderDeleteSummary } from '../../application/Ge
 import type { ListProcessDocuments } from '../../application/ListProcessDocuments';
 import type { ManageDocumentFolderPatterns } from '../../application/ManageDocumentFolderPatterns';
 import type { PreviewDocument } from '../../application/PreviewDocument';
+import type { ReadCatalogFolderSizes } from '../../application/ReadCatalogFolderSizes';
 import type { ReadCompanyFileCatalog } from '../../application/ReadCompanyFileCatalog';
 import type { ReadDocumentAccessJournal } from '../../application/ReadDocumentAccessJournal';
 import type { ReadPermitCatalog } from '../../application/ReadPermitCatalog';
@@ -35,6 +36,7 @@ export interface ProcessDocumentsActions {
   integrity: DocumentIntegrity;
   permitCatalog: ReadPermitCatalog;
   companyFileCatalog: ReadCompanyFileCatalog;
+  catalogSizes: ReadCatalogFolderSizes;
   search: SearchCatalogDocuments;
   createFolder: CreateProcessDocumentFolder;
   uploadFiles: UploadProcessDocuments;

@@ -49,6 +49,7 @@ export function EmptyFormDocumentList() {
 }
 
 export interface ExtraDocumentFolder {
+  file_size?: number;
   id: string;
   title: string;
   open(): void;
@@ -187,8 +188,8 @@ function DocumentListRow(
       <span className="process-documents-meta">
         {folder ? 'Папка' : item.title.match(/\.([^./]+)$/)?.[1].toUpperCase() ?? 'Файл'}
       </span>
-      <span className="process-documents-meta">
-        {props.kind === 'folder' ? '—' : props.item.file_size == null ? '' : formatSize(props.item.file_size)}
+      <span className="process-documents-meta process-documents-size">
+        {item.file_size == null ? (folder ? '—' : '') : formatSize(item.file_size)}
       </span>
       <span className="process-documents-meta">{formatDate(item.createdAt) || (folder ? '—' : '')}</span>
       <span className="process-documents-meta">{folder?.system ? 'Система' : item.author || (folder ? '—' : '')}</span>
@@ -361,7 +362,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
                 <span>Имя</span>
                 {fileLocations && <span>Папка</span>}
                 <span className="process-documents-meta">Тип</span>
-                <span className="process-documents-meta">Размер</span>
+                <span className="process-documents-meta process-documents-size">Размер</span>
                 <span className="process-documents-meta">Дата создания</span>
                 <span className="process-documents-meta">Кто создал</span>
                 <span />

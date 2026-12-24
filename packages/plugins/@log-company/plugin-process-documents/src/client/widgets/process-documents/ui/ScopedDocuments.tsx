@@ -214,11 +214,16 @@ export function ScopedDocuments({
         loading={loading || cargo.loading}
         files={isVirtual ? [] : files}
         extraFolders={[
-          ...cargo.folders.map((folder) => ({ ...folder, download: download && (() => download(folder.id)) })),
+          ...cargo.folders.map((folder) => ({
+            ...folder,
+            file_size: listing.orderSizes ? listing.orderSizes[folder.id] ?? 0 : undefined,
+            download: download && (() => download(folder.id)),
+          })),
           ...(atRoot ? extraFolders : []),
           ...virtualNames.map((name) => ({
             id: `virtual-folder:${name}`,
             title: name,
+            file_size: 0,
             download:
               download && name !== companyRequestFolderTypes.contracts
                 ? () => download(virtualFolderKey(name))

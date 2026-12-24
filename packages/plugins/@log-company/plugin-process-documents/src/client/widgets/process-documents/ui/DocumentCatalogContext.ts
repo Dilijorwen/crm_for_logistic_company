@@ -18,6 +18,7 @@ export interface CatalogFolderLocation {
 
 export const DocumentCatalogContext = createContext<{
   path: readonly string[];
+  sizes?: Record<string, number>;
   downloadFolder?: (...keys: string[]) => void;
   manageAccess: boolean;
   onDocumentsChanged?: () => void;

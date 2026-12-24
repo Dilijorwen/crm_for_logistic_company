@@ -22,6 +22,7 @@ export function CatalogRows({
   fileList,
   loading,
   download,
+  folderSize,
   editAccess,
   extraFolders,
 }: {
@@ -30,6 +31,7 @@ export function CatalogRows({
   fileList?: boolean;
   loading?: boolean;
   download?: (item: CatalogItem) => void;
+  folderSize?: (item: CatalogItem) => number | undefined;
   editAccess?: (item: CatalogItem) => void;
   extraFolders?: ExtraCatalogFolder[];
 }) {
@@ -55,7 +57,11 @@ export function CatalogRows({
           fileList
             ? undefined
             : {
-                folders: rows,
+                folders: rows.map((row) => ({
+                  ...row,
+                  author: 'Система',
+                  file_size: folderSize?.(row) ?? row.file_size,
+                })),
                 downloadFolder: folderAction(download),
                 editAccess: folderAction(editAccess),
                 folderId: null,
@@ -77,6 +83,7 @@ export function DocumentsCatalogList({
   open,
   fileList = false,
   download,
+  folderSize,
   editAccess,
   extraFolders,
 }: {
@@ -85,6 +92,7 @@ export function DocumentsCatalogList({
   open: (item: CatalogItem) => void;
   fileList?: boolean;
   download?: (item: CatalogItem) => void;
+  folderSize?: (item: CatalogItem) => number | undefined;
   editAccess?: (item: CatalogItem) => void;
   extraFolders?: ExtraCatalogFolder[];
 }) {
@@ -155,6 +163,7 @@ export function DocumentsCatalogList({
         editAccess={editAccess}
         fileList={fileList}
         loading={!result}
+        folderSize={folderSize}
         download={download}
       />
       {result && result.total > catalogPageSize ? (

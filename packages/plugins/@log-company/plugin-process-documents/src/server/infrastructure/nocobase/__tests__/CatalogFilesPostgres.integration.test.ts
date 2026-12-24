@@ -221,4 +221,22 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
       'ТС без процесса',
     );
   });
+
+  it('показывает автора сетевого файла в поиске с учётом способа его добавления', async () => {
+    database.collection({ name: 'users', timestamps: false });
+    await database.sequelize.query(`
+      CREATE TABLE users (id bigint PRIMARY KEY, nickname text, username text);
+      INSERT INTO users VALUES (4, 'Менеджер', 'manager');
+      ALTER TABLE process_documents ADD COLUMN IF NOT EXISTS "createdById" bigint;
+      ALTER TABLE process_document_folders ADD COLUMN IF NOT EXISTS "createdById" bigint;
+      INSERT INTO process_documents (id, company_id, company_area, folder_id, title, original_filename, storage_key, "createdById", "createdAt", "updatedAt") VALUES
+        (45,10,'company',21,'Сетевой1.pdf','doc.pdf','smb:45',null,now(),now()),
+        (46,10,'company',21,'Сетевой2.pdf','doc.pdf','smb:46',4,now(),now());
+    `);
+    const result = await search.execute({ path: [], includeFolders: true, query: 'Сетевой' }, actor);
+    expect(result.rows.map(({ id, author }) => [id, author])).toEqual([
+      ['46', 'Менеджер'],
+      ['45', 'Система'],
+    ]);
+  });
 });

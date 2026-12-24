@@ -72,6 +72,21 @@ function isCatalogFile(value: unknown): value is CatalogItem {
 export class DocumentsCatalogApi {
   constructor(private readonly api: APIClient) {}
 
+  async companySizes(companyId: CatalogId, signal: AbortSignal) {
+    const { data } = await this.api.request({
+      url: 'processDocuments:companyFolderSizes',
+      method: 'post',
+      data: { companyId },
+      signal,
+      skipNotify: true,
+    });
+    const result: Record<string, number> = {};
+    for (const [key, size] of Object.entries(record(catalogResponse(data).sizes))) {
+      if (typeof size === 'number' && Number.isSafeInteger(size) && size >= 0) result[key] = size;
+    }
+    return result;
+  }
+
   async folders(...[kind, companyId]: ['runs' | 'permits', CatalogId] | ['processes']): Promise<CatalogFolder[]> {
     const { data } = await this.api.request({
       url: kind === 'permits' ? 'processDocuments:permitCatalogFolders' : 'processDocuments:catalogRunFolders',

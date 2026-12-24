@@ -435,6 +435,36 @@ describe('Доступ к открытой папке', () => {
     },
   );
 
+  it('показывает размеры обычных и системных папок компании, включая пустые', async () => {
+    request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:sectionPermissions')
+        return { data: { sections: { company: true, permits: true, contracts: true } } };
+      if (url === 'processDocuments:companyFolderSizes')
+        return { data: { sizes: { 'permits:10': 3145728, 'contracts:10': 1024 } } };
+      return {
+        data: {
+          folders: [
+            { ...folder, file_size: 2048 },
+            { id: '56', title: 'Пустая', file_size: 0 },
+          ],
+          files: [],
+          breadcrumbs: [],
+          permissions: { canWrite: false, canDelete: false },
+        },
+      };
+    });
+    render(<CompanyFilesBlock root={{ type: 'company', company: { id: '10', title: 'Компания' } }} />);
+    for (const [title, bytes] of [
+      ['Разрешительные документы', '3.0 МБ'],
+      ['Контракты', '1.0 КБ'],
+      [folder.title, '2.0 КБ'],
+      ['Пустая', '0 Б'],
+    ]) {
+      const row = (await screen.findByText(title)).closest('.process-documents-row');
+      await waitFor(() => expect(row).toHaveTextContent(bytes));
+    }
+  });
+
   it('показывает права, загрузку и новую папку в одной группе рядом с путём', async () => {
     loadDocuments(true);
     const regular = request.getMockImplementation();

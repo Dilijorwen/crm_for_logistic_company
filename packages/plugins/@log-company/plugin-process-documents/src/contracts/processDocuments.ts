@@ -216,6 +216,7 @@ export interface SectionPermissions {
 }
 
 export interface DocumentFolderDto {
+  file_size?: number;
   id: DocumentIdentifier;
   title: string;
   createdAt?: string | null;
@@ -230,10 +231,10 @@ export interface DocumentFolderDto {
 export interface ProcessDocumentDto extends DocumentFolderDto {
   original_filename?: string;
   mime_type?: string;
-  file_size?: number;
 }
 
 export interface DocumentsListResponse {
+  orderSizes?: Record<string, number>;
   storageIssue?: import('./documentIntegrity').FolderIssue;
   unavailableFiles?: import('./documentIntegrity').UnavailableFile[];
   currentFolder?: DocumentFolderDto | null;

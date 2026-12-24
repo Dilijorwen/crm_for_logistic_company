@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { ReadFolderSizes } from '../../application/ReadFolderSizes';
 import type { Database, Filter } from '@nocobase/database';
 import { readProcessRows } from './readProcessRows';
 import { processPath } from '../../application/ProcessCatalog';
@@ -26,12 +27,14 @@ import {
   isCompanyRequestFolder,
 } from '../../../contracts/processDocuments';
 import type { DocumentScopeService, ResolveDocumentScopeInput } from '../../application/DocumentScopeService';
+import { sharedDocumentKey } from '../../application/ports/DocumentShare';
 import type { DocumentActor } from '../../application/ports/ProcessDocumentsRepository';
 import type {
   CatalogSearchCandidate,
   CatalogSearchCursor,
   CatalogSearchReader,
 } from '../../application/SearchCatalogDocuments';
+import { isManagedCompanyFolder, isShipmentDepartmentFolder } from '../../domain/documents/DocumentScope';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import type { NocoBaseProcessDocumentAccess } from './NocoBaseProcessDocumentAccess';
 import { readPermitCatalogFolders } from './NocoBasePermitCatalog';
@@ -51,6 +54,7 @@ interface CandidateRow {
   createdAt: Date | string | null;
   size: string | number | null;
   author?: string;
+  system_file?: boolean;
   folder_id?: string | null;
   company_id?: string | null;
   company_area?: Candidate['companyArea'];
@@ -103,6 +107,7 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     private readonly access: NocoBaseProcessDocumentAccess,
     private readonly actor: DocumentActor,
     private readonly request: CatalogSearchRequest,
+    private readonly sizes?: Pick<ReadFolderSizes, 'listing'>,
   ) {}
 
   async candidates(query: string, cursor: CatalogSearchCursor | undefined, limit: number): Promise<Candidate[]> {
@@ -153,6 +158,10 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
       ? `, (select coalesce(nickname, username) from ${catalogSearchTable(this.database, users)}
          where id = candidate."createdById") as author`
       : '';
+    const systemFile =
+      users && source === 'scoped'
+        ? ', (candidate."createdById" is null and storage_key like :sharedPrefix) as system_file'
+        : '';
     const scopeFields = isScoped
       ? ', ' +
         (isFolder ? 'id as folder_id' : 'folder_id') +
@@ -213,7 +222,7 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
       .join(' ');
     const [results] = await this.database.sequelize.query(
       `${folderTree}
-       select id::text as id, ${name} as name, "createdAt", ${size} as size${scopeFields}${author}
+       select id::text as id, ${name} as name, "createdAt", ${size} as size${scopeFields}${author}${systemFile}
        from ${table} as candidate
        where (${searchFilter}) ${candidateFilter} ${ownerFilter} ${after ? 'and id < :after' : ''}
        ${folderTree ? 'and folder_id in (select id from folder_tree)' : ''}
@@ -222,6 +231,7 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
         replacements: {
           ...Object.fromEntries(patterns.map((term, index) => ['term' + index, term])),
           after,
+          sharedPrefix: sharedDocumentKey('') + '%',
           folderId,
           limit,
           companyId,
@@ -236,7 +246,7 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
         id: row.id,
         title: row.name,
         source,
-        author: row.author,
+        author: row.system_file ? 'Система' : row.author,
         ...(row.createdAt && { createdAt: new Date(row.createdAt).toISOString() }),
         ...(row.size != null && { file_size: Number(row.size) }),
         folderId: documentRecordId(row.folder_id),
@@ -271,21 +281,45 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     );
     if (!sections.length) return [];
 
-    const folders = await this.memo(['folders', companyId, companyArea, runId, shipmentId, folderId], async () => {
-      const firstRun = sections[0].find((node): node is Extract<CatalogNode, { type: 'run' }> => node.type === 'run');
-      const scope = await this.scopes.resolve({
-        companyId: runId ? firstRun?.company?.id.toString() : companyId,
-        companyArea,
-        runId,
-        shipmentId: shipmentId ?? null,
-        draftToken: null,
-        operation: 'read',
-        actor: this.actor,
-      });
-      await this.scopes.assertFolderAccess(folderId ?? null, scope, 'read', this.actor);
-      return this.scopes.getBreadcrumbs(folderId ?? null, scope);
-    });
+    const { scope, trail: folders } = await this.memo(
+      ['folders', companyId, companyArea, runId, shipmentId, folderId],
+      async () => {
+        const firstRun = sections[0].find((node): node is Extract<CatalogNode, { type: 'run' }> => node.type === 'run');
+        const scope = await this.scopes.resolve({
+          companyId: runId ? firstRun?.company?.id.toString() : companyId,
+          companyArea,
+          runId,
+          shipmentId: shipmentId ?? null,
+          draftToken: null,
+          operation: 'read',
+          actor: this.actor,
+        });
+        await this.scopes.assertFolderAccess(folderId ?? null, scope, 'read', this.actor);
+        return { scope, trail: await this.scopes.getBreadcrumbs(folderId ?? null, scope) };
+      },
+    );
 
+    if (file.source === 'folder') {
+      const parent = folders.at(-2);
+      if (
+        isManagedCompanyFolder(
+          scope,
+          folders.map(({ title }) => title),
+        ) ||
+        isShipmentDepartmentFolder({
+          shipmentId: shipmentId ?? null,
+          parentFolderId: parent?.id ?? null,
+          title: file.title,
+        })
+      ) {
+        file.author = 'Система';
+      }
+      const sizes = this.sizes;
+      if (sizes) {
+        const totals = await this.memo(['sizes', scope], () => sizes.listing(scope, this.actor));
+        file.file_size = totals.folders.get(file.id) ?? 0;
+      }
+    }
     const canDownload =
       file.source !== 'folder' &&
       (await this.memo(['download', companyId, companyArea, runId, shipmentId, folderId], async () => {

@@ -35,7 +35,14 @@ it('проверяет авторизацию и идентификаторы д
   };
   const args = [
     plugin,
-    { permitCatalog: catalog, companyFileCatalog: companyCatalog },
+    {
+      permitCatalog: catalog,
+      companyFileCatalog: companyCatalog,
+      catalogSizes: {
+        groups: async (folders: unknown[]) => folders,
+        company: async () => ({ 'contracts:10': 1024 }),
+      },
+    },
     {},
     {},
     {},
@@ -59,6 +66,7 @@ it('проверяет авторизацию и идентификаторы д
   }
   const ids = { companyId: '10', contractId: '40', permitId: '50', attachmentId: '60' };
   for (const [action, field] of [
+    ['companyFolderSizes', 'companyId'],
     ['catalogRunFolders', 'companyId'],
     ['openCatalogAttachment', 'contractId'],
     ['permitCatalogFolders', 'companyId'],
@@ -89,6 +97,7 @@ it('проверяет авторизацию и идентификаторы д
   expect(catalog.folders).not.toHaveBeenCalled();
   expect(catalog.files).not.toHaveBeenCalled();
   expect(catalog.open).not.toHaveBeenCalled();
+  expect((await call('companyFolderSizes', { companyId: 10 })).body).toEqual({ sizes: { 'contracts:10': 1024 } });
   await expect(call('catalogRunFolders', { processes: true }, false)).rejects.toMatchObject({ status: 401 });
   await expect(call('catalogRunFolders', { processes: 'true' })).rejects.toMatchObject({ status: 400 });
   expect((await call('catalogRunFolders', { processes: true })).body).toEqual({

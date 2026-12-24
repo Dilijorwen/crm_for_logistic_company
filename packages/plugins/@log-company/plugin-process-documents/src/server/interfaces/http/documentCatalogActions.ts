@@ -14,22 +14,37 @@ import { documentAction, sendDocumentFile } from './documentHttp';
 import type { ProcessDocumentsActions } from './ProcessDocumentsActions';
 
 export function documentCatalogActions(
-  actions: Pick<ProcessDocumentsActions, 'companyFileCatalog' | 'permitCatalog' | 'search'>,
+  actions: Pick<ProcessDocumentsActions, 'companyFileCatalog' | 'permitCatalog' | 'search' | 'catalogSizes'>,
 ) {
   return {
+    companyFolderSizes: documentAction(async (context, actor) => {
+      const companyId = catalogIdentifier(actionValues(context).companyId);
+      context.body = { sizes: await actions.catalogSizes.company(companyId, actor) };
+    }),
     catalogList: documentAction(async (context, actor) => {
       const { query, page } = parseCatalogList(actionValues(context));
-      context.body = await actions.companyFileCatalog.list(query, page, actor);
+      const result = await actions.companyFileCatalog.list(query, page, actor);
+      if (query.kind === 'runs' || query.kind === 'shipments') {
+        await actions.catalogSizes.owners(
+          query.kind === 'runs' ? 'run' : 'shipment',
+          result.rows,
+          actor,
+          query.companyId,
+        );
+      }
+      context.body = result;
     }),
 
     catalogRunFolders: documentAction(async (context, actor) => {
       const values = actionValues(context);
       if (values.processes === true && values.companyId === undefined) {
-        context.body = { folders: await actions.companyFileCatalog.processFolders(actor) };
+        const folders = await actions.companyFileCatalog.processFolders(actor);
+        context.body = { folders: await actions.catalogSizes.groups(folders, actor) };
         return;
       }
       const companyId = catalogIdentifier(values.companyId);
-      context.body = { folders: await actions.companyFileCatalog.runFolders(companyId, actor) };
+      const folders = await actions.companyFileCatalog.runFolders(companyId, actor);
+      context.body = { folders: await actions.catalogSizes.groups(folders, actor, companyId) };
     }),
 
     openCatalogAttachment: documentAction(async (context, actor) => {

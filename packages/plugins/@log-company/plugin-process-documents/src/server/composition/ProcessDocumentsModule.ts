@@ -7,6 +7,9 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { ReadFolderSizes } from '../application/ReadFolderSizes';
+import { ReadCatalogFolderSizes } from '../application/ReadCatalogFolderSizes';
+import { NocoBaseFolderSizeReader } from '../infrastructure/nocobase/NocoBaseFolderSizeReader';
 import { DocumentIntegrity } from '../application/DocumentIntegrity';
 import { DocumentArchiveTickets } from '../interfaces/http/DocumentArchiveTickets';
 import { NocoBaseDocumentJournal } from '../infrastructure/persistence/nocobase/NocoBaseDocumentJournal';
@@ -105,7 +108,10 @@ export class ProcessDocumentsModule {
     const folderService = new DocumentFolderService(repository, scopeService, identifierGenerator, shared);
     const deleteProcessDocuments = new DeleteProcessDocumentsForProcess(repository, storage, shared);
 
+    const sizeReader = new NocoBaseFolderSizeReader(this.plugin.db);
+    const sizes = new ReadFolderSizes(sizeReader, scopeService, rules, (id, actor) => access.cargoOrders(id, actor));
     const actions = {
+      catalogSizes: new ReadCatalogFolderSizes(sizes, sizeReader, (id, actor) => access.sectionPermissions(id, actor)),
       integrity: new DocumentIntegrity(
         repository,
         scopeService,
@@ -114,7 +120,7 @@ export class ProcessDocumentsModule {
         (value) => createHash('sha256').update(value).digest('hex'),
         shared,
       ),
-      list: new ListProcessDocuments(repository, scopeService, shared),
+      list: new ListProcessDocuments(repository, scopeService, shared, sizes),
       companyFileCatalog: new ReadCompanyFileCatalog(
         new NocoBaseCompanyFileCatalog(this.plugin.db, fileManager),
         access,
@@ -126,7 +132,7 @@ export class ProcessDocumentsModule {
           access.assertCompanyAccess({ mode: 'company', companyId, companyArea: 'permits' }, 'read', actor),
       ),
       search: new SearchCatalogDocuments(
-        (actor, request) => new NocoBaseCatalogSearch(this.plugin.db, scopeService, access, actor, request),
+        (actor, request) => new NocoBaseCatalogSearch(this.plugin.db, scopeService, access, actor, request, sizes),
         createCatalogSearchCursorCodec(this.plugin.app.name),
       ),
       saveAccessChanges: new SaveDocumentAccessChanges(repository, scopeService, rules, (id, _actor, transaction) =>

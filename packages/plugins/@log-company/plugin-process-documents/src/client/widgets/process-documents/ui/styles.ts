@@ -249,22 +249,22 @@ export const blockClass = css`
 
   @container (max-width: 760px) {
     .process-documents-list-search .process-documents-row {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 75px auto;
       gap: 8px;
     }
 
-    .process-documents-list-search .process-documents-meta {
+    .process-documents-list-search .process-documents-meta:not(.process-documents-size) {
       display: none;
     }
   }
 
   @container (max-width: 640px) {
     .process-documents-row {
-      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 1fr) 75px auto;
       gap: 6px;
     }
 
-    .process-documents-meta {
+    .process-documents-meta:not(.process-documents-size) {
       display: none;
     }
   }

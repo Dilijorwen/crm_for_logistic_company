@@ -93,6 +93,14 @@ export class ProcessDocumentsApi {
       ...(isDocument(data.currentFolder) ? { currentFolder: data.currentFolder } : {}),
       breadcrumbs: data.breadcrumbs,
       folders: data.folders,
+      ...(data.orderSizes !== undefined && {
+        orderSizes: Object.fromEntries(
+          Object.entries(record(data.orderSizes)).filter(
+            (pair): pair is [string, number] =>
+              typeof pair[1] === 'number' && Number.isSafeInteger(pair[1]) && pair[1] >= 0,
+          ),
+        ),
+      }),
       files: data.files,
       ...((data.storageIssue === 'disabled' ||
         data.storageIssue === 'offline' ||

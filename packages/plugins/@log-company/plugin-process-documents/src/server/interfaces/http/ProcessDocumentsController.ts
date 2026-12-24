@@ -192,6 +192,7 @@ export class ProcessDocumentsController {
         actor,
       },
       true,
+      'crm',
     );
     const body: DocumentsListResponse = {
       ...result,
@@ -203,6 +204,7 @@ export class ProcessDocumentsController {
         : null,
       folders: result.folders.map((folder) => ({
         ...this.serializeFolder(folder, result.permissions.canManageAccess),
+        file_size: folder.file_size,
         canWrite: folder.canWrite,
         canRename: folder.canRename,
         canDelete: folder.canDelete,

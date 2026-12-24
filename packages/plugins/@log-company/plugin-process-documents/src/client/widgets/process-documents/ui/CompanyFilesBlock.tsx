@@ -47,15 +47,31 @@ import type { CatalogFolderLocation } from './DocumentCatalogContext';
 export type { CatalogNode } from '../../../../contracts/documentCatalog';
 
 function useCatalogFolderActions(open: (node: CatalogNode) => void) {
-  const downloadFolder = React.useContext(DocumentCatalogContext)?.downloadFolder;
+  const { downloadFolder, sizes } = React.useContext(DocumentCatalogContext) ?? {};
+  function permitSize(group: CatalogFolder): number {
+    let bytes = 0;
+    for (const id of group.attachments ?? []) bytes += sizes?.['permit:' + id] ?? 0;
+    for (const child of group.children ?? []) bytes += permitSize(child);
+    return bytes;
+  }
+  function size(node?: CatalogNode) {
+    if (!node) return;
+    if (node.type === 'processGroup' || node.type === 'runGroup') return node.folder.file_size;
+    if (node.type === 'shipment') return node.shipment.file_size;
+    if (node.type === 'run') return node.run.file_size;
+    if (node.type === 'permitGroup') return sizes && permitSize(node.folder);
+    return sizes?.[catalogNodeKey(node)];
+  }
   function folder(node: CatalogNode) {
     return {
+      file_size: size(node),
       open: () => open(node),
       download: downloadFolder && (() => downloadFolder(catalogNodeKey(node))),
     };
   }
   function rows(getNode: (item: CatalogItem) => CatalogNode | undefined) {
     return {
+      folderSize: (item: CatalogItem) => size(getNode(item)),
       open: (item: CatalogItem) => {
         const node = getNode(item);
         if (node) open(node);
@@ -564,6 +580,24 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
   const node = path[path.length - 1];
   const companyId =
     panel && root.type === 'company' ? root.company.id : node.type === 'company' ? node.company.id : undefined;
+  const catalogCompanyId =
+    'company' in node && node.type !== 'run' && node.type !== 'corporate' ? node.company.id : undefined;
+  const [sizes, setSizes] = useState<Record<string, number>>();
+  useEffect(() => {
+    setSizes(undefined);
+    if (catalogCompanyId === undefined) return;
+    const controller = new AbortController();
+    api
+      .companySizes(catalogCompanyId, controller.signal)
+      .then((value) => {
+        if (!controller.signal.aborted) setSizes(value);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          console.warn(getDocumentErrorText(error, 'Не удалось получить размеры папок компании.'));
+      });
+    return () => controller.abort();
+  }, [api, catalogCompanyId, filesRevision, revision]);
   const settingsAvailable = node.type === 'catalog' || node.type === 'company';
   const accessKey = `${companyId ?? 'all'}:${revision}`;
   const sections = panel && root.type === 'company' ? root.company.visibleSections : undefined;
@@ -727,7 +761,11 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
             <DocumentCatalogContext.Provider
               value={{
                 initialFolderId,
-                onDocumentsChanged: panel?.onDocumentsChanged ?? refreshSearch,
+                sizes,
+                onDocumentsChanged: () => {
+                  refreshSearch();
+                  panel?.onDocumentsChanged();
+                },
                 onAccessChanged: refreshAccess,
                 onFolderLocationChange: setFolder,
                 path: path.map(title),

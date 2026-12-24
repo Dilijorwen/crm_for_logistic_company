@@ -61,6 +61,7 @@ it('сохраняет набор действий без WebDAV и требуе
     'documentEvents',
     'forgetMissing',
     'restoreMissing',
+    'companyFolderSizes',
     'catalogList',
     'catalogRunFolders',
     'openCatalogAttachment',
