@@ -206,13 +206,15 @@ export function ScopedDocuments({
     ) : null;
 
   const picker = uploads.showPicker ? uploadPicker : undefined;
-  const localDraft =
-    draft?.atFolder?.(
-      uploads.draftFolderId,
-      archiveKeys,
-      breadcrumbs.map(({ title }) => title),
-      folders,
-    ) ?? draft;
+  const hasDraftPath = atRoot || String(breadcrumbs.at(-1)?.id) === String(folderId);
+  const localDraft = !hasDraftPath
+    ? null
+    : draft?.atFolder?.(
+        uploads.draftFolderId,
+        archiveKeys,
+        breadcrumbs.map(({ title }) => title),
+        folders,
+      ) ?? draft;
 
   function virtualFolder(
     name: CompanyRequestFolderName,

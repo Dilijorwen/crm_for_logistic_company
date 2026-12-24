@@ -451,6 +451,53 @@ describe('Режимы документов в компании', () => {
     },
   );
 
+  function renderEditForm(collection: 'transport_runs' | 'shipments' | 'our_companies') {
+    const resource = new SingleRecordResource(new FlowContext()).setResourceName(collection);
+    resource.setFilterByTk('10');
+    const form = { resource, model: { emitter: { on: vi.fn(), off: vi.fn() } } };
+    render(
+      <ProcessDocumentsBlock
+        {...props}
+        modelContext={{ collection, filterByTk: '10' }}
+        folderMode="upload"
+        findForm={() => form as unknown as DocumentFormBinding}
+      />,
+    );
+    return resource;
+  }
+
+  function dropContract(destination: HTMLElement) {
+    fireEvent.drop(destination, {
+      dataTransfer: { items: [], types: ['Files'], files: [new File(['test'], 'Договор.txt')] },
+    });
+  }
+
+  it('не показывает корневой черновик внутри папки при ожидании, ошибке и повторной загрузке', async () => {
+    const load = request.getMockImplementation();
+    let rejectFolder: ((error: Error) => void) | undefined;
+    request.mockImplementation((config) => {
+      if (config.url === 'processDocuments:list' && config.data.folderId === folder.id && !rejectFolder)
+        return new Promise((_resolve, reject) => {
+          rejectFolder = reject;
+        });
+      return load?.(config);
+    });
+    const resource = renderEditForm('transport_runs');
+    const row = await screen.findByRole('button', { name: folder.title });
+    dropContract(screen.getByRole('region', { name: 'Список документов' }));
+    await screen.findByText('Договор.txt');
+    fireEvent.click(row);
+    await waitFor(() => expect(rejectFolder).toBeDefined());
+    expect(screen.getAllByText('Договор.txt')).toHaveLength(1);
+    rejectFolder?.(new Error('Папка временно недоступна'));
+    await screen.findByText('Папка временно недоступна');
+    expect(screen.getAllByText('Договор.txt')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    await waitFor(() => expect(screen.getAllByText('Устав.pdf')).toHaveLength(2));
+    expect(screen.getAllByText('Договор.txt')).toHaveLength(1);
+    expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_DRAFT_HEADER]).toBe('batch');
+  });
+
   it('заменяет удаление файла удалением родителя и позволяет отменить его без потери загрузок', async () => {
     const resource = new SingleRecordResource(new FlowContext()).setResourceName('transport_runs');
     resource.setFilterByTk('10');
