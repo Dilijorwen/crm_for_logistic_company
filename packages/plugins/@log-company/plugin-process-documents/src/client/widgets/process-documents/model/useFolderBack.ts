@@ -29,9 +29,10 @@ export function useFolderBack(back?: () => void, sharedGesture?: FolderGesture) 
   const localGesture: FolderGesture = useRef();
   const gesture = sharedGesture ?? localGesture;
   action.current = back;
+  const enabled = !!back;
   useEffect(() => {
     const node = ref.current;
-    if (!node) return;
+    if (!node || !enabled) return;
     let start: { x: number; y: number } | undefined;
     function canGoBack(target: EventTarget | null) {
       if (
@@ -48,6 +49,7 @@ export function useFolderBack(back?: () => void, sharedGesture?: FolderGesture) 
     function wheel(event: WheelEvent) {
       if (event.ctrlKey || event.shiftKey || event.defaultPrevented || !canGoBack(event.target)) return;
       if (event.deltaX >= 0 || -event.deltaX < Math.abs(event.deltaY) * 1.5) return;
+      event.stopPropagation();
       if (event.cancelable) event.preventDefault();
       const step = -event.deltaX * (event.deltaMode === 1 ? 16 : 1);
       const now = event.timeStamp;
@@ -84,7 +86,10 @@ export function useFolderBack(back?: () => void, sharedGesture?: FolderGesture) 
       const delta = touch.clientX - start.x;
       const vertical = Math.abs(touch.clientY - start.y);
       start = undefined;
-      if (delta > swipeDistance && delta > vertical * 1.5) action.current?.();
+      if (delta > swipeDistance && delta > vertical * 1.5) {
+        event.stopPropagation();
+        action.current?.();
+      }
     }
     node.addEventListener('wheel', wheel, { passive: false });
     node.addEventListener('touchstart', touchStart, { passive: true });
@@ -94,6 +99,6 @@ export function useFolderBack(back?: () => void, sharedGesture?: FolderGesture) 
       node.removeEventListener('touchstart', touchStart);
       node.removeEventListener('touchend', touchEnd);
     };
-  }, [gesture]);
+  }, [gesture, enabled]);
   return ref;
 }

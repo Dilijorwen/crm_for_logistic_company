@@ -52,13 +52,18 @@ type EntryActions = {
   remove?: () => void;
 } & (
   | { kind: 'file'; preview?: () => void; location?: () => void; deleteDisabled?: boolean }
-  | { kind: 'folder'; open: () => void; upload?: MenuProps['items']; editAccess?: () => void }
+  | { kind: 'folder'; expanded?: boolean; open: () => void; upload?: MenuProps['items']; editAccess?: () => void }
 );
 
 export function documentEntryMenu(actions: EntryActions): NonNullable<MenuProps['items']> {
   const items: NonNullable<MenuProps['items']> = [];
   if (actions.kind === 'folder') {
-    items.push({ key: 'open', label: 'Открыть', icon: <FolderOutlined aria-hidden="true" />, onClick: actions.open });
+    items.push({
+      key: 'open',
+      label: actions.expanded ? 'Свернуть' : 'Открыть',
+      icon: <FolderOutlined aria-hidden="true" />,
+      onClick: actions.open,
+    });
   } else {
     if (actions.preview)
       items.push({
