@@ -59,6 +59,12 @@ export interface ChatDetails<TDate = string> extends ChatListItem<TDate> {
   canDeleteChat: boolean;
 }
 
+export interface ChatForwardItem {
+  messageId: string;
+  /** Omit to include the entire message. An explicit list forwards only those files. */
+  attachmentIds?: string[];
+}
+
 export interface ChatAttachment {
   id: string;
   fileName: string;

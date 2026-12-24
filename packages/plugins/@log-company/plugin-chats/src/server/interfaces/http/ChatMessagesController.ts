@@ -9,6 +9,8 @@
 
 import type { Context, Next } from '@nocobase/actions';
 import { CHAT_LIMITS } from '../../../shared/chatLimits';
+import type { ChatForwardItem } from '../../../shared/chatTypes';
+import { ChatValidationError } from '../../domain/chat/ChatErrors';
 import type { ChatActions } from './ChatActions';
 import type { ChatHttpSupport } from './ChatHttpSupport';
 
@@ -46,14 +48,30 @@ export class ChatMessagesController {
     });
   };
 
+  private forwardItems(value: unknown): ChatForwardItem[] {
+    if (!Array.isArray(value) || !value.length || value.length > CHAT_LIMITS.maximumSelection) {
+      throw new ChatValidationError();
+    }
+    return value.map((entry: unknown) => {
+      if (!entry || typeof entry !== 'object' || !('messageId' in entry)) throw new ChatValidationError();
+      const messageId = this.http.requiredId(entry.messageId);
+      if (!('attachmentIds' in entry)) return { messageId };
+      return { messageId, attachmentIds: this.http.identifierArray(entry.attachmentIds) };
+    });
+  }
+
   private readonly forward = async (context: Context, next: Next): Promise<void> => {
     await this.http.handle(context, async () => {
       const values = this.http.values(context);
+      if (values.items !== undefined && values.messageId !== undefined) throw new ChatValidationError();
       await this.chatActions.forwardMessage.execute({
         actorId: this.http.actorId(context),
         sourceChatId: this.http.requiredId(values.sourceChatId),
         chatId: this.http.requiredId(values.chatId),
-        messageId: this.http.requiredId(values.messageId),
+        items:
+          values.items !== undefined
+            ? this.forwardItems(values.items)
+            : [{ messageId: this.http.requiredId(values.messageId) }],
         requestId: this.http.requiredString(values.requestId),
       });
       context.body = true;

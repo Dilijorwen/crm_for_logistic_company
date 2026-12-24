@@ -7,6 +7,10 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { ChatForwardItem } from '../../shared/chatTypes';
+import { CHAT_LIMITS } from '../../shared/chatLimits';
+import type { ChatAttachmentRecord } from './ports/ChatAttachmentRepository';
+import type { TransactionContext } from './ports/TransactionManager';
 import { compareIdentifiers } from '../../shared/compareIdentifiers';
 import { validateAttachmentCount } from '../domain/attachments/AttachmentPolicy';
 import {
@@ -30,7 +34,7 @@ interface ForwardInput {
   sourceChatId: string;
   chatId: string;
   actorId: string;
-  messageId: string;
+  items: ChatForwardItem[];
   requestId: string;
 }
 
@@ -48,9 +52,14 @@ export class ForwardChatMessage {
     private readonly ids: IdGenerator,
   ) {}
 
-  async execute({ sourceChatId, chatId, actorId, messageId, requestId }: ForwardInput): Promise<void> {
+  async execute({ sourceChatId, chatId, actorId, items, requestId }: ForwardInput): Promise<void> {
     if (sourceChatId === chatId || !/^[a-f0-9]{32}$/.test(requestId)) throw new ChatValidationError();
-    const forwardKey = [actorId, chatId, messageId, requestId].join(':');
+    if (
+      !items.length ||
+      items.length > CHAT_LIMITS.maximumSelection ||
+      new Set(items.map((item) => item.messageId)).size !== items.length
+    )
+      throw new ChatValidationError();
     const copies: string[] = [];
     try {
       await this.transactions.execute(async (transaction) => {
@@ -59,68 +68,89 @@ export class ForwardChatMessage {
           if (id === chatId) await this.access.requireAvailableSender(id, actorId, transaction);
           else await this.access.requireActiveMember(id, actorId, transaction);
         }
-        const original = await this.messages.findById(messageId, transaction);
-        if (!original || original.deletedAt || original.chatId !== sourceChatId || original.messageType === 'system') {
-          throw new MessageNotFoundError();
-        }
-        if (await this.messages.findForward(forwardKey, transaction)) return;
         const actor = await this.users.findById(actorId, transaction);
         if (!actor) throw new ChatUserNotFoundError();
         const now = this.clock.now();
-        const id = this.ids.generate();
-        await this.messages.create(
-          {
-            id,
-            chatId,
-            authorId: actor.id,
-            authorName: actor.name,
-            text: original.text,
-            messageType: original.messageType,
-            forwardedFrom: original.forwardedFrom || original.authorName,
-            forwardKey,
-            replyToMessageId: null,
-            createdAt: now,
-          },
-          transaction,
-        );
-        if (original.messageType === 'file') {
-          const files = await this.attachments.listForCopy(messageId, transaction);
-          validateAttachmentCount(files.length);
-          for (const file of files) {
-            const attachmentId = this.ids.generate();
-            const storageKey = ['chats', chatId, id, attachmentId].join('/');
-            await this.attachments.create(
-              {
-                id: attachmentId,
-                messageId: id,
-                storageKey,
-                fileName: file.fileName,
-                mimeType: file.mimeType,
-                size: file.size,
-                createdAt: now,
-              },
-              transaction,
-            );
-            copies.push(storageKey);
-            try {
-              await this.storage.promote(file.storageKey, storageKey);
-            } catch (error) {
-              this.logger.error('chat_forward_copy_failed', error, { chatId, messageId: id });
-              throw new ChatStorageUploadError();
-            }
+        let size = 0;
+        let created = false;
+        for (const { messageId, attachmentIds } of items) {
+          const original = await this.messages.findById(messageId, transaction);
+          if (
+            !original ||
+            original.deletedAt ||
+            original.chatId !== sourceChatId ||
+            original.messageType === 'system'
+          ) {
+            throw new MessageNotFoundError();
           }
+          const forwardKey = [actorId, chatId, messageId, requestId].join(':');
+          if (await this.messages.findForward(forwardKey, transaction)) continue;
+          let files: ChatAttachmentRecord[] = [];
+          if (original.messageType === 'file') {
+            files = await this.attachments.listForCopy(messageId, transaction);
+            if (attachmentIds) {
+              files = files.filter((file) => attachmentIds.includes(file.id));
+              if (files.length !== attachmentIds.length) throw new ChatValidationError();
+            }
+            validateAttachmentCount(files.length);
+            size += files.reduce((total, file) => total + file.size, 0);
+            if (size > CHAT_LIMITS.maximumSelectionBytes || copies.length + files.length > CHAT_LIMITS.maximumSelection)
+              throw new ChatValidationError();
+          } else if (attachmentIds) throw new ChatValidationError();
+
+          const id = this.ids.generate();
+          await this.messages.create(
+            {
+              id,
+              chatId,
+              authorId: actor.id,
+              authorName: actor.name,
+              text: attachmentIds ? null : original.text,
+              messageType: original.messageType,
+              forwardedFrom: original.forwardedFrom || original.authorName,
+              forwardKey,
+              replyToMessageId: null,
+              createdAt: now,
+            },
+            transaction,
+          );
+          for (const file of files) {
+            await this.copyFile(file, chatId, id, now, transaction, copies);
+          }
+          created = true;
         }
-        await this.chats.updateLastMessageAt(chatId, now, transaction);
+        if (created) await this.chats.updateLastMessageAt(chatId, now, transaction);
       });
     } catch (error) {
       for (const key of copies) {
         try {
           await this.storage.delete(key);
         } catch (cleanupError) {
-          this.logger.error('chat_forward_cleanup_failed', cleanupError, { chatId, messageId });
+          this.logger.error('chat_forward_cleanup_failed', cleanupError, { chatId, sourceChatId });
         }
       }
       throw error;
+    }
+  }
+
+  private async copyFile(
+    file: ChatAttachmentRecord,
+    chatId: string,
+    messageId: string,
+    createdAt: Date,
+    transaction: TransactionContext,
+    copies: string[],
+  ) {
+    const id = this.ids.generate();
+    const storageKey = ['chats', chatId, messageId, id].join('/');
+    const { fileName, mimeType, size } = file;
+    await this.attachments.create({ id, messageId, storageKey, fileName, mimeType, size, createdAt }, transaction);
+    copies.push(storageKey);
+    try {
+      await this.storage.promote(file.storageKey, storageKey);
+    } catch (error) {
+      this.logger.error('chat_forward_copy_failed', error, { chatId, messageId });
+      throw new ChatStorageUploadError();
     }
   }
 }

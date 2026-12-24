@@ -9,6 +9,8 @@
 
 export const CHAT_LIMITS = {
   maximumAttachmentsPerMessage: 10,
+  maximumSelection: 50,
+  maximumSelectionBytes: 250 * 1024 * 1024,
   maximumAttachmentSizeBytes: 25 * 1024 * 1024,
   maximumMessageLength: 10_000,
   maximumGroupTitleLength: 160,

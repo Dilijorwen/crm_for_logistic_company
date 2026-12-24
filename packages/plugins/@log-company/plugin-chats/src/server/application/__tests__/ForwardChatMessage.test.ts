@@ -25,7 +25,13 @@ import {
   userDirectory,
 } from './testDoubles';
 
-const input = { sourceChatId: '100', chatId: '200', actorId: '1', messageId: '500', requestId: 'a'.repeat(32) };
+const input = {
+  sourceChatId: '100',
+  chatId: '200',
+  actorId: '1',
+  items: [{ messageId: '500' }],
+  requestId: 'a'.repeat(32),
+};
 function setup() {
   const original = chatMessage({ authorId: '2', authorName: 'Другой участник', messageType: 'file', text: 'Отчёт' });
   const chats = chatRepository({ findById: async (id) => chatRecord({ id }), updateLastMessageAt: vi.fn() });
@@ -65,6 +71,51 @@ function setup() {
 }
 
 describe('ForwardChatMessage', () => {
+  it('keeps message order and copies only requested files without their caption', async () => {
+    const { action, messages, original, attachments, storage, chats } = setup();
+    messages.findById = async (id) =>
+      id === '499' ? chatMessage({ id, text: 'Первое', messageType: 'text' }) : original;
+    const list = attachments.listForCopy;
+    attachments.listForCopy = async (id, tx) => {
+      const [file] = await list(id, tx);
+      return [file, { ...file, id: '13', storageKey: 'second' }];
+    };
+    const batch = { ...input, items: [{ messageId: '499' }, { messageId: '500', attachmentIds: ['13'] }] };
+    await action.execute(batch);
+    expect(messages.create).toHaveBeenNthCalledWith(1, expect.objectContaining({ text: 'Первое' }), expect.anything());
+    expect(messages.create).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ text: null, messageType: 'file' }),
+      expect.anything(),
+    );
+    expect(storage.promote).toHaveBeenCalledTimes(1);
+    expect(storage.promote).toHaveBeenCalledWith('second', expect.any(String));
+    messages.findForward = async () => chatMessage();
+    await action.execute(batch);
+    expect(messages.create).toHaveBeenCalledTimes(2);
+    expect(chats.updateLastMessageAt).toHaveBeenCalledTimes(1);
+  });
+  it.each([[], ['13'], ['12', '12']].map((attachmentIds) => ({ attachmentIds })))(
+    'rejects empty, unrelated and duplicate file IDs: $attachmentIds',
+    async ({ attachmentIds }) => {
+      const { action, messages, storage } = setup();
+      await expect(action.execute({ ...input, items: [{ messageId: '500', attachmentIds }] })).rejects.toMatchObject({
+        code: 'VALIDATION_ERROR',
+      });
+      expect(messages.create).not.toHaveBeenCalled();
+      expect(storage.promote).not.toHaveBeenCalled();
+    },
+  );
+  it('cleans up earlier copies when the second message fails', async () => {
+    const { action, storage, chats } = setup();
+    storage.promote.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('offline'));
+    await expect(
+      action.execute({ ...input, items: [{ messageId: '500' }, { messageId: '501' }] }),
+    ).rejects.toMatchObject({ code: 'STORAGE_UPLOAD_FAILED' });
+    expect(storage.delete).toHaveBeenCalledTimes(2);
+    expect(storage.delete).toHaveBeenCalledWith('chats/200/1000/1001');
+    expect(chats.updateLastMessageAt).not.toHaveBeenCalled();
+  });
   it('uses the authenticated sender and copies the original into an independent attachment', async () => {
     const { action, messages, storage, attachments, chats } = setup();
     await action.execute(input);
