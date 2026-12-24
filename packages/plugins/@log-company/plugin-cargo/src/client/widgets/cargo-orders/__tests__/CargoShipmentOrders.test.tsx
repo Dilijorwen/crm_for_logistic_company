@@ -103,6 +103,13 @@ function allowOrderCreation() {
   });
 }
 
+async function addOrder(action = 'Создать новый заказ') {
+  const add = await screen.findByRole('button', { name: 'Добавить заказ карго' });
+  await waitFor(() => expect(add).toBeEnabled());
+  fireEvent.click(add);
+  fireEvent.click(await screen.findByRole('menuitem', { name: action }));
+}
+
 function ProcessWithOrders({ showOrders = true }: { showOrders?: boolean }) {
   return (
     <App>
@@ -131,6 +138,7 @@ function ProcessWithOrders({ showOrders = true }: { showOrders?: boolean }) {
 describe('заказы карго в карточке поставки', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    list.mockReset();
     api.auth.role = 'cargo';
     checkRole.mockImplementation(async () => roleResponse());
     list.mockResolvedValue({ data: { data: orders, meta: { count: orders.length } } });
@@ -165,7 +173,7 @@ describe('заказы карго в карточке поставки', () => {
     expect(await screen.findByText('КГ-21')).toBeTruthy();
     expect(screen.getByText('КГ-22')).toBeTruthy();
     expect(screen.getByText('КГ-45')).toBeTruthy();
-    expect(screen.queryByText(/КГ-46|Скрытый клиент|Выдан|Создать заказ карго/)).toBeNull();
+    expect(screen.queryByText(/КГ-46|Скрытый клиент|Выдан|Добавить заказ карго/)).toBeNull();
     expect(list).toHaveBeenCalledOnce();
     expect(list).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -255,9 +263,7 @@ describe('заказы карго в карточке поставки', () => {
         render={() => <CargoShipmentOrders shipmentId={shipmentId} />}
       />,
     );
-    const create = await screen.findByRole('button', { name: /Создать заказ карго/ });
-    await waitFor(() => expect(create).toBeEnabled());
-    fireEvent.click(create);
+    await addOrder();
     expect(await screen.findByRole('dialog', { name: 'Новый заказ карго · Карточка №7' })).toBeTruthy();
   });
 
@@ -290,13 +296,127 @@ describe('заказы карго в карточке поставки', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it('привязывает несколько свободных заказов без создания и сохраняет выбор при ошибке', async () => {
+    readableShipmentField = 'shipment_id';
+    checkRole.mockImplementation(async () => roleResponse(true));
+    const free = [
+      { id: 33, shipment_id: null },
+      { id: 34, shipment_id: null },
+    ];
+    list
+      .mockResolvedValueOnce({ data: { data: [], meta: { count: 0 } } })
+      .mockResolvedValueOnce({ data: { data: [...free, orders[0]], meta: { count: 3 } } });
+    bindToShipment
+      .mockRejectedValueOnce({ response: { status: 409 } })
+      .mockResolvedValueOnce({ data: { data: { count: 2 } } });
+    render(<ProcessWithOrders />);
+    const add = await screen.findByRole('button', { name: 'Добавить заказ карго' });
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.click(add);
+    expect(await screen.findByRole('menuitem', { name: 'Создать новый заказ' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Привязать существующие заказы' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'КГ-33' }));
+    // Ant's fixed header waits for column measurements, which jsdom does not provide.
+    const picker = within(screen.getByRole('dialog', { name: 'Привязать существующие заказы' }));
+    expect(picker.getByText('Номер заказа').closest('th')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'КГ-34' }));
+    expect(screen.getByRole('checkbox', { name: 'КГ-21' })).toBeDisabled();
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fields: ['id', 'shipment_id'],
+        appends: [],
+        filter: { shipment_id: { $empty: true } },
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Привязать' }));
+    expect(await screen.findByText(/уже привязан/)).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'КГ-33' })).toBeChecked();
+    list.mockResolvedValueOnce({
+      data: { data: free.map((item) => ({ ...item, shipment_id: shipmentId })), meta: { count: 2 } },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Привязать' }));
+    expect(await screen.findByRole('button', { name: 'КГ-34' })).toBeVisible();
+    expect(bindToShipment).toHaveBeenCalledTimes(2);
+    expect(bindToShipment).toHaveBeenCalledWith({ values: { shipmentId, orderIds: ['33', '34'] } });
+    expect(createOrder).not.toHaveBeenCalled();
+  });
+
+  it('сохраняет выбор между запросами и не привязывает заказы при отмене', async () => {
+    allowOrderCreation();
+    list
+      .mockResolvedValueOnce({ data: { data: [], meta: { count: 0 } } })
+      .mockResolvedValueOnce({ data: { data: [{ id: 31 }], meta: { count: 1 } } })
+      .mockResolvedValueOnce({ data: { data: [{ id: 32 }], meta: { count: 1 } } });
+    render(<ProcessWithOrders />);
+    await addOrder('Привязать существующие заказы');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'КГ-31' }));
+    const search = screen.getByLabelText('Поиск свободных заказов');
+    fireEvent.change(search, { target: { value: 'КГ-32' } });
+    fireEvent.keyDown(search, { key: 'Enter', keyCode: 13 });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'КГ-32' }));
+    expect(screen.getByText('Выбрано заказов: 2 из 200')).toBeVisible();
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filter: { shipment_id: { $empty: true }, $or: [{ id: '32' }] },
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+    expect(bindToShipment).not.toHaveBeenCalled();
+  });
+
+  it('передаёт созданный и выбранный заказ черновику ДТ без запросов на запись', async () => {
+    allowOrderCreation();
+    const onChange = vi.fn();
+    const onEditing = vi.fn();
+    list.mockResolvedValueOnce({ data: { data: [{ id: 37 }], meta: { count: 1 } } });
+    render(
+      <App>
+        <CargoWorkspace
+          inline
+          shipmentIds={[]}
+          render={(data) =>
+            data?.renderDraft?.({
+              orderIds: ['35'],
+              orders: [],
+              onChange,
+              onEditing,
+            })
+          }
+        />
+      </App>,
+    );
+    expect(await screen.findByText('КГ-35')).toBeVisible();
+    await addOrder('Привязать существующие заказы');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'КГ-37' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить к карточке ДТ' }));
+    expect(onChange).toHaveBeenCalledWith(['35', '37'], []);
+    await addOrder();
+    fireEvent.change(await screen.findByLabelText('Товар'), { target: { value: 'Светильник' } });
+    expect(onEditing).toHaveBeenLastCalledWith(true);
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Клиент' }));
+    fireEvent.click(await screen.findByText('ИП Петров'));
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить к карточке ДТ' }));
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith(
+        ['35'],
+        [{ client_id: '32', goods: [{ name: 'Светильник', quantity: 1 }] }],
+      ),
+    );
+    expect(onEditing).toHaveBeenLastCalledWith(false);
+    expect(bindToShipment).not.toHaveBeenCalled();
+    expect(createOrder).not.toHaveBeenCalled();
+  });
+
   it('в процессе скрывает закрытые суммы и открывает заказ без диалога с одним возвратом к ДТ и ТС', async () => {
     readableShipmentField = 'shipment_id';
     const row = { ...orders[1], billed_rub: '725.58', payments: [{ amount: '158.79' }] };
     list.mockResolvedValueOnce({ data: { data: [row], meta: { count: 1 } } });
     const { container } = render(<ProcessWithOrders />);
     const select = await screen.findByText(/КГ-22/);
-    expect(container).not.toHaveTextContent(/Выставлено|Получено|725,58|158,79|Создать заказ/);
+    expect(container).not.toHaveTextContent(/Выставлено|Получено|725,58|158,79|Добавить заказ карго/);
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ fields: ['id', 'shipment_id'] }));
     fireEvent.click(select);
     expect(await screen.findByRole('textbox', { name: 'Товар' })).toHaveValue('Стол');
@@ -402,9 +522,7 @@ describe('заказы карго в карточке поставки', () => {
     list.mockResolvedValueOnce({ data: { data: [], meta: { count: 0 } } });
     createOrder.mockResolvedValueOnce({ data: { data: { id: 22 } } });
     render(<ProcessWithOrders />);
-    const add = await screen.findByRole('button', { name: /Создать заказ/ });
-    await waitFor(() => expect(add).toBeEnabled());
-    fireEvent.click(add);
+    await addOrder();
     const goods = await screen.findByLabelText('Товар');
     expect(screen.queryByRole('dialog')).toBeNull();
     fireEvent.change(goods, { target: { value: 'Стол' } });
@@ -423,7 +541,7 @@ describe('заказы карго в карточке поставки', () => {
     allowOrderCreation();
     const { rerender } = render(<ProcessWithOrders />);
     await screen.findByRole('button', { name: 'КГ-21' });
-    fireEvent.click(screen.getByRole('button', { name: /Создать заказ/ }));
+    await addOrder();
     const goods = await screen.findByRole('textbox', { name: 'Товар' });
     fireEvent.change(goods, { target: { value: 'Стул складной' } });
     rerender(<ProcessWithOrders showOrders={false} />);
@@ -440,7 +558,7 @@ describe('заказы карго в карточке поставки', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
     const goods = await screen.findByRole('textbox', { name: 'Товар' });
     fireEvent.change(goods, { target: { value: 'Стол письменный' } });
-    fireEvent.click(screen.getByRole('button', { name: /Заказ карго/ }));
+    await addOrder();
     expect(await screen.findByRole('button', { name: 'КГ-22' })).toBeVisible();
     const newGoods = await screen.findByRole('textbox');
     expect(newGoods.id).not.toBe(goods.id);
@@ -550,6 +668,7 @@ describe('заказы карго в карточке поставки', () => {
       }),
     );
     render(<CargoOrders />);
+    expect(await screen.findByRole('columnheader', { name: 'Номер заказа' })).toBeVisible();
     fireEvent.click(await screen.findByRole('button', { name: 'КГ-21' }));
     fireEvent.change(await screen.findByLabelText('Товар'), { target: { value: 'Первый ввод' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить заказ' }));

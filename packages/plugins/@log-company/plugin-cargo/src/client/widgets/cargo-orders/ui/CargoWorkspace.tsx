@@ -10,11 +10,11 @@
 import type {
   CargoWorkspaceProps,
   WorkspaceCargoData,
+  WorkspaceCargoDraft,
   WorkspaceCargoOrder,
 } from '@log-company/plugin-process-governance/client';
 import { useAPIClient, useApp } from '@nocobase/client';
-import { formatDecimal } from '@log-company/plugin-process-governance/client';
-import { PlusOutlined } from '@ant-design/icons';
+import { formatDecimal, LOGISTICS_RECORDS_CHANGED } from '@log-company/plugin-process-governance/client';
 import { Alert, App, Button, Card, Flex, Tag, Typography, theme } from 'antd';
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { CARGO_STATUS_LABELS, isCargoIdentifier } from '../../../../contracts/cargo';
@@ -24,8 +24,12 @@ import { OrderDialog, type OrderSelection } from './OrderDialog';
 import { OrderEditor } from './OrderEditor';
 import { InlineOrder, ProcessOrderList } from './ProcessOrders';
 import { statusColor } from './ProcessOrderForm';
+import { CargoOrderMenu } from './CargoOrderMenu';
+import { DraftCargoOrders } from './DraftCargoOrders';
 
 interface LinkedOrdersState {
+  access: ReturnType<typeof useCargoAccess>;
+  onSaving(saving: boolean): void;
   included: Set<string>;
   data?: WorkspaceCargoData;
   create?: (shipmentId: string) => void;
@@ -36,16 +40,19 @@ interface LinkedOrdersState {
 }
 
 const OrdersContext = createContext<LinkedOrdersState | undefined>(undefined);
+const DraftContext = createContext<WorkspaceCargoDraft | undefined>(undefined);
 
-function useOrdersChanged(refresh?: () => void) {
+function useOrdersChanged(refresh?: () => void, includeProcess = false) {
   const { flowEngine } = useApp();
   useEffect(() => {
     if (!refresh) return;
     flowEngine.emitter.on(CARGO_ORDERS_CHANGED, refresh);
+    if (includeProcess) flowEngine.emitter.on(LOGISTICS_RECORDS_CHANGED, refresh);
     return () => {
       flowEngine.emitter.off(CARGO_ORDERS_CHANGED, refresh);
+      if (includeProcess) flowEngine.emitter.off(LOGISTICS_RECORDS_CHANGED, refresh);
     };
-  }, [flowEngine, refresh]);
+  }, [flowEngine, refresh, includeProcess]);
 }
 
 export function CargoWorkspace({ shipmentIds = [], cardNumbers, inline, cards, render }: Partial<CargoWorkspaceProps>) {
@@ -67,7 +74,7 @@ export function CargoWorkspace({ shipmentIds = [], cardNumbers, inline, cards, r
   const newOrders = React.useRef(new Map<string, Partial<OrderValues>>());
   const [revision, setRevision] = useState(0);
   const refresh = React.useCallback(() => setRevision((value) => value + 1), []);
-  useOrdersChanged(refresh);
+  useOrdersChanged(refresh, inline);
   const key = [...new Set(shipmentIds.filter(isCargoIdentifier))].sort().join(',');
   const included = useMemo(() => new Set(key ? key.split(',') : []), [key]);
   const request = useMemo(
@@ -183,6 +190,13 @@ export function CargoWorkspace({ shipmentIds = [], cardNumbers, inline, cards, r
         retry: selected && !selected.orders ? refresh : undefined,
         open,
         canCreate,
+        canBind: access.canBind,
+        renderDraft: (draft, children) =>
+          children ? (
+            <DraftContext.Provider value={draft}>{children}</DraftContext.Provider>
+          ) : (
+            data && <DraftCargoOrders access={access} data={data} draft={draft} />
+          ),
         activeOrderId: active,
         close: inline ? close : undefined,
         saving,
@@ -208,20 +222,20 @@ export function CargoWorkspace({ shipmentIds = [], cardNumbers, inline, cards, r
                     shipmentId={shipmentId}
                     card={cards?.get(shipmentId)}
                     createAction={
-                      canCreate && (
-                        <Button
-                          ghost
-                          type="primary"
-                          icon={<PlusOutlined />}
-                          disabled={saving}
-                          onClick={() => {
-                            start(shipmentId);
-                            setCreatingAbove(true);
-                          }}
-                        >
-                          Заказ карго
-                        </Button>
-                      )
+                      <CargoOrderMenu
+                        access={access}
+                        shipmentId={shipmentId}
+                        disabled={saving}
+                        onSaving={setSaving}
+                        onCreate={
+                          canCreate
+                            ? () => {
+                                start(shipmentId);
+                                setCreatingAbove(true);
+                              }
+                            : undefined
+                        }
+                      />
                     }
                     saving={saving}
                     onSaving={setSaving}
@@ -253,7 +267,19 @@ export function CargoWorkspace({ shipmentIds = [], cardNumbers, inline, cards, r
     : undefined;
 
   return (
-    <OrdersContext.Provider value={{ included, data, create, inline, creation, start, creatingAbove: !!fromOrder }}>
+    <OrdersContext.Provider
+      value={{
+        access,
+        onSaving: setSaving,
+        included,
+        data,
+        create,
+        inline,
+        creation,
+        start,
+        creatingAbove: !!fromOrder,
+      }}
+    >
       {render?.(data)}
       {!inline && allowed && editor && <OrderDialog editor={editor} onSaved={onSaved} onClose={close} />}
     </OrdersContext.Provider>
@@ -269,23 +295,38 @@ export function LinkedOrders({
   onOrderSaved?: () => void;
 }>) {
   const state = useContext(OrdersContext);
+  const draft = useContext(DraftContext);
   const { token } = theme.useToken();
   const included = state?.included.has(shipmentId);
   useOrdersChanged(included ? onOrderSaved : undefined);
   if (!state || (!included && !state.inline)) return <>{children}</>;
   if (!included) return null;
-  const { data, create } = state;
+  const { data, create, access, onSaving } = state;
   if (!data) return null;
-  if (state.inline)
+  if (state.inline && draft)
+    return <DraftCargoOrders shipmentId={shipmentId} access={access} draft={draft} data={data} />;
+  const add = state.inline ? state.start : create;
+  const action = (
+    <CargoOrderMenu
+      access={access}
+      shipmentId={shipmentId}
+      onSaving={onSaving}
+      disabled={data.loading || !!data.retry || data.saving}
+      onCreate={data.canCreate && add ? () => add(shipmentId) : undefined}
+    />
+  );
+  if (state.inline) {
+    const creation = state.creatingAbove ? undefined : state.creation?.(shipmentId);
     return (
       <ProcessOrderList
         key={shipmentId}
         shipmentId={shipmentId}
         data={data}
-        creation={state.creatingAbove ? undefined : state.creation?.(shipmentId)}
-        start={state.creatingAbove ? undefined : state.start}
+        creation={creation}
+        action={!creation && !state.creatingAbove && action}
       />
     );
+  }
   if (data.retry)
     return (
       <Alert
@@ -295,16 +336,12 @@ export function LinkedOrders({
       />
     );
   const orders = data.byShipment.get(shipmentId) ?? [];
-  if (!orders.length && !create) return null;
+  if (!orders.length && !create && !access.canBind) return null;
   return (
     <Flex vertical gap="small" style={{ marginBottom: token.margin }}>
       <Flex wrap align="center" justify="space-between" gap="small">
         <Typography.Text strong>Заказы карго{orders.length ? ' · ' + orders.length : ''}</Typography.Text>
-        {create && (
-          <Button icon={<PlusOutlined />} disabled={data.loading} onClick={() => create(shipmentId)}>
-            Создать заказ карго
-          </Button>
-        )}
+        {action}
       </Flex>
       {orders.map((order) => (
         <Flex wrap key={order.id} align="center" justify="space-between" gap="small">

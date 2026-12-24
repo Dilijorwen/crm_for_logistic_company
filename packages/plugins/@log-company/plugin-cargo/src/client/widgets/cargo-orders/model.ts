@@ -56,7 +56,10 @@ export function useCargoAccess(id?: Identifier, canUpdate?: boolean) {
   const action = id == null ? 'create' : 'update';
   const [attempt, setAttempt] = useState(0);
   const request = useMemo(() => ({ role, token, action, attempt }), [role, token, action, attempt]);
-  const [result, setResult] = useState<{ request: typeof request; grants?: { read: Grant; write: Grant } }>();
+  const [result, setResult] = useState<{
+    request: typeof request;
+    grants?: { read: Grant; write: Grant; canBind: boolean; canCreateProcess: boolean };
+  }>();
   useEffect(() => {
     let current = true;
     async function refresh() {
@@ -74,7 +77,21 @@ export function useCargoAccess(id?: Identifier, canUpdate?: boolean) {
           }),
         );
       const [read, write] = await Promise.all([loadGrant(check, 'list'), loadGrant(check, action)]);
-      if (current) setResult({ request, grants: { read, write } });
+      const canBind =
+        read.fields.has('shipment_id') &&
+        (action === 'update'
+          ? write.fields.has('shipment_id')
+          : (await check('update', ['shipment_id'])) || (await check('update', ['shipment'])));
+      const canCreateProcess =
+        canBind &&
+        (
+          await Promise.all(
+            ['transport_runs', 'shipments'].map((resourceName) =>
+              acl.aclCheck({ resourceName, dataSourceKey: 'main', actionName: 'create' }),
+            ),
+          )
+        ).every(Boolean);
+      if (current) setResult({ request, grants: { read, write, canBind, canCreateProcess } });
     }
     refresh().catch(() => {
       if (current) setResult({ request });
@@ -89,6 +106,8 @@ export function useCargoAccess(id?: Identifier, canUpdate?: boolean) {
     error: !!active && !active.grants,
     retry: () => setAttempt((previous) => previous + 1),
     canList: !!active?.grants?.read.allowed,
+    canBind: canUpdate !== false && !!active?.grants?.canBind,
+    canCreateProcess: !!active?.grants?.canCreateProcess,
     canRead: (field: string) => !!active?.grants?.read.fields.has(field),
     canWrite: (field: string) => canUpdate !== false && !!active?.grants?.write.fields.has(field),
     canSave: canUpdate !== false && !!active?.grants?.write.allowed,

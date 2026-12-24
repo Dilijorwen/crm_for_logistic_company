@@ -8,7 +8,7 @@
  */
 
 import React, { useRef } from 'react';
-import { ArrowLeftOutlined, InboxOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, InboxOutlined, RightOutlined } from '@ant-design/icons';
 import { Alert, Button, Card, Flex, Table, Tag, Typography, theme } from 'antd';
 import type { TableColumnsType } from 'antd';
 import type {
@@ -23,15 +23,17 @@ export function ProcessOrderList({
   data,
   shipmentId,
   creation,
-  start,
+  action,
+  pendingCount = 0,
 }: {
   data: WorkspaceCargoData;
-  shipmentId: string;
+  shipmentId?: string;
   creation?: React.ReactNode;
-  start?: (shipmentId: string) => void;
+  action?: React.ReactNode;
+  pendingCount?: number;
 }) {
   const { token } = theme.useToken();
-  const orders = data.byShipment.get(shipmentId) ?? [];
+  const orders = shipmentId ? data.byShipment.get(shipmentId) ?? [] : [];
   const columns: TableColumnsType<WorkspaceCargoOrder> = [
     {
       title: 'Заказ и клиент',
@@ -78,29 +80,15 @@ export function ProcessOrderList({
       title={
         <Flex align="center" gap="small">
           <InboxOutlined style={{ color: token.colorPrimaryText }} />
-          Заказы карго <Typography.Text type="secondary">{orders.length}</Typography.Text>
+          Заказы карго <Typography.Text type="secondary">{orders.length + pendingCount}</Typography.Text>
         </Flex>
       }
-      extra={
-        data.canCreate &&
-        start &&
-        !creation && (
-          <Button
-            type="primary"
-            ghost
-            icon={<PlusOutlined />}
-            disabled={data.loading || !!data.retry || data.saving}
-            onClick={() => start(shipmentId)}
-          >
-            Создать заказ
-          </Button>
-        )
-      }
+      extra={action}
       style={{ marginBottom: token.marginSM, minWidth: 0 }}
       styles={{ body: { padding: 0 } }}
     >
       {creation && <div style={{ padding: token.paddingSM }}>{creation}</div>}
-      {data.retry ? (
+      {shipmentId && data.retry ? (
         <Alert
           type="warning"
           message="Не удалось загрузить заказы карго"
