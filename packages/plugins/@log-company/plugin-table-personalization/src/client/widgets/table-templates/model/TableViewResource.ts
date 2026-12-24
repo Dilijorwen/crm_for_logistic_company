@@ -83,7 +83,13 @@ export class TableViewResource extends MultiRecordResource {
   private async refreshRows(showTableLoading: boolean): Promise<void> {
     const request = ++this.refreshVersion;
     // A newer filter, search, or page request owns the rows, even when an earlier response is still pending.
-    await Promise.resolve();
+    // The automatic loading mode and initial filter setup both refresh the grouped workspace.
+    // Use the native resource's event-loop boundary so only the final filters reach the server.
+    if (this.displayedQuery === undefined && this.getRequestParameter('workspaceGroupByRun') && showTableLoading) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    } else {
+      await Promise.resolve();
+    }
     if (request !== this.refreshVersion) return;
     this.clearError();
     this.loading = showTableLoading;

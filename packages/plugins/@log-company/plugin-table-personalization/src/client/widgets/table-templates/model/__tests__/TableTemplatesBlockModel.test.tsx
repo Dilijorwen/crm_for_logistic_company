@@ -180,6 +180,22 @@ describe('table templates and column personalization integration', () => {
     expect(resource.getSelectedRows()).toEqual([]);
   });
 
+  it('loads grouped processes once with the final initial filters and still allows later refreshes', async () => {
+    const { resource, refresh } = fixture();
+    refresh.mockRestore();
+    resource.addRequestParameter('workspaceGroupByRun', true);
+    const run = vi.spyOn(resource, 'runAction').mockResolvedValue({ data: [{ id: '1:2' }] });
+    const automatic = resource.refresh();
+    await Promise.resolve();
+    resource.addFilterGroup('scope', { status: 'queue' });
+    await Promise.all([automatic, resource.refresh()]);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][1].params.filter).toContain('queue');
+    expect(resource.getData()).toEqual([{ id: '1:2' }]);
+    await resource.refresh();
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
   it('ignores a stale list response after a newer search has populated the same table', async () => {
     const { resource, refresh } = fixture();
     refresh.mockRestore();
