@@ -60,7 +60,8 @@ function archiveName(name: string, used: Set<string>) {
     name
       .normalize('NFKC')
       .replace(/[^\p{L}\p{N}._ ()-]/gu, '_')
-      .replace(/^[. ]+|[. ]+$/g, '') || 'Файл';
+      .replace(/^[. ]+|[. ]+$/g, '')
+      .replace(/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]) *(?:\.|$)/i, '_$&') || 'Файл';
   const dot = clean.lastIndexOf('.');
   const stem = dot < 0 ? clean : clean.slice(0, dot);
   const ext = dot < 0 ? '' : clean.slice(dot);
