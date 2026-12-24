@@ -62,6 +62,8 @@ export class NocoBaseWorkspaceReadModel implements WorkspaceReadModel {
     return this.db.sequelize.transaction(async (transaction) => {
       if (this.db.sequelize.getDialect() === 'postgres') {
         await this.db.sequelize.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ', { transaction });
+        // The joins in the workspace view trigger costly JIT compilation even for a single card.
+        await this.db.sequelize.query('SET LOCAL jit = off', { transaction });
       }
       return this.readPage(query, transaction);
     });
