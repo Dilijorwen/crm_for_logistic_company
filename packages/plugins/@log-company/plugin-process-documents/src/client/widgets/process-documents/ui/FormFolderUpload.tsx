@@ -32,6 +32,8 @@ function FormFolderUploadComponent({ children, ...source }: FormDocumentSource &
   useEffect(() => setFolder(null), [collection, shipmentDraft]);
   const {
     batches,
+    removals,
+    stageRemoval,
     busy,
     error,
     revision,
@@ -64,7 +66,7 @@ function FormFolderUploadComponent({ children, ...source }: FormDocumentSource &
       });
 
   const canShowUpload = canStage && (!shipmentDraft || folder !== null);
-  const clearDraftButton = batches.length > 0 && (
+  const clearDraftButton = (batches.length > 0 || removals.length > 0) && (
     <Button disabled={busy} onClick={clearDraft}>
       Очистить черновик
     </Button>
@@ -189,6 +191,8 @@ function FormFolderUploadComponent({ children, ...source }: FormDocumentSource &
     <FormDocumentListContext.Provider
       value={{
         controls,
+        removals,
+        stageRemoval: source.findForm && !busy ? stageRemoval : undefined,
         files: batches.flatMap(({ files }) => files.map((file) => draftFileRow(file))),
         emptyFolders: batches.flatMap(({ emptyFolders }) => emptyFolders ?? []),
         ...draftActions,

@@ -19,6 +19,7 @@ import type { DocumentScopeService } from '../../../application/DocumentScopeSer
 import { ProcessDocumentsError } from '../../../domain/documents/DocumentErrors';
 import type { PublishFormDocuments } from '../../../application/PublishFormDocuments';
 import { TemporaryDocumentDrafts } from '../../../infrastructure/storage/TemporaryDocumentDrafts';
+import { FORM_DOCUMENT_REMOVALS_HEADER } from '../../../../contracts/processDocuments';
 import { FormDocumentDraftsController } from '../FormDocumentDraftsController';
 import { PermitDocumentValidationHooks } from '../../../../../../plugin-permit-documents/src/server/interfaces/hooks/PermitDocumentValidationHooks';
 
@@ -31,12 +32,14 @@ describe('Сохранение записи с временными докуме
   let editFile: typeof stageMultipart;
   const upload = { execute: vi.fn() };
   const receipts = { claim: vi.fn() };
+  const removeAttachment = vi.fn();
   const scopes = { assertShipmentFormAccess: vi.fn(), assertRunFormAccess: vi.fn() };
   let shipmentPermissions: typeof stageMultipart;
 
   beforeEach(async () => {
     upload.execute.mockReset();
     receipts.claim.mockReset();
+    removeAttachment.mockReset();
     scopes.assertShipmentFormAccess.mockReset();
     scopes.assertRunFormAccess.mockReset();
     db = new Database({ dialect: 'sqlite', storage: ':memory:', logging: false });
@@ -80,6 +83,7 @@ describe('Сохранение записи с временными докуме
       scopes as unknown as DocumentScopeService,
       receipts,
       vi.fn(),
+      removeAttachment,
     ).register();
   });
 
@@ -110,6 +114,90 @@ describe('Сохранение записи с временными докуме
       },
     } as unknown as Context;
   }
+
+  it.each(['contracts', 'permit_documents'])(
+    'связывает удаление с одной карточкой %s и транзакцией её сохранения',
+    async (collection) => {
+      db.collection({ name: collection, fields: [{ type: 'string', name: 'title' }] });
+      await db.sync();
+      const records = db.getRepository(collection);
+      await records.create({ values: { id: 7, title: 'Исходное' } });
+      const submit = (header: string) => {
+        const request = context('', '7');
+        request.action.resourceName = collection;
+        request.get = (name: string) => (name === FORM_DOCUMENT_REMOVALS_HEADER ? header : '');
+        return save(request, async () => {
+          await records.update({ filterByTk: 7, values: { title: 'Сохранено' }, context: request });
+        });
+      };
+      for (const invalid of [
+        collection + ',8,documents:12',
+        collection + ',7,documents:abc',
+        collection + ',7,documents:0',
+        'shipments,7,documents:12',
+      ]) {
+        await expect(submit(invalid)).rejects.toMatchObject({ status: 400 });
+      }
+      expect(removeAttachment).not.toHaveBeenCalled();
+      const header = collection + ',7,documents:12,documents:12';
+      removeAttachment.mockRejectedValueOnce(new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Удаление запрещено'));
+      await expect(submit(header)).rejects.toMatchObject({ status: 403 });
+      expect((await records.findOne()).get('title')).toBe('Исходное');
+      const committed = vi.fn();
+      removeAttachment.mockImplementationOnce(async (_target, _actor, transaction) => {
+        transaction.afterCommit(committed);
+      });
+      await submit(header);
+      expect(removeAttachment).toHaveBeenCalledTimes(2);
+      expect(removeAttachment).toHaveBeenLastCalledWith(
+        { collection, recordId: '7', field: 'documents', attachmentId: '12' },
+        expect.objectContaining({ userId: '1' }),
+        expect.anything(),
+        expect.any(Function),
+      );
+      expect(committed).toHaveBeenCalledOnce();
+      expect((await records.findOne()).get('title')).toBe('Сохранено');
+      expect(upload.execute).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['shipments', 'our_companies', 'transport_runs'])(
+    'проверяет цель удаления в редакторе %s',
+    async (collection) => {
+      if (collection === 'our_companies') {
+        db.collection({ name: collection, fields: [{ type: 'string', name: 'title' }] });
+        await db.sync();
+      }
+      const records = db.getRepository(collection);
+      await records.create({ values: { id: 7 } });
+      const submit = (items: string) => {
+        const request = context('', '7');
+        request.action.resourceName = collection;
+        request.get = (name: string) => (name === FORM_DOCUMENT_REMOVALS_HEADER ? collection + ',7,' + items : '');
+        return save(request, async () => {
+          await records.update({ filterByTk: 7, values: { updatedAt: new Date() }, context: request });
+        });
+      };
+      await expect(submit('documents:12')).rejects.toMatchObject({ status: 400 });
+      expect(removeAttachment).not.toHaveBeenCalled();
+      await submit('file:12,folder:16,file:12');
+      expect(removeAttachment.mock.calls.map(([item]) => item)).toEqual([
+        { collection, recordId: '7', field: 'file', attachmentId: '12' },
+        { collection, recordId: '7', field: 'folder', attachmentId: '16' },
+      ]);
+      expect(removeAttachment.mock.calls[0][2]).toBe(removeAttachment.mock.calls[1][2]);
+
+      const restored: string[] = [];
+      removeAttachment.mockImplementation(async ({ field }, _actor, _transaction, onRollback) => {
+        onRollback(async () => {
+          restored.push(field);
+        });
+        if (field === 'folder') throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет права');
+      });
+      await expect(submit('file:12,folder:16')).rejects.toMatchObject({ status: 403 });
+      expect(restored).toEqual(['folder', 'file']);
+    },
+  );
 
   it('принимает файл добровольного СС только из проверенного черновика с фактической привязкой', async () => {
     const resource = 'permit_documents';
@@ -189,6 +277,20 @@ describe('Сохранение записи с временными докуме
     const recordId = String((await permit.findOne()).get('id'));
     const links = db.getRepository<BelongsToManyRepository>('permit_documents.documents', recordId);
     const old = await links.findOne();
+    const removal = context('', recordId);
+    removal.action.resourceName = resource;
+    removal.get = (name: string) =>
+      name === FORM_DOCUMENT_REMOVALS_HEADER ? resource + ',' + recordId + ',documents:' + old.get('id') : '';
+    removeAttachment.mockImplementationOnce(async ({ attachmentId }, _actor, transaction) => {
+      await links.remove({ tk: attachmentId, transaction });
+    });
+    await expect(
+      save(removal, async () => {
+        await permit.update({ filterByTk: recordId, values: { title: values.title }, context: removal });
+      }),
+    ).rejects.toThrow('«Документы»');
+    expect(removeAttachment).toHaveBeenCalledOnce();
+    expect(await links.count()).toBe(1);
     const replacement = await stagePermit(recordId);
     await expect(submit(replacement.token, 1, '999')).rejects.toMatchObject({ status: 403 });
     await submit(replacement.token, 1, recordId);

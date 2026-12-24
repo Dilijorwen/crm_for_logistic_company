@@ -52,6 +52,22 @@ describe('deleting a native attachment', () => {
     await database.close();
   });
 
+  it('откатывает удаление и очередь вместе с внешней транзакцией карточки', async () => {
+    const afterCommit = vi.fn();
+    await expect(
+      database.sequelize.transaction(async (transaction) => {
+        await repository.deleteFromRecord(file, actor, transaction);
+        expect(enqueue.mock.calls[0][2].transaction).toBe(transaction);
+        transaction.afterCommit(afterCommit);
+        expect(await database.getRepository('attachments').count({ transaction })).toBe(0);
+        throw new Error('Ошибка сохранения');
+      }),
+    ).rejects.toThrow('Ошибка сохранения');
+    expect(afterCommit).not.toHaveBeenCalled();
+    const owner = await database.getRepository('cards').findOne({ filterByTk: 10, appends: ['documents'] });
+    expect(owner.get('documents')).toHaveLength(1);
+  });
+
   it('removes both the link and attachment and enqueues the physical object in the transaction', async () => {
     await repository.deleteFromRecord(file, actor);
     const owner = await database.getRepository('cards').findOne({ filterByTk: 10, appends: ['documents'] });

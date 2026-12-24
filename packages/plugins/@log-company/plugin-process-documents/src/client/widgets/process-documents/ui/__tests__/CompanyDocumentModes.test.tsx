@@ -12,6 +12,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { FlowContext, SingleRecordResource } from '@nocobase/flow-engine';
 import type { Collection } from '@nocobase/flow-engine';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { FORM_DOCUMENT_REMOVALS_HEADER } from '../../../../../contracts/processDocuments';
 import { ProcessDocumentsBlock } from '../ProcessDocumentsBlock';
 import { FormFolderUpload } from '../FormFolderUpload';
 import type { DocumentFormBinding, ShipmentDocumentDraftBinding } from '../FormFolderUpload';
@@ -358,6 +359,70 @@ describe('Режимы документов в компании', () => {
     expect(await screen.findByText(/Папка «По запросу» отсутствует или недоступна/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Файл из корня.pdf' })).toBeNull();
   });
+
+  it.each(['our_companies', 'shipments', 'transport_runs'] as const)(
+    'удаляет файл %s только вместе с формой и обновляет второй открытый список',
+    async (collection) => {
+      const current = { collection, filterByTk: '10' };
+      const resource = new SingleRecordResource(new FlowContext()).setResourceName(collection);
+      resource.setFilterByTk(10);
+      const form = { resource, model: { emitter: { on: vi.fn(), off: vi.fn() } } };
+      let removed = false;
+      const load = request.getMockImplementation();
+      request.mockImplementation(async (config) => {
+        if (config.url === 'processDocumentDrafts:shipmentPermissions')
+          return { data: { data: { canRead: true, canWrite: false } } };
+        const response = await load?.(config);
+        if (config.url === 'processDocuments:list' && removed) response.data.files = [];
+        return response;
+      });
+      const save = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Ошибка сохранения'))
+        .mockImplementationOnce(async () => {
+          removed = true;
+          return { data: { data: { id: 10 } } };
+        });
+      resource.setAPIClient({ request: save } as unknown as Parameters<typeof resource.setAPIClient>[0]);
+      const details = render(<ProcessDocumentsBlock modelContext={current} folderMode="view" />);
+      const view = within(details.container);
+      const editor = render(
+        <ProcessDocumentsBlock
+          modelContext={current}
+          folderMode="upload"
+          findForm={() => form as unknown as DocumentFormBinding}
+        />,
+      );
+      const edit = within(editor.container);
+      await view.findByText('Устав.pdf');
+      async function mark() {
+        fireEvent.click(await edit.findByRole('button', { name: 'Действия: Устав.pdf' }));
+        fireEvent.click(await screen.findByRole('menuitem', { name: 'Удалить' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('только после сохранения');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Удалить' }));
+        await waitFor(() => expect(edit.queryByText('Устав.pdf')).toBeNull());
+        expect(view.getByText('Устав.pdf')).toBeVisible();
+        expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBe(collection + ',10,file:12');
+      }
+      await mark();
+      fireEvent.click(edit.getByRole('button', { name: 'Очистить черновик' }));
+      await edit.findByText('Устав.pdf');
+      expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBeUndefined();
+      await mark();
+      await act(async () => {
+        await expect(resource.save({}, { refresh: false })).rejects.toBeDefined();
+      });
+      expect(view.getByText('Устав.pdf')).toBeVisible();
+      expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:deleteFile' }));
+      await act(async () => {
+        await resource.save({}, { refresh: false });
+      });
+      expect(save.mock.calls[1][0].headers[FORM_DOCUMENT_REMOVALS_HEADER]).toBe(collection + ',10,file:12');
+      await waitFor(() => expect(view.queryByText('Устав.pdf')).toBeNull());
+      expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBeUndefined();
+    },
+  );
 
   it('обновляет открытые подробности только нужного разрешения после успешной отправки файлов', async () => {
     const resource = new SingleRecordResource(new FlowContext()).setResourceName('permit_documents');

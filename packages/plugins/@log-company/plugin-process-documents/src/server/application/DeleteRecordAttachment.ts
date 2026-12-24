@@ -8,7 +8,7 @@
  */
 
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
-import type { DocumentActor } from './ports/ProcessDocumentsRepository';
+import type { DocumentActor, TransactionContext } from './ports/ProcessDocumentsRepository';
 
 export interface RecordAttachmentTarget {
   collection: string;
@@ -18,13 +18,17 @@ export interface RecordAttachmentTarget {
 }
 
 export interface RecordAttachmentRepository {
-  deleteFromRecord(target: RecordAttachmentTarget, actor: DocumentActor): Promise<void>;
+  deleteFromRecord(
+    target: RecordAttachmentTarget,
+    actor: DocumentActor,
+    transaction?: TransactionContext,
+  ): Promise<void>;
 }
 
 export class DeleteRecordAttachment {
   constructor(private readonly repository: RecordAttachmentRepository) {}
 
-  execute(input: Record<string, unknown>, actor: DocumentActor): Promise<void> {
+  execute(input: Record<string, unknown>, actor: DocumentActor, transaction?: TransactionContext): Promise<void> {
     const collection = this.value(input.collection, /^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/);
     const field = this.value(input.field, /^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/);
     const recordId = this.value(input.recordId, /^[\w-]{1,128}$/);
@@ -32,7 +36,7 @@ export class DeleteRecordAttachment {
     if (attachmentId.length === 19 && attachmentId > '9223372036854775807') {
       throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Неверный идентификатор вложения.');
     }
-    return this.repository.deleteFromRecord({ collection, field, recordId, attachmentId }, actor);
+    return this.repository.deleteFromRecord({ collection, field, recordId, attachmentId }, actor, transaction);
   }
 
   private value(value: unknown, format: RegExp): string {

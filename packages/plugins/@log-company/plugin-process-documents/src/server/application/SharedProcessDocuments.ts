@@ -244,7 +244,7 @@ export class SharedProcessDocuments {
     return change;
   }
 
-  private async finishChange(change: SharedEntryChange | null, operation: 'rollback' | 'commit'): Promise<void> {
+  async finishChange(change: SharedEntryChange | null, operation: 'rollback' | 'commit'): Promise<void> {
     try {
       await change?.[operation]();
     } catch (error) {

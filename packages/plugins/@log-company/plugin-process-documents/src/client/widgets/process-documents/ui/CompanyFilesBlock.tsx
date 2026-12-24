@@ -40,6 +40,7 @@ import {
   type CatalogNode,
   type CatalogSearchHit,
 } from '../../../../contracts/documentCatalog';
+import { catalogAttachmentsChanged } from '../model/formDocumentDraft';
 import { useFolderBack } from '../model/useFolderBack';
 import { DocumentCatalogContext } from './DocumentCatalogContext';
 import type { CatalogFolderLocation } from './DocumentCatalogContext';
@@ -615,6 +616,40 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
       : access;
 
   const refreshSearch = React.useCallback(() => setFilesRevision((previous) => previous + 1), []);
+  useEffect(() => {
+    const bus = apiClient.app?.eventBus;
+    if (!bus) return;
+    const refresh = (event: Event) => {
+      const owner = event instanceof CustomEvent ? event.detail : undefined;
+      if (root.type === 'ved' && owner && !['shipments', 'transport_runs', 'cargo_orders'].includes(owner.resource))
+        return;
+      if (
+        root.type === 'company' &&
+        owner?.resource === 'our_companies' &&
+        String(owner.id) !== String(root.company.id)
+      )
+        return;
+      refreshSearch();
+    };
+    bus.addEventListener(catalogAttachmentsChanged, refresh);
+    return () => bus.removeEventListener(catalogAttachmentsChanged, refresh);
+  }, [apiClient, refreshSearch, root]);
+  const inProcessTree = root.type === 'ved' && path.length > 1;
+  useEffect(() => {
+    if (!inProcessTree || !filesRevision) return;
+    let active = true;
+    api
+      .folders('processes')
+      .then((groups) => {
+        if (active) setPath((current) => [current[0], ...processTrail(groups, current.slice(1))]);
+      })
+      .catch((error: unknown) => {
+        if (active) message.error(getDocumentErrorText(error, 'Не удалось обновить папки ВЭД.'));
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, filesRevision, inProcessTree]);
   const refreshAccess = React.useCallback(() => {
     if (panel) panel.onAccessChanged();
     else {
@@ -777,7 +812,14 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
               }}
             >
               <Contents
-                key={locationChange}
+                key={
+                  node.type === 'ved' ||
+                  node.type === 'contract' ||
+                  node.type === 'permitGroup' ||
+                  node.type === 'permit'
+                    ? locationChange + ':' + filesRevision
+                    : locationChange
+                }
                 api={api}
                 node={node}
                 inProcess={root.type === 'ved'}

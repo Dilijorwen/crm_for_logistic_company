@@ -26,6 +26,7 @@ import { useCatalogSearchNavigation, type CatalogSearchLocation } from '../model
 import { CompanyStatus } from './CompanySearchResults';
 import { CompanyDownloadButton, companyActionsMenu } from './DocumentActionsButton';
 import { useDocumentArchive } from './DocumentArchiveDialog';
+import { catalogAttachmentsChanged } from '../model/formDocumentDraft';
 import { companyWindowsClass } from './companyWindowsStyles';
 import { useDocumentsTheme } from './styles';
 
@@ -139,6 +140,12 @@ export function CompanyFileWindows({
   const searching = !!query && !visiting;
   const onAccessChanged = useCallback(() => setRevision((value) => value + 1), []);
   const onDocumentsChanged = useCallback(() => setFilesRevision((value) => value + 1), []);
+  useEffect(() => {
+    const bus = client.app?.eventBus;
+    if (!bus) return;
+    bus.addEventListener(catalogAttachmentsChanged, onDocumentsChanged);
+    return () => bus.removeEventListener(catalogAttachmentsChanged, onDocumentsChanged);
+  }, [client, onDocumentsChanged]);
 
   useEffect(() => {
     let current = true;

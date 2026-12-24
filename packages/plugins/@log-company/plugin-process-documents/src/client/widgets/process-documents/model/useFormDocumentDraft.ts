@@ -12,6 +12,8 @@ import type { SingleRecordResource } from '@nocobase/flow-engine';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FORM_DOCUMENT_DRAFT_HEADER,
+  FORM_DOCUMENT_REMOVALS_HEADER,
+  documentRecordId,
   FORM_DOCUMENT_DRAFT_PENDING,
   isDocumentFormResource,
   supportsFormFolderUploads,
@@ -25,7 +27,8 @@ import {
 import {
   draftLocation,
   formRecordId,
-  permitAttachmentsChangedEvent,
+  catalogAttachmentsChanged,
+  recordAttachmentsChangedEvent,
   type DocumentFormBinding,
   type FormDocumentSource,
 } from './formDocumentDraft';
@@ -58,7 +61,13 @@ function useDraftAccess(source: FormDocumentSource, api: FormDocumentDraftsApi) 
   return { accessKey, currentAccess, canStage, companyId, isCreatingDocuments };
 }
 
+function clearRemovals(session: DraftSession) {
+  session.binding?.resource.removeRequestHeader(FORM_DOCUMENT_REMOVALS_HEADER);
+  session.removals = [];
+}
+
 interface DraftSession {
+  removals: string[];
   batches: FormDocumentBatch[];
   binding?: DocumentFormBinding;
   unbind?: () => void;
@@ -80,22 +89,25 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
   const client = useAPIClient();
   const api = useMemo(() => new FormDocumentDraftsApi(client), [client]);
   const access = useDraftAccess(source, api);
+  const [removals, setRemovals] = useState<string[]>([]);
   const [batches, setBatches] = useState<FormDocumentBatch[]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
-  const session = useRef<DraftSession>({ batches: [], mounted: false, busy: false, generation: 0 });
+  const session = useRef<DraftSession>({ removals: [], batches: [], mounted: false, busy: false, generation: 0 });
 
   useEffect(() => {
     const current = session.current;
     current.mounted = true;
     current.busy = false;
     setBatches(current.batches);
+    setRemovals(current.removals);
     setBusy(false);
     setError(undefined);
     return () => {
       current.mounted = false;
       current.generation += 1;
+      clearRemovals(current);
       current.unbind?.();
       shipmentDraft?.setTokens([]);
       api.discard(tokens(current.batches)).catch(reportCleanupError);
@@ -111,6 +123,9 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
     }
     const finish = (saved: boolean) => {
       const previous = tokens(current.batches);
+      const changed = previous.length > 0 || current.removals.length > 0;
+      clearRemovals(current);
+      setRemovals(current.removals);
       current.generation += 1;
       current.busy = false;
       current.batches = [];
@@ -124,8 +139,12 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
       }
       setRevision((value) => value + 1);
       // The details popup stays mounted in a separate FlowEngine while its editor is open.
-      if (previous.length && collection === 'permit_documents' && recordId) {
-        client.app.eventBus.dispatchEvent(new Event(permitAttachmentsChangedEvent(recordId)));
+      const bus = client.app?.eventBus;
+      if (changed && bus) {
+        if (recordId) bus.dispatchEvent(new Event(recordAttachmentsChangedEvent(collection, recordId)));
+        bus.dispatchEvent(
+          new CustomEvent(catalogAttachmentsChanged, { detail: { resource: collection, id: recordId } }),
+        );
       }
     };
     const reset = () => finish(false);
@@ -221,10 +240,41 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
     }
   }
 
+  function stageRemoval(resource: string, recordId: DocumentIdentifier, field: string, fileId: DocumentIdentifier) {
+    const current = session.current;
+    const form = findForm?.();
+    const id = documentRecordId(recordId);
+    const attachmentId = documentRecordId(fileId);
+    if (
+      !current.mounted ||
+      current.busy ||
+      !form ||
+      form.resource.isNewRecord ||
+      !id ||
+      !attachmentId ||
+      (collection !== 'contracts' && collection !== 'permit_documents' && field !== 'file' && field !== 'folder') ||
+      resource !== collection ||
+      form.resource.getResourceName() !== resource ||
+      formRecordId(form) !== id ||
+      !/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(field)
+    ) {
+      throw new Error('Для удаления откройте форму редактирования этой записи.');
+    }
+    bind(form, id);
+    const next = [...new Set([...current.removals, field + ':' + attachmentId])];
+    form.resource.addRequestHeader(FORM_DOCUMENT_REMOVALS_HEADER, [collection, id, ...next].join(','));
+    current.removals = next;
+    setRemovals(next);
+  }
+
   async function clearDraft() {
     try {
-      await updateDraft(async (previous) => {
+      await updateDraft(async (previous, active) => {
         await api.discard(tokens(previous));
+        if (active()) {
+          clearRemovals(session.current);
+          setRemovals(session.current.removals);
+        }
         return [];
       });
     } catch (reason) {
@@ -241,5 +291,5 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
     });
   }
 
-  return { ...access, batches, busy, error, revision, stage, clearDraft, editFile };
+  return { ...access, batches, removals, stageRemoval, busy, error, revision, stage, clearDraft, editFile };
 }

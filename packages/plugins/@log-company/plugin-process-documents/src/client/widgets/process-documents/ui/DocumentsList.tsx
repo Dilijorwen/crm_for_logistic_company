@@ -34,6 +34,8 @@ export const FormDocumentListContext = createContext<{
     canUpload: boolean;
   }) => React.ReactNode;
   files: ProcessDocumentDto[];
+  removals?: string[];
+  stageRemoval?: (resource: string, recordId: FolderItem['id'], field: string, fileId: FolderItem['id']) => void;
   emptyFolders?: string[];
   renameFile?: (file: ProcessDocumentDto) => void;
   deleteFile?: (file: ProcessDocumentDto) => void;

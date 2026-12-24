@@ -15,7 +15,9 @@ import { koaMulter as multer } from '@nocobase/utils';
 import { InvalidUploadError, processDocumentUpload } from '@log-company/plugin-file-storage';
 import {
   FORM_DOCUMENT_DRAFT_HEADER,
+  FORM_DOCUMENT_REMOVALS_HEADER,
   FORM_DOCUMENT_DRAFT_PENDING,
+  MAX_DOCUMENT_UPLOAD_ENTRIES,
   documentRecordId,
   isDocumentFormResource,
   supportsFormFolderUploads,
@@ -51,6 +53,35 @@ function shipmentDraftTokens(row: unknown): unknown {
     : undefined;
 }
 
+function formRemovals(header: string, form: FormDocumentSaveTarget) {
+  if (!header) return [];
+  const [collection, id, ...entries] = header.split(',');
+  if (
+    !isDocumentFormResource(collection) ||
+    collection !== form.resource ||
+    id !== form.recordId ||
+    !entries.length ||
+    entries.length > MAX_DOCUMENT_UPLOAD_ENTRIES
+  )
+    throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Не удалось определить карточку для удаления вложений.');
+  const scoped = collection === 'our_companies' || supportsFormFolderUploads(collection);
+  const unique = [...new Set(entries)];
+  if (!scoped) unique.sort();
+  return unique.map((entry) => {
+    const [field, attachmentId, ...extra] = entry.split(':');
+    if (
+      extra.length ||
+      !/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(field) ||
+      !documentRecordId(attachmentId) ||
+      (scoped && field !== 'file' && field !== 'folder') ||
+      (collection === 'permit_documents' && field !== 'documents')
+    ) {
+      throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Не удалось определить удаляемое вложение.');
+    }
+    return { collection, recordId: id, field, attachmentId };
+  });
+}
+
 type CommitDraft = (recordId: string, transaction: HookTransaction) => Promise<void>;
 
 export class FormDocumentDraftsController {
@@ -65,6 +96,12 @@ export class FormDocumentDraftsController {
     private readonly scopes: DocumentScopeService,
     private readonly receipts: FormDocumentReceipts,
     private readonly checkRecordUpload: (form: FormDocumentSaveTarget, actor: DocumentActor) => Promise<void>,
+    private readonly removeDocument: (
+      target: ReturnType<typeof formRemovals>[number],
+      actor: DocumentActor,
+      transaction: HookTransaction,
+      onRollback: (cleanup: () => Promise<void>) => void,
+    ) => Promise<void>,
   ) {}
 
   register(): void {
@@ -333,8 +370,9 @@ export class FormDocumentDraftsController {
 
   private async publishOnSave(context: Context, next: Next): Promise<void> {
     const header = context.get(FORM_DOCUMENT_DRAFT_HEADER);
+    const removalHeader = context.get(FORM_DOCUMENT_REMOVALS_HEADER);
     const action = context.action;
-    if (!header || !action || !['create', 'update'].includes(action.actionName)) return next();
+    if ((!header && !removalHeader) || !action || !['create', 'update'].includes(action.actionName)) return next();
 
     await this.handle(context, async (actor) => {
       if (header === FORM_DOCUMENT_DRAFT_PENDING)
@@ -347,7 +385,8 @@ export class FormDocumentDraftsController {
       if (Array.isArray(action.params.values) || action.sourceId != null) {
         context.throw(400, 'Загрузка поддерживается только при сохранении одной записи.');
       }
-      const batch = this.drafts.acquire(this.tokens(header.split(',')), actor.userId, form);
+      const removals = formRemovals(removalHeader, form);
+      const batch = header ? this.drafts.acquire(this.tokens(header.split(',')), actor.userId, form) : undefined;
       const state = context.state as { [permitDraft]?: string | null };
       this.ensureHook(form.resource);
       let saved = false;
@@ -356,8 +395,17 @@ export class FormDocumentDraftsController {
         if (published || (form.recordId !== null && form.recordId !== recordId))
           throw new ProcessDocumentsError('FORM_DRAFT_BUSY', 'Загрузка поддерживается для одной записи.');
         published = true;
-        await this.receipts.claim(batch.receipts, transaction);
-        for (const destination of batch.destinations) {
+        if (batch) await this.receipts.claim(batch.receipts, transaction);
+        // Restore the old network files only after undoing replacement uploads and parent folder removals.
+        const undo: Array<() => Promise<void>> = [];
+        const onRollback = (cleanup: () => Promise<void>) => {
+          undo.push(cleanup);
+        };
+        this.plugin.db.once(`transactionRollback:${transaction.id}`, async () => {
+          for (const cleanup of undo.reverse()) await cleanup();
+        });
+        for (const file of removals) await this.removeDocument(file, actor, transaction, onRollback);
+        for (const destination of batch?.destinations ?? []) {
           await this.publish.execute(
             {
               resource: form.resource,
@@ -366,10 +414,7 @@ export class FormDocumentDraftsController {
               actor:
                 form.recordId === null ? { ...actor, creatingOwner: { resource: form.resource, recordId } } : actor,
             },
-            {
-              transaction,
-              onRollback: (cleanup) => this.plugin.db.once(`transactionRollback:${transaction.id}`, cleanup),
-            },
+            { transaction, onRollback },
           );
         }
         transaction.afterCommit(() => {
@@ -377,7 +422,7 @@ export class FormDocumentDraftsController {
         });
       });
       try {
-        if (form.resource === 'permit_documents' && batch.destinations.some(({ files }) => files.length > 0)) {
+        if (form.resource === 'permit_documents' && batch?.destinations.some(({ files }) => files.length > 0)) {
           state[permitDraft] = form.recordId;
         }
         await next();
@@ -387,7 +432,7 @@ export class FormDocumentDraftsController {
       } finally {
         delete state[permitDraft];
         this.commits.delete(context);
-        await batch.release(saved);
+        await batch?.release(saved);
       }
     });
   }

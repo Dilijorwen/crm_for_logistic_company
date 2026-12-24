@@ -9,7 +9,7 @@
 
 import { useAPIClient } from '@nocobase/client';
 import { Alert, Button, Modal, Select, Space, Spin, message } from 'antd';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   RecordAttachmentsApi,
   getDocumentErrorText,
@@ -19,11 +19,11 @@ import {
 import type { CatalogId, RecordAttachment, RecordAttachmentField } from '../../../entities/process-document';
 import { openDocumentTab, DocumentPreviewDialog, downloadWithFeedback } from './DocumentPreviewDialog';
 import { useDocumentArchive } from './DocumentArchiveDialog';
-import { DocumentsList } from './DocumentsList';
+import { DocumentsList, FormDocumentListContext } from './DocumentsList';
 import { blockClass, useDocumentsTheme } from './styles';
-import { permitAttachmentsChangedEvent } from '../model/formDocumentDraft';
+import { recordAttachmentsChangedEvent } from '../model/formDocumentDraft';
 
-export { permitAttachmentsChangedEvent };
+export { permitAttachmentsChangedEvent } from '../model/formDocumentDraft';
 
 interface RecordAttachmentsProps {
   recordId: string | number;
@@ -84,24 +84,27 @@ function AttachmentFieldDocuments({
     hidden?: boolean;
   }>();
   const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const draft = React.useContext(FormDocumentListContext);
   const [revision, setRevision] = useState(0);
   const [preview, setPreview] = useState<RecordAttachment>();
   const [deleting, setDeleting] = useState<RecordAttachment>();
   const [folderId, setFolderId] = useState<string | null>(null);
-  const busyRef = useRef(false);
   const changeEvent =
-    dataSourceKey === 'main' && collection === 'permit_documents' && name === 'documents'
-      ? permitAttachmentsChangedEvent(recordId)
+    dataSourceKey === 'main' && (collection === 'permit_documents' || collection === 'contracts')
+      ? recordAttachmentsChangedEvent(collection, recordId)
       : undefined;
 
   useEffect(() => {
-    if (!readOnly || !changeEvent) return;
-    const { eventBus } = client.app;
-    const refresh = () => setRevision((value) => value + 1);
+    const eventBus = client.app?.eventBus;
+    if (!changeEvent || !eventBus) return;
+    const refresh = () => {
+      setPreview(undefined);
+      setDeleting(undefined);
+      setRevision((value) => value + 1);
+    };
     eventBus.addEventListener(changeEvent, refresh);
     return () => eventBus.removeEventListener(changeEvent, refresh);
-  }, [client, changeEvent, readOnly]);
+  }, [client, changeEvent]);
 
   useEffect(() => {
     let active = true;
@@ -133,20 +136,13 @@ function AttachmentFieldDocuments({
     };
   }, [api, canUpdateField, collection, dataSourceKey, field.readOnly, name, readOnly, revision]);
 
-  async function deleteFile() {
-    if (!deleting || !result?.canDelete || busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
+  function deleteFile() {
+    if (!deleting || !result?.canDelete || !draft?.stageRemoval) return;
     try {
-      await api.deleteFile(deleting.id);
+      draft.stageRemoval(collection, recordId, name, deleting.id);
       setDeleting(undefined);
-      setRevision((value) => value + 1);
-      if (changeEvent) client.app.eventBus.dispatchEvent(new Event(changeEvent));
     } catch (error) {
-      message.error(getDocumentErrorText(error, 'Не удалось сохранить изменение.'));
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
+      message.error(getDocumentErrorText(error, 'Не удалось добавить удаление в черновик.'));
     }
   }
 
@@ -181,6 +177,7 @@ function AttachmentFieldDocuments({
   const directory = folderId?.split('/') ?? [];
   const folders = new Set<string>();
   const files = result.files.filter((file) => {
+    if (draft?.removals?.includes(name + ':' + file.id)) return false;
     const path = file.folders ?? [];
     if (!directory.every((name, index) => name === path[index])) return false;
     if (path.length === directory.length) return true;
@@ -224,21 +221,19 @@ function AttachmentFieldDocuments({
           showParentRow
           emptyDescription="Документов пока нет"
           downloadFile={downloadFile}
-          deleteFile={result.canDelete ? setDeleting : undefined}
-          deleteDisabled={busy}
+          deleteFile={result.canDelete && draft?.stageRemoval ? setDeleting : undefined}
         />
         {deleting && (
           <Modal
             open
             title={`Удалить файл «${deleting.title}»?`}
             okText="Удалить"
-            okButtonProps={{ danger: true }}
-            confirmLoading={busy}
+            okButtonProps={{ danger: true, disabled: !draft?.stageRemoval }}
             cancelText="Отмена"
-            onCancel={() => !busy && setDeleting(undefined)}
+            onCancel={() => setDeleting(undefined)}
             onOk={deleteFile}
           >
-            Файл будет удалён из карточки и хранилища.
+            Файл будет удалён только после сохранения карточки. Если отменить изменения, файл останется.
           </Modal>
         )}
         {previewTarget && <DocumentPreviewDialog file={previewTarget} onClose={() => setPreview(undefined)} />}

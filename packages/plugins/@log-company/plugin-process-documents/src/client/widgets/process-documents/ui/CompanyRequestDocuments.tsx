@@ -18,6 +18,7 @@ import {
 } from '../../../../contracts/processDocuments';
 import type { DocumentIdentifier } from '../../../../contracts/processDocuments';
 import { ProcessDocumentsApi, getDocumentErrorText, isDocumentAccessDenied } from '../../../entities/process-document';
+import { recordAttachmentsChangedEvent } from '../model/formDocumentDraft';
 import { ScopedDocuments } from './ScopedDocuments';
 import { EmptyFormDocumentList } from './DocumentsList';
 
@@ -26,6 +27,7 @@ const unavailable = 'Папка «По запросу» отсутствует �
 export function CompanyRequestDocuments({ recordId, readOnly }: { recordId: DocumentIdentifier; readOnly: boolean }) {
   const client = useAPIClient();
   const key = String(recordId);
+  const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{
     key: string;
     companyId?: string;
@@ -76,8 +78,16 @@ export function CompanyRequestDocuments({ recordId, readOnly }: { recordId: Docu
     return () => {
       active = false;
     };
-  }, [client, key, recordId]);
+  }, [client, key, recordId, revision]);
   const companyId = result?.companyId;
+  useEffect(() => {
+    const bus = client.app?.eventBus;
+    if (companyId || !bus) return;
+    const event = recordAttachmentsChangedEvent('our_companies', key);
+    const refresh = () => setRevision((value) => value + 1);
+    bus.addEventListener(event, refresh);
+    return () => bus.removeEventListener(event, refresh);
+  }, [client, companyId, key]);
   const scope = useMemo(() => (companyId ? { companyId, companyArea: 'company' as const } : null), [companyId]);
   if (result?.key !== key) return <Spin aria-label="Загрузка документов" />;
   if (!scope || result.folderId == null)

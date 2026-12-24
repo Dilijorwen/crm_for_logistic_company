@@ -31,7 +31,7 @@ import { DeleteProcessDocument } from '../application/DeleteProcessDocument';
 import { DeleteProcessDocumentFolder } from '../application/DeleteProcessDocumentFolder';
 import { DeleteProcessDocumentsForProcess } from '../application/DeleteProcessDocumentsForProcess';
 import { DocumentFolderService } from '../application/DocumentFolderService';
-import { DocumentScopeService } from '../application/DocumentScopeService';
+import { DocumentScopeService, type FormRemovalContext } from '../application/DocumentScopeService';
 import { PreviewDocument } from '../application/PreviewDocument';
 import { renderProtectedPreview } from '../infrastructure/storage/renderProtectedPreview';
 import { readRecordFile } from '../infrastructure/nocobase/catalogAttachment';
@@ -240,6 +240,29 @@ export class ProcessDocumentsModule {
         const section =
           resource === 'permit_documents' ? 'permits' : resource === 'contracts' ? 'contracts' : 'corporate';
         await access.assertAttachmentSection(section, recordId, 'write', actor);
+      },
+      async (target, actor, transaction, onRollback) => {
+        const { collection, recordId, field, attachmentId } = target;
+        if (collection === 'our_companies' || collection === 'shipments' || collection === 'transport_runs') {
+          const form: FormRemovalContext = {
+            collection,
+            recordId,
+            transaction,
+            recordChange: (change) => {
+              if (!change || !shared) return;
+              onRollback(() => shared.finishChange(change, 'rollback'));
+              transaction.afterCommit(() => shared.finishChange(change, 'commit'));
+            },
+          };
+          if (field === 'folder')
+            return actions.deleteFolder.execute({ folderId: attachmentId, draftToken: null, actor }, form);
+          return actions.deleteFile.execute({ documentId: attachmentId, draftToken: null, actor }, form);
+        }
+        if (target.field === 'documents') {
+          const section = target.collection === 'permit_documents' ? 'permits' : 'contracts';
+          await access.assertAttachmentSection(section, target.recordId, 'delete', actor, transaction);
+        }
+        await actions.deleteAttachment.execute(target, actor, transaction);
       },
     ).register();
     new ProcessDocumentsHooks(

@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { DocumentScopeService } from './DocumentScopeService';
+import { DocumentScopeService, type FormRemovalContext } from './DocumentScopeService';
 import type { DocumentStorage } from './ports/DocumentStorage';
 import { isSharedDocumentKey, type SharedEntryChange } from './ports/DocumentShare';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
@@ -29,9 +29,15 @@ export class DeleteProcessDocument {
     private readonly shared?: SharedProcessDocuments,
   ) {}
 
-  async execute(input: DeleteProcessDocumentInput): Promise<void> {
-    const document = await this.scopeService.requireDocument(input.documentId);
-    const scope = await this.scopeService.resolveForDocument(document, input.draftToken, 'delete', input.actor);
+  async execute(input: DeleteProcessDocumentInput, form?: FormRemovalContext): Promise<void> {
+    const document = await this.scopeService.requireDocument(input.documentId, form?.transaction);
+    const scope = await this.scopeService.resolveForDocument(
+      document,
+      input.draftToken,
+      'delete',
+      input.actor,
+      form?.transaction,
+    );
     if (input.draftToken && scope.mode !== 'draft') {
       throw new ProcessDocumentsError('DRAFT_ACCESS_DENIED', 'Документ больше не относится к черновику.');
     }
@@ -40,12 +46,13 @@ export class DeleteProcessDocument {
       const current = await this.scopeService.requireDocument(input.documentId, transaction);
       assertRecordMatchesScope(current, scope);
       await this.scopeService.resolveForDocument(current, input.draftToken, 'delete', input.actor, transaction);
+      if (form) await this.scopeService.assertFormRemoval(form, scope, current.folderId);
       const sharedFile = isSharedDocumentKey(current.storageKey);
       if (sharedFile) {
         if (!this.shared || !record) {
           throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Удалите этот файл в сетевой папке.');
         }
-        const change = await this.shared.removeFile(scope, current, transaction);
+        const change = await this.shared.removeFile(scope, current, transaction, Boolean(form));
         if (!change)
           throw new ProcessDocumentsError(
             'DOCUMENT_ACCESS_CONFLICT',
@@ -62,7 +69,8 @@ export class DeleteProcessDocument {
       await this.repository.deleteDocument(current.id, transaction);
       if (!sharedFile) await this.storage.enqueueDeletion([current.storageKey], transaction);
     };
-    if (this.shared?.supports(scope)) await this.shared.edit(execute);
+    if (form) await execute(form.transaction, form.recordChange);
+    else if (this.shared?.supports(scope)) await this.shared.edit(execute);
     else await this.repository.withTransaction(execute);
   }
 }

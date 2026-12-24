@@ -19,7 +19,7 @@ import type {
 } from '@nocobase/database';
 import type { AttachmentModel } from '@nocobase/plugin-file-manager/server';
 import type { RecordAttachmentRepository, RecordAttachmentTarget } from '../../application/DeleteRecordAttachment';
-import type { DocumentActor } from '../../application/ports/ProcessDocumentsRepository';
+import type { DocumentActor, TransactionContext } from '../../application/ports/ProcessDocumentsRepository';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 
 type AttachmentDeletion = { backend: 'minio'; key: string } | { backend: 'local'; key: string; storageId: string };
@@ -42,7 +42,11 @@ export class NocoBaseRecordAttachmentRepository implements RecordAttachmentRepos
     private readonly enqueueLocal: (storageId: string, key: string, transaction: Transaction) => Promise<void>,
   ) {}
 
-  async deleteFromRecord(target: RecordAttachmentTarget, actor: DocumentActor): Promise<void> {
+  async deleteFromRecord(
+    target: RecordAttachmentTarget,
+    actor: DocumentActor,
+    outer?: TransactionContext,
+  ): Promise<void> {
     const owner = this.database.getCollection(target.collection);
     const field = owner?.getField(target.field);
     const attachments = this.database.getCollection('attachments');
@@ -66,7 +70,7 @@ export class NocoBaseRecordAttachmentRepository implements RecordAttachmentRepos
     if (['id', 'integer', 'bigInt'].includes(ownerKeyType) && !/^-?[0-9]{1,18}$/.test(target.recordId)) {
       throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Неверный идентификатор карточки.');
     }
-    await this.database.sequelize.transaction(async (transaction) => {
+    const remove = async (transaction: Transaction) => {
       if (field.type === 'belongsTo') {
         await owner.model.findOne({
           where: { [ownerKey]: target.recordId },
@@ -121,7 +125,9 @@ export class NocoBaseRecordAttachmentRepository implements RecordAttachmentRepos
       await record.destroy({ transaction, hooks: false });
       if (file.backend === 'minio') await this.enqueue('attachments', [file.key], { transaction });
       else await this.enqueueLocal(file.storageId, file.key, transaction);
-    });
+    };
+    if (outer) await remove(outer as Transaction);
+    else await this.database.sequelize.transaction(remove);
   }
 
   private async accessFilter(

@@ -29,6 +29,15 @@ import type {
   TransactionContext,
 } from './ports/ProcessDocumentsRepository';
 
+import type { SharedEntryChange } from './ports/DocumentShare';
+
+export interface FormRemovalContext {
+  collection: 'shipments' | 'transport_runs' | 'our_companies';
+  recordId: string;
+  transaction: TransactionContext;
+  recordChange(change: SharedEntryChange | null): void;
+}
+
 export interface ResolveDocumentScopeInput extends CompanyDocumentTarget {
   shipmentId: string | null;
   draftToken: string | null;
@@ -161,18 +170,35 @@ export class DocumentScopeService {
     return scope;
   }
 
+  async assertFormRemoval(form: FormRemovalContext, scope: DocumentScope, parentId: string | null) {
+    if (form.collection === 'shipments' && scope.mode === 'shipment' && scope.shipmentId === form.recordId) return;
+    if (form.collection === 'transport_runs' && scope.mode === 'run' && scope.runId === form.recordId) return;
+    if (
+      form.collection === 'our_companies' &&
+      scope.mode === 'company' &&
+      scope.companyArea === 'company' &&
+      scope.companyId === form.recordId
+    ) {
+      const path = await this.getBreadcrumbs(parentId, scope, form.transaction);
+      if (isCompanyRequestFolder(path[0]?.title ?? '') && path[1]?.title === companyRequestFolderTypes.our_companies)
+        return;
+    }
+    throw new ProcessDocumentsError('CROSS_SCOPE_FOLDER', 'Документ не относится к редактируемой карточке.');
+  }
+
   async resolveForFolder(
     folder: DocumentFolderRecord,
     draftToken: string | null,
     operation: ProcessDocumentOperation,
     actor: DocumentActor,
+    transaction?: TransactionContext,
   ): Promise<DocumentScope> {
-    const scope = await this.resolveForExistingRecord(folder, draftToken, operation, actor);
-    await this.assertFolderAccess(folder.id, scope, operation, actor);
+    const scope = await this.resolveForExistingRecord(folder, draftToken, operation, actor, transaction);
+    await this.assertFolderAccess(folder.id, scope, operation, actor, transaction);
     if (operation === 'delete' || operation === 'rename') {
       assertShipmentFolderIsNotProtected(folder);
       if (scope.mode === 'company' && scope.companyArea === 'company') {
-        const path = await this.getBreadcrumbs(folder.id, scope);
+        const path = await this.getBreadcrumbs(folder.id, scope, transaction);
         if (
           isManagedCompanyFolder(
             scope,

@@ -10,7 +10,7 @@
 import { calculateFolderDepth } from '../domain/documents/FolderHierarchy';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { assertRecordMatchesScope } from '../domain/documents/DocumentScope';
-import { DocumentScopeService } from './DocumentScopeService';
+import { DocumentScopeService, type FormRemovalContext } from './DocumentScopeService';
 import type { DocumentStorage } from './ports/DocumentStorage';
 import { isSharedDocumentKey, type SharedEntryChange } from './ports/DocumentShare';
 import type { DocumentActor, ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
@@ -30,14 +30,21 @@ export class DeleteProcessDocumentFolder {
     private readonly shared?: SharedProcessDocuments,
   ) {}
 
-  async execute(input: DeleteProcessDocumentFolderInput): Promise<void> {
-    const folder = await this.scopeService.requireFolderById(input.folderId);
-    const scope = await this.scopeService.resolveForFolder(folder, input.draftToken, 'delete', input.actor);
+  async execute(input: DeleteProcessDocumentFolderInput, form?: FormRemovalContext): Promise<void> {
+    const folder = await this.scopeService.requireFolderById(input.folderId, form?.transaction);
+    const scope = await this.scopeService.resolveForFolder(
+      folder,
+      input.draftToken,
+      'delete',
+      input.actor,
+      form?.transaction,
+    );
     const execute = async (transaction: TransactionContext, record?: (change: SharedEntryChange | null) => void) => {
       await this.repository.lockDocumentScope(scope, transaction);
       const current = await this.scopeService.requireFolderById(input.folderId, transaction);
       assertRecordMatchesScope(current, scope);
-      await this.scopeService.resolveForFolder(current, input.draftToken, 'delete', input.actor);
+      await this.scopeService.resolveForFolder(current, input.draftToken, 'delete', input.actor, transaction);
+      if (form) await this.scopeService.assertFormRemoval(form, scope, current.parentFolderId);
       const descendants = await this.scopeService.collectDescendants(folder.id, scope, transaction);
       for (const descendant of descendants) {
         await this.scopeService.assertFolderAccess(descendant.id, scope, 'delete', input.actor, transaction);
@@ -91,7 +98,8 @@ export class DeleteProcessDocumentFolder {
         transaction,
       );
     };
-    if (this.shared) await this.shared.edit(execute);
+    if (form) await execute(form.transaction, form.recordChange);
+    else if (this.shared) await this.shared.edit(execute);
     else await this.repository.withTransaction(execute);
   }
 }

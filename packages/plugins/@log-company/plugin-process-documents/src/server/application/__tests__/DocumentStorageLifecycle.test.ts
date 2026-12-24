@@ -217,6 +217,72 @@ function dependencies(
 }
 
 describe('document storage lifecycle', () => {
+  it('проверяет раздел карточки до удаления папки и файла и сохраняет возможность отката на диске', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-form-remove-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), '');
+      const source = join(root, 'test.txt');
+      await writeFile(source, 'CRM');
+      const deps = dependencies(new MountedDocumentShare(root));
+      const request = { shipmentId: '42', draftToken: null, folderId: null, actor };
+      const { folders } = await deps.upload.execute({
+        ...request,
+        files: [{ path: source, originalName: 'Акты/Документ.txt', mimeType: 'text/plain', size: 3 }],
+      });
+      const { files } = await deps.list.execute({ ...request, folderId: folders[0].id });
+      const path = join(root, 'Поставки', '42', 'Акты', 'Документ.txt');
+      const pending: SharedEntryChange[] = [];
+      const form = {
+        collection: 'shipments' as const,
+        recordId: '43',
+        transaction: {},
+        recordChange: (entry: SharedEntryChange | null) => {
+          if (entry) pending.push(entry);
+        },
+      };
+      const deletion = { documentId: files[0].id, draftToken: null, actor };
+      await expect(deps.deleteFile.execute(deletion, form)).rejects.toMatchObject({ code: 'CROSS_SCOPE_FOLDER' });
+      await expect(
+        deps.deleteFolder.execute({ folderId: folders[0].id, draftToken: null, actor }, form),
+      ).rejects.toMatchObject({ code: 'CROSS_SCOPE_FOLDER' });
+      expect(pending).toHaveLength(0);
+      expect(await readFile(path, 'utf8')).toBe('CRM');
+      await deps.deleteFile.execute(deletion, { ...form, recordId: '42' });
+      expect(pending).toHaveLength(1);
+      await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
+      await pending[0].rollback();
+      expect(await readFile(path, 'utf8')).toBe('CRM');
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it('ограничивает удаление из формы компании учредительными документами этой компании', async () => {
+    const deps = dependencies();
+    const owner = {
+      shipmentId: null,
+      companyId: '10',
+      companyArea: 'company' as const,
+      draftToken: null,
+      folderId: null,
+      actor,
+    };
+    const { files } = await deps.upload.execute({
+      ...owner,
+      files: ['Прочие/Счёт.pdf', 'По запросу/Учредительные документы/Устав.pdf'].map((originalName) => ({
+        originalName,
+        path: 'path',
+        mimeType: 'application/pdf',
+        size: 1,
+      })),
+    });
+    const form = { collection: 'our_companies' as const, recordId: '10', transaction: {}, recordChange: vi.fn() };
+    const remove = (documentId: string) => deps.deleteFile.execute({ documentId, draftToken: null, actor }, form);
+    await expect(remove(files[0].id)).rejects.toMatchObject({ code: 'CROSS_SCOPE_FOLDER' });
+    await remove(files[1].id);
+    expect(deps.storedKeys.size).toBe(1);
+  });
+
   it.each([
     { owner: { shipmentId: '42' }, directory: 'Поставки' },
     { owner: { runId: '42' }, directory: 'Рейсы' },

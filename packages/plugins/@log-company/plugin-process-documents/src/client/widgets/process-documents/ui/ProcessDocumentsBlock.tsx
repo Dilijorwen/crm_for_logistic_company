@@ -113,7 +113,8 @@ function ProcessDocumentsBlockComponent(props: DocumentsBlockProps) {
   }
   const readOnly = props.folderMode !== 'upload';
   const recordId = target.kind === 'unsaved' ? undefined : target.recordId;
-  if (target.kind === 'run' && recordId !== undefined) {
+  const boundRun = target.kind === 'run' && !readOnly && Boolean(props.findForm?.());
+  if (target.kind === 'run' && recordId !== undefined && !boundRun) {
     return <RunDocuments runId={recordId} readOnly={readOnly} showRefresh={false} />;
   }
   const content =
@@ -121,6 +122,8 @@ function ProcessDocumentsBlockComponent(props: DocumentsBlockProps) {
       readOnly ? (
         <Alert type="info" showIcon message="Документы появятся здесь после сохранения записи." />
       ) : null
+    ) : target.kind === 'run' ? (
+      <RunDocuments runId={recordId} allowUpload={false} showRefresh={false} />
     ) : target.kind === 'shipment' ? (
       <ScopedDocuments
         {...shipmentHeading}

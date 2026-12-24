@@ -22,6 +22,7 @@ import {
   isCompanyRequestFolder,
   type DocumentIdentifier,
 } from '../../../../contracts/processDocuments';
+import { catalogAttachmentsChanged, documentOwner, recordAttachmentsChangedEvent } from '../model/formDocumentDraft';
 import { virtualFolderKey } from '../model/scopedDocumentFolders';
 import { useScopedFolderUploads } from '../model/useScopedFolderUploads';
 import { useScopedFolderNavigation, type OrderParentFolders } from '../model/useScopedFolderNavigation';
@@ -117,7 +118,28 @@ export function ScopedDocuments({
     setFolderId,
     load,
   } = listing;
-  const reportChange = catalog?.onDocumentsChanged;
+  const owner = documentOwner(requestScope);
+  const resource = owner?.resource;
+  const ownerId = owner?.id;
+  const event = owner && recordAttachmentsChangedEvent(owner.resource, owner.id);
+  const draft = useContext(FormDocumentListContext);
+  const bus = apiClient.app?.eventBus;
+  const reportChange = useCallback(() => {
+    if (bus && event) {
+      bus.dispatchEvent(new CustomEvent(event, { detail: api }));
+      bus.dispatchEvent(new CustomEvent(catalogAttachmentsChanged, { detail: { resource, id: ownerId } }));
+    } else catalog?.onDocumentsChanged?.();
+  }, [bus, event, api, catalog, resource, ownerId]);
+  useEffect(() => {
+    if (!event || !bus) return;
+    const refresh = (change: Event) => {
+      if (change instanceof CustomEvent && change.detail === api) return;
+      setPreview(undefined);
+      load();
+    };
+    bus.addEventListener(event, refresh);
+    return () => bus.removeEventListener(event, refresh);
+  }, [event, bus, api, load]);
   useEffect(() => {
     setAccessFolder(undefined);
     setPreview(undefined);
@@ -126,7 +148,8 @@ export function ScopedDocuments({
   const canManageAccess = (catalog?.manageAccess ?? !readOnly) && !error && !!permissions.canManageAccess;
   const canRename = !readOnly && !error && !loading && !!permissions.canRename;
   const compact = !!catalog;
-  const canDeleteEntries = canDelete && (isSavedCustoms || !readOnly);
+  const canDeleteEntries =
+    canDelete && (isSavedCustoms || !readOnly) && (!draft || Boolean(draft.stageRemoval && owner));
   const uploads = useScopedFolderUploads({
     api,
     scope: requestScope,
@@ -153,6 +176,8 @@ export function ScopedDocuments({
     api,
     draftToken: requestScope?.draftToken,
     onChange: reportChange,
+    stageRemoval:
+      draft?.stageRemoval && owner ? (kind, id) => draft.stageRemoval?.(owner.resource, owner.id, kind, id) : undefined,
     closePreview: () => setPreview(undefined),
     reload: load,
   });
@@ -212,7 +237,7 @@ export function ScopedDocuments({
         uploadTo={uploads.uploadTo}
         {...uploads.draft}
         loading={loading || cargo.loading}
-        files={isVirtual ? [] : files}
+        files={isVirtual ? [] : files.filter((file) => !draft?.removals?.includes('file:' + file.id))}
         extraFolders={[
           ...cargo.folders.map((folder) => ({
             ...folder,
@@ -242,7 +267,7 @@ export function ScopedDocuments({
           !!storageIssue || (!isVirtual && (!!unavailableFiles?.length || !!(children && folderId === rootFolderId)))
         }
         folderNavigation={{
-          folders: isVirtual ? [] : folders,
+          folders: isVirtual ? [] : folders.filter((folder) => !draft?.removals?.includes('folder:' + folder.id)),
           folderId: isVirtual || atRoot ? null : folderId,
           breadcrumbs,
           hideActions: (folder) => isManagedFolder(folder, breadcrumbs),

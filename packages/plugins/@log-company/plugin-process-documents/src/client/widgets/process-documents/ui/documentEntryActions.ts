@@ -50,6 +50,7 @@ export function scopedEditActions({
   draftToken,
   onChange,
   closePreview,
+  stageRemoval,
   reload,
 }: {
   modal: DocumentModal;
@@ -57,6 +58,7 @@ export function scopedEditActions({
   draftToken?: string;
   onChange?: () => void;
   closePreview: () => void;
+  stageRemoval?: (kind: 'file' | 'folder', id: DocumentFolderDto['id']) => void;
   reload: () => Promise<void>;
 }) {
   async function rename(kind: 'file' | 'folder', id: DocumentFolderDto['id'], name: string) {
@@ -72,8 +74,19 @@ export function scopedEditActions({
   }
 
   async function remove(kind: 'file' | 'folder', id: DocumentFolderDto['id']) {
+    if (stageRemoval) {
+      try {
+        stageRemoval(kind, id);
+        closePreview();
+        return;
+      } catch (reason) {
+        message.error(getDocumentErrorText(reason, 'Не удалось добавить удаление в черновик.'));
+        throw reason;
+      }
+    }
     if (kind === 'file') await api.deleteFile(id, draftToken);
     else await api.deleteFolder(id, draftToken);
+    closePreview();
     onChange?.();
     await reload();
   }
@@ -89,7 +102,11 @@ export function scopedEditActions({
         title: `Удалить папку «${folder.title}»?`,
         content: `Будут удалены папка «${folder.title}», ${summary.folders || 0} вложенных папок и ${
           summary.files || 0
-        } файлов. Все файлы будут безвозвратно удалены из хранилища.`,
+        } файлов. ${
+          stageRemoval
+            ? 'Папка и файлы будут удалены только после сохранения карточки.'
+            : 'Все файлы будут безвозвратно удалены из хранилища.'
+        }`,
         okText: 'Удалить папку',
         okButtonProps: { danger: true },
         cancelText: 'Отмена',
@@ -104,7 +121,9 @@ export function scopedEditActions({
     ...fileEditActions(modal, {
       rename: (file, name) => rename('file', file.id, name),
       remove: (file) => remove('file', file.id),
-      deleteMessage: 'Файл будет безвозвратно удалён из CRM и хранилища. Восстановить его будет невозможно.',
+      deleteMessage: stageRemoval
+        ? 'Файл будет удалён только после сохранения карточки. Если отменить изменения, файл останется.'
+        : 'Файл будет безвозвратно удалён из CRM и хранилища. Восстановить его будет невозможно.',
     }),
     renameFolder,
     deleteFolder,
