@@ -14,7 +14,10 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatAccessService } from '../application/ChatAccessService';
 import { DeleteChatMessage } from '../application/DeleteChatMessage';
+import { ForwardChatMessage } from '../application/ForwardChatMessage';
 import { HandleDeletedUser, OwnershipTransferConflict } from '../application/HandleDeletedUser';
+import { UploadChatAttachments } from '../application/UploadChatAttachments';
+import { fixedClock, sequentialIds } from '../application/__tests__/testDoubles';
 import chatMembersCollection from '../collections/chatMembers';
 import chatMessageAttachmentsCollection from '../collections/chatMessageAttachments';
 import chatMessagesCollection from '../collections/chatMessages';
@@ -25,6 +28,8 @@ import {
   MessageDeleteForbiddenError,
 } from '../domain/chat/ChatErrors';
 import { NocoBaseTransactionManager } from '../infrastructure/nocobase/NocoBaseTransactionManager';
+import { NocoBaseUserDirectory } from '../infrastructure/nocobase/NocoBaseUserDirectory';
+import { NocoBaseChatAttachmentRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatAttachmentRepository';
 import { NocoBaseChatMemberRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatMemberRepository';
 import { NocoBaseChatMessageRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatMessageRepository';
 import { NocoBaseChatRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatRepository';
@@ -191,6 +196,91 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
     ).rejects.toThrow('force rollback');
 
     await expect(chats.findById('920001')).resolves.toBeNull();
+  });
+
+  async function attachmentFixture() {
+    const chats = new NocoBaseChatRepository(plugin);
+    const members = new NocoBaseChatMemberRepository(plugin);
+    const messages = new NocoBaseChatMessageRepository(plugin);
+    const attachments = new NocoBaseChatAttachmentRepository(plugin);
+    const transactions = new NocoBaseTransactionManager(plugin);
+    const storage = { storeTemporary: vi.fn(), promote: vi.fn(), open: vi.fn(), delete: vi.fn() };
+    const services = [
+      new ChatAccessService(chats, members),
+      chats,
+      messages,
+      attachments,
+      new NocoBaseUserDirectory(plugin),
+      storage,
+      { warn: vi.fn(), error: vi.fn() },
+      transactions,
+      fixedClock(),
+      sequentialIds(),
+    ] as const;
+    const now = fixedClock().now();
+    await transactions.execute(async (tx) => {
+      for (const id of ['960001', '960002']) {
+        await chats.create({ id, type: 'group', title: 'Группа', directKey: null, createdById: firstUserId, now }, tx);
+        await members.create(
+          {
+            id,
+            chatId: id,
+            userId: firstUserId,
+            memberName: 'First',
+            role: 'owner',
+            joinedAt: now,
+            lastReadAt: now,
+          },
+          tx,
+        );
+      }
+    });
+    const upload = new UploadChatAttachments(...services);
+    const forward = new ForwardChatMessage(...services);
+    const file = {
+      originalName: 'doc.pdf',
+      filePath: '/tmp/doc.pdf',
+      declaredMimeType: 'application/pdf',
+      detectedMimeType: 'application/pdf',
+      size: 125,
+    };
+    const input = { chatId: '960001', actorId: firstUserId, text: 'Текст', files: [file] };
+    return { storage, transactions, upload, forward, input };
+  }
+
+  it.each(['upload', 'forward'])('keeps committed files when %s loses the commit response', async (operation) => {
+    const { storage, transactions, upload, forward, input } = await attachmentFixture();
+    const original = operation === 'forward' ? await upload.execute(input) : null;
+    const batch = {
+      actorId: firstUserId,
+      sourceChatId: input.chatId,
+      chatId: '960002',
+      items: [{ messageId: original?.id || '' }],
+      requestId: 'a'.repeat(32),
+    };
+    const execute = transactions.execute.bind(transactions);
+    vi.spyOn(transactions, 'execute').mockImplementationOnce(async (work) =>
+      execute(async (tx) => {
+        const result = await work(tx);
+        NocoBaseTransactionManager.asTransaction(tx)?.afterCommit(() => {
+          throw new Error('lost commit response');
+        });
+        return result;
+      }),
+    );
+    const outcome = await Promise.allSettled([original ? forward.execute(batch) : upload.execute(input)]);
+    const [stored] = await app.db.sequelize.query('select storage_key from chat_message_attachments order by id');
+    expect(stored).toHaveLength(original ? 2 : 1);
+    for (const { storage_key } of stored as { storage_key: string }[]) {
+      expect(storage.delete).not.toHaveBeenCalledWith(storage_key);
+    }
+    expect(outcome[0].status).toBe('fulfilled');
+    expect(storage.delete).toHaveBeenCalledTimes(1);
+    expect(storage.delete).toHaveBeenCalledWith(expect.stringMatching(/^chats\/tmp\//));
+    if (original) {
+      await forward.execute(batch);
+      expect(storage.promote).toHaveBeenCalledTimes(2);
+    }
   });
 
   it('hands a group to a selected active member on dismissal and keeps its history', async () => {

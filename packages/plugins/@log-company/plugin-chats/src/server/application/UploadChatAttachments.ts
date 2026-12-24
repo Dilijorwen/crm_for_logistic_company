@@ -21,6 +21,7 @@ import type { Clock } from './ports/Clock';
 import type { IdGenerator } from './ports/IdGenerator';
 import type { TransactionContext, TransactionManager } from './ports/TransactionManager';
 import type { UserDirectory } from './ports/UserDirectory';
+import { resolveMessageCommit } from './resolveMessageCommit';
 
 export interface UploadedChatFile {
   filePath: string;
@@ -88,6 +89,7 @@ export class UploadChatAttachments {
 
     const temporaryKeys: string[] = [];
     const finalKeys: string[] = [];
+    let pendingMessage: ChatMessageDto | undefined;
     try {
       for (const file of prepared) {
         try {
@@ -104,7 +106,7 @@ export class UploadChatAttachments {
         }
       }
 
-      const message = await this.transactions.execute(async (transaction) => {
+      return await this.transactions.execute(async (transaction) => {
         await reserveReply?.(transaction);
         await this.access.requireMessageAccess(input, this.messages, transaction);
         const now = this.clock.now();
@@ -151,7 +153,7 @@ export class UploadChatAttachments {
           }
         }
         await this.chats.updateLastMessageAt(input.chatId, now, transaction);
-        return {
+        pendingMessage = {
           ...created,
           attachments: createdAttachments.map(({ id, fileName, mimeType, size }) => ({
             id,
@@ -161,12 +163,25 @@ export class UploadChatAttachments {
           })),
           canDelete: true,
         };
+        return pendingMessage;
       });
-      await this.deleteObjects(temporaryKeys);
-      return message;
     } catch (error) {
-      await this.deleteObjects([...temporaryKeys, ...finalKeys]);
+      if (pendingMessage) {
+        const status = await resolveMessageCommit(
+          input.chatId,
+          messageId,
+          this.transactions,
+          this.chats,
+          this.messages,
+          this.logger,
+        );
+        if (status === 'committed') return pendingMessage;
+        if (status === 'unknown') throw error;
+      }
+      await this.deleteObjects(finalKeys);
       throw error;
+    } finally {
+      await this.deleteObjects(temporaryKeys);
     }
   }
 

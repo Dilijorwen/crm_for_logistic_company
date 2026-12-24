@@ -32,7 +32,7 @@ const input = {
   items: [{ messageId: '500' }],
   requestId: 'a'.repeat(32),
 };
-function setup() {
+function setup(transactions = transactionManager()) {
   const original = chatMessage({ authorId: '2', authorName: 'Другой участник', messageType: 'file', text: 'Отчёт' });
   const chats = chatRepository({ findById: async (id) => chatRecord({ id }), updateLastMessageAt: vi.fn() });
   const members = memberRepository({ findMembership: async () => activeMember() });
@@ -55,6 +55,7 @@ function setup() {
     create: vi.fn(),
   });
   const storage = { promote: vi.fn(), delete: vi.fn(), storeTemporary: vi.fn(), open: vi.fn() };
+  const logger = { warn: vi.fn(), error: vi.fn() };
   const action = new ForwardChatMessage(
     new ChatAccessService(chats, members),
     chats,
@@ -62,12 +63,12 @@ function setup() {
     attachments,
     userDirectory(),
     storage,
-    { warn: vi.fn(), error: vi.fn() },
-    transactionManager(),
+    logger,
+    transactions,
     fixedClock(),
     sequentialIds(),
   );
-  return { action, chats, messages, members, storage, original, attachments };
+  return { action, chats, messages, members, storage, original, attachments, logger };
 }
 
 describe('ForwardChatMessage', () => {
@@ -181,5 +182,31 @@ describe('ForwardChatMessage', () => {
     await expect(action.execute(input)).rejects.toMatchObject({ code: 'STORAGE_UPLOAD_FAILED' });
     expect(storage.delete).toHaveBeenCalledTimes(1);
     expect(storage.delete).toHaveBeenCalledWith('chats/200/1000/1001');
+  });
+
+  it.each(['aborted', 'unknown'])('only removes copied files on a confirmed rollback: %s', async (status) => {
+    let first = true;
+    const { action, storage, messages, original, logger } = setup({
+      async execute(work) {
+        if (first) {
+          first = false;
+          await work({});
+          throw new Error('commit failed');
+        }
+        if (status === 'unknown') throw new Error('database offline');
+        return work({});
+      },
+    });
+    messages.findById = async (id) => (id === '500' ? original : null);
+    await expect(action.execute(input)).rejects.toThrow('commit failed');
+    if (status === 'aborted') {
+      expect(storage.delete).toHaveBeenCalledWith('chats/200/1000/1001');
+    } else {
+      expect(storage.delete).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        'chat_message_commit_unknown',
+        expect.objectContaining({ chatId: '200', messageId: '1000' }),
+      );
+    }
   });
 });

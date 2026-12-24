@@ -29,6 +29,7 @@ import type { Clock } from './ports/Clock';
 import type { IdGenerator } from './ports/IdGenerator';
 import type { TransactionManager } from './ports/TransactionManager';
 import type { UserDirectory } from './ports/UserDirectory';
+import { resolveMessageCommit } from './resolveMessageCommit';
 
 interface ForwardInput {
   sourceChatId: string;
@@ -61,6 +62,7 @@ export class ForwardChatMessage {
     )
       throw new ChatValidationError();
     const copies: string[] = [];
+    let pendingMessageId: string | undefined;
     try {
       await this.transactions.execute(async (transaction) => {
         // Lock both conversations in numeric order even when two users forward in opposite directions.
@@ -72,7 +74,7 @@ export class ForwardChatMessage {
         if (!actor) throw new ChatUserNotFoundError();
         const now = this.clock.now();
         let size = 0;
-        let created = false;
+        let lastCreatedId: string | undefined;
         for (const { messageId, attachmentIds } of items) {
           const original = await this.messages.findById(messageId, transaction);
           if (
@@ -117,11 +119,24 @@ export class ForwardChatMessage {
           for (const file of files) {
             await this.copyFile(file, chatId, id, now, transaction, copies);
           }
-          created = true;
+          lastCreatedId = id;
         }
-        if (created) await this.chats.updateLastMessageAt(chatId, now, transaction);
+        if (lastCreatedId) await this.chats.updateLastMessageAt(chatId, now, transaction);
+        pendingMessageId = lastCreatedId;
       });
     } catch (error) {
+      if (pendingMessageId) {
+        const status = await resolveMessageCommit(
+          chatId,
+          pendingMessageId,
+          this.transactions,
+          this.chats,
+          this.messages,
+          this.logger,
+        );
+        if (status === 'committed') return;
+        if (status === 'unknown') throw error;
+      }
       for (const key of copies) {
         try {
           await this.storage.delete(key);
