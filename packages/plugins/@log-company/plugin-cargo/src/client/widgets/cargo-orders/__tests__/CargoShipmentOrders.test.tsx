@@ -23,13 +23,23 @@ const orders = [
 const list = vi.fn();
 const get = vi.fn();
 const update = vi.fn();
+const bindToShipment = vi.fn();
 const createOrder = vi.fn();
 const resource = vi.fn((name: string) => {
-  if (name === 'cargo_orders') return { list, get, update, create: createOrder };
+  if (name === 'cargo_orders') return { list, get, update, create: createOrder, bindToShipment };
+  if (name === 'logistics_work_items') {
+    const data = {
+      data: [{ id: '1:510', process_card_number: 1 }],
+      meta: { workspace: { trips: [{ number: 42, runIds: ['1'] }] } },
+    };
+    return { list: async (): Promise<{ data: typeof data }> => ({ data }) };
+  }
   if (name === 'russian_clients' || name === 'our_companies') {
     const record = name === 'russian_clients' ? { id: '32', name: 'ИП Петров' } : { id: '3', name: 'ООО Вектор' };
     return {
-      list: async () => ({ data: { data: [record], meta: { count: 1 } } }),
+      list: async (): Promise<{ data: { data: (typeof record)[]; meta: { count: number } } }> => ({
+        data: { data: [record], meta: { count: 1 } },
+      }),
       get: async (): Promise<{ data: { data: typeof record } }> => ({ data: { data: record } }),
     };
   }
@@ -55,10 +65,13 @@ function roleResponse(editable = false, extraFields: string[] = []) {
   };
 }
 
-vi.mock(
-  '@log-company/plugin-process-governance/client',
-  () => import('../../../../../../plugin-process-governance/src/client/shared/ui/DecimalInput'),
-);
+vi.mock('@log-company/plugin-process-governance/client', async () => ({
+  ...(await import('../../../../../../plugin-process-governance/src/client/shared/ui/DecimalInput')),
+  ...(await import('../../../../../../plugin-process-governance/src/client/shared/ui/WorkspaceEditorHeader')),
+  ...(await import('../../../../../../plugin-process-governance/src/client/shared/ui/ProcessCardSummary')),
+  ...(await import('../../../../../../plugin-process-governance/src/client/shared/ui/transportIcon')),
+  ...(await import('../../../../../../plugin-process-governance/src/client/shared/lib/workspace-record')),
+}));
 vi.mock('@nocobase/client', async (importOriginal) => ({
   DatePicker: (await importOriginal<typeof import('@nocobase/client')>()).DatePicker,
   useApp: () => app,

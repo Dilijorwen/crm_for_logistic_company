@@ -11,6 +11,42 @@
   container: cargo-order-editor / inline-size;
 }
 
+.ant-modal:has(.lc-cargo-page) {
+  min-width: min(760px, 96vw);
+  max-width: 96vw;
+}
+.ant-modal:has(.lc-cargo-page .cargo-order-editor-columns) {
+  min-width: min(1200px, 96vw);
+}
+.nb-block-grid:has(.lc-cargo-page) {
+  padding: 0 !important;
+}
+.lc-cargo-page {
+  --lc-inset: clamp(12px, 1.15vw, 20px);
+}
+.lc-cargo-page > .ant-flex {
+  padding: 0 var(--lc-inset) var(--lc-inset);
+}
+.lc-cargo-page > .ant-flex > nav:has(> button) {
+  margin-inline-start: calc(-1 * var(--lc-inset));
+}
+.lc-cargo-page .ant-form-item {
+  margin-bottom: 14px;
+}
+.lc-cargo-page .ant-form-item-label > label {
+  font-weight: 600;
+}
+.lc-cargo-page .ant-card-head-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.lc-cargo-page .ant-card-head {
+  min-height: 52px;
+  padding-inline: var(--lc-inset);
+}
+.lc-cargo-page .ant-card-body {
+  padding: var(--lc-inset);
+}
 .cargo-order-editor-field-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
@@ -46,9 +82,9 @@
   align-items: start;
 }
 
-@container cargo-order-editor (min-width: 1120px) {
+@container cargo-order-editor (min-width: 820px) {
   .cargo-order-editor-columns {
-    grid-template-columns: 666px minmax(0, 1fr);
+    grid-template-columns: min(55%, 666px) minmax(0, 1fr);
   }
 
   .cargo-order-editor-columns > :only-child {

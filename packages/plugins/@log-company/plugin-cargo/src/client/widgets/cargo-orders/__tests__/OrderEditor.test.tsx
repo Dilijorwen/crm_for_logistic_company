@@ -45,10 +45,10 @@ function OrderDocuments({ orderId, clientId }: { orderId: string; clientId?: str
   return <div data-client-id={clientId}>Папка Карго / КГ-{orderId}</div>;
 }
 
-vi.mock(
-  '@log-company/plugin-process-governance/client',
-  () => import('../../../../../../plugin-process-governance/src/client/shared/ui/DecimalInput'),
-);
+vi.mock('@log-company/plugin-process-governance/client', async () => ({
+  ...(await import('../../../../../../plugin-process-governance/src/client/shared/ui/DecimalInput')),
+  ...(await import('../../../../../../plugin-process-governance/src/client/shared/ui/WorkspaceEditorHeader')),
+}));
 vi.mock('@nocobase/client', async (importOriginal) => ({
   DatePicker: (await importOriginal<typeof import('@nocobase/client')>()).DatePicker,
   useApp: () => nativeApp,
@@ -89,6 +89,24 @@ describe('карточка карго', () => {
     vi.clearAllMocks();
     access.allowAll = true;
   });
+  it.each([
+    { record: undefined, heading: 'Новый заказ карго', action: 'Создать заказ' },
+    { record: order, heading: 'Заказ КГ-8', action: 'Сохранить заказ' },
+  ])('открывает «$heading» с общей шапкой и возвратом в реестр', async ({ record, heading, action }) => {
+    const close = vi.fn();
+    const saved = vi.fn();
+    render(<OrderEditor fromRegistry order={record} onSaved={saved} onClose={close} />);
+    const navigation = await screen.findByRole('navigation', { name: 'Навигация по заказу' });
+    const back = screen.getByRole('button', { name: 'К списку заказов' });
+    expect(navigation).toContainElement(back);
+    expect(navigation).toContainElement(screen.getByRole('heading', { name: heading }));
+    expect(navigation).toContainElement(screen.getByRole('button', { name: action }));
+    expect(navigation).not.toContainElement(screen.getByLabelText('Клиент'));
+    fireEvent.click(back);
+    expect(close).toHaveBeenCalledOnce();
+    expect(saved).not.toHaveBeenCalled();
+  });
+
   it('creates an order with a client from the directory and its goods, without a shipment or responsible', async () => {
     create.mockResolvedValue({ data: { data: order } });
     const saved = vi.fn();
@@ -321,6 +339,9 @@ describe('карточка карго', () => {
     expect(shipmentFilter('99999999999')?.$or).toEqual([
       { invoice_number: { $includes: '99999999999' } },
       { declaration_number: { $includes: '99999999999' } },
+      { application_number: { $includes: '99999999999' } },
+      { 'chinese_client.name': { $includes: '99999999999' } },
+      { 'runs.vehicle.registration_number': { $includes: '99999999999' } },
     ]);
   });
 });

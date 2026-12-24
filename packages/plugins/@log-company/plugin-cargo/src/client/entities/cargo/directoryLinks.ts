@@ -14,10 +14,17 @@ import {
   type WorkspaceTrip,
 } from '@log-company/plugin-process-governance/client';
 import { isCargoIdentifier } from '../../../contracts/cargo';
-import type { Order, Shipment } from './api';
+import type { Order, Reference, Shipment } from './api';
 
 export type DirectoryOrder = Pick<Order, 'id' | 'shipment_id' | 'status'>;
 export type DetachedShipment = Pick<Shipment, 'id' | 'invoice_number'> & { status?: string; createdAt?: string };
+type ShipmentDetails = DetachedShipment &
+  Pick<Shipment, 'chinese_client' | 'declaration_number'> & {
+    company?: Reference;
+    application_number?: string;
+    invoice_value?: string | number;
+    customs_payments_amount?: string | number;
+  };
 
 export function relationIds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -47,6 +54,7 @@ async function listByIds<T extends { id: string | number }>(
   resource: string,
   fields: string[],
   filter: Record<string, unknown> = {},
+  appends?: string[],
 ) {
   const records = new Map<string, T>();
   for (let offset = 0; offset < ids.length; offset += batchSize) {
@@ -54,6 +62,7 @@ async function listByIds<T extends { id: string | number }>(
     const response = await api.resource(resource).list({
       filter: { id: { $in: batch }, ...filter },
       fields,
+      ...(appends && { appends }),
       pageSize: batchSize,
     });
     const data: T[] = response.data.data;
@@ -64,7 +73,7 @@ async function listByIds<T extends { id: string | number }>(
   return [...records.values()];
 }
 
-async function readProcesses(api: APIClient, ids: string[]) {
+async function readProcesses(api: APIClient, ids: string[], extraFields: string[]) {
   const runs = new Map<string, WorkspaceRow[]>();
   const trips = new Map<string, WorkspaceTrip>();
   const linked = new Set<string>();
@@ -82,6 +91,7 @@ async function readProcesses(api: APIClient, ids: string[]) {
         'shipment_number',
         'invoice_number',
         'status',
+        ...extraFields,
       ],
       pageSize: batchSize,
     });
@@ -105,27 +115,37 @@ async function readProcesses(api: APIClient, ids: string[]) {
   return { rows, trips: processes, linked };
 }
 
-export async function loadDirectoryLinks(api: APIClient, ids: string[], orders: boolean) {
-  const records = orders
-    ? await listByIds<DirectoryOrder>(api, ids, 'cargo_orders', ['id', 'shipment_id', 'status'])
+export async function readShipmentLinks(api: APIClient, shipmentIds: string[], includeDetails = false) {
+  const details = includeDetails
+    ? ['declaration_number', 'application_number', 'invoice_value', 'customs_payments_amount']
     : [];
-  const shipmentIds = orders ? relationIds(records.map((order) => order.shipment_id)) : ids;
-  const { rows, trips, linked } = await readProcesses(api, shipmentIds).catch((error: unknown) => {
+  const fields = includeDetails ? [...details, 'chinese_client_name', 'company_name'] : [];
+  const { rows, trips, linked } = await readProcesses(api, shipmentIds, fields).catch((error: unknown) => {
     if (!forbidden(error)) throw error;
     return { rows: [], trips: [], linked: new Set<string>() };
   });
   const missing = shipmentIds.filter((id) => !linked.has(id));
   // Absence from the workspace alone can be caused by access restrictions.
-  const detached = await listByIds<DetachedShipment>(
+  const detached = await listByIds<ShipmentDetails>(
     api,
     missing,
     'shipments',
-    ['id', 'invoice_number', 'createdAt', 'status'],
+    ['id', 'invoice_number', 'createdAt', 'status', ...details],
     { 'runs.id': { $notExists: true } },
+    includeDetails ? ['chinese_client', 'company'] : undefined,
   ).catch((error: unknown) => {
     if (!forbidden(error)) throw error;
     return [];
   });
+  return { rows, trips, linked, detached, restricted: missing.length > detached.length };
+}
+
+export async function loadDirectoryLinks(api: APIClient, ids: string[], orders: boolean) {
+  const records = orders
+    ? await listByIds<DirectoryOrder>(api, ids, 'cargo_orders', ['id', 'shipment_id', 'status'])
+    : [];
+  const shipmentIds = orders ? relationIds(records.map((order) => order.shipment_id)) : ids;
+  const { rows, trips, linked, detached, restricted } = await readShipmentLinks(api, shipmentIds);
   const byShipment = new Map<string, DirectoryOrder[]>();
   const unassigned: DirectoryOrder[] = [];
   const unavailable: DirectoryOrder[] = [];
@@ -143,6 +163,6 @@ export async function loadDirectoryLinks(api: APIClient, ids: string[], orders: 
     detached,
     unassigned,
     unavailable,
-    restricted: orders ? records.length < ids.length : missing.length > detached.length,
+    restricted: orders ? records.length < ids.length : restricted,
   };
 }

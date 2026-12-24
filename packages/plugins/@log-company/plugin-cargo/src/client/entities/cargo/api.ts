@@ -47,6 +47,7 @@ export interface OrderValues {
   russia_costs?: string | null;
 }
 export interface Order extends OrderValues {
+  createdAt?: string;
   canUpdate?: boolean;
   id: Identifier;
   client?: Reference;
@@ -75,6 +76,47 @@ export function listOrders(api: APIClient, page: number, shipmentId?: Identifier
     appends: ['client', 'shipment'],
     ...(shipmentId !== undefined && { filter: { shipment_id: shipmentId } }),
   });
+}
+
+export async function listUnboundOrders(
+  api: APIClient,
+  page: number,
+  search: string,
+  access: { client: boolean; status: boolean },
+) {
+  const term = search.trim();
+  const number = term.replace(/^(?:КГ\s*[-№]?\s*|№\s*)/i, '');
+  const conditions = [
+    ...(isCargoIdentifier(number) ? [{ id: number }] : []),
+    ...(term && access.client ? [{ 'client.name': { $includes: term } }] : []),
+  ];
+  if (term && !conditions.length) return { data: [], meta: { count: 0 } };
+  return list<Order>(api, 'cargo_orders', {
+    page,
+    pageSize: 20,
+    sort: ['-id'],
+    fields: ['id', 'shipment_id', ...(access.client ? ['client_id'] : []), ...(access.status ? ['status'] : [])],
+    appends: access.client ? ['client'] : [],
+    filter: { shipment_id: { $empty: true }, ...(term && { $or: conditions }) },
+  });
+}
+
+export async function bindCargoOrders(api: APIClient, shipmentId: Identifier, orderIds: readonly Identifier[]) {
+  if (!isCargoIdentifier(shipmentId) || !orderIds.length || !orderIds.every(isCargoIdentifier))
+    throw new CargoSaveError('Выберите заказы и карточку ДТ.');
+  const ids = [...new Set(orderIds.map(String))];
+  try {
+    const result = await api.resource('cargo_orders').bindToShipment({ values: { shipmentId, orderIds: ids } });
+    if (result.data?.data?.count !== ids.length)
+      throw new CargoSaveError('Сервер не подтвердил привязку всех заказов. Обновите список.');
+  } catch (error) {
+    const status = (error as { response?: { status?: number } })?.response?.status;
+    if (status === 409)
+      throw new CargoOrderConflict('Один из заказов уже привязан к другой карточке ДТ. Обновите список.');
+    if (status === 403 || status === 404)
+      throw new CargoSaveError('Карточка ДТ или выбранные заказы недоступны для привязки.');
+    throw error;
+  }
 }
 
 function matchesOrder(value: unknown, id: Identifier) {
@@ -236,11 +278,6 @@ export async function getReference(api: APIClient, resource: Directory, id: Iden
   return (await api.resource(resource).get({ filterByTk: id, fields: ['id', 'name'] })).data.data;
 }
 
-export const shipmentAppends = ['chinese_client', 'runs', 'runs.vehicle'];
-export async function getShipment(api: APIClient, id: Identifier): Promise<Shipment> {
-  return (await api.resource('shipments').get({ filterByTk: id, appends: shipmentAppends })).data.data;
-}
-
 export function shipmentFilter(input: string) {
   const term = input.trim().replace(/^№\s*/, '');
   if (!term) return undefined;
@@ -252,15 +289,9 @@ export function shipmentFilter(input: string) {
         : []),
       { invoice_number: { $includes: term } },
       { declaration_number: { $includes: term } },
+      { application_number: { $includes: term } },
+      { 'chinese_client.name': { $includes: term } },
+      { 'runs.vehicle.registration_number': { $includes: term } },
     ],
   };
-}
-export function listShipments(api: APIClient, query: string, page: number) {
-  return list<Shipment>(api, 'shipments', {
-    page,
-    pageSize: 15,
-    filter: shipmentFilter(query),
-    appends: shipmentAppends,
-    sort: ['-shipment_number'],
-  });
 }

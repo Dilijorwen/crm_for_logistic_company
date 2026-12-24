@@ -8,5 +8,7 @@
  */
 
 export * from './api';
+export * from './registry';
 export * from './amounts';
 export * from './directoryLinks';
+export { loadCargoTransport, type CargoTransportInfo } from './transport';

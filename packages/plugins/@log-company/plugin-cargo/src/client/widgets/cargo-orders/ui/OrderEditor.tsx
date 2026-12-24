@@ -10,8 +10,8 @@
 import React from 'react';
 import { CloseOutlined } from '@ant-design/icons';
 import { useApp } from '@nocobase/client';
-import type { CargoCardDetails } from '@log-company/plugin-process-governance/client';
-import { Alert, Button, Card, Collapse, Flex, Form, Select, Spin, Typography, Popconfirm } from 'antd';
+import { WorkspaceEditorHeader, type CargoCardDetails } from '@log-company/plugin-process-governance/client';
+import { Alert, Button, Card, Collapse, Flex, Form, Select, Spin, Popconfirm } from 'antd';
 import { CARGO_STATUS_LABELS } from '../../../../contracts/cargo';
 import type { Identifier, Order, OrderValues } from '../../../entities/cargo';
 import { useOrderForm } from '../useOrderForm';
@@ -26,8 +26,10 @@ export function OrderEditor({
   order,
   shipmentId,
   onSaved,
+  onDraftSave,
   onClose,
-  inModal,
+  fromRegistry,
+  dialogTitle,
   inline,
   card,
   onDirty,
@@ -43,12 +45,15 @@ export function OrderEditor({
   card?: CargoCardDetails;
   onDirty?(values: Partial<OrderValues>): void;
   onSaving?(value: boolean): void;
-  inModal?: boolean;
+  fromRegistry?: boolean;
+  dialogTitle?: string;
   order?: Order;
   shipmentId?: Identifier;
-  onSaved: (id: Identifier) => void;
   onClose?: () => void;
-}) {
+} & (
+  | { onSaved(id: Identifier): void; onDraftSave?: never }
+  | { onSaved?: never; onDraftSave(values: OrderValues): void; order?: never; shipmentId?: never; inline: true }
+)) {
   const app = useApp();
   const formId = React.useId();
   const [clientName, setClientName] = React.useState<string>();
@@ -75,7 +80,7 @@ export function OrderEditor({
 
   if (loading) return <Spin />;
   if (accessError) return <OrderLoadError retry={retry} onClose={onClose} />;
-  if (!order && shipmentId != null && !show('shipment_id')) {
+  if (!order && (shipmentId != null || onDraftSave) && !show('shipment_id')) {
     return (
       <Alert
         type="warning"
@@ -98,7 +103,13 @@ export function OrderEditor({
   const hasShipment = order && show('shipment_id');
   const saveButton = canSave && (
     <Button type="primary" htmlType="button" onClick={() => form.submit()} loading={saving}>
-      {order ? (inline ? 'Сохранить изменения' : 'Сохранить заказ') : 'Создать заказ'}
+      {order
+        ? inline
+          ? 'Сохранить изменения'
+          : 'Сохранить заказ'
+        : onDraftSave
+          ? 'Добавить к карточке ДТ'
+          : 'Создать заказ'}
     </Button>
   );
 
@@ -110,7 +121,7 @@ export function OrderEditor({
     />
   );
   const identity = hasIdentity && (
-    <div className="cargo-order-editor-field-grid" style={{ maxWidth: inline ? undefined : 680 }}>
+    <div className="cargo-order-editor-field-grid">
       {show('client_id') && (
         <Form.Item name="client_id" label="Клиент" rules={[required]}>
           <ReferenceSelect
@@ -136,12 +147,12 @@ export function OrderEditor({
       form={form}
       component="div"
       layout="vertical"
-      className={inline ? 'cargo-order-editor lc-process-order-editor' : 'cargo-order-editor'}
-      style={{ width: '100%', maxWidth: order || inline ? undefined : 680, marginInline: 'auto' }}
+      className={inline ? 'cargo-order-editor lc-process-order-editor' : 'cargo-order-editor lc-cargo-page'}
+      style={{ width: '100%' }}
       disabled={saving}
       initialValues={initialValues}
       scrollToFirstError
-      onFinish={save}
+      onFinish={onDraftSave ?? save}
       onValuesChange={(changed, values) => {
         onDirty?.(values);
         onValuesChange(changed);
@@ -194,19 +205,16 @@ export function OrderEditor({
         </div>
       ) : (
         <Flex vertical gap="middle">
-          {(order || onClose) && (
-            <Flex wrap align="center" justify="space-between" gap="small">
+          <WorkspaceEditorHeader
+            label="Навигация по заказу"
+            backLabel={fromRegistry ? 'К списку заказов' : 'Назад'}
+            onBack={onClose}
+            disabled={saving}
+            title={dialogTitle ?? (order ? 'Заказ КГ-' + order.id : 'Новый заказ карго')}
+            actions={
               <Flex align="center" gap="small">
-                {onClose && <OrderBackButton disabled={saving} onClose={onClose} />}
-                {order && !inModal && (
-                  <Typography.Title level={3} style={{ margin: 0 }}>
-                    Заказ КГ-{order.id}
-                  </Typography.Title>
-                )}
-              </Flex>
-              <Flex align="center" gap="small">
-                {order && saveButton}
-                {order && !inModal && onClose && (
+                {saveButton}
+                {order && !dialogTitle && !fromRegistry && onClose && (
                   <Button
                     type="text"
                     icon={<CloseOutlined />}
@@ -217,8 +225,8 @@ export function OrderEditor({
                   />
                 )}
               </Flex>
-            </Flex>
-          )}
+            }
+          />
           {error && <Alert type="error" message={error} />}
           {(hasIdentity || hasShipment) && (
             <Card>
@@ -233,10 +241,7 @@ export function OrderEditor({
           {order ? (
             <OrderDetails show={show} canWrite={canWrite} />
           ) : (
-            <>
-              {show('goods') && <GoodsFields editable={canWrite('goods')} />}
-              <Flex justify="end">{saveButton}</Flex>
-            </>
+            show('goods') && <GoodsFields editable={canWrite('goods')} />
           )}
           {order && Docs && (
             <Collapse

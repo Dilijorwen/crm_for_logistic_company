@@ -19,7 +19,6 @@ export function SavedOrder({
   id,
   onSaved,
   onClose,
-  inModal,
   inline,
   expectedShipmentId,
   ...options
@@ -30,7 +29,8 @@ export function SavedOrder({
   card?: CargoCardDetails;
   onDirty?(): void;
   onSaving?(value: boolean): void;
-  inModal?: boolean;
+  dialogTitle?: string;
+  fromRegistry?: boolean;
   id: Identifier;
   onSaved: (id: Identifier) => void;
   onClose?: () => void;
@@ -44,7 +44,6 @@ export function SavedOrder({
     return <Alert type="warning" message="Заказ больше не связан с этой карточкой ДТ." />;
   return (
     <OrderEditor
-      inModal={inModal}
       order={result.data}
       shipmentId={inline ? expectedShipmentId : undefined}
       reload={result.refresh}

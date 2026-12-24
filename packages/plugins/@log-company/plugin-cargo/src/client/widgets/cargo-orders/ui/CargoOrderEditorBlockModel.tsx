@@ -36,14 +36,20 @@ function PopupOrder({ model, initialId }: { model: CargoOrderEditorBlockModel; i
       model.context.view.close();
     }
   }
+  // ChildPageModel provides the back action in embedded views.
+  const onClose = model.context.view.type === 'embed' ? undefined : () => model.context.view.close();
   return id == null ? (
-    <OrderEditor onSaved={onSaved} onClose={() => model.context.view.close()} />
+    <OrderEditor fromRegistry onSaved={onSaved} onClose={onClose} />
   ) : (
-    <SavedOrder key={id} id={id} onSaved={onSaved} onClose={() => model.context.view.close()} />
+    <SavedOrder fromRegistry key={id} id={id} onSaved={onSaved} onClose={onClose} />
   );
 }
 
 export class CargoOrderEditorBlockModel extends BlockModel {
+  render() {
+    return this.context.flowSettingsEnabled ? super.render() : this.renderComponent();
+  }
+
   renderComponent() {
     if (this.props.create) return <PopupOrder key="new" model={this} />;
     const id: unknown = this.context.view?.inputArgs?.filterByTk;

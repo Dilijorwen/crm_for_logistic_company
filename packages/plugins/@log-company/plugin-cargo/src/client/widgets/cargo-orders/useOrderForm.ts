@@ -23,7 +23,7 @@ import { CARGO_ORDERS_CHANGED, changedOrderValues, useCargoAccess } from './mode
 
 export function useOrderForm(
   order: Order | undefined,
-  onSaved: (id: Identifier) => void,
+  onSaved: ((id: Identifier) => void) | undefined,
   shipmentId?: Identifier,
   onSaving?: (value: boolean) => void,
 ) {
@@ -55,7 +55,7 @@ export function useOrderForm(
   }
 
   async function save(values: OrderValues) {
-    if (pending.current || !canSave) return;
+    if (pending.current || !canSave || !onSaved) return;
     pending.current = true;
     onSaving?.(true);
     setSaving(true);

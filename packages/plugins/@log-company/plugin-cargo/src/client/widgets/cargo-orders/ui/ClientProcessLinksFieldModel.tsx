@@ -157,7 +157,13 @@ export function ClientProcessLinks({ host, value, orders, previewClientId }: Lin
                 },
               },
               ...(orders
-                ? [{ title: 'Заказ', dataIndex: 'id', render: (id: string | number) => renderOrders(String(id)) }]
+                ? [
+                    {
+                      title: 'Номер заказа',
+                      dataIndex: 'id',
+                      render: (id: string | number) => renderOrders(String(id)),
+                    },
+                  ]
                 : []),
               { title: 'Создана', dataIndex: 'createdAt', width: 108, render: creationDate },
               {

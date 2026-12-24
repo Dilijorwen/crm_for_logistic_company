@@ -10,7 +10,7 @@
 import React from 'react';
 import { Button, Card, Descriptions, Flex, Form, Tag, Typography } from 'antd';
 import { FileTextOutlined, InboxOutlined } from '@ant-design/icons';
-import { formatDecimal, type CargoCardDetails } from '@log-company/plugin-process-governance/client';
+import { formatDecimal, ShipmentStatus, type CargoCardDetails } from '@log-company/plugin-process-governance/client';
 import type { Order } from '../../../entities/cargo';
 import { CARGO_STATUS_LABELS, type CargoStatus } from '../../../../contracts/cargo';
 import { OrderDetails } from './OrderDetails';
@@ -40,30 +40,37 @@ interface ProcessOrderFormProps {
   saving: boolean;
 }
 
-function CardData({ card }: { card: CargoCardDetails }) {
+type CardFields = Pick<
+  CargoCardDetails,
+  'declaration' | 'application' | 'customsPayments' | 'invoiceValue' | 'invoice'
+> & {
+  vehicles?: string[];
+  status?: string;
+  importerName?: string;
+};
+
+export function CardData({ card }: { card: CardFields }) {
   return (
-    <Card
-      size="small"
-      title={
-        <Flex align="center" gap="small">
-          <FileTextOutlined />
-          Данные из карточки ДТ
-        </Flex>
-      }
-    >
-      <Descriptions size="small" layout="vertical" colon={false} column={{ xs: 1, sm: 2, lg: 4 }}>
-        <Descriptions.Item label="Номер ДТ">{card.declaration || '—'}</Descriptions.Item>
-        <Descriptions.Item label="Дата выпуска ДТ">—</Descriptions.Item>
-        <Descriptions.Item label="Таможенные платежи">
-          <Rubles value={card.customsPayments} />
+    <Descriptions size="small" layout="vertical" colon={false} column={{ xs: 1, sm: 2, lg: card.importerName ? 3 : 4 }}>
+      <Descriptions.Item label={!card.declaration && card.application ? 'Номер ЗВ' : 'Номер ДТ'}>
+        {card.declaration || card.application || '—'}
+      </Descriptions.Item>
+      <Descriptions.Item label="Дата выпуска ДТ">—</Descriptions.Item>
+      <Descriptions.Item label="Таможенные платежи">
+        <Rubles value={card.customsPayments} />
+      </Descriptions.Item>
+      <Descriptions.Item label="Инвойс ДТ">{formatDecimal(card.invoiceValue) || '—'}</Descriptions.Item>
+      <Descriptions.Item label="Номер инвойса">{card.invoice || '—'}</Descriptions.Item>
+      {card.status && (
+        <Descriptions.Item label="Статус ДТ">
+          <ShipmentStatus status={card.status} />
         </Descriptions.Item>
-        <Descriptions.Item label="Инвойс ДТ">{formatDecimal(card.invoiceValue) || '—'}</Descriptions.Item>
-        <Descriptions.Item label="Номер инвойса">{card.invoice || '—'}</Descriptions.Item>
-        <Descriptions.Item label="Курс выпуска ($)">—</Descriptions.Item>
-        <Descriptions.Item label="Курс выпуска (¥)">—</Descriptions.Item>
-        <Descriptions.Item label="ТС">{card.vehicles.join(' · ') || '—'}</Descriptions.Item>
-      </Descriptions>
-    </Card>
+      )}
+      <Descriptions.Item label="Курс выпуска ($)">—</Descriptions.Item>
+      <Descriptions.Item label="Курс выпуска (¥)">—</Descriptions.Item>
+      {card.vehicles && <Descriptions.Item label="ТС">{card.vehicles.join(' · ') || '—'}</Descriptions.Item>}
+      {card.importerName && <Descriptions.Item label="Импортёр">{card.importerName}</Descriptions.Item>}
+    </Descriptions>
   );
 }
 
@@ -120,7 +127,19 @@ export function ProcessOrderForm({
       </Card>
       <OrderDetails show={show} canWrite={canWrite} inline />
       {show('payments') && <ProcessPayments editable={canWrite('payments')} showBilling={show('billed_rub')} />}
-      {card && show('shipment_id') && <CardData card={card} />}
+      {card && show('shipment_id') && (
+        <Card
+          size="small"
+          title={
+            <Flex align="center" gap="small">
+              <FileTextOutlined />
+              Данные из карточки ДТ
+            </Flex>
+          }
+        >
+          <CardData card={card} />
+        </Card>
+      )}
       {documents}
       {saveButton && <Flex justify="end">{saveButton}</Flex>}
     </Flex>
