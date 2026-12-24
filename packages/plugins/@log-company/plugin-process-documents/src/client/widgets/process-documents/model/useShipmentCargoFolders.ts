@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAPIClient } from '@nocobase/client';
 import { documentRecordId } from '../../../../contracts/processDocuments';
 import { isCargoReferenceUnavailable, useCargoFolderTitles } from './useCargoFolderTitles';
@@ -32,7 +32,6 @@ export function useShipmentCargoFolders(shipmentId?: string) {
   const revision = useContext(ShipmentCargoRevision);
   const role = api.auth?.role;
   const token = api.auth?.token;
-  const [selected, setSelected] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const query = useMemo(
     () => ({ shipmentId, role, token, revision, attempt }),
@@ -42,7 +41,6 @@ export function useShipmentCargoFolders(shipmentId?: string) {
 
   useEffect(() => {
     let current = true;
-    setSelected(undefined);
     if (!query.shipmentId) return;
     async function read(id: string) {
       try {
@@ -80,17 +78,12 @@ export function useShipmentCargoFolders(shipmentId?: string) {
     [active],
   );
   const titles = useCargoFolderTitles(clientIds);
-  const order = active?.orders.find(({ id }) => id === selected);
-  const close = useCallback(() => setSelected(undefined), []);
   return {
     folders: (active?.orders ?? []).map(({ id, clientId }) => ({
       id: 'order:' + id,
       title: titles.title(id, clientId),
-      open: () => setSelected(id),
+      orderId: id,
     })),
-    orderId: order?.id,
-    orderTitle: order && titles.title(order.id, order.clientId),
-    close,
     loading: !!shipmentId && !active,
     error: active?.error
       ? 'Не удалось загрузить папки заказов карго'

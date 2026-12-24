@@ -10,7 +10,16 @@
 import { DocumentIntegrityDialog } from './DocumentIntegrityDialog';
 import React, { createContext, useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Dropdown, Empty, Spin, Typography, message } from 'antd';
-import { ArrowLeftOutlined, DownOutlined, FolderOutlined, LockOutlined, RightOutlined } from '@ant-design/icons';
+import {
+  ArrowLeftOutlined,
+  BankOutlined,
+  DownOutlined,
+  DownloadOutlined,
+  FileProtectOutlined,
+  LockOutlined,
+  RightOutlined,
+  TruckOutlined,
+} from '@ant-design/icons';
 import { useAPIClient } from '@nocobase/client';
 import {
   catalogPageSize,
@@ -122,6 +131,7 @@ export function CompanyFileWindows({
   const archive = useDocumentArchive();
   const [companies, setCompanies] = useState<CatalogItem[]>();
   const [showVed, setShowVed] = useState(false);
+  const [visitedVed, setVisitedVed] = useState(false);
   const [vedAllowed, setVedAllowed] = useState(false);
   const [checking, setChecking] = useState(false);
   const [canManage, setCanManage] = useState(false);
@@ -138,7 +148,13 @@ export function CompanyFileWindows({
   const navigation = useCatalogSearchNavigation(catalog, (text) => message.error(text));
   const query = text.trim();
   const searching = !!query && !visiting;
-  const onAccessChanged = useCallback(() => setRevision((value) => value + 1), []);
+  const cancelSearch = navigation.cancel;
+  const onAccessChanged = useCallback(() => {
+    cancelSearch();
+    setLocations({});
+    setVisitedCompany(undefined);
+    setRevision((value) => value + 1);
+  }, [cancelSearch]);
   const onDocumentsChanged = useCallback(() => setFilesRevision((value) => value + 1), []);
   useEffect(() => {
     const bus = client.app?.eventBus;
@@ -196,6 +212,11 @@ export function CompanyFileWindows({
 
   async function openLocation(file: CatalogSearchHit) {
     const home = file.nodes[0];
+    if (home?.type === 'catalog') {
+      navigation.cancel();
+      setVisitedCompany('catalog');
+      return;
+    }
     if (home?.type !== 'company' && home?.type !== 'ved') return;
     const id = home.type === 'ved' ? 'ved' : String(home.company.id);
     await navigation.open(home, file, (location) => {
@@ -205,6 +226,9 @@ export function CompanyFileWindows({
   }
 
   const inVed = vedAllowed && (visiting ? visitedCompany === 'ved' : showVed || !companies?.length);
+  useEffect(() => {
+    if (inVed) setVisitedVed(true);
+  }, [inVed]);
   const focused = companies?.find((company) => String(company.id) === visitedCompany);
   function group(key: 'active' | 'inactive', title: string) {
     const rows = companies?.filter((company) => (company.isActive !== false) === (key === 'active')) ?? [];
@@ -256,13 +280,14 @@ export function CompanyFileWindows({
 
   return (
     <div className={companyWindowsClass} style={style}>
-      <div className="companies-header">
+      <div className="companies-header documents-topbar">
+        <span className="documents-title">Файлы</span>
         <div role="group" aria-label="Разделы файлов" className="companies-filters" style={{ marginInlineEnd: 'auto' }}>
           {!!companies?.length && (
             <Button
-              icon={<FolderOutlined />}
+              icon={<BankOutlined aria-hidden="true" />}
               aria-pressed={!inVed && !searching}
-              type={!inVed && !searching ? 'primary' : 'default'}
+              type="text"
               onClick={() => {
                 changeQuery('');
                 setShowVed(false);
@@ -273,9 +298,9 @@ export function CompanyFileWindows({
           )}
           {vedAllowed && (
             <Button
-              icon={<FolderOutlined />}
+              icon={<TruckOutlined aria-hidden="true" />}
               aria-pressed={inVed && !searching}
-              type={inVed && !searching ? 'primary' : 'default'}
+              type="text"
               onClick={() => {
                 changeQuery('');
                 setShowVed(true);
@@ -296,7 +321,14 @@ export function CompanyFileWindows({
           width={340}
           onChange={changeQuery}
         />
-        {canManage && <Button onClick={() => setChecking(true)}>Проверка документов</Button>}
+        {canManage && (
+          <Button
+            aria-label="Проверка документов"
+            title="Проверка документов"
+            icon={<FileProtectOutlined aria-hidden="true" />}
+            onClick={() => setChecking(true)}
+          />
+        )}
         {canManage && (
           <Button icon={<LockOutlined aria-hidden="true" />} onClick={() => setEditing({})}>
             Права на документы
@@ -330,8 +362,22 @@ export function CompanyFileWindows({
         <Empty description="Нет доступных папок" />
       ) : (
         <>
-          {inVed && (
-            <section hidden={searching} className="company-window" aria-label="ВЭД">
+          {vedAllowed && (inVed || visitedVed) && (
+            <section hidden={searching || !inVed} className="company-window company-ved" aria-label="ВЭД">
+              <div className="company-title">
+                <TruckOutlined aria-hidden="true" />
+                <Typography.Text strong>Документы ВЭД</Typography.Text>
+                <div className="company-tools">
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<DownloadOutlined aria-hidden="true" />}
+                    aria-label="Скачать документы ВЭД"
+                    title="Скачать документы ВЭД"
+                    onClick={() => archive.open(['ved'])}
+                  />
+                </div>
+              </div>
               <div className="company-body">
                 <CompanyWindowContext.Provider
                   value={{
@@ -340,10 +386,10 @@ export function CompanyFileWindows({
                     openArchive: archive.open,
                     onAccessChanged,
                     onDocumentsChanged,
-                    location: visiting ? locations.ved : undefined,
+                    location: locations.ved,
                   }}
                 >
-                  <React.Fragment key={JSON.stringify([revision, visiting && locations.ved?.revision])}>
+                  <React.Fragment key={JSON.stringify([revision, locations.ved?.revision])}>
                     {renderVed()}
                   </React.Fragment>
                 </CompanyWindowContext.Provider>

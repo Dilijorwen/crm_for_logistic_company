@@ -16,6 +16,7 @@ import {
   isDocumentDeletionVersion,
   type DocumentRequestScope,
   type DocumentFormResource,
+  type DocumentIdentifier,
 } from '../../../../contracts/processDocuments';
 import type { FormDocumentBatch, ProcessDocumentDto } from '../../../entities/process-document';
 
@@ -43,6 +44,20 @@ export interface FormDocumentRemoval {
   ancestors: string[];
 }
 
+export interface StagedDocumentBatch extends FormDocumentBatch {
+  folderId?: DocumentIdentifier | null;
+  ancestors: string[];
+}
+
+export function formRemovalHeader(collection: DocumentFormResource, id: string, removals: FormDocumentRemoval[]) {
+  const scoped = collection !== 'contracts' && collection !== 'permit_documents';
+  return [
+    collection,
+    id,
+    ...removals.map(({ key, deletionVersion }) => (scoped ? key + ':' + deletionVersion : key)),
+  ].join(',');
+}
+
 export function prepareFormRemoval(
   collection: DocumentFormResource,
   id: string,
@@ -58,11 +73,10 @@ export function prepareFormRemoval(
   }
   const removals = previous.filter(({ key, ancestors }) => key !== removal.key && !ancestors.includes(removal.key));
   removals.push(removal);
-  const entries = removals.map(({ key, deletionVersion }) => (scoped ? key + ':' + deletionVersion : key));
-  const header = [collection, id, ...entries].join(',');
+  const header = formRemovalHeader(collection, id, removals);
   // Все части заголовка состоят из ASCII. Учитываем также имя, разделитель и перевод строки.
   const headerSize = (FORM_DOCUMENT_REMOVALS_HEADER + ': ' + header + '\r\n').length;
-  if (entries.length > MAX_DOCUMENT_UPLOAD_ENTRIES || headerSize > 8 * 1024) {
+  if (removals.length > MAX_DOCUMENT_UPLOAD_ENTRIES || headerSize > 8 * 1024) {
     throw new Error('Выбрано слишком много файлов и папок. Сохраните форму и продолжите удаление.');
   }
   return { removals, header };
@@ -128,33 +142,68 @@ export function draftFileRow(file: FormDocumentBatch['files'][number], name = fi
 
 const creationFolders = ['Декларанты', 'Менеджеры'] as const;
 
-export function draftFolderContents(batches: FormDocumentBatch[], folder: string | null, shipmentDraft: boolean) {
-  const prefix = folder ? `${folder}/` : '';
-  const breadcrumbs =
-    folder?.split('/').map((title, index, parts) => ({
-      id: parts.slice(0, index + 1).join('/'),
-      title,
-    })) ?? [];
-  const sizes = new Map<string, number>();
-  const folderNames = new Set<string>(shipmentDraft && folder === null ? creationFolders : []);
+export function draftFolderContents(
+  batches: StagedDocumentBatch[],
+  ancestors: string[],
+  path: string[],
+  shipmentDraft: boolean,
+) {
+  const folders = new Map<string, { title: string; file_size: number; drafts: number }>();
+  const addFolder = (title: string, size?: number) => {
+    const folder = folders.get(title) ?? { title, file_size: 0, drafts: 0 };
+    if (size !== undefined) {
+      folder.drafts++;
+      folder.file_size += size;
+    }
+    folders.set(title, folder);
+  };
+  if (shipmentDraft && !path.length) creationFolders.forEach((name) => addFolder(name));
   const files = batches.flatMap((batch) => {
-    for (const path of batch.emptyFolders ?? []) {
-      if (path.startsWith(prefix) && path.length > prefix.length)
-        folderNames.add(path.slice(prefix.length).split('/')[0]);
+    // У ТС и ДТ путь файла отсчитывается от целевой сохранённой папки, у вложений — от корня карточки.
+    const index = batch.folderId == null ? -1 : ancestors.indexOf('folder:' + batch.folderId);
+    if (batch.folderId != null && index < 0) return [];
+    const relative = index === -1 ? path : path.slice(index + 1);
+    const prefix = relative.length ? relative.join('/') + '/' : '';
+    for (const name of batch.emptyFolders ?? []) {
+      if (name.startsWith(prefix) && name.length > prefix.length) addFolder(name.slice(prefix.length).split('/')[0], 0);
     }
     return batch.files.flatMap((file) => {
       if (!file.name.startsWith(prefix)) return [];
       const name = file.name.slice(prefix.length);
       const slash = name.indexOf('/');
       if (slash !== -1) {
-        const child = name.slice(0, slash);
-        folderNames.add(child);
-        sizes.set(child, (sizes.get(child) ?? 0) + file.size);
+        addFolder(name.slice(0, slash), file.size);
         return [];
       }
       return [draftFileRow(file, name)];
     });
   });
-  const folders = [...folderNames].map((title) => ({ id: prefix + title, title, file_size: sizes.get(title) ?? 0 }));
-  return { files, folders, breadcrumbs };
+  return { files, folders };
+}
+
+export function draftSummary(batches: StagedDocumentBatch[], removals: FormDocumentRemoval[]) {
+  const addedFiles = batches.reduce((count, batch) => count + batch.files.length, 0);
+  const addedFolders = batches.reduce((count, batch) => count + (batch.emptyFolders?.length ?? 0), 0);
+  const deletedFolders = removals.filter(({ key }) => key.startsWith('folder:')).length;
+  const changes = (files: number, folders: number, one: string, many: string) => {
+    if (!files && !folders) return '';
+    const message = files + folders === 1 ? one : many;
+    const objects = [
+      files ? `${files} ${plural(files, 'файл', 'файла', 'файлов')}` : '',
+      folders ? `${folders} ${plural(folders, 'папка', 'папки', 'папок')}` : '',
+    ];
+    return message + ' ' + objects.filter(Boolean).join(' и ');
+  };
+  return [
+    changes(addedFiles, addedFolders, 'добавится', 'добавятся'),
+    changes(removals.length - deletedFolders, deletedFolders, 'удалится', 'удалятся'),
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+function plural(count: number, one: string, few: string, many: string) {
+  const last = count % 10;
+  if (count % 100 >= 11 && count % 100 <= 14) return many;
+  return last === 1 ? one : last >= 2 && last <= 4 ? few : many;
 }

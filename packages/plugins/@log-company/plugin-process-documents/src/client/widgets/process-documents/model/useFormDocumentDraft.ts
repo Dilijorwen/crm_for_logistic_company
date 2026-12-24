@@ -26,6 +26,7 @@ import {
 } from '../../../entities/process-document';
 import {
   draftLocation,
+  formRemovalHeader,
   formRecordId,
   prepareFormRemoval,
   catalogAttachmentsChanged,
@@ -33,6 +34,7 @@ import {
   type DocumentFormBinding,
   type FormDocumentRemoval,
   type FormDocumentSource,
+  type StagedDocumentBatch,
 } from './formDocumentDraft';
 import type { UploadSelection } from './uploadSelection';
 import { useDocumentAccess } from './useDocumentAccess';
@@ -70,7 +72,7 @@ function clearRemovals(session: DraftSession) {
 
 interface DraftSession {
   removals: FormDocumentRemoval[];
-  batches: FormDocumentBatch[];
+  batches: StagedDocumentBatch[];
   binding?: DocumentFormBinding;
   unbind?: () => void;
   mounted: boolean;
@@ -86,14 +88,14 @@ function updateHeader(session: DraftSession, pending = false) {
   else resource.removeRequestHeader(FORM_DOCUMENT_DRAFT_HEADER);
 }
 
-export function useFormDocumentDraft(source: FormDocumentSource, folder: string | null) {
+export function useFormDocumentDraft(source: FormDocumentSource) {
   const { resource: collection, findForm, shipmentDraft } = source;
   const client = useAPIClient();
   const api = useMemo(() => new FormDocumentDraftsApi(client), [client]);
   const access = useDraftAccess(source, api);
   const [pendingRemovals, setRemovals] = useState<FormDocumentRemoval[]>([]);
   const removals = pendingRemovals.map(({ key }) => key);
-  const [batches, setBatches] = useState<FormDocumentBatch[]>([]);
+  const [batches, setBatches] = useState<StagedDocumentBatch[]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -167,7 +169,7 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
   }
 
   async function updateDraft(
-    change: (previous: FormDocumentBatch[], active: () => boolean) => Promise<FormDocumentBatch[]>,
+    change: (previous: StagedDocumentBatch[], active: () => boolean) => Promise<StagedDocumentBatch[]>,
   ) {
     const current = session.current;
     if (!current.mounted) return;
@@ -205,7 +207,8 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
   async function stage(
     select: () => Promise<UploadSelection>,
     folderId?: DocumentIdentifier | null,
-    targetPath = folder,
+    targetPath: string | null = null,
+    ancestors: string[] = [],
   ) {
     if (session.current.busy || !session.current.mounted || !access.canStage || (shipmentDraft && targetPath === null))
       return;
@@ -226,7 +229,7 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
       await updateDraft(async (previous, active) => {
         const { files, emptyFolders } = await select();
         if (!active()) return previous;
-        const prefix = access.isCreatingDocuments && targetPath ? `${targetPath}/` : '';
+        const prefix = targetPath ? `${targetPath}/` : '';
         const folders = supportsFormFolderUploads(resource) ? emptyFolders?.map((name) => prefix + name) : undefined;
         if (!files.length && !folders?.length) throw new Error('В выбранной папке нет файлов.');
         const batch = await api.stage(
@@ -236,7 +239,7 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
           folders,
           access.companyId,
         );
-        return [...previous, batch];
+        return [...previous, { ...batch, folderId, ancestors }];
       });
     } catch (reason) {
       setError(getDocumentErrorText(reason, 'Не удалось добавить файлы.'));
@@ -281,6 +284,21 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
     setRemovals(next.removals);
   }
 
+  function undoRemoval(key: string) {
+    const current = session.current;
+    const id = formRecordId(current.binding);
+    if (!current.mounted || !current.binding || !id) return;
+    const rest = current.removals.filter((entry) => entry.key !== key);
+    if (rest.length === current.removals.length) return;
+    if (rest.length) {
+      current.binding.resource.addRequestHeader(FORM_DOCUMENT_REMOVALS_HEADER, formRemovalHeader(collection, id, rest));
+      current.removals = rest;
+    } else {
+      clearRemovals(current);
+    }
+    setRemovals(current.removals);
+  }
+
   function cancelRemovals() {
     if (!session.current.removals.length) return;
     clearRemovals(session.current);
@@ -305,7 +323,9 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
       const batch = previous.find(({ files }) => files.some(({ id }) => id === fileId));
       if (!batch) return previous;
       const next = await api.editFile(batch.token, String(fileId), title);
-      return previous.flatMap((item) => (item === batch ? (next ? [next] : []) : [item]));
+      return previous.flatMap((item) =>
+        item === batch ? (next ? [{ ...next, folderId: item.folderId, ancestors: item.ancestors }] : []) : [item],
+      );
     });
   }
 
@@ -313,6 +333,8 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
     ...access,
     batches,
     removals,
+    pendingRemovals,
+    undoRemoval,
     stageRemoval,
     cancelRemovals,
     busy,

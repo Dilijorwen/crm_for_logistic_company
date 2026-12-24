@@ -106,8 +106,10 @@ describe('Документы в карточке разрешения', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Сертификаты' }));
     fireEvent.click(screen.getByRole('button', { name: '2026' }));
     expect(screen.getByRole('button', { name: 'Сертификат.pdf' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '..' }));
-    expect(screen.getByRole('button', { name: '2026' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Старый.pdf' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '2026' }));
+    expect(screen.queryByRole('button', { name: 'Сертификат.pdf' })).toBeNull();
+    expect(screen.getByRole('button', { name: '2026' })).toHaveAttribute('aria-expanded', 'false');
     request.mockResolvedValueOnce({
       data: {
         filename: '2026.zip',
@@ -123,6 +125,69 @@ describe('Документы в карточке разрешения', () => {
         data: { path: ['permit:7', 'name:Сертификаты', 'name:2026'] },
       }),
     );
+  });
+
+  it('объединяет черновик с папкой разрешения по относительному пути без ID папки', async () => {
+    const binding = {
+      resource: {
+        isNewRecord: false,
+        getMeta: () => undefined,
+        getFilterByTk: () => 7,
+        getResourceName: () => 'permit_documents',
+        on: vi.fn(),
+        off: vi.fn(),
+        addRequestHeader: vi.fn(),
+        removeRequestHeader: vi.fn(),
+      },
+      model: { emitter: { on: vi.fn(), off: vi.fn() } },
+    } as unknown as DocumentFormBinding;
+    get.mockResolvedValue({
+      data: {
+        data: {
+          documents: [
+            { id: '12', title: 'Старый.pdf', size: 1024, meta: { logCompanyDocumentFolders: ['Приложения', '2026'] } },
+          ],
+        },
+        meta: { allowedActions: { update: ['7'] } },
+      },
+    });
+    render(
+      <FormFolderUpload resource="permit_documents" findForm={() => binding}>
+        <RecordAttachments
+          collection="permit_documents"
+          recordId={7}
+          dataSourceKey="main"
+          fields={fields}
+          canUpdateField={canUpdateField}
+        />
+      </FormFolderUpload>,
+    );
+    const folder = await screen.findByRole('button', { name: 'Приложения' });
+    fireEvent.click(folder);
+    const year = screen.getByRole('button', { name: '2026' });
+    request.mockResolvedValueOnce({
+      data: { data: { token: 'batch', files: [{ id: 'new', name: 'Приложения/2026/Новый.pdf', size: 2048 }] } },
+    });
+    fireEvent.drop(year, { dataTransfer: { items: [], types: ['Files'], files: [new File(['test'], 'Новый.pdf')] } });
+    await waitFor(() => expect(screen.getByText('+1')).toBeVisible());
+    const staged = request.mock.calls.find(([config]) => config.url === 'processDocumentDrafts:stage')?.[0];
+    expect(staged.params).toEqual({ resource: 'permit_documents', recordId: '7' });
+    expect(JSON.parse(staged.data.get('filePaths'))).toEqual(['Приложения/2026/Новый.pdf']);
+    expect(screen.queryByText('Новый.pdf')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Приложения' })).toHaveLength(1);
+    fireEvent.click(year);
+    expect(screen.getByText('Старый.pdf')).toBeVisible();
+    expect(screen.getByText('Новый.pdf')).toBeVisible();
+    expect(screen.getByText('Черновик')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Действия: Старый.pdf' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Удалить' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Удалить файл «Старый.pdf»?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Удалить' }));
+    expect(await screen.findByText('При сохранении добавится 1 файл, удалится 1 файл')).toBeVisible();
+    fireEvent.click(folder);
+    expect(screen.getByText('−1')).toBeVisible();
+    expect(screen.getByText('+1')).toBeVisible();
+    expect(screen.queryByText('Новый.pdf')).toBeNull();
   });
 
   it.each(['permit_documents', 'contracts'] as const)(
@@ -182,11 +247,18 @@ describe('Документы в карточке разрешения', () => {
         const confirmation = await screen.findByRole('dialog', { name: 'Удалить файл «test.xlsx»?' });
         expect(confirmation).toHaveTextContent('только после сохранения');
         fireEvent.click(within(confirmation).getByRole('button', { name: 'Удалить' }));
-        await waitFor(() => expect(form.queryByText('test.xlsx')).toBeNull());
+        expect(await form.findByText('К удалению')).toBeVisible();
+        expect(form.getByText('test.xlsx')).toBeVisible();
+        expect(form.getByText('При сохранении удалится 1 файл')).toBeVisible();
+        expect(form.queryByRole('button', { name: 'Действия: test.xlsx' })).toBeNull();
         expect(view.getByRole('button', { name: 'test.xlsx' })).toBeVisible();
         expect(headers.get(FORM_DOCUMENT_REMOVALS_HEADER)).toBe(collection + ',7,documents:12');
         expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:deleteAttachment' }));
       }
+      await markForDeletion();
+      fireEvent.click(form.getByRole('button', { name: 'Вернуть' }));
+      expect(headers.has(FORM_DOCUMENT_REMOVALS_HEADER)).toBe(false);
+      expect(form.queryByText('К удалению')).toBeNull();
       await markForDeletion();
       act(() => reset());
       expect(headers.has(FORM_DOCUMENT_REMOVALS_HEADER)).toBe(false);

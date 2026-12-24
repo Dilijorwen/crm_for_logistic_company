@@ -11,7 +11,6 @@ import React, { useMemo, useState } from 'react';
 import {
   AppstoreOutlined,
   BankOutlined,
-  FileOutlined,
   FolderOpenOutlined,
   FolderOutlined,
   UnorderedListOutlined,
@@ -24,6 +23,7 @@ import {
   type CatalogNode,
   type CatalogSearchHit,
 } from '../../../../contracts/documentCatalog';
+import { DocumentFileIcon } from './DocumentTreeRow';
 import { formatSize } from '../model/uploadSelection';
 import {
   CompanyDownloadButton,
@@ -33,7 +33,7 @@ import {
 } from './DocumentActionsButton';
 
 export function CompanyStatus({ company }: { company: CatalogItem }) {
-  return company.isActive === false ? <Tag>Неактивная</Tag> : <Tag color="success">Активная</Tag>;
+  return company.isActive === false ? <Tag>Неактивная</Tag> : null;
 }
 
 export function archiveHitPath(file: CatalogSearchHit) {
@@ -41,6 +41,61 @@ export function archiveHitPath(file: CatalogSearchHit) {
   const root = file.nodes[0];
   if (root?.type === 'corporate' && root.companyArea === 'company') keys[0] = 'company:' + root.company.id;
   return [...keys, ...file.folders.map(({ id }) => 'folder:' + id)];
+}
+
+function SearchPath({
+  file,
+  company,
+  grid,
+  openFolder,
+}: {
+  file: CatalogSearchHit;
+  company?: CatalogItem;
+  grid: boolean;
+  openFolder: (file: CatalogSearchHit) => void;
+}) {
+  const { nodes, folders } = file;
+  const titles = [...nodes.map(catalogNodeTitle), ...folders.map(({ title }) => title)];
+  // У найденной папки последнее имя уже вынесено в столбец «Название».
+  if (file.target.kind === 'folder') titles.pop();
+  if (grid && !titles.length) return null;
+
+  function visit(depth: number) {
+    if (depth === nodes.length + folders.length) return openFolder(file);
+    openFolder({
+      ...file,
+      nodes: depth ? nodes.slice(0, depth) : [{ type: 'catalog' }],
+      folders: folders.slice(0, Math.max(0, depth - nodes.length)),
+      target: { kind: 'folder' },
+    });
+  }
+
+  const parts = titles.map((title, index) => ({ title, depth: index + 1 }));
+  if (grid) {
+    parts.shift();
+    if (!parts.length) parts.push({ title: 'Главная', depth: 1 });
+  } else if (company) {
+    parts.unshift({ title: 'Компании', depth: 0 });
+  }
+
+  return (
+    <div role="group" aria-label={`Путь к «${file.title}»`} className="company-hit-path">
+      {parts.map(({ title, depth }, index) => (
+        <span className="company-hit-segment" key={depth}>
+          {index > 0 && (
+            <span aria-hidden="true" className="company-hit-separator">
+              {' '}
+              /{' '}
+            </span>
+          )}
+          <button type="button" onClick={() => visit(depth)}>
+            {title}
+          </button>
+        </span>
+      ))}
+      {!grid && company && <CompanyStatus company={company} />}
+    </div>
+  );
 }
 
 function groupMatches(companies: CatalogItem[], results: CatalogSearchHit[], query: string) {
@@ -119,8 +174,6 @@ export function CompanySearchResults({
   function row(file: CatalogSearchHit, company?: CatalogItem) {
     const folder = file.target.kind === 'folder';
     const home = folder && file.id === 'company';
-    const path = [...file.nodes.slice(1).map(catalogNodeTitle), ...file.folders.map((item) => item.title)];
-    if (folder) path.pop();
     const download = folder
       ? openArchive && (() => openArchive(archiveHitPath(file)))
       : file.canDownload !== false && (() => downloadFile(file));
@@ -136,7 +189,11 @@ export function CompanySearchResults({
       ],
     };
     return (
-      <Dropdown key={[company?.id ?? 'ved', file.target.kind, file.id].join('/')} menu={menu} trigger={['contextMenu']}>
+      <Dropdown
+        key={JSON.stringify([archiveHitPath(file), file.target.kind, file.id])}
+        menu={menu}
+        trigger={['contextMenu']}
+      >
         <div className="company-hit">
           <div>
             <Button
@@ -149,25 +206,15 @@ export function CompanySearchResults({
                 ) : folder ? (
                   <FolderOutlined aria-hidden="true" />
                 ) : (
-                  <FileOutlined aria-hidden="true" />
+                  <DocumentFileIcon title={file.title} />
                 )
               }
               onClick={() => previewFile(file)}
             >
               {file.title}
             </Button>
-            {!home && (
-              <Button type="link" className="company-hit-path" onClick={() => openFolder(file)}>
-                {path.join(' / ') || 'Главная'}
-              </Button>
-            )}
           </div>
-          {!grid && (
-            <div className="company-hit-owner">
-              <span>{company?.title ?? 'ВЭД'}</span>
-              {company && <CompanyStatus company={company} />}
-            </div>
-          )}
+          <SearchPath file={file} company={company} grid={grid} openFolder={openFolder} />
           <Typography.Text type="secondary">
             {file.file_size == null ? '—' : formatSize(file.file_size)}
           </Typography.Text>
@@ -262,8 +309,8 @@ export function CompanySearchResults({
       ) : (
         <div className="company-hit-list">
           <div className="company-hit company-hit-heading">
-            <span>Название и путь</span>
-            <span>Раздел или компания</span>
+            <span>Название</span>
+            <span>Полный путь</span>
             <span>Размер</span>
           </div>
           {ved.map((file) => row(file))}

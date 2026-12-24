@@ -29,14 +29,25 @@ export function ScopedDocumentAlerts({
   reportChange?: () => void;
 }) {
   const [checkingId, setCheckingId] = useState<string>();
-  const { listing, cargo, isVirtual } = navigation;
+  const { listing, cargo } = navigation;
   const { error, loading, storageIssue, unavailableFiles, load } = listing;
   return (
     <>
       {cargo.error && (
         <Alert type="warning" message={cargo.error} action={<Button onClick={cargo.retry}>Повторить</Button>} />
       )}
-      {error ? <Alert type="warning" showIcon message={error} /> : null}
+      {error ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={error}
+          action={
+            <Button loading={loading} onClick={load}>
+              Повторить
+            </Button>
+          }
+        />
+      ) : null}
       {!error && storageIssue && (
         <Alert
           type="warning"
@@ -49,7 +60,7 @@ export function ScopedDocumentAlerts({
           }
         />
       )}
-      {!error && !isVirtual && !!unavailableFiles?.length && (
+      {!error && !!unavailableFiles?.length && (
         <Alert
           type="warning"
           showIcon

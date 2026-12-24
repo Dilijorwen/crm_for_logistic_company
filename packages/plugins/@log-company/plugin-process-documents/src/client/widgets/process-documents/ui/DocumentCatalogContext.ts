@@ -8,13 +8,7 @@
  */
 
 import { createContext } from 'react';
-
-export interface CatalogFolderLocation {
-  id?: string;
-  isVirtual: boolean;
-  isCargoOrder?: boolean;
-  breadcrumbs: readonly { title: string; open(): void }[];
-}
+import type { CatalogFolder } from '../../../../contracts/documentCatalog';
 
 export const DocumentCatalogContext = createContext<{
   path: readonly string[];
@@ -23,8 +17,10 @@ export const DocumentCatalogContext = createContext<{
   manageAccess: boolean;
   onDocumentsChanged?: () => void;
   onAccessChanged?: () => void;
-  initialFolderId?: string;
-  onFolderLocationChange?: (location: CatalogFolderLocation) => void;
+  filesRevision?: number;
+  initialNodeKey?: string;
+  initialRowId?: string;
+  initialGroups?: CatalogFolder[];
+  initialFolderIds?: readonly string[];
   toolbarTarget?: HTMLElement | null;
-  onCompanyFolderLocationChange: (atRoot: boolean) => void;
 } | null>(null);

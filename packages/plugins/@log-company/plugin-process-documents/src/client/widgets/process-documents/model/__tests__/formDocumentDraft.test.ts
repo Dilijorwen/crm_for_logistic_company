@@ -9,9 +9,45 @@
 
 import { describe, expect, it } from 'vitest';
 import { FORM_DOCUMENT_REMOVALS_HEADER } from '../../../../../contracts/processDocuments';
-import { prepareFormRemoval } from '../formDocumentDraft';
+import { draftFolderContents, draftSummary, prepareFormRemoval } from '../formDocumentDraft';
 
 const deletionVersion = 'a'.repeat(64);
+
+describe('Файлы черновика в дереве', () => {
+  const branch = {
+    token: 'nested',
+    folderId: 7,
+    ancestors: ['folder:2', 'folder:7'],
+    files: [
+      { id: '1', name: 'Инвойс.pdf', size: 1200 },
+      { id: '2', name: '2026/Акт.pdf', size: 62 },
+    ],
+  };
+  const root = {
+    token: 'root',
+    ancestors: [],
+    files: [{ id: '3', name: 'А/Б/2026/Скан.pdf', size: 42 }],
+    emptyFolders: ['А/Б/Письма'],
+  };
+  it('показывает файл в его папке и объединяет вложения разных загрузок по пути', () => {
+    const staged = [branch, root];
+    expect(draftFolderContents(staged, [], [], false).files).toEqual([]);
+    const folder = draftFolderContents(staged, branch.ancestors, ['А', 'Б'], false);
+    expect(folder.files.map(({ title }) => title)).toEqual(['Инвойс.pdf']);
+    expect(folder.folders.get('2026')).toMatchObject({ drafts: 2, file_size: 104 });
+    expect(folder.folders.get('Письма')).toMatchObject({ drafts: 1, file_size: 0 });
+    expect(
+      draftFolderContents(staged, branch.ancestors, ['А', 'Б', '2026'], false).files.map(({ title }) => title),
+    ).toEqual(['Акт.pdf', 'Скан.pdf']);
+    expect(draftFolderContents([branch], ['folder:3', 'folder:8'], ['В', 'Б'], false).files).toEqual([]);
+  });
+  it('учитывает пустые каталоги отдельно от файлов и корректно показывает отложенное удаление', () => {
+    expect(draftSummary([branch, root], [{ key: 'folder:8', ancestors: [] }])).toBe(
+      'добавятся 3 файла и 1 папка, удалится 1 папка',
+    );
+    expect(draftSummary([], [])).toBe('');
+  });
+});
 
 describe('Отложенное удаление документов', () => {
   it.each([undefined, '', 'b'.repeat(63), 'C'.repeat(64), '1'.repeat(65), 'd'.repeat(64) + ',file:2'])(

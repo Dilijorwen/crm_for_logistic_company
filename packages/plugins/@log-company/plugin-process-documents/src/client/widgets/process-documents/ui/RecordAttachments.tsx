@@ -16,11 +16,11 @@ import {
   isDocumentAccessDenied,
   recordAttachmentTarget,
 } from '../../../entities/process-document';
-import type { CatalogId, RecordAttachment, RecordAttachmentField } from '../../../entities/process-document';
+import type { RecordAttachment, RecordAttachmentField } from '../../../entities/process-document';
 import { openDocumentTab, DocumentPreviewDialog, downloadWithFeedback } from './DocumentPreviewDialog';
 import { useDocumentArchive } from './DocumentArchiveDialog';
 import { DocumentsList, FormDocumentListContext } from './DocumentsList';
-import { blockClass, useDocumentsTheme } from './styles';
+import { DocumentBrowser } from './DocumentBrowser';
 import { recordAttachmentsChangedEvent } from '../model/formDocumentDraft';
 
 export { permitAttachmentsChangedEvent } from '../model/formDocumentDraft';
@@ -71,7 +71,6 @@ function AttachmentFieldDocuments({
 }: Omit<RecordAttachmentsProps, 'fields'> & { field: RecordAttachmentField }) {
   const client = useAPIClient();
   const archive = useDocumentArchive();
-  const themeStyle = useDocumentsTheme();
   const { name, multiple } = field;
   const api = useMemo(
     () => new RecordAttachmentsApi(client, collection, recordId, name, multiple, dataSourceKey),
@@ -88,7 +87,6 @@ function AttachmentFieldDocuments({
   const [revision, setRevision] = useState(0);
   const [preview, setPreview] = useState<RecordAttachment>();
   const [deleting, setDeleting] = useState<RecordAttachment>();
-  const [folderId, setFolderId] = useState<string | null>(null);
   const changeEvent =
     dataSourceKey === 'main' && (collection === 'permit_documents' || collection === 'contracts')
       ? recordAttachmentsChangedEvent(collection, recordId)
@@ -139,7 +137,14 @@ function AttachmentFieldDocuments({
   function deleteFile() {
     if (!deleting || !result?.canDelete || !draft?.stageRemoval) return;
     try {
-      draft.stageRemoval(collection, recordId, name, deleting.id);
+      draft.stageRemoval(
+        collection,
+        recordId,
+        name,
+        deleting.id,
+        undefined,
+        attachmentFolderKeys(deleting.folders ?? []),
+      );
       setDeleting(undefined);
     } catch (error) {
       message.error(getDocumentErrorText(error, 'Не удалось добавить удаление в черновик.'));
@@ -174,70 +179,73 @@ function AttachmentFieldDocuments({
   if (!result) return <Spin aria-label="Загрузка документов" />;
   if (result.hidden) return null;
 
-  const directory = folderId?.split('/') ?? [];
-  const folders = new Set<string>();
-  const files = result.files.filter((file) => {
-    if (draft?.removals?.includes(name + ':' + file.id)) return false;
-    const path = file.folders ?? [];
-    if (!directory.every((name, index) => name === path[index])) return false;
-    if (path.length === directory.length) return true;
-    folders.add(path[directory.length]);
-    return false;
-  });
-  const folderNavigation =
-    folderId || folders.size
-      ? {
-          folderId,
-          folders: [...folders]
-            .sort((left, right) => left.localeCompare(right, 'ru'))
-            .map((title) => ({
-              id: [...directory, title].join('/'),
-              title,
-            })),
-          breadcrumbs: directory.map((title, index) => ({ id: directory.slice(0, index + 1).join('/'), title })),
-          downloadFolder: (folder: { id: CatalogId }) =>
-            archive.open([
-              'permit:' + recordId,
-              ...String(folder.id)
-                .split('/')
-                .map((part) => 'name:' + part),
-            ]),
-          setFolderId: (id: CatalogId | null) => setFolderId(id === null ? null : String(id)),
-        }
-      : undefined;
-
-  return (
-    <div className={blockClass} style={themeStyle}>
-      <div className="process-documents-shell">
-        {archive.dialog}
+  const visible = result;
+  function renderFolder(directory: string[]): React.ReactNode {
+    const folderId = directory.join('/') || null;
+    const sizes = new Map<string, number>();
+    const files = visible.files.filter((file) => {
+      const path = file.folders ?? [];
+      if (!directory.every((part, index) => part === path[index])) return false;
+      if (path.length === directory.length) return true;
+      const title = path[directory.length];
+      sizes.set(title, (sizes.get(title) ?? 0) + (file.file_size ?? 0));
+      return false;
+    });
+    const folders = [...sizes]
+      .sort(([left], [right]) => left.localeCompare(right, 'ru'))
+      .map(([title, file_size]) => ({
+        id: [...directory, title].join('/'),
+        title,
+        file_size,
+      }));
+    const context = draft?.atFolder?.(folderId, attachmentFolderKeys(directory), directory, folders) ?? draft;
+    return (
+      <FormDocumentListContext.Provider value={context && { ...context, removalField: name }}>
         <DocumentsList<RecordAttachment>
           files={files}
-          allowDraftDrop={result.canUpload}
-          extraFolders={extraFolders}
-          folderNavigation={folderNavigation}
+          allowDraftDrop={visible.canUpload}
+          draftFolderId={folderId}
+          extraFolders={!folderId ? extraFolders : undefined}
+          folderNavigation={{
+            folderId,
+            folders,
+            breadcrumbs: directory.map((title, index) => ({ id: directory.slice(0, index + 1).join('/'), title })),
+            renderChildren: ({ title }) => renderFolder([...directory, title]),
+            downloadFolder: ({ title }) =>
+              archive.open(['permit:' + recordId, ...[...directory, title].map((part) => 'name:' + part)]),
+          }}
           previewFile={(file) => {
             if (!openDocumentTab(target(file))) setPreview(file);
           }}
-          showParentRow
           emptyDescription="Документов пока нет"
           downloadFile={downloadFile}
-          deleteFile={result.canDelete && draft?.stageRemoval ? setDeleting : undefined}
+          deleteFile={visible.canDelete && draft?.stageRemoval ? setDeleting : undefined}
         />
-        {deleting && (
-          <Modal
-            open
-            title={`Удалить файл «${deleting.title}»?`}
-            okText="Удалить"
-            okButtonProps={{ danger: true, disabled: !draft?.stageRemoval }}
-            cancelText="Отмена"
-            onCancel={() => setDeleting(undefined)}
-            onOk={deleteFile}
-          >
-            Файл будет удалён только после сохранения карточки. Если отменить изменения, файл останется.
-          </Modal>
-        )}
-        {previewTarget && <DocumentPreviewDialog file={previewTarget} onClose={() => setPreview(undefined)} />}
-      </div>
-    </div>
+      </FormDocumentListContext.Provider>
+    );
+  }
+  return (
+    <DocumentBrowser title="Документы">
+      {archive.dialog}
+      {renderFolder([])}
+      {deleting && (
+        <Modal
+          open
+          title={`Удалить файл «${deleting.title}»?`}
+          okText="Удалить"
+          okButtonProps={{ danger: true, disabled: !draft?.stageRemoval }}
+          cancelText="Отмена"
+          onCancel={() => setDeleting(undefined)}
+          onOk={deleteFile}
+        >
+          Файл будет удалён только после сохранения карточки. Если отменить изменения, файл останется.
+        </Modal>
+      )}
+      {previewTarget && <DocumentPreviewDialog file={previewTarget} onClose={() => setPreview(undefined)} />}
+    </DocumentBrowser>
   );
+}
+
+function attachmentFolderKeys(path: string[]) {
+  return path.map((_, index) => 'folder:' + path.slice(0, index + 1).join('/'));
 }

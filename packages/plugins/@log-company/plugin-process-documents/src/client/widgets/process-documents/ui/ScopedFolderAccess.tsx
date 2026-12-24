@@ -10,6 +10,7 @@
 import React, { useContext } from 'react';
 import {
   companyRequestFolderTypes,
+  type CompanyRequestFolderName,
   type DocumentFolderDto,
   type DocumentRequestScope,
 } from '../../../../contracts/processDocuments';
@@ -23,21 +24,24 @@ export function ScopedFolderAccess({
   requestScope,
   navigation,
   accessFolder,
+  virtualParents = [],
+  onChanged,
   onClose,
 }: {
   api: ProcessDocumentsApi;
   requestScope: DocumentRequestScope | null;
   navigation: ScopedFolderNavigation;
   accessFolder: DocumentFolderDto;
+  virtualParents?: CompanyRequestFolderName[];
+  onChanged: () => void;
   onClose: () => void;
 }) {
   const catalog = useContext(DocumentCatalogContext);
-  const reportChange = catalog?.onDocumentsChanged;
-  const { listing, rootLabel, folderBreadcrumbs, emptyTrail, openFolder, isCargoOrder } = navigation;
-  const { breadcrumbs, folderId, load } = listing;
+  const { listing, path } = navigation;
+  const { folderId, load } = listing;
   const accessPath = [
-    ...(catalog?.path ?? [rootLabel]),
-    ...(isCargoOrder ? folderBreadcrumbs : breadcrumbs).map(({ title }) => title),
+    ...path,
+    ...virtualParents,
     ...(String(accessFolder.id) === String(folderId) ? [] : [accessFolder.title]),
   ].join(' / ');
   return (
@@ -45,7 +49,7 @@ export function ScopedFolderAccess({
       scope={requestScope ?? undefined}
       onPatternSaved={async () => {
         catalog?.onAccessChanged?.();
-        reportChange?.();
+        onChanged();
         await load();
       }}
       folder={accessFolder}
@@ -56,18 +60,15 @@ export function ScopedFolderAccess({
       onClose={onClose}
       onSave={async (grants) => {
         if (requestScope && accessFolder.id === `virtual-folder:${companyRequestFolderTypes.our_companies}`) {
-          const parent = await api.ensureRequestFolder(requestScope, folderId, emptyTrail);
+          const parent = await api.ensureRequestFolder(requestScope, folderId, virtualParents);
           const id = await api.ensureRequestFolder(requestScope, parent, [companyRequestFolderTypes.our_companies]);
           if (id === null) throw new Error('Папка не найдена.');
           await api.setFolderAccess(id, grants, null);
-          reportChange?.();
-          if (emptyTrail.length) openFolder(parent);
-          else await load();
         } else {
           await api.setFolderAccess(accessFolder.id, grants, accessFolder.grants ?? null);
-          reportChange?.();
-          await load();
         }
+        onChanged();
+        await load();
         catalog?.onAccessChanged?.();
         onClose();
       }}

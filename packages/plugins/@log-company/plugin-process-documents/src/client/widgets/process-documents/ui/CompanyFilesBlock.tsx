@@ -10,8 +10,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAPIClient } from '@nocobase/client';
 import { useDocumentAccess } from '../model/useDocumentAccess';
-import { Alert, Button, Modal, Space, Spin, Typography, message } from 'antd';
-import { ArrowLeftOutlined, FolderOutlined, LockOutlined } from '@ant-design/icons';
+import { Alert, Button, Modal, Spin, Typography, message } from 'antd';
+import { FolderOutlined, LockOutlined } from '@ant-design/icons';
 import {
   DocumentsCatalogApi,
   ProcessDocumentsApi,
@@ -33,7 +33,7 @@ import type { DocumentPreviewTarget } from './DocumentPreviewDialog';
 import { CompanyFileWindows, CompanyWindowContext } from './CompanyFileWindows';
 import type { ExtraDocumentFolder } from './DocumentsList';
 import { CatalogFileSearchResults, CatalogSearchInput } from './CatalogFileSearchResults';
-import { processTrail, useCatalogSearchNavigation } from '../model/useCatalogSearchNavigation';
+import { useCatalogSearchNavigation, type CatalogSearchLocation } from '../model/useCatalogSearchNavigation';
 import {
   catalogNodeKey,
   catalogNodeTitle as title,
@@ -43,12 +43,13 @@ import {
 import { catalogAttachmentsChanged } from '../model/formDocumentDraft';
 import { useFolderBack } from '../model/useFolderBack';
 import { DocumentCatalogContext } from './DocumentCatalogContext';
-import type { CatalogFolderLocation } from './DocumentCatalogContext';
 
 export type { CatalogNode } from '../../../../contracts/documentCatalog';
 
-function useCatalogFolderActions(open: (node: CatalogNode) => void) {
-  const { downloadFolder, sizes } = React.useContext(DocumentCatalogContext) ?? {};
+type RenderBranch = (node: CatalogNode) => React.ReactNode;
+
+function useCatalogFolderActions(renderBranch: RenderBranch) {
+  const { downloadFolder, sizes, initialNodeKey } = React.useContext(DocumentCatalogContext) ?? {};
   function permitSize(group: CatalogFolder): number {
     let bytes = 0;
     for (const id of group.attachments ?? []) bytes += sizes?.['permit:' + id] ?? 0;
@@ -66,16 +67,21 @@ function useCatalogFolderActions(open: (node: CatalogNode) => void) {
   function folder(node: CatalogNode) {
     return {
       file_size: size(node),
-      open: () => open(node),
+      children: renderBranch(node),
+      initiallyExpanded: catalogNodeKey(node) === initialNodeKey,
       download: downloadFolder && (() => downloadFolder(catalogNodeKey(node))),
     };
   }
   function rows(getNode: (item: CatalogItem) => CatalogNode | undefined) {
     return {
       folderSize: (item: CatalogItem) => size(getNode(item)),
-      open: (item: CatalogItem) => {
+      renderChildren: (item: CatalogItem) => {
         const node = getNode(item);
-        if (node) open(node);
+        return node && renderBranch(node);
+      },
+      initiallyExpanded: (item: CatalogItem) => {
+        const node = initialNodeKey && getNode(item);
+        return !!node && catalogNodeKey(node) === initialNodeKey;
       },
       download:
         downloadFolder &&
@@ -91,7 +97,7 @@ function useCatalogFolderActions(open: (node: CatalogNode) => void) {
 function Contents({
   node,
   api,
-  open,
+  renderBranch,
   readOnly,
   permissions,
   editSections,
@@ -101,13 +107,13 @@ function Contents({
   inProcess: boolean;
   node: CatalogNode;
   api: DocumentsCatalogApi;
-  open: (node: CatalogNode) => void;
+  renderBranch: RenderBranch;
   readOnly: boolean;
   permissions?: SectionPermissions;
   editOwner?: (scope: DocumentRequestScope, title: string) => void;
   editSections?: (company: CatalogItem, section?: DocumentSection) => void;
 }) {
-  const actions = useCatalogFolderActions(open);
+  const actions = useCatalogFolderActions(renderBranch);
   switch (node.type) {
     case 'catalog':
       return null;
@@ -117,7 +123,7 @@ function Contents({
           company={node.company}
           permissions={permissions}
           readOnly={readOnly}
-          open={open}
+          renderBranch={renderBranch}
           editSections={editSections}
         />
       ) : (
@@ -161,7 +167,7 @@ function Contents({
     case 'agreements':
       return <ContractAgreements company={node.company} contract={node.contract} readOnly={readOnly} />;
     case 'ved':
-      return <ProcessYears api={api} open={open} />;
+      return <ProcessYears api={api} renderBranch={renderBranch} />;
     case 'processGroup': {
       const nodes: CatalogNode[] = [
         ...(node.folder.children ?? []).map((folder) => ({ type: 'processGroup' as const, folder })),
@@ -187,7 +193,7 @@ function Contents({
       );
     }
     case 'customs':
-      return <StandardFolders api={api} company={node.company} kind="runs" open={open} />;
+      return <StandardFolders api={api} company={node.company} kind="runs" renderBranch={renderBranch} />;
     case 'unassigned':
       return (
         <DocumentsCatalogList
@@ -234,7 +240,7 @@ function Contents({
         />
       );
     case 'permits':
-      return <StandardFolders api={api} company={node.company} kind="permits" open={open} />;
+      return <StandardFolders api={api} company={node.company} kind="permits" renderBranch={renderBranch} />;
     case 'runGroup':
     case 'permitGroup':
       if (node.folder.attachments) {
@@ -272,17 +278,17 @@ function CompanyHome({
   company,
   permissions,
   readOnly,
-  open,
+  renderBranch,
   editSections,
 }: {
   company: CatalogItem;
   permissions: SectionPermissions;
   editSections?: (company: CatalogItem, section?: DocumentSection) => void;
   readOnly: boolean;
-  open: (node: CatalogNode) => void;
+  renderBranch: RenderBranch;
 }) {
   const scope = useMemo(() => ({ companyId: company.id, companyArea: 'company' as const }), [company.id]);
-  const actions = useCatalogFolderActions(open);
+  const actions = useCatalogFolderActions(renderBranch);
   const links = (['permits', 'contracts'] as const).filter((type) => permissions.sections[type]);
   const extraFolders = links.map((type) => {
     const node: CatalogNode = { type, company };
@@ -305,43 +311,52 @@ function CompanyHome({
     />
   ) : (
     <CatalogRows
-      rows={extraFolders.map((folder) => ({ ...folder, author: 'Система' }))}
+      rows={extraFolders.map(({ id, title }) => ({ id, title, author: 'Система' }))}
       editAccess={editSections && ((row) => extraFolders.find(({ id }) => id === row.id)?.editAccess?.())}
       {...actions.rows((row) => extraFolders.find(({ id }) => id === row.id)?.node)}
     />
   );
 }
 
-function ProcessYears({ api, open }: { api: DocumentsCatalogApi; open: (node: CatalogNode) => void }) {
-  const [folders, setFolders] = useState<CatalogFolder[]>();
+function useCatalogGroups(api: DocumentsCatalogApi, ...[kind, companyId]: Parameters<DocumentsCatalogApi['folders']>) {
+  const { initialGroups, filesRevision } = React.useContext(DocumentCatalogContext) ?? {};
+  const [folders, setFolders] = useState(initialGroups);
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
-  const actions = useCatalogFolderActions(open);
   useEffect(() => {
-    let current = true;
+    // Переход из поиска уже загрузил и проверил эту ветку.
+    if (initialGroups && !filesRevision && !attempt) return;
+    let active = true;
     setError(undefined);
-    api
-      .folders('processes')
-      .then((rows) => {
-        if (current) setFolders(rows);
+    const request = kind === 'processes' ? api.folders('processes') : api.folders(kind, companyId);
+    request
+      .then((result) => {
+        if (active) setFolders(result);
       })
       .catch((reason) => {
-        if (current) setError(getDocumentErrorText(reason, 'Не удалось открыть ВЭД.'));
+        if (active) setError(getDocumentErrorText(reason, 'Не удалось открыть папку.'));
       });
     return () => {
-      current = false;
+      active = false;
     };
-  }, [api, attempt]);
-  if (error)
-    return (
-      <Alert
-        showIcon
-        type="error"
-        message={error}
-        action={<Button onClick={() => setAttempt(attempt + 1)}>Повторить</Button>}
-      />
-    );
-  if (!folders) return <Spin size="small" />;
+  }, [api, kind, companyId, attempt, initialGroups, filesRevision]);
+  const status = error ? (
+    <Alert
+      showIcon
+      type="error"
+      message={error}
+      action={<Button onClick={() => setAttempt(attempt + 1)}>Повторить</Button>}
+    />
+  ) : !folders ? (
+    <Spin size="small" />
+  ) : null;
+  return { folders, status };
+}
+
+function ProcessYears({ api, renderBranch }: { api: DocumentsCatalogApi; renderBranch: RenderBranch }) {
+  const { folders, status } = useCatalogGroups(api, 'processes');
+  const actions = useCatalogFolderActions(renderBranch);
+  if (!folders || status) return status;
   return (
     <CatalogRows
       rows={folders.map(({ id, title }) => ({ id, title, author: 'Система' }))}
@@ -357,38 +372,16 @@ function StandardFolders({
   api,
   company,
   kind,
-  open,
+  renderBranch,
 }: {
   api: DocumentsCatalogApi;
   company: CatalogItem;
   kind: 'runs' | 'permits';
-  open: (node: CatalogNode) => void;
+  renderBranch: RenderBranch;
 }) {
-  const [folders, setFolders] = useState<CatalogFolder[]>();
-  const actions = useCatalogFolderActions(open);
-  const [error, setError] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
+  const { folders, status } = useCatalogGroups(api, kind, company.id);
+  const actions = useCatalogFolderActions(renderBranch);
   const permitsScope = useMemo(() => ({ companyId: company.id, companyArea: 'permits' as const }), [company.id]);
-  useEffect(() => {
-    let active = true;
-    setError(undefined);
-    api
-      .folders(kind, company.id)
-      .then((result) => {
-        if (active) setFolders(result);
-      })
-      .catch((reason) => {
-        if (active) setError(getDocumentErrorText(reason, 'Не удалось открыть папку.'));
-      });
-    return () => {
-      active = false;
-    };
-  }, [api, kind, company.id, attempt]);
-  const status = error ? (
-    <Alert type="error" message={error} action={<Button onClick={() => setAttempt(attempt + 1)}>Повторить</Button>} />
-  ) : !folders ? (
-    <Spin size="small" />
-  ) : null;
   if (kind === 'permits') {
     const extraFolders = (folders ?? []).map((folder) => ({
       id: folder.id,
@@ -526,16 +519,18 @@ export function CompanyFilesBlock({
   openInWindow?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const role = useAPIClient().auth?.role;
   if (!root) return <Alert showIcon type="info" message="Проверьте настройки блока или сохраните запись." />;
   const browser =
     root.type === 'catalog' ? (
       <CompanyFileWindows
+        key={role}
         readOnly={readOnly}
         renderVed={() => <CatalogBrowser root={{ type: 'ved' }} readOnly={readOnly} />}
         renderCompany={(company) => <CatalogBrowser root={{ type: 'company', company }} readOnly={readOnly} />}
       />
     ) : (
-      <CatalogBrowser key={JSON.stringify(root)} root={root} readOnly={readOnly} />
+      <CatalogBrowser key={JSON.stringify([role, root])} root={root} readOnly={readOnly} />
     );
   if (!openInWindow) return browser;
 
@@ -565,24 +560,18 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
   const panel = React.useContext(CompanyWindowContext);
   const archive = useDocumentArchive();
   const openArchive = panel?.openArchive ?? archive.open;
-  const [path, setPath] = useState<CatalogNode[]>(panel?.location?.path ?? [root]);
+  const [location, setLocation] = useState<CatalogSearchLocation | undefined>(panel?.location);
   const [editing, setEditing] = useState<{ company?: CatalogItem; section?: DocumentSection }>();
   const [ownerEditor, setOwnerEditor] = useState<{ scope: DocumentRequestScope; title: string }>();
-  const [companyAtRoot, setCompanyAtRoot] = useState(true);
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
   const [revision, setRevision] = useState(0);
   const [filesRevision, setFilesRevision] = useState(0);
   const [searchText, setSearchText] = useState('');
-  const [initialFolderId, setInitialFolderId] = useState<string | undefined>(panel?.location?.folderId);
-  const [locationChange, setLocationChange] = useState(0);
-  const [folder, setFolder] = useState<CatalogFolderLocation>();
   const navigation = useCatalogSearchNavigation(api, (text) => message.error(text));
   const showSearch = searchText.trim().length > 0;
-  const node = path[path.length - 1];
-  const companyId =
-    panel && root.type === 'company' ? root.company.id : node.type === 'company' ? node.company.id : undefined;
+  const companyId = root.type === 'company' ? root.company.id : undefined;
   const catalogCompanyId =
-    'company' in node && node.type !== 'run' && node.type !== 'corporate' ? node.company.id : undefined;
+    'company' in root && root.type !== 'run' && root.type !== 'corporate' ? root.company.id : undefined;
   const [sizes, setSizes] = useState<Record<string, number>>();
   useEffect(() => {
     setSizes(undefined);
@@ -599,9 +588,13 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
       });
     return () => controller.abort();
   }, [api, catalogCompanyId, filesRevision, revision]);
-  const settingsAvailable = node.type === 'catalog' || node.type === 'company';
   const accessKey = `${companyId ?? 'all'}:${revision}`;
-  const sections = panel && root.type === 'company' ? root.company.visibleSections : undefined;
+  const sections =
+    panel && root.type === 'company'
+      ? root.company.visibleSections
+      : panel && root.type === 'ved'
+        ? ['ved']
+        : undefined;
   const loadAccess = React.useCallback(() => documentsApi.sectionPermissions(companyId), [documentsApi, companyId]);
   const access = useDocumentAccess(sections ? undefined : accessKey, loadAccess);
   const currentAccess =
@@ -634,25 +627,14 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
     bus.addEventListener(catalogAttachmentsChanged, refresh);
     return () => bus.removeEventListener(catalogAttachmentsChanged, refresh);
   }, [apiClient, refreshSearch, root]);
-  const inProcessTree = root.type === 'ved' && path.length > 1;
-  useEffect(() => {
-    if (!inProcessTree || !filesRevision) return;
-    let active = true;
-    api
-      .folders('processes')
-      .then((groups) => {
-        if (active) setPath((current) => [current[0], ...processTrail(groups, current.slice(1))]);
-      })
-      .catch((error: unknown) => {
-        if (active) message.error(getDocumentErrorText(error, 'Не удалось обновить папки ВЭД.'));
-      });
-    return () => {
-      active = false;
-    };
-  }, [api, filesRevision, inProcessTree]);
+  const onDocumentsChanged = React.useCallback(() => {
+    refreshSearch();
+    panel?.onDocumentsChanged();
+  }, [panel, refreshSearch]);
   const refreshAccess = React.useCallback(() => {
     if (panel) panel.onAccessChanged();
     else {
+      setLocation(undefined);
       setRevision((previous) => previous + 1);
       refreshSearch();
     }
@@ -663,74 +645,78 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
     setSearchText(value);
   }
 
-  function navigate(nextPath: CatalogNode[], folderId?: string) {
-    changeQuery('');
-    setCompanyAtRoot(!folderId);
-    setFolder(undefined);
-    setInitialFolderId(folderId);
-    setLocationChange((previous) => previous + 1);
-    setPath(nextPath);
-  }
-
   function openSearchFolder(file: CatalogSearchHit) {
-    return navigation.open(root, file, (location) => navigate(location.path, location.folderId));
+    return navigation.open(root, file, (target) => {
+      setLocation(target);
+      setSearchText('');
+    });
   }
 
   const searchRequest = {
     query: searchText.trim(),
     includeFolders: true,
-    path: path.filter((entry) => entry.type !== 'catalog').map(catalogNodeKey),
-    folderId: folder
-      ? folder.id
-      : initialFolderId ?? (node.type === 'corporate' && node.folderId != null ? String(node.folderId) : undefined),
+    path: [catalogNodeKey(root)],
+    folderId: root.type === 'corporate' && root.folderId != null ? String(root.folderId) : undefined,
   };
-  const archivePath = [...searchRequest.path];
-  if (root.type === 'permits') archivePath.unshift('company:' + root.company.id);
-  if (root.type === 'run' && root.company) archivePath[0] += ':' + root.company.id;
-  const breadcrumbs = [
-    ...path.map((entry, index) => ({ title: title(entry), open: () => navigate(path.slice(0, index + 1)) })),
-    ...(folder?.breadcrumbs ?? []),
-  ];
 
-  const backRef = useFolderBack(showSearch ? () => changeQuery('') : breadcrumbs.at(-2)?.open);
+  function renderBranch(path: CatalogNode[], target?: CatalogSearchLocation): React.ReactNode {
+    const node = path[path.length - 1];
+    const next = target?.path[path.length];
+    const nextKey = next && catalogNodeKey(next);
+    const archivePath = path.map(catalogNodeKey);
+    if (root.type === 'permits') archivePath.unshift('company:' + root.company.id);
+    if (root.type === 'run' && root.company) archivePath[0] += ':' + root.company.id;
+    const canManageAccess = !readOnly && currentAccess?.permissions?.canManageAccess;
+    return (
+      <DocumentCatalogContext.Provider
+        value={{
+          path: path.map(title),
+          initialNodeKey: nextKey,
+          initialGroups: target?.groups,
+          initialRowId:
+            next?.type === 'contract'
+              ? String(next.contract.id)
+              : next?.type === 'shipment'
+                ? String(next.shipment.id)
+                : !next
+                  ? target?.attachmentId
+                  : undefined,
+          initialFolderIds: !next ? target?.folderIds : undefined,
+          sizes,
+          filesRevision,
+          onDocumentsChanged,
+          onAccessChanged: refreshAccess,
+          downloadFolder: root.type === 'corporate' ? undefined : (...keys) => openArchive([...archivePath, ...keys]),
+          manageAccess: !readOnly,
+          toolbarTarget: path.length === 1 ? panel?.toolbar ?? toolbarTarget : undefined,
+        }}
+      >
+        <Contents
+          api={api}
+          node={node}
+          inProcess={root.type === 'ved'}
+          readOnly={readOnly}
+          editOwner={canManageAccess ? (scope, title) => setOwnerEditor({ scope, title }) : undefined}
+          editSections={canManageAccess ? (company, section) => setEditing({ company, section }) : undefined}
+          permissions={currentAccess?.permissions}
+          renderBranch={(child) =>
+            renderBranch([...path, child], nextKey === catalogNodeKey(child) ? target : undefined)
+          }
+        />
+      </DocumentCatalogContext.Provider>
+    );
+  }
+
+  const backRef = useFolderBack(showSearch ? () => changeQuery('') : undefined);
   return (
     <div ref={backRef} className={panel ? 'company-browser' : undefined}>
       {archive.dialog}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%', height: '100%' }}>
-        <div
-          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
-        >
-          <nav
-            aria-label="Путь к документам"
-            style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', minWidth: 0 }}
+        {!panel && (
+          <div
+            style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
           >
-            {panel && breadcrumbs.length > 1 && (
-              <Button
-                aria-label="Назад"
-                size="small"
-                type="text"
-                icon={<ArrowLeftOutlined />}
-                onClick={breadcrumbs.at(-2)?.open}
-              />
-            )}
-            <Space wrap size={4}>
-              {breadcrumbs.map((crumb, index) => (
-                <React.Fragment key={index}>
-                  {index > 0 ? <span aria-hidden="true">/</span> : null}
-                  {index === breadcrumbs.length - 1 ? (
-                    <Typography.Text strong aria-current="page">
-                      {panel && root.type === 'company' && !index ? 'Главная' : crumb.title}
-                    </Typography.Text>
-                  ) : (
-                    <Button type="link" size="small" onClick={crumb.open}>
-                      {panel && root.type === 'company' && !index ? 'Главная' : crumb.title}
-                    </Button>
-                  )}
-                </React.Fragment>
-              ))}
-            </Space>
-          </nav>
-          {!panel && (
+            <Typography.Text strong>{title(root)}</Typography.Text>
             <div
               role="group"
               aria-label="Действия файлового менеджера"
@@ -745,28 +731,16 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
                 marginInlineStart: 'auto',
               }}
             >
-              <CatalogSearchInput
-                placeholder={folder?.isCargoOrder ? 'В заказе поиск недоступен' : 'Поиск по файлам'}
-                disabled={folder?.isCargoOrder}
-                value={searchText}
-                width={220}
-                onChange={changeQuery}
-              />
-              {currentAccess?.permissions?.canManageAccess &&
-                !readOnly &&
-                settingsAvailable &&
-                (node.type !== 'company' || companyAtRoot) && (
-                  <Button
-                    icon={<LockOutlined />}
-                    onClick={() => setEditing({ company: node.type === 'company' ? node.company : undefined })}
-                  >
-                    Права на документы
-                  </Button>
-                )}
+              <CatalogSearchInput placeholder="Поиск по файлам" value={searchText} width={220} onChange={changeQuery} />
+              {currentAccess?.permissions?.canManageAccess && !readOnly && root.type === 'company' && (
+                <Button icon={<LockOutlined />} onClick={() => setEditing({ company: root.company })}>
+                  Права на документы
+                </Button>
+              )}
               <div ref={setToolbarTarget} style={{ display: 'contents' }} />
             </div>
-          )}
-        </div>
+          </div>
+        )}
         {ownerEditor && (
           <DocumentOwnerFoldersAccessDialog
             api={documentsApi}
@@ -784,7 +758,7 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
             onSaved={refreshAccess}
           />
         )}
-        {node.type === 'company' && currentAccess?.error ? (
+        {root.type === 'company' && currentAccess?.error ? (
           <Alert
             type="error"
             showIcon
@@ -793,60 +767,16 @@ function CatalogBrowser({ root, readOnly }: { root: CatalogNode; readOnly: boole
           />
         ) : (
           <div className={panel ? 'company-files-area' : undefined} hidden={showSearch}>
-            <DocumentCatalogContext.Provider
-              value={{
-                initialFolderId,
-                sizes,
-                onDocumentsChanged: () => {
-                  refreshSearch();
-                  panel?.onDocumentsChanged();
-                },
-                onAccessChanged: refreshAccess,
-                onFolderLocationChange: setFolder,
-                path: path.map(title),
-                downloadFolder:
-                  root.type === 'corporate' ? undefined : (...keys) => openArchive([...archivePath, ...keys]),
-                manageAccess: !readOnly,
-                toolbarTarget: panel?.toolbar ?? toolbarTarget,
-                onCompanyFolderLocationChange: setCompanyAtRoot,
-              }}
-            >
-              <Contents
-                key={
-                  node.type === 'ved' ||
-                  node.type === 'contract' ||
-                  node.type === 'permitGroup' ||
-                  node.type === 'permit'
-                    ? locationChange + ':' + filesRevision
-                    : locationChange
-                }
-                api={api}
-                node={node}
-                inProcess={root.type === 'ved'}
-                readOnly={readOnly}
-                editOwner={
-                  !readOnly && currentAccess?.permissions?.canManageAccess
-                    ? (scope, title) => setOwnerEditor({ scope, title })
-                    : undefined
-                }
-                editSections={
-                  !readOnly && currentAccess?.permissions?.canManageAccess
-                    ? (company, section) => setEditing({ company, section })
-                    : undefined
-                }
-                permissions={currentAccess?.permissions}
-                open={(entry) => navigate([...path, entry])}
-              />
-            </DocumentCatalogContext.Provider>
+            <React.Fragment key={location?.revision}>{renderBranch([root], location)}</React.Fragment>
           </div>
         )}
         {showSearch && (
           <CatalogFileSearchResults
-            key={JSON.stringify([searchRequest, folder?.isVirtual, revision, filesRevision])}
+            key={JSON.stringify([searchRequest, revision, filesRevision])}
             api={documentsApi}
             catalog={api}
             request={searchRequest}
-            isVirtual={folder?.isVirtual === true}
+            isVirtual={false}
             openArchive={openArchive}
             openFolder={openSearchFolder}
           />

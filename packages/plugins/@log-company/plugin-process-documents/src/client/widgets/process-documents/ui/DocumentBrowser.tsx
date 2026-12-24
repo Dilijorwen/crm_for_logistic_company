@@ -7,31 +7,30 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { DownOutlined, FolderOutlined, UploadOutlined } from '@ant-design/icons';
+import { DownOutlined, FolderOutlined, FolderAddOutlined, UploadOutlined } from '@ant-design/icons';
 import { Button, Card, Dropdown, Input, Modal, Typography, message } from 'antd';
 import React, { useRef, useState } from 'react';
-import { useFolderBack, type FolderGesture } from '../model/useFolderBack';
 import { readDroppedDocuments } from '../model/droppedDocuments';
+import { DocumentTreeContext } from './DocumentTreeRow';
 import { blockClass, useDocumentsTheme } from './styles';
 import type { UploadPicker } from './DocumentUploadPicker';
 import { uploadMenu } from './DocumentActionsButton';
 import type { DocumentUploadTarget } from '../model/uploadSelection';
 
+export const DocumentListHeading = React.createContext<React.ReactNode>(null);
+
 export function DocumentBrowser({
   title,
   variant,
   children,
-  back,
-  gesture,
 }: {
   title?: string;
   variant?: 'section' | 'card';
   children: React.ReactNode;
-  back?: () => void;
-  gesture?: FolderGesture;
 }) {
-  const ref = useFolderBack(back, gesture);
+  const nested = React.useContext(DocumentTreeContext);
   const themeStyle = useDocumentsTheme();
+  if (nested) return <>{children}</>;
   const heading = title && (
     <Typography.Title level={5} style={{ margin: 0 }} className={variant && 'process-documents-heading'}>
       {variant && <FolderOutlined aria-hidden="true" />}
@@ -39,10 +38,9 @@ export function DocumentBrowser({
     </Typography.Title>
   );
   const browser = (
-    <div ref={ref} className={`${blockClass} process-documents-scroll`} style={themeStyle}>
+    <div className={`${blockClass} process-documents-scroll`} style={themeStyle}>
       <div className="process-documents-shell">
-        {variant !== 'card' && heading}
-        {children}
+        <DocumentListHeading.Provider value={variant !== 'card' && heading}>{children}</DocumentListHeading.Provider>
       </div>
     </div>
   );
@@ -74,7 +72,14 @@ export function CatalogUploadButton({
         </Button>
       </Dropdown>
       {target.createFolder && (
-        <Button disabled={busy} onClick={target.createFolder}>
+        <Button
+          className="company-add-folder"
+          icon={<FolderAddOutlined aria-hidden="true" />}
+          aria-label="Новая папка"
+          title="Новая папка"
+          disabled={busy}
+          onClick={target.createFolder}
+        >
           Новая папка
         </Button>
       )}

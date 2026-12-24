@@ -35,22 +35,17 @@ export function useScopedFolderUploads({
   uploadInsideFoldersOnly,
   ...options
 }: UploadOptions) {
-  const { listing, path, emptyTrail, virtualNames, isVirtual, atRoot, isSavedCustoms, openFolder } = navigation;
+  const { listing, path, virtualNames, atRoot, isSavedCustoms } = navigation;
   const { folderId, canWrite, error, loading, storageIssue, virtualFolderWrite, load } = listing;
   const writes = useFolderWrites({
     ...options,
     folderId,
-    virtualPath: emptyTrail,
-    refreshFolder: async (parent) => {
-      if (isVirtual) openFolder(parent);
-      else await load();
-    },
+    refreshFolder: load,
   });
   const canWriteAtLocation = !uploadInsideFoldersOnly || !atRoot;
   const canWriteVirtual = (name: CompanyRequestFolderName) => !virtualFolderWrite || virtualFolderWrite[name] === true;
-  const currentVirtual = emptyTrail.at(-1);
   const allowDraftDrop = !readOnly && !loading && canWrite;
-  const canDrop = allowUpload && allowDraftDrop && (!currentVirtual || canWriteVirtual(currentVirtual));
+  const canDrop = allowUpload && allowDraftDrop;
   const canUpload = canDrop && canWriteAtLocation;
   const uploadDenied =
     (isSavedCustoms || !!options.scope?.draftToken) &&
@@ -67,14 +62,16 @@ export function useScopedFolderUploads({
     return folder ? writes.target([...path, folder.title].join(' / '), folder.id) : currentTarget;
   }
 
-  function virtualTarget(name: CompanyRequestFolderName) {
-    if (!canDrop || writes.busy || !canWriteVirtual(name)) return;
+  function virtualTarget(trail: readonly CompanyRequestFolderName[]) {
+    if (!canDrop || writes.busy || !trail.every(canWriteVirtual)) return;
+    const name = trail.at(-1);
     const children = name === companyRequestFolderTitle ? [companyRequestFolderTypes.our_companies] : [];
-    return writes.target([...path, name].join(' / '), undefined, name, children);
+    return writes.target([...path, ...trail].join(' / '), undefined, trail, children);
   }
 
   return {
     busy: writes.busy,
+    createdFolder: writes.createdFolder,
     destinationKey: writes.destinationKey,
     currentTarget,
     canUpload,
@@ -85,7 +82,8 @@ export function useScopedFolderUploads({
     allowDropAtCurrentFolder: canWriteAtLocation,
     uploadTo: canDrop && !writes.busy ? uploadTo : undefined,
     virtualTarget,
-    draft: isSavedCustoms ? { draftFolderId: folderId, allowDraftDrop } : {},
+    draftFolderId: atRoot ? null : folderId,
+    allowDraftDrop,
   };
 }
 

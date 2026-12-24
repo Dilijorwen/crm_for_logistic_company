@@ -19,6 +19,9 @@ import {
 export interface CatalogSearchLocation {
   path: CatalogNode[];
   folderId?: string;
+  folderIds: readonly string[];
+  attachmentId?: string;
+  groups?: CatalogFolder[];
   revision: number;
 }
 
@@ -52,21 +55,29 @@ export async function searchLocation(api: DocumentsCatalogApi, root: CatalogNode
   const index = file.nodes.findIndex((entry) => catalogNodeKey(entry) === catalogNodeKey(root));
   if (index < 0) throw new Error('Папка не относится к текущему разделу.');
   const trail = file.nodes.slice(index + 1);
+  const location = {
+    folderId: file.folders.at(-1)?.id,
+    folderIds: file.folders.map(({ id }) => id),
+    attachmentId: file.target.kind === 'attachment' ? file.id : undefined,
+  };
   if (root.type === 'ved') {
-    const resolved = processTrail(await api.folders('processes'), trail);
+    const groups = await api.folders('processes');
+    const resolved = processTrail(groups, trail);
     if (resolved.length !== trail.length) throw new Error('Папка была перемещена или недоступна.');
-    return { path: [root, ...resolved], folderId: file.folders.at(-1)?.id };
+    return { ...location, path: [root, ...resolved], groups };
   }
+  let roots: CatalogFolder[] | undefined;
   let groups: CatalogFolder[] | undefined;
   for (const [position, entry] of trail.entries()) {
     if (entry.type !== 'runGroup' && entry.type !== 'permitGroup') continue;
-    groups ??= await api.folders(entry.type === 'runGroup' ? 'runs' : 'permits', entry.company.id);
+    roots ??= await api.folders(entry.type === 'runGroup' ? 'runs' : 'permits', entry.company.id);
+    groups ??= roots;
     const folder = groups.find(({ id }) => id === entry.folder.id);
     if (!folder) throw new Error('Папка была перемещена или недоступна.');
     trail[position] = { ...entry, folder };
     groups = folder.children ?? [];
   }
-  return { path: [root, ...trail], folderId: file.folders.at(-1)?.id };
+  return { ...location, path: [root, ...trail], groups: roots };
 }
 
 export function useCatalogSearchNavigation(api: DocumentsCatalogApi, onError: (text: string) => void) {

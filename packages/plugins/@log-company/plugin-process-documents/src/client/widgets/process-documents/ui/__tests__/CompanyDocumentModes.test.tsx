@@ -53,15 +53,24 @@ describe('Режимы документов в компании', () => {
                 ? true
                 : {
                     currentFolder:
-                      data?.folderId === '56' ? corporateFolder : data?.folderId === '57' ? contractFolder : folder,
-                    breadcrumbs: [
-                      folder,
-                      ...(data?.folderId === '56'
-                        ? [corporateFolder]
+                      data?.folderId === '56'
+                        ? corporateFolder
                         : data?.folderId === '57'
-                          ? [contractFolder]
-                          : []),
-                    ],
+                          ? contractFolder
+                          : data?.folderId
+                            ? folder
+                            : null,
+                    breadcrumbs:
+                      data?.folderId == null
+                        ? []
+                        : [
+                            folder,
+                            ...(data?.folderId === '56'
+                              ? [corporateFolder]
+                              : data?.folderId === '57'
+                                ? [contractFolder]
+                                : []),
+                          ],
                     folders:
                       data?.folderId === null
                         ? [folder]
@@ -90,14 +99,14 @@ describe('Режимы документов в компании', () => {
     expect(screen.queryByRole('button', { name: /Загрузить/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Новая папка' })).not.toBeInTheDocument();
     fireEvent.click(row);
-    const uploadButton = await screen.findByRole('button', { name: 'Загрузить' });
-    expect(screen.getByRole('button', { name: 'Новая папка' })).toBeVisible();
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить в папку «' + folder.title + '»' }));
+    const menu = await screen.findByRole('menu');
+    await waitFor(() => expect(within(menu).getByRole('menuitem', { name: 'Создать папку' })).toBeVisible());
     expect(screen.queryByRole('button', { name: 'Переименовать папку' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Доступ к папке' })).not.toBeInTheDocument();
-    fireEvent.click(uploadButton);
-    const dialog = await screen.findByRole('dialog', { name: 'Загрузка документов' });
-    await waitFor(() => expect(within(dialog).getByText(folder.title)).toBeVisible());
-    const folderInput = dialog.querySelector('input[webkitdirectory]');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Загрузить папку' }));
+    const folderInput = document.querySelector('input[webkitdirectory]');
     if (!folderInput) throw new Error('Не найден выбор папки.');
     const file = new File(['test'], 'Договор.txt');
     Object.defineProperty(file, 'webkitRelativePath', { value: 'Скан/Договор.txt' });
@@ -110,7 +119,8 @@ describe('Режимы документов в компании', () => {
       expect(JSON.parse(query?.get('filePaths'))).toEqual(['Скан/Договор.txt']);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'К списку файлов' }));
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'false');
     rerender(<ProcessDocumentsBlock shipmentId="43" />);
     await screen.findByRole('button', { name: 'Устав.pdf' });
     expect(request).toHaveBeenLastCalledWith(
@@ -172,11 +182,17 @@ describe('Режимы документов в компании', () => {
     );
     expect(await screen.findByRole('heading', { name: 'Документы ТС' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Документы ТС' })).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: folder.title }));
-    fireEvent.click(await screen.findByRole('button', { name: 'К списку файлов' }));
-    expect(request).toHaveBeenLastCalledWith(
-      expect.objectContaining({ url: 'processDocuments:list', data: { runId: '87', folderId: null } }),
+    const row = await screen.findByRole('button', { name: folder.title });
+    fireEvent.click(row);
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({ url: 'processDocuments:list', data: { runId: '87', folderId: folder.id } }),
+      ),
     );
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('heading', { name: 'Документы ТС' })).toBeVisible();
   });
 
   it.each([
@@ -303,8 +319,9 @@ describe('Режимы документов в компании', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Транспортное средство' }));
     fireEvent.click(screen.getByRole('button', { name: 'Документы' }));
     expect(screen.queryByRole('button', { name: '..' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Транспортное средство' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Документы' }));
+    expect(screen.getByRole('button', { name: 'Транспортное средство' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Черновик')).toBeVisible();
+    expect(screen.getByText('При сохранении добавится 1 файл')).toBeVisible();
     expect(screen.getByText('Договор.txt')).toBeVisible();
     const staged = request.mock.calls.find(([config]) => config.url === 'processDocumentDrafts:stage')?.[0];
     expect(staged.params).toEqual({ resource: 'transport_runs', recordId: null });
@@ -341,7 +358,8 @@ describe('Режимы документов в компании', () => {
     expect(screen.getByRole('button', { name: 'Новая папка' })).toBeVisible();
 
     fireEvent.click(folderButton);
-    expect(await screen.findByRole('button', { name: 'К списку файлов' })).toBeVisible();
+    expect(folderButton).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByRole('button', { name: 'Добавить в папку «' + folder.title + '»' })).toBeVisible();
     expect(await screen.findByRole('button', { name: /Загрузить/ })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Новая папка' })).toBeVisible();
   });
@@ -406,12 +424,14 @@ describe('Режимы документов в компании', () => {
         const dialog = await screen.findByRole('dialog');
         expect(dialog).toHaveTextContent('только после сохранения');
         fireEvent.click(within(dialog).getByRole('button', { name: 'Удалить' }));
-        await waitFor(() => expect(edit.queryByText('Устав.pdf')).toBeNull());
+        expect(await edit.findByText('К удалению')).toBeVisible();
+        expect(edit.getByText('Устав.pdf')).toBeVisible();
+        expect(edit.queryByRole('button', { name: 'Действия: Устав.pdf' })).toBeNull();
         expect(view.getByText('Устав.pdf')).toBeVisible();
         expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBe(expectedHeader);
       }
       await mark();
-      fireEvent.click(edit.getByRole('button', { name: 'Отменить удаление' }));
+      fireEvent.click(edit.getByRole('button', { name: 'Вернуть' }));
       await edit.findByText('Устав.pdf');
       expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBeUndefined();
       await mark();
@@ -419,7 +439,7 @@ describe('Режимы документов в компании', () => {
         await expect(resource.save({}, { refresh: false })).rejects.toBeDefined();
       });
       expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBe(expectedHeader);
-      expect(edit.queryByText('Устав.pdf')).toBeNull();
+      expect(edit.getByText('К удалению')).toBeVisible();
       expect(view.getByText('Устав.pdf')).toBeVisible();
       expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:deleteFile' }));
       await act(async () => {
@@ -437,6 +457,7 @@ describe('Режимы документов в компании', () => {
     const form = { resource, model: { emitter: { on: vi.fn(), off: vi.fn() } } };
     const parent = { id: '60', title: 'Документы перевозчика' };
     const file = { id: '61', title: 'Акт.pdf', deletionVersion: 'a'.repeat(64) };
+    const rootFile = { id: '62', title: 'Заявка.pdf', deletionVersion: 'c'.repeat(64) };
     const summary = { title: parent.title, folders: 0, files: 1, deletionVersion: 'b'.repeat(64) };
     const load = request.getMockImplementation();
     request.mockImplementation(async (config) => {
@@ -445,7 +466,7 @@ describe('Режимы документов в компании', () => {
       return {
         data: config.data.folderId
           ? { permissions, currentFolder: parent, breadcrumbs: [parent], folders: [], files: [file] }
-          : { permissions, breadcrumbs: [], folders: [parent], files: [] },
+          : { permissions, breadcrumbs: [], folders: [parent], files: [rootFile] },
       };
     });
     render(
@@ -466,9 +487,22 @@ describe('Режимы документов в компании', () => {
     fireEvent.click(await screen.findByRole('button', { name: parent.title }));
     await mark(file.title, 'Удалить');
     expect(header()).toBe('transport_runs,10,file:61:' + file.deletionVersion);
-    fireEvent.click(await screen.findByRole('button', { name: 'К списку файлов' }));
+    fireEvent.click(await screen.findByRole('button', { name: parent.title }));
+    expect(screen.queryByText(file.title)).toBeNull();
+    expect(screen.getByText('−1')).toBeVisible();
     await mark(parent.title, 'Удалить папку');
     expect(header()).toBe('transport_runs,10,folder:60:' + summary.deletionVersion);
+    await mark(rootFile.title, 'Удалить');
+    expect(header()).toBe(
+      'transport_runs,10,folder:60:' + summary.deletionVersion + ',file:62:' + rootFile.deletionVersion,
+    );
+    expect(screen.getByText('При сохранении удалятся 1 файл и 1 папка')).toBeVisible();
+    const undo = screen.getAllByRole('button', { name: 'Вернуть' });
+    expect(undo).toHaveLength(2);
+    fireEvent.click(undo[1]);
+    expect(header()).toBe('transport_runs,10,file:62:' + rootFile.deletionVersion);
+    expect(screen.getByRole('button', { name: parent.title })).toBeEnabled();
+    expect(screen.getByText('При сохранении удалится 1 файл')).toBeVisible();
     expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:deleteFolder' }));
     fireEvent.drop(screen.getByRole('region', { name: 'Список документов' }), {
       dataTransfer: { items: [], types: ['Files'], files: [new File(['test'], 'Договор.txt')] },
@@ -643,7 +677,7 @@ describe('Режимы документов в компании', () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['строку папки', 'окно загрузки'])(
+  it.each(['строку папки', 'открытую подпапку'])(
     'ставит файл и папку в черновик карточки ДТ при сбросе на %s',
     async (mode) => {
       const resource = new SingleRecordResource(new FlowContext()).setResourceName('shipments');
@@ -659,13 +693,10 @@ describe('Режимы документов в компании', () => {
       );
       const row = await screen.findByRole('button', { name: folder.title });
       let destination: HTMLElement = row;
-      if (mode === 'окно загрузки') {
+      if (mode === 'открытую подпапку') {
         fireEvent.click(row);
-        await screen.findByRole('button', { name: 'К списку файлов' });
-        fireEvent.click(await screen.findByRole('button', { name: 'Загрузить' }));
-        const dialog = await screen.findByRole('dialog', { name: 'Загрузка документов' });
-        await waitFor(() => expect(within(dialog).getByText(folder.title)).toBeVisible());
-        destination = within(dialog).getByRole('region', { name: 'Зона загрузки' });
+        await waitFor(() => expect(screen.getAllByRole('button', { name: 'Устав.pdf' })).toHaveLength(2));
+        destination = screen.getAllByRole('button', { name: 'Устав.pdf' })[1];
       }
       const entry = {
         name: 'Пустая',
@@ -686,6 +717,13 @@ describe('Режимы документов в компании', () => {
         expect(staged?.data.get('emptyFolders')).toBe(JSON.stringify(['Пустая']));
         expect(staged?.data.get('filePaths')).toBe(JSON.stringify(['Файл.txt']));
       });
+      await screen.findByText('При сохранении добавится 1 файл');
+      if (mode === 'открытую подпапку') fireEvent.click(row);
+      expect(screen.queryByText('Договор.txt')).toBeNull();
+      expect(screen.getByText('+1')).toBeVisible();
+      fireEvent.click(row);
+      expect(await screen.findByText('Договор.txt')).toBeVisible();
+      expect(screen.getByText('Черновик')).toBeVisible();
       expect(request.mock.calls.some(([config]) => config.url === 'processDocuments:uploadFiles')).toBe(false);
     },
   );
@@ -717,7 +755,7 @@ describe('Режимы документов в компании', () => {
       fireEvent.drop(list, {
         dataTransfer: { items: [], types: ['Files'], files: [new File(['test'], 'Договор.txt')] },
       });
-      fireEvent.contextMenu(await screen.findByRole('button', { name: 'Договор.txt' }));
+      fireEvent.contextMenu(await screen.findByText('Договор.txt'));
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Переименовать' }));
       const rename = await screen.findByRole('dialog');
       expect(within(rename).getByLabelText('Новое имя')).toHaveValue('Договор');
@@ -729,7 +767,7 @@ describe('Режимы документов в компании', () => {
       await screen.findByText('Удалить файл «Новый.txt»?');
       const confirmation = await screen.findByRole('dialog');
       fireEvent.click(within(confirmation).getByRole('button', { name: 'Удалить' }));
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Новый.txt' })).not.toBeInTheDocument());
+      await waitFor(() => expect(screen.queryByText('Новый.txt')).not.toBeInTheDocument());
       expect(
         request.mock.calls
           .filter(([config]) => config.url === 'processDocumentDrafts:editFile')
@@ -865,6 +903,6 @@ describe('Режимы документов в компании', () => {
     await act(async () => fail(new Error('Ошибка предыдущего черновика')));
     expect(header).toHaveBeenLastCalledWith('X-Log-Company-Form-Documents', 'batch');
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Договор.txt' })).toBeVisible();
+    expect(screen.getByText('Договор.txt')).toBeVisible();
   });
 });

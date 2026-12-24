@@ -16,7 +16,7 @@ import { DocumentCatalogContext } from '../DocumentCatalogContext';
 import { ScopedDocuments } from '../ScopedDocuments';
 import { DocumentsList, FormDocumentListContext } from '../DocumentsList';
 
-const client = vi.hoisted(() => ({ request: vi.fn() }));
+const client = vi.hoisted(() => ({ request: vi.fn(), app: { eventBus: new EventTarget() } }));
 vi.mock('@nocobase/client', () => ({ useAPIClient: () => client, css: () => '' }));
 const scope = { companyId: '17', companyArea: 'company' as const };
 const folder = { id: '35', title: 'Отчёты' };
@@ -26,9 +26,7 @@ const request = client.request;
 
 function renderCompany(downloadFolder?: (...keys: string[]) => void) {
   render(
-    <DocumentCatalogContext.Provider
-      value={{ path: ['Компания'], manageAccess: false, onCompanyFolderLocationChange: vi.fn(), downloadFolder }}
-    >
+    <DocumentCatalogContext.Provider value={{ path: ['Компания'], manageAccess: false, downloadFolder }}>
       <ScopedDocuments requestScope={scope} showRequestFolders />
     </DocumentCatalogContext.Provider>,
   );
@@ -294,6 +292,8 @@ describe('Загрузка в папки файлового менеджера',
 
   it('загружает по правам дополнительных соглашений без записи в корень контракта', async () => {
     pick('Приложение.pdf');
+    const changed = vi.fn();
+    client.app.eventBus.addEventListener('log-company:contract:12:17:documents:changed', changed, { once: true });
     render(
       <DocumentsList
         files={[]}
@@ -318,6 +318,7 @@ describe('Загрузка в папки файлового менеджера',
     fireEvent.click(await screen.findByRole('button', { name: 'Действия: Доп. соглашение' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Загрузить файлы' }));
     await waitFor(() => expect(uploads()).toHaveLength(1));
+    await waitFor(() => expect(changed).toHaveBeenCalledOnce());
     expect(uploads()[0].get('companyArea')).toBe('contract:12');
     expect(uploads()[0].get('companyId')).toBe('17');
     expect(uploads()[0].get('folderId')).toBeNull();

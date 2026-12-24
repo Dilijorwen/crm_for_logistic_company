@@ -10,7 +10,7 @@
 import React, { useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { LockOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Button, Typography } from 'antd';
+import { Button } from 'antd';
 import type { DocumentFolderDto as FolderItem } from '../../../entities/process-document';
 import type { ScopedFolderNavigation } from '../model/useScopedFolderNavigation';
 import type { ScopedFolderUploads } from '../model/useScopedFolderUploads';
@@ -20,7 +20,7 @@ import type { UploadPicker } from './DocumentUploadPicker';
 
 export function ScopedFolderHeader({
   navigation,
-  titleAsHeading,
+  refresh,
   showRefresh,
   folderActionsInMenu,
   uploads,
@@ -29,7 +29,7 @@ export function ScopedFolderHeader({
   editAccess,
 }: {
   navigation: ScopedFolderNavigation;
-  titleAsHeading: boolean;
+  refresh: () => void;
   showRefresh: boolean;
   folderActionsInMenu: boolean;
   uploads: ScopedFolderUploads;
@@ -40,9 +40,9 @@ export function ScopedFolderHeader({
   const catalog = useContext(DocumentCatalogContext);
   const compact = !!catalog;
   const { showUpload, showDeniedUpload, canUpload, currentTarget, busy, destinationKey } = uploads;
-  const { listing, root, rootLabel, folderBreadcrumbs, atRoot, isVirtual, isCargoOrder, isManagedFolder } = navigation;
-  const { loading, load, currentFolder, breadcrumbs } = listing;
-  const showFolderToolbar = !compact && !folderActionsInMenu && !isVirtual;
+  const { listing, isManagedFolder } = navigation;
+  const { loading, currentFolder, breadcrumbs } = listing;
+  const showFolderToolbar = !compact && !folderActionsInMenu;
   const hasToolbar = compact
     ? canUpload || showDeniedUpload
     : showRefresh || showUpload || (showFolderToolbar && currentFolder && (editAccess || renameFolder));
@@ -64,7 +64,7 @@ export function ScopedFolderHeader({
             key={destinationKey}
             busy={busy}
             disabled={!canUpload}
-            destination={folderBreadcrumbs.at(-1)?.title}
+            destination={currentFolder?.title}
             upload={currentTarget.upload}
             createFolder={canUpload ? currentTarget.createFolder : undefined}
           />
@@ -78,41 +78,17 @@ export function ScopedFolderHeader({
           <Button onClick={() => renameFolder(currentFolder)}>Переименовать папку</Button>
         )}
       {showFolderToolbar && editAccess && currentFolder ? (
-        <Button icon={<LockOutlined />} onClick={() => editAccess(currentFolder)}>
+        <Button icon={<LockOutlined aria-hidden="true" />} onClick={() => editAccess(currentFolder)}>
           Доступ к папке
         </Button>
       ) : null}
       {!compact && showRefresh && (
-        <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>
+        <Button icon={<ReloadOutlined aria-hidden="true" />} loading={loading} onClick={refresh}>
           Обновить
         </Button>
       )}
     </div>
   );
 
-  return (
-    <>
-      {catalog?.toolbarTarget ? createPortal(toolbar, catalog.toolbarTarget) : toolbar}
-
-      {!catalog && (!atRoot || isCargoOrder) && (
-        <div className="process-documents-breadcrumbs">
-          <Button type="link" className="process-documents-crumb" onClick={root}>
-            {titleAsHeading ? 'К списку файлов' : rootLabel}
-          </Button>
-          {folderBreadcrumbs.map((crumb, index) => (
-            <React.Fragment key={index}>
-              <span>/</span>
-              {index === folderBreadcrumbs.length - 1 ? (
-                <Typography.Text strong>{crumb.title}</Typography.Text>
-              ) : (
-                <Button type="link" className="process-documents-crumb" onClick={crumb.open}>
-                  {crumb.title}
-                </Button>
-              )}
-            </React.Fragment>
-          ))}
-        </div>
-      )}
-    </>
-  );
+  return catalog?.toolbarTarget ? createPortal(toolbar, catalog.toolbarTarget) : toolbar;
 }

@@ -12,41 +12,44 @@ import { Alert, Button, Pagination, Space } from 'antd';
 import { catalogPageSize, getDocumentErrorText } from '../../../entities/process-document';
 import type { CatalogItem, CatalogQuery, DocumentsCatalogApi } from '../../../entities/process-document';
 import { DocumentsList, type ExtraDocumentFolder } from './DocumentsList';
-import { blockClass, useDocumentsTheme } from './styles';
+import { DocumentCatalogContext } from './DocumentCatalogContext';
+import { DocumentBrowser } from './DocumentBrowser';
 
-type ExtraCatalogFolder = ExtraDocumentFolder;
+interface CatalogActions {
+  open?: (item: CatalogItem) => void;
+  renderChildren?: (item: CatalogItem) => React.ReactNode;
+  initiallyExpanded?: (item: CatalogItem) => boolean;
+  fileList?: boolean;
+  download?: (item: CatalogItem) => void;
+  folderSize?: (item: CatalogItem) => number | undefined;
+  editAccess?: (item: CatalogItem) => void;
+  extraFolders?: ExtraDocumentFolder[];
+}
 
 export function CatalogRows({
   rows,
   open,
+  renderChildren,
+  initiallyExpanded,
   fileList,
   loading,
   download,
   folderSize,
   editAccess,
   extraFolders,
-}: {
-  rows: CatalogItem[];
-  open: (item: CatalogItem) => void;
-  fileList?: boolean;
-  loading?: boolean;
-  download?: (item: CatalogItem) => void;
-  folderSize?: (item: CatalogItem) => number | undefined;
-  editAccess?: (item: CatalogItem) => void;
-  extraFolders?: ExtraCatalogFolder[];
-}) {
-  const style = useDocumentsTheme();
-  function folderAction(action?: (item: CatalogItem) => void) {
+}: CatalogActions & { rows: CatalogItem[]; loading?: boolean }) {
+  const items = new Map(rows.map((item) => [item.id, item]));
+  function folderAction<T>(action?: (item: CatalogItem) => T) {
     return (
       action &&
       ((folder: Pick<CatalogItem, 'id'>) => {
-        const item = rows.find((row) => row.id === folder.id);
-        if (item) action(item);
+        const item = items.get(folder.id);
+        if (item) return action(item);
       })
     );
   }
   return (
-    <div className={blockClass} style={style}>
+    <DocumentBrowser>
       <DocumentsList
         files={fileList ? rows : []}
         loading={loading}
@@ -64,58 +67,79 @@ export function CatalogRows({
                 })),
                 downloadFolder: folderAction(download),
                 editAccess: folderAction(editAccess),
+                renderChildren: folderAction(renderChildren),
+                initiallyExpanded:
+                  initiallyExpanded &&
+                  ((folder) => {
+                    const item = items.get(folder.id);
+                    return !!item && initiallyExpanded(item);
+                  }),
                 folderId: null,
                 breadcrumbs: [],
-                setFolderId: (id) => {
-                  const row = rows.find((item) => item.id === id);
-                  if (row) open(row);
-                },
+                setFolderId:
+                  open &&
+                  ((id) => {
+                    const row = id == null ? undefined : items.get(id);
+                    if (row) open(row);
+                  }),
               }
         }
       />
-    </div>
+    </DocumentBrowser>
   );
 }
 
 export function DocumentsCatalogList({
   api,
   query,
-  open,
-  fileList = false,
-  download,
-  folderSize,
-  editAccess,
-  extraFolders,
-}: {
+  ...actions
+}: CatalogActions & {
   api: DocumentsCatalogApi;
   query: CatalogQuery;
-  open: (item: CatalogItem) => void;
-  fileList?: boolean;
-  download?: (item: CatalogItem) => void;
-  folderSize?: (item: CatalogItem) => number | undefined;
-  editAccess?: (item: CatalogItem) => void;
-  extraFolders?: ExtraCatalogFolder[];
 }) {
-  const [page, setPage] = useState(1);
+  const { initialRowId, filesRevision } = React.useContext(DocumentCatalogContext) ?? {};
+  const [selectedPage, setPage] = useState<number>();
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ rows: CatalogItem[]; total: number; incomplete?: boolean }>();
+  const [result, setResult] = useState<{
+    rows: CatalogItem[];
+    total: number;
+    incomplete?: boolean;
+    page: number;
+    query: string;
+  }>();
   const [error, setError] = useState<string>();
   const queryKey = JSON.stringify(query);
   const isPermitGroup = query.kind === 'permitAttachments';
-  const requestPage = isPermitGroup ? 1 : page;
+  const requestPage = isPermitGroup ? 1 : selectedPage;
 
   useEffect(() => {
     let current = true;
-    setResult(undefined);
     setError(undefined);
     const parsed = JSON.parse(queryKey) as CatalogQuery;
-    const request =
-      parsed.kind === 'permitAttachments'
-        ? api.listPermitAttachments(parsed.companyId, parsed.permitIds)
-        : api.list(parsed, requestPage);
-    request
+    async function readPage() {
+      if (parsed.kind === 'permitAttachments') {
+        const data = await api.listPermitAttachments(parsed.companyId, parsed.permitIds);
+        const index = data.rows.findIndex(({ id }) => String(id) === initialRowId);
+        return { ...data, page: Math.floor(Math.max(index, 0) / catalogPageSize) + 1 };
+      }
+      let page = requestPage ?? 1;
+      let data = await api.list(parsed, page);
+      // В результатах поиска есть ID договора или файла, но нет номера его страницы.
+      while (
+        current &&
+        !requestPage &&
+        initialRowId &&
+        data.rows.length &&
+        page * catalogPageSize < data.total &&
+        !data.rows.some(({ id }) => String(id) === initialRowId)
+      ) {
+        data = await api.list(parsed, ++page);
+      }
+      return { ...data, page };
+    }
+    readPage()
       .then((data) => {
-        if (current) setResult(data);
+        if (current) setResult({ ...data, query: queryKey });
       })
       .catch((reason) => {
         if (current) setError(getDocumentErrorText(reason, 'Не удалось открыть папку.'));
@@ -123,7 +147,7 @@ export function DocumentsCatalogList({
     return () => {
       current = false;
     };
-  }, [api, queryKey, requestPage, attempt]);
+  }, [api, queryKey, requestPage, attempt, initialRowId, filesRevision]);
 
   if (error)
     return (
@@ -135,7 +159,9 @@ export function DocumentsCatalogList({
       />
     );
 
-  const rows = result?.rows ?? [];
+  const page = selectedPage ?? result?.page ?? 1;
+  const loaded = result?.query === queryKey && (isPermitGroup || result?.page === page);
+  const rows = loaded ? result.rows : [];
   const pageRows = isPermitGroup ? rows.slice((page - 1) * catalogPageSize, page * catalogPageSize) : rows;
   return (
     <Space className="company-catalog-list" direction="vertical" style={{ width: '100%' }}>
@@ -156,16 +182,7 @@ export function DocumentsCatalogList({
           }
         />
       )}
-      <CatalogRows
-        rows={pageRows}
-        extraFolders={extraFolders}
-        open={open}
-        editAccess={editAccess}
-        fileList={fileList}
-        loading={!result}
-        folderSize={folderSize}
-        download={download}
-      />
+      <CatalogRows rows={pageRows} loading={!loaded} {...actions} />
       {result && result.total > catalogPageSize ? (
         <Pagination
           size="small"
