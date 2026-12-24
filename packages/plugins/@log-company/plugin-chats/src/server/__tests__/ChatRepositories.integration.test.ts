@@ -248,6 +248,67 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
     return { storage, transactions, upload, forward, input };
   }
 
+  it('only accepts a repeated request ID for the same ordered batch and the same files', async () => {
+    const { storage, upload, forward, input } = await attachmentFixture();
+    const first = await upload.execute(input);
+    const second = await upload.execute({
+      ...input,
+      files: [input.files[0], { ...input.files[0], originalName: 'other.pdf' }],
+    });
+    const [a, b] = second.attachments;
+    const whole = { messageId: first.id };
+    const part = { messageId: second.id, attachmentIds: [a.id] };
+    const request = {
+      actorId: firstUserId,
+      sourceChatId: input.chatId,
+      chatId: '960002',
+      items: [whole, part],
+      requestId: 'b'.repeat(32),
+    };
+    storage.promote.mockClear();
+    await Promise.all([forward.execute(request), forward.execute(request)]);
+    expect(storage.promote).toHaveBeenCalledTimes(2);
+    for (const items of [
+      [whole, { ...part, attachmentIds: [b.id] }],
+      [whole, { messageId: second.id }],
+      [part, whole],
+      [part],
+    ]) {
+      await expect(forward.execute({ ...request, items })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    }
+    expect(storage.promote).toHaveBeenCalledTimes(2);
+    const both = { ...request, requestId: 'c'.repeat(32) };
+    for (const attachmentIds of [
+      [a.id, b.id],
+      [b.id, a.id],
+    ]) {
+      await forward.execute({ ...both, items: [{ ...part, attachmentIds }] });
+    }
+    expect(storage.promote).toHaveBeenCalledTimes(4);
+  });
+
+  it('respects original single-message forward keys across an upgrade', async () => {
+    const { storage, upload, forward, input } = await attachmentFixture();
+    const original = await upload.execute(input);
+    const request = {
+      actorId: firstUserId,
+      sourceChatId: input.chatId,
+      chatId: '960002',
+      items: [{ messageId: original.id }],
+      requestId: 'd'.repeat(32),
+    };
+    await forward.execute(request);
+    await app.db.sequelize.query('update chat_messages set forward_key = :legacy where chat_id = :target', {
+      replacements: {
+        legacy: [firstUserId, request.chatId, original.id, request.requestId].join(':'),
+        target: request.chatId,
+      },
+    });
+    storage.promote.mockClear();
+    await forward.execute(request);
+    expect(storage.promote).not.toHaveBeenCalled();
+  });
+
   it.each(['upload', 'forward'])('keeps committed files when %s loses the commit response', async (operation) => {
     const { storage, transactions, upload, forward, input } = await attachmentFixture();
     const original = operation === 'forward' ? await upload.execute(input) : null;

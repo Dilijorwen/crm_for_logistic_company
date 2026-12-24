@@ -32,7 +32,12 @@ export interface MessageCursor {
 export interface ChatMessageRepository {
   create(input: CreateChatMessageInput, transaction: TransactionContext): Promise<ChatMessageDto>;
   findById(messageId: string, transaction?: TransactionContext): Promise<ChatMessageDto | null>;
-  findForward(forwardKey: string, transaction: TransactionContext): Promise<ChatMessageDto | null>;
+  findForwardKeys(
+    chatId: string,
+    prefix: string,
+    legacyKeys: string[],
+    transaction: TransactionContext,
+  ): Promise<string[]>;
   list(
     chatId: string,
     cursor: MessageCursor | null,

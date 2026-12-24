@@ -39,6 +39,26 @@ interface ForwardInput {
   requestId: string;
 }
 
+function forwardKeys(prefix: string, items: ChatForwardItem[]) {
+  return items.map(({ messageId, attachmentIds }, index) => {
+    let files = '-';
+    if (attachmentIds) {
+      validateAttachmentCount(attachmentIds.length);
+      if (
+        new Set(attachmentIds).size !== attachmentIds.length ||
+        attachmentIds.some((id) => !/^[1-9]\d{0,18}$/.test(id))
+      )
+        throw new ChatValidationError();
+      // Ten 64-bit attachment IDs must fit alongside the request and message IDs in VARCHAR(255).
+      files = [...attachmentIds]
+        .sort(compareIdentifiers)
+        .map((id) => BigInt(id).toString(36))
+        .join(',');
+    }
+    return prefix + [index, messageId, files].join(':');
+  });
+}
+
 export class ForwardChatMessage {
   constructor(
     private readonly access: ChatAccessService,
@@ -72,10 +92,21 @@ export class ForwardChatMessage {
         }
         const actor = await this.users.findById(actorId, transaction);
         if (!actor) throw new ChatUserNotFoundError();
+        const prefix = [actorId, chatId, requestId].join(':') + ':';
+        const keys = forwardKeys(prefix, items);
+        const legacyKeys = items.map(({ messageId }) => [actorId, chatId, messageId, requestId].join(':'));
+        const previous = await this.messages.findForwardKeys(chatId, prefix, legacyKeys, transaction);
+        const alreadyForwarded = previous.length > 0;
+        if (alreadyForwarded) {
+          const matches = (expected: string[]) =>
+            previous.length === expected.length && expected.every((key) => previous.includes(key));
+          const legacy = items.every((item) => !item.attachmentIds) && matches(legacyKeys);
+          if (!legacy && !matches(keys)) throw new ChatValidationError();
+        }
         const now = this.clock.now();
         let size = 0;
         let lastCreatedId: string | undefined;
-        for (const { messageId, attachmentIds } of items) {
+        for (const [index, { messageId, attachmentIds }] of items.entries()) {
           const original = await this.messages.findById(messageId, transaction);
           if (
             !original ||
@@ -85,8 +116,7 @@ export class ForwardChatMessage {
           ) {
             throw new MessageNotFoundError();
           }
-          const forwardKey = [actorId, chatId, messageId, requestId].join(':');
-          if (await this.messages.findForward(forwardKey, transaction)) continue;
+          if (alreadyForwarded) continue;
           let files: ChatAttachmentRecord[] = [];
           if (original.messageType === 'file') {
             files = await this.attachments.listForCopy(messageId, transaction);
@@ -110,7 +140,7 @@ export class ForwardChatMessage {
               text: attachmentIds ? null : original.text,
               messageType: original.messageType,
               forwardedFrom: original.forwardedFrom || original.authorName,
-              forwardKey,
+              forwardKey: keys[index],
               replyToMessageId: null,
               createdAt: now,
             },

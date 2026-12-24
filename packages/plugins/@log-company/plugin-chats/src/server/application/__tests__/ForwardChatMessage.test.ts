@@ -10,6 +10,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChatAccessService } from '../ChatAccessService';
 import { ForwardChatMessage } from '../ForwardChatMessage';
+import type { CreateChatMessageInput } from '../ports/ChatMessageRepository';
 import {
   activeMember,
   attachmentRepository,
@@ -36,9 +37,14 @@ function setup(transactions = transactionManager()) {
   const original = chatMessage({ authorId: '2', authorName: 'Другой участник', messageType: 'file', text: 'Отчёт' });
   const chats = chatRepository({ findById: async (id) => chatRecord({ id }), updateLastMessageAt: vi.fn() });
   const members = memberRepository({ findMembership: async () => activeMember() });
+  const savedKeys: string[] = [];
   const messages = messageRepository({
     findById: async () => original,
-    create: vi.fn().mockResolvedValue(chatMessage()),
+    findForwardKeys: async () => [...savedKeys],
+    create: vi.fn(async (item: CreateChatMessageInput) => {
+      if (item.forwardKey) savedKeys.push(item.forwardKey);
+      return chatMessage();
+    }),
   });
   const attachments = attachmentRepository({
     listForCopy: async () => [
@@ -91,7 +97,6 @@ describe('ForwardChatMessage', () => {
     );
     expect(storage.promote).toHaveBeenCalledTimes(1);
     expect(storage.promote).toHaveBeenCalledWith('second', expect.any(String));
-    messages.findForward = async () => chatMessage();
     await action.execute(batch);
     expect(messages.create).toHaveBeenCalledTimes(2);
     expect(chats.updateLastMessageAt).toHaveBeenCalledTimes(1);
@@ -144,7 +149,6 @@ describe('ForwardChatMessage', () => {
     original.messageType = 'text';
     original.forwardedFrom = 'Первый автор';
     await action.execute(input);
-    messages.findForward = async () => chatMessage();
     await action.execute(input);
     expect(messages.create).toHaveBeenCalledTimes(1);
     expect(messages.create).toHaveBeenCalledWith(

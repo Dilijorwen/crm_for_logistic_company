@@ -73,15 +73,17 @@ export class NocoBaseChatMessageRepository implements ChatMessageRepository {
     return rows[0] ? this.mapMessage(rows[0], null) : null;
   }
 
-  async findForward(forwardKey: string, transaction: TransactionContext) {
+  async findForwardKeys(chatId: string, prefix: string, legacyKeys: string[], transaction: TransactionContext) {
     const [rows] = (await this.plugin.db.sequelize.query(
-      'select * from chat_messages where forward_key = :forwardKey limit 1',
+      `select forward_key from chat_messages
+       where chat_id = :chatId and forward_key is not null
+         and (forward_key like :pattern or forward_key in (:legacyKeys))`,
       {
-        replacements: { forwardKey },
+        replacements: { chatId, pattern: prefix + '%', legacyKeys },
         transaction: NocoBaseTransactionManager.asTransaction(transaction),
       },
-    )) as unknown as [MessageRow[], unknown];
-    return rows[0] ? this.mapMessage(rows[0], null) : null;
+    )) as unknown as [{ forward_key: string }[], unknown];
+    return rows.map(({ forward_key }) => forward_key);
   }
 
   async list(
