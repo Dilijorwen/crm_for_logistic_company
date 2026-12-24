@@ -31,6 +31,14 @@ export interface CargoCardDetails {
   customsPayments?: string;
 }
 
+export interface WorkspaceCargoDraft {
+  orderIds: string[];
+  orders: { client_id: string; goods: { name: string; quantity: number }[] }[];
+  disabled?: boolean;
+  onChange(orderIds: string[], orders: WorkspaceCargoDraft['orders']): void;
+  onEditing(editing: boolean): void;
+}
+
 export interface WorkspaceCargoData {
   byShipment: ReadonlyMap<string, readonly WorkspaceCargoOrder[]>;
   loading: boolean;
@@ -41,6 +49,8 @@ export interface WorkspaceCargoData {
   creation?: React.ReactNode;
   close?: () => void;
   canCreate?: boolean;
+  canBind?: boolean;
+  renderDraft?: (draft: WorkspaceCargoDraft, children?: React.ReactNode) => React.ReactNode;
   saving?: boolean;
   dirty?: boolean;
 }

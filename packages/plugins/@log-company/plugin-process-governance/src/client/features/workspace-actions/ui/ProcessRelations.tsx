@@ -26,6 +26,7 @@ import {
   useWorkspaceCargo,
   WorkspaceCargoProvider,
   type ShipmentNavigation,
+  type WorkspaceCargoOrder,
 } from '../../../shared/ui';
 import { processRelations } from '../model/processRelations';
 
@@ -33,26 +34,19 @@ interface RelationsProps {
   host: WorkspaceViewHost;
   active: string;
   saving: boolean;
-  editing: boolean;
   data?: { trip: WorkspaceTrip; rows: WorkspaceRow[] };
 }
 
-export function ProcessRelations({
-  host,
-  editing,
-  data,
-  active,
-  saving,
-  children,
-}: React.PropsWithChildren<RelationsProps>) {
+export function ProcessRelations({ host, data, active, saving, children }: React.PropsWithChildren<RelationsProps>) {
   const navigation = useShipmentNavigation();
-  if (!editing || !navigation) return <>{children}</>;
-  const graph = data && processRelations(navigation, data.trip, data.rows, active);
+  if (!navigation) return <>{children}</>;
+  const graph = navigation.graph ? processRelations(navigation, data?.trip, data?.rows ?? [], active) : undefined;
+  const shipmentIds = graph ? [...graph.details.keys()] : [...navigation.tabs.values()].flatMap(({ ids }) => [...ids]);
   return (
     <WorkspaceCargoProvider
       inline
       host={host}
-      shipmentIds={graph ? [...graph.details.keys()] : []}
+      shipmentIds={shipmentIds}
       cards={graph?.details}
       cardNumbers={data?.trip.cardNumbers}
     >
@@ -72,7 +66,7 @@ function ProcessContent({
 }: React.PropsWithChildren<Omit<PanelProps, 'graph'> & { graph?: PanelProps['graph'] }>) {
   const cargo = useWorkspaceCargo();
   const { token } = theme.useToken();
-  const enabled = graph && graph.vehicles.length > 0 && navigation.graph !== false;
+  const enabled = graph && graph.vehicles.length > 0;
   return (
     <>
       {enabled && (
@@ -145,24 +139,23 @@ function NodeList({ children, label }: React.PropsWithChildren<{ label?: string 
   function navigate(event: React.KeyboardEvent<HTMLDivElement>) {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
     if (!keys.includes(event.key)) return;
-    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:enabled'));
-    const index = tabs.indexOf(event.target as HTMLButtonElement);
+    const nodes = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button.lc-process-node:enabled'));
+    const index = nodes.indexOf(event.target as HTMLButtonElement);
     if (index < 0) return;
     event.preventDefault();
     const next =
       event.key === 'Home'
         ? 0
         : event.key === 'End'
-          ? tabs.length - 1
-          : (index + (event.key === 'ArrowDown' ? 1 : -1) + tabs.length) % tabs.length;
-    tabs[next].focus();
-    tabs[next].click();
+          ? nodes.length - 1
+          : (index + (event.key === 'ArrowDown' ? 1 : -1) + nodes.length) % nodes.length;
+    nodes[next].focus();
+    nodes[next].click();
   }
   return (
     <div
-      role={label ? 'tablist' : undefined}
+      role={label ? 'group' : undefined}
       aria-label={label}
-      aria-orientation={label ? 'vertical' : undefined}
       onKeyDown={label ? navigate : undefined}
       style={{ display: 'grid', gridAutoRows: '1fr', minWidth: 0 }}
     >
@@ -184,9 +177,12 @@ function RelationsPanel({ graph, navigation, active, saving }: PanelProps) {
   const { token } = theme.useToken();
   const cargo = useWorkspaceCargo();
   const { cards, vehicles, selected } = graph;
-  const orders = cards.flatMap((card, index) =>
-    (card.shipmentId ? cargo?.byShipment.get(card.shipmentId) ?? [] : []).map((order) => ({ order, card, index })),
-  );
+  function ordersFor(card: (typeof cards)[number]): readonly WorkspaceCargoOrder[] {
+    if (!cargo) return [];
+    const stored = card.shipmentId ? cargo.byShipment.get(card.shipmentId) ?? [] : [];
+    return card.pendingCargo?.length ? [...stored, ...card.pendingCargo] : stored;
+  }
+  const orders = cards.flatMap((card, index) => ordersFor(card).map((order) => ({ order, card, index })));
   const positions = new Map(vehicles.map(({ key, label }, from) => [key, { from, label }]));
   const edges = cards.flatMap(({ owners, nodeId }, to) =>
     owners.flatMap((id) => {
@@ -270,8 +266,7 @@ function RelationsPanel({ graph, navigation, active, saving }: PanelProps) {
             <div key={vehicle.key} style={{ minWidth: 0 }}>
               <Button
                 className="lc-process-node"
-                role="tab"
-                aria-selected={vehicle.key === active}
+                aria-pressed={vehicle.key === active}
                 aria-label={vehicle.label}
                 style={node(
                   vehicle.key === active,
@@ -307,7 +302,7 @@ function RelationsPanel({ graph, navigation, active, saving }: PanelProps) {
         <NodeList label={cards.length ? 'Карточки ДТ' : undefined}>
           {cards.length ? (
             cards.map((card) => {
-              const count = card.shipmentId ? cargo?.byShipment.get(card.shipmentId)?.length : 0;
+              const count = ordersFor(card).length;
               const owners = card.owners.map((id) => positions.get(id)?.label).join(', ');
               const summary = [
                 card.invoice && !card.label.includes(card.invoice) ? card.invoice : !card.invoice ? 'Без инвойса' : '',
@@ -319,8 +314,7 @@ function RelationsPanel({ graph, navigation, active, saving }: PanelProps) {
               return (
                 <Button
                   key={card.nodeId}
-                  role="tab"
-                  aria-selected={card.nodeId === selected}
+                  aria-pressed={card.nodeId === selected}
                   aria-label={card.label}
                   title={card.label + ' · ТС ' + owners}
                   className="lc-process-node"
@@ -359,12 +353,12 @@ function RelationsPanel({ graph, navigation, active, saving }: PanelProps) {
                 visible.map(({ card, order }) => (
                   <Button
                     className="lc-process-node"
-                    key={order.id}
+                    key={card.nodeId + ':' + order.id}
                     style={node(order.id === cargo.activeOrderId, card.nodeId === selected)}
                     disabled={saving || !ownerOf(card)}
                     aria-pressed={order.id === cargo.activeOrderId}
                     aria-label={order.label + ' · ' + card.label}
-                    onClick={() => selectCard(card, order.id)}
+                    onClick={() => selectCard(card, card.pendingCargo?.includes(order) ? undefined : order.id)}
                   >
                     <InboxOutlined />
                     <strong className="lc-node-label">{order.label}</strong>

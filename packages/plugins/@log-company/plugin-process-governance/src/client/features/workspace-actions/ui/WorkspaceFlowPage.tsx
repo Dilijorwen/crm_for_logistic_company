@@ -13,7 +13,7 @@ import React, { useEffect, useMemo } from 'react';
 import { WORKSPACE_CREATE_RUN_VIEW_UID, WORKSPACE_RUN_VIEW_UID } from '../../../../shared/workspace';
 import { workspaceAnchors } from '../../../shared/lib';
 import { ProcessEditor } from './ProcessVehicles';
-import { ProcessListButton } from './WorkspaceReturnButton';
+import { WorkspaceEditorHeader } from '../../../shared/ui';
 import { useWorkspaceViewModel } from '../model/useWorkspaceViewModel';
 
 const retiredRunTabs = ['lcwsshiptab', 'lcwsruntreetab'];
@@ -77,18 +77,24 @@ export function WorkspaceFlowPage({
   ) : (
     <Skeleton active />
   );
-  const back = (isRun || parentId === WORKSPACE_CREATE_RUN_VIEW_UID) && (
-    <ProcessListButton onBack={() => ctx.view.close()} />
-  );
+  // ChildPageModel renders its own back button in embedded views.
+  const onBack = ctx.view.type === 'embed' ? undefined : () => ctx.view.close();
   if (isRun && runId && model)
     return (
-      <ProcessEditor key={runId} host={model} runId={runId} back={back}>
+      <ProcessEditor key={runId} host={model} runId={runId} onBack={onBack}>
         {page}
       </ProcessEditor>
     );
   return (
     <>
-      {back && <nav aria-label="Навигация по процессу">{back}</nav>}
+      {(isRun || parentId === WORKSPACE_CREATE_RUN_VIEW_UID) && (
+        <WorkspaceEditorHeader
+          label="Навигация по процессу"
+          backLabel="К списку процессов"
+          onBack={onBack}
+          title={isRun ? <Skeleton.Input active /> : 'Новый процесс'}
+        />
+      )}
       {page}
     </>
   );

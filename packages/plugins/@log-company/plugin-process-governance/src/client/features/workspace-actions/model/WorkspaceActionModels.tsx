@@ -17,6 +17,7 @@ import {
   WORKSPACE_CREATE_SHIPMENT_VIEW_UID,
 } from '../../../../shared/workspace';
 import { WORKSPACE_DELETION_LIMIT } from '../../../../shared/workspaceDeletion';
+import { asRecord } from '../../../../shared/record';
 import { confirmWorkspaceDeletion, workspaceDeletionError } from '../../../entities/workspace-deletion';
 import { openWorkspaceView } from './openWorkspaceView';
 import { workspacePageFlow } from './WorkspacePopupActionModel';
@@ -66,7 +67,19 @@ export class LogisticsWorkspaceNewRunActionModel extends AddNewActionModel {
   }
 }
 LogisticsWorkspaceNewRunActionModel.define({ label: 'Новое транспортное средство', hide: () => true });
-LogisticsWorkspaceNewRunActionModel.registerFlow(workspacePageFlow);
+LogisticsWorkspaceNewRunActionModel.registerFlow({
+  ...workspacePageFlow,
+  steps: {
+    cargoSelection: {
+      handler(ctx) {
+        if (!ctx.inputArgs.triggerByRouter) return;
+        const { workspaceCargoOrderIds } = asRecord(ctx.router?.state?.location?.state);
+        if (Array.isArray(workspaceCargoOrderIds)) ctx.inputArgs.workspaceCargoOrderIds = workspaceCargoOrderIds;
+      },
+    },
+    ...workspacePageFlow.steps,
+  },
+});
 
 export class LogisticsWorkspaceNewShipmentActionModel extends AddNewActionModel {
   static capabilityActionName = 'view';

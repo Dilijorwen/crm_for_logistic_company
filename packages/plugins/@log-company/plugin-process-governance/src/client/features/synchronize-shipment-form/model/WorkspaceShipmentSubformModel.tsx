@@ -8,13 +8,29 @@
  */
 
 import { SubFormListFieldModel } from '@nocobase/client';
-import { DisconnectOutlined, DownOutlined, PlusOutlined, FileTextOutlined, InboxOutlined } from '@ant-design/icons';
-import { Button, Collapse, Dropdown, Form, Space, Tabs, Typography, theme, type FormInstance } from 'antd';
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD, WORKSPACE_SHIPMENT_DOCUMENTS } from '../../../../shared/workspace';
+import { DisconnectOutlined, DownOutlined, PlusOutlined, FileTextOutlined } from '@ant-design/icons';
+import {
+  Button,
+  Collapse,
+  ConfigProvider,
+  Dropdown,
+  Form,
+  Space,
+  Tabs,
+  Typography,
+  theme,
+  type FormInstance,
+} from 'antd';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  WORKSPACE_CARGO_ORDER_IDS,
+  WORKSPACE_CARGO_ORDERS,
+  WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD,
+  WORKSPACE_SHIPMENT_DOCUMENTS,
+} from '../../../../shared/workspace';
 import { DEFAULT_LOGISTICS_STATUS, SHIPMENT_REFERENCE_FIELDS } from '../../../../shared/logistics';
 import { LogisticsWorkspaceShipmentFieldsGridModel } from './WorkspaceShipmentFieldsGridModel';
-import { rememberSelectedShipments, setShipmentSelectionPending } from './unifiedShipmentSave';
+import { rememberSelectedShipments, setCargoEditing, setShipmentSelectionPending } from './unifiedShipmentSave';
 import {
   ScopedNativeBlock,
   SharedShipmentLinks,
@@ -22,6 +38,7 @@ import {
   useProcessCardNumbers,
   useShipmentNavigation,
   useWorkspaceCargo,
+  type WorkspaceCargoDraft,
 } from '../../../shared/ui';
 
 interface ShipmentRow extends Record<string, unknown> {
@@ -29,9 +46,14 @@ interface ShipmentRow extends Record<string, unknown> {
   workspaceDraftKey?: string;
   invoice_number?: string;
   __is_stored__?: boolean;
+  [WORKSPACE_CARGO_ORDER_IDS]?: string[];
+  [WORKSPACE_CARGO_ORDERS]?: WorkspaceCargoDraft['orders'];
 }
 
 const ActiveShipment = React.createContext<ShipmentRow | undefined>(undefined);
+
+// Scrolling under the pointer otherwise starts a background fade for every option it crosses.
+const shipmentFieldTheme = { components: { Select: { motionDurationSlow: '0s' } } };
 
 function cardLabel(row: ShipmentRow, index: number, cardNumber?: string | number) {
   let number = 'Новая карточка ДТ ' + (index + 1);
@@ -77,6 +99,18 @@ function WorkspaceShipmentSubform({
       rows.map((row, index) => ({
         key: row?.id == null ? row.workspaceDraftKey ?? `new-${index}` : String(row.id),
         label: cardLabel(row, index, cardNumbers?.[String(row?.id)]),
+        pendingCargo: [
+          ...(row[WORKSPACE_CARGO_ORDER_IDS] ?? []).map((id) => ({
+            id: 'link-' + id,
+            label: 'КГ-' + id,
+            status: 'К привязке',
+          })),
+          ...(row[WORKSPACE_CARGO_ORDERS] ?? []).map((_, position) => ({
+            id: 'draft-' + position,
+            label: 'Новый заказ ' + (position + 1),
+            status: 'Черновик',
+          })),
+        ],
       })),
     [rows, cardNumbers],
   );
@@ -93,13 +127,58 @@ function WorkspaceShipmentSubform({
         row.toggleAttribute('hidden', rowIndex !== index);
       });
   }, [index, rows.length, nativeFields]);
-  if (model.context.flowSettingsEnabled) return nativeFields;
   const canCreate = Boolean(model.props.allowCreate && model.props.allowAddNew);
   const canAssociate = Boolean(model.props.allowSelectExistingRecord);
-  function addShipment() {
-    const workspaceDraftKey = `draft-${++nextDraft.current}`;
-    setActiveKey(workspaceDraftKey);
-    model.props.onChange([...rows, { __is_new__: true, status: DEFAULT_LOGISTICS_STATUS, workspaceDraftKey }]);
+  const addShipment = React.useCallback(
+    (orderIds?: string[]) => {
+      const workspaceDraftKey = `draft-${++nextDraft.current}`;
+      setActiveKey(workspaceDraftKey);
+      model.props.onChange([
+        ...rows,
+        {
+          __is_new__: true,
+          status: DEFAULT_LOGISTICS_STATUS,
+          workspaceDraftKey,
+          ...(orderIds?.length && { [WORKSPACE_CARGO_ORDER_IDS]: orderIds }),
+        },
+      ]);
+    },
+    [model, rows],
+  );
+  const initialOrders: unknown = model.context.view?.inputArgs?.workspaceCargoOrderIds;
+  useEffect(() => {
+    if (model.context.flowSettingsEnabled || !canCreate || !cargo?.canBind || model.props.disabled) return;
+    if (nextDraft.current || rows.length || !Array.isArray(initialOrders) || !initialOrders.length) return;
+    if (initialOrders.every((id) => typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id))) {
+      addShipment([...new Set<string>(initialOrders)]);
+    }
+  }, [model, canCreate, cargo?.canBind, initialOrders, rows.length, addShipment]);
+  if (model.context.flowSettingsEnabled) return nativeFields;
+  function draftOrders(row: ShipmentRow, key: string, children?: React.ReactNode) {
+    if (!cargo?.renderDraft) return children;
+    return cargo.renderDraft(
+      {
+        orderIds: row[WORKSPACE_CARGO_ORDER_IDS] ?? [],
+        orders: row[WORKSPACE_CARGO_ORDERS] ?? [],
+        disabled: model.props.disabled || cargo.saving,
+        onEditing: (editing) => setCargoEditing(model.context.blockModel.context.resource, key, editing),
+        onChange(orderIds, orders) {
+          const current: ShipmentRow[] = form.getFieldValue(name) ?? [];
+          model.props.onChange(
+            current.map((item) => {
+              if (row.id != null ? item.id !== row.id : item.workspaceDraftKey !== key) return item;
+              const next = { ...item };
+              if (orderIds.length) next[WORKSPACE_CARGO_ORDER_IDS] = orderIds;
+              else delete next[WORKSPACE_CARGO_ORDER_IDS];
+              if (orders.length) next[WORKSPACE_CARGO_ORDERS] = orders;
+              else delete next[WORKSPACE_CARGO_ORDERS];
+              return next;
+            }),
+          );
+        },
+      },
+      children,
+    );
   }
   async function detachShipment() {
     if (shipmentId != null) {
@@ -188,37 +267,49 @@ function WorkspaceShipmentSubform({
             Реэкспорт всего ТС. Создайте новые карточки ДТ со своими документами.
           </Typography.Text>
         )}
-        {!graph && rows.length > 0 && <Tabs items={items} activeKey={items[index].key} onChange={setActiveKey} />}
+        {rows.length > 0 && (
+          <Tabs
+            items={items.map(({ key, label }) => ({ key, label }))}
+            activeKey={items[index].key}
+            onChange={setActiveKey}
+          />
+        )}
 
         {rows.length ? (
           <div ref={fieldsRef} className="lc-dt-fields">
             <ActiveShipment.Provider value={graph ? rows[index] : undefined}>
-              {React.cloneElement(nativeFields, {
-                allowAddNew: false,
-                allowSelectExistingRecord: false,
-                allowDisassociation: false,
-                // The stock list reads this prop only for its per-row remove icon.
-                // Form.List still gets the original rows from the form store.
-                value: undefined,
-              })}
+              {/* The app default disables virtual scrolling. Match the association selectors for DT enums. */}
+              <ConfigProvider theme={shipmentFieldTheme} popupMatchSelectWidth>
+                {React.cloneElement(nativeFields, {
+                  allowAddNew: false,
+                  allowSelectExistingRecord: false,
+                  allowDisassociation: false,
+                  // The stock list reads this prop only for its per-row remove icon.
+                  // Form.List still gets the original rows from the form store.
+                  value: undefined,
+                })}
+              </ConfigProvider>
             </ActiveShipment.Provider>
           </div>
         ) : (
           <Typography.Text type="secondary">Карточек ДТ пока нет</Typography.Text>
         )}
       </section>
-      {graph && rows.length > 0 && shipmentId == null && cargo?.canCreate && (
-        <section className="lc-dt-pane">
-          <div className="lc-process-cap">
-            <h3 className="lc-process-title">
-              <InboxOutlined />
-              Заказы карго
-            </h3>
-          </div>
-          <Typography.Text type="secondary">Сохраните карточку ДТ, чтобы создать заказ карго.</Typography.Text>
-        </section>
-      )}
       {rows.map((row, rowIndex) => {
+        if (row.id != null && row.__is_stored__) {
+          const id = String(row.id);
+          return (
+            <div key={id} hidden={rowIndex !== index} style={{ marginTop: token.marginSM }}>
+              {draftOrders(
+                row,
+                id,
+                <VehicleDocuments>
+                  <ScopedNativeBlock host={model} templateUid="lcwspagedocs" shipmentId={id} />
+                </VehicleDocuments>,
+              )}
+            </div>
+          );
+        }
         const key = row.workspaceDraftKey;
         if (row.id != null || !key) return null;
         let binding = draftBindings.current.get(key);
@@ -240,11 +331,12 @@ function WorkspaceShipmentSubform({
         }
         return (
           <div key={key} hidden={rowIndex !== index} style={{ marginTop: token.marginSM }}>
+            {draftOrders(row, key)}
             <ScopedNativeBlock host={model} templateUid="lcwspagedocs" shipmentDraft={binding} />
           </div>
         );
       })}
-      {shipmentId != null && (
+      {shipmentId != null && !rows[index].__is_stored__ && (
         <Space direction="vertical" size={token.marginSM} style={{ width: '100%', marginTop: token.marginSM }}>
           <VehicleDocuments>
             <ScopedNativeBlock

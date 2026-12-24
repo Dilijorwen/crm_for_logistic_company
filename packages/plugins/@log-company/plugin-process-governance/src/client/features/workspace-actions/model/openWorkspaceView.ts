@@ -9,6 +9,7 @@
 
 import {
   WORKSPACE_RUN_VIEW_UID,
+  WORKSPACE_CREATE_RUN_VIEW_UID,
   WORKSPACE_SHIPMENT_VIEW_UID,
   WORKSPACE_CREATE_SHIPMENT_VIEW_UID,
 } from '../../../../shared/workspace';
@@ -34,11 +35,19 @@ export async function openWorkspaceView(model: WorkspaceViewHost, uid: string, i
     // before opening a source form, and clears its association context.
     sourceId: uid === WORKSPACE_RUN_VIEW_UID ? undefined : runId || undefined,
   };
-  if (uid === WORKSPACE_RUN_VIEW_UID && model.context.view.inputArgs?.viewUid === uid) {
+  if (uid === WORKSPACE_CREATE_RUN_VIEW_UID && Array.isArray(input.workspaceCargoOrderIds)) {
+    navigation.navigateTo(params, { state: { workspaceCargoOrderIds: input.workspaceCargoOrderIds } });
+  } else if (uid === WORKSPACE_RUN_VIEW_UID && model.context.view.inputArgs?.viewUid === uid) {
     navigation.changeTo(params);
   } else {
     navigation.navigateTo(params);
   }
+}
+
+export function openWorkspaceCreateProcess(model: WorkspaceViewHost, orders: { id: string; label: string }[]) {
+  return openWorkspaceView(model, WORKSPACE_CREATE_RUN_VIEW_UID, {
+    workspaceCargoOrderIds: [...new Set(orders.map((order) => order.id))],
+  });
 }
 
 export function openWorkspaceRun(

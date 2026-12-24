@@ -16,6 +16,7 @@ export {
 export { LogisticsWorkspaceAddActionModel } from './ui/WorkspaceAddActionModel';
 export {
   openWorkspaceView,
+  openWorkspaceCreateProcess,
   openWorkspaceRun,
   openWorkspaceShipment,
   openWorkspaceCreateShipment,

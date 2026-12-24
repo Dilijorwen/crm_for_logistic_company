@@ -26,11 +26,11 @@ interface GraphVehicle {
 
 export function processRelations(
   navigation: ShipmentNavigation,
-  trip: WorkspaceTrip,
+  trip: WorkspaceTrip | undefined,
   rows: WorkspaceRow[],
   active: string,
 ) {
-  const members = new Map(trip.vehicles?.map((vehicle) => [vehicle.id, vehicle]));
+  const members = new Map(trip?.vehicles?.map((vehicle) => [vehicle.id, vehicle]));
   const tabs = new Map(navigation.vehicles.map((tab) => [tab.key, tab]));
   const vehicles = new Map<string, GraphVehicle>();
   const visited = new Set<string>();
@@ -62,7 +62,7 @@ export function processRelations(
   }
   function savedCard(id: string): ProcessCardTab {
     const row = saved.get(id);
-    const number = trip.cardNumbers?.[id] ?? row?.process_card_number;
+    const number = trip?.cardNumbers?.[id] ?? row?.process_card_number;
     const label = number == null ? 'Карточка ДТ' : 'Карточка №' + number;
     return {
       key: id,

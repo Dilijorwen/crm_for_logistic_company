@@ -12,14 +12,6 @@ import { Button } from 'antd';
 import React, { useEffect, useState } from 'react';
 import { workspaceAnchors, type WorkspaceViewHost } from '../../../shared/lib';
 
-export function ProcessListButton({ onBack }: { onBack: () => void }) {
-  return (
-    <Button type="text" icon={<ArrowLeftOutlined aria-hidden="true" />} onClick={onBack}>
-      К списку процессов
-    </Button>
-  );
-}
-
 export function WorkspaceReturnButton({ host }: { host: WorkspaceViewHost }) {
   const args = host.context.view?.inputArgs || {};
   const runId = args.workspaceReturnToRun ? workspaceAnchors(args).runId : '';

@@ -99,8 +99,8 @@ function fixture(withOrders = false, count = 1) {
   function Editor() {
     const [active, select] = useState('10');
     return (
-      <SharedShipmentNavigation vehicles={vehicles} edits={edits} selectVehicle={select}>
-        <ProcessRelations editing host={host} active={active} saving={false} data={data}>
+      <SharedShipmentNavigation graph vehicles={vehicles} edits={edits} selectVehicle={select}>
+        <ProcessRelations host={host} active={active} saving={false} data={data}>
           <output>ТС {active}</output>
           {vehicles.map((item) => (
             <Vehicle key={item.key} item={item} />
@@ -118,11 +118,11 @@ it('связывает общую карточку с обоими ТС и пе�
   expect(graph.queryByText('Заказы карго')).toBeNull();
   const input = screen.getByRole('textbox', { name: 'А 123 СС' });
   fireEvent.change(input, { target: { value: 'Не сохранено' } });
-  const shared = graph.getByRole('tab', { name: 'Общая' });
+  const shared = graph.getByRole('button', { name: 'Общая' });
   expect(shared).toHaveAttribute('title', 'Общая · ТС А 123 СС, М 825 АМ');
   fireEvent.click(shared);
   expect(screen.getByText('10/41')).toBeVisible();
-  fireEvent.click(graph.getByRole('tab', { name: 'М 825 АМ' }));
+  fireEvent.click(graph.getByRole('button', { name: 'М 825 АМ' }));
   fireEvent.click(shared);
   expect(screen.getByText('ТС 11')).toBeVisible();
   fireEvent.click(graph.getByRole('button', { name: 'Реэкспорт из А 123 СС в М 825 АМ' }));
@@ -135,7 +135,7 @@ it('не объединяет местные черновики с одинак�
   const { graph, open } = fixture(true);
   fireEvent.click(screen.getByText('Черновик 10'));
   fireEvent.click(screen.getByText('Черновик 11'));
-  expect(graph.getAllByRole('tab', { name: 'Новая' })).toHaveLength(2);
+  expect(graph.getAllByRole('button', { name: 'Новая' })).toHaveLength(2);
   fireEvent.click(graph.getByTitle('Новая · ТС М 825 АМ'));
   expect(screen.getByText('11/draft-1')).toBeVisible();
   expect(screen.getByText('10/40')).toBeVisible();
@@ -143,7 +143,7 @@ it('не объединяет местные черновики с одинак�
   expect(open).toHaveBeenCalledWith('91');
   expect(screen.getByText('Заказ 91 · М 825 АМ')).toBeVisible();
   expect(screen.getByText('11/41')).not.toBeVisible();
-  fireEvent.click(graph.getByRole('tab', { name: 'Общая' }));
+  fireEvent.click(graph.getByRole('button', { name: 'Общая' }));
   expect(screen.getByText('11/41')).toBeVisible();
 });
 
@@ -159,7 +159,7 @@ it('показывает четыре заказа, сохраняет выбр�
   expect(graph.getByRole('button', { name: /КГ-96/ })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByText('Заказ 96 · А 123 СС')).toBeVisible();
   expect(input).not.toBeVisible();
-  fireEvent.click(graph.getByRole('tab', { name: 'Первая' }));
+  fireEvent.click(graph.getByRole('button', { name: 'Первая' }));
   expect(input).toBeVisible();
   expect(input).toHaveValue('Правка ТС');
 });

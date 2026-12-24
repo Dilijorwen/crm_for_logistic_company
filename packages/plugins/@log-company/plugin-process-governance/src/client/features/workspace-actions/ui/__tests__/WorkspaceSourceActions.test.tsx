@@ -27,7 +27,7 @@ import {
   ProcessForm,
   LogisticsWorkspaceVehicleSectionModel,
 } from '../ProcessVehicles';
-import { ScopedNativeBlock } from '../../../../shared/ui';
+import { ScopedNativeBlock, type CargoWorkspaceProps } from '../../../../shared/ui';
 import { useWorkspaceRunPermissions } from '../../model/useWorkspaceRunPermissions';
 import { LogisticsWorkspaceOpenDeletionActionModel } from '../../model/WorkspaceOpenDeletionActionModel';
 import { LogisticsWorkspaceDisassociateActionModel } from '../WorkspaceShipmentActions';
@@ -91,10 +91,45 @@ async function mountUnifiedForm({
   withContract = false,
   employeeRole = '',
   restricted = false,
+  workspaceCargoOrderIds = undefined as string[] | undefined,
 } = {}) {
   const app = new Application();
   const engine = app.flowEngine;
   await new PluginFlowEngine({}, app).load();
+  if (workspaceCargoOrderIds) {
+    app.addComponents({
+      CargoWorkspace: ({ render }: Partial<CargoWorkspaceProps>) => (
+        <>
+          {render?.({
+            byShipment: new Map(),
+            loading: false,
+            canBind: true,
+            open: vi.fn(),
+            renderDraft: (draft) => (
+              <>
+                <span>{draft.orderIds.join(',')}</span>
+                <button type="button" onClick={() => draft.onEditing(true)}>
+                  Ввод заказа
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    draft.onChange(
+                      [...draft.orderIds, '40'],
+                      [{ client_id: '23', goods: [{ name: 'Лампа', quantity: 1 }] }],
+                    );
+                    draft.onEditing(false);
+                  }}
+                >
+                  Добавить к карточке ДТ
+                </button>
+              </>
+            ),
+          })}
+        </>
+      ),
+    });
+  }
   engine.registerModels({
     LogisticsWorkspaceVehicleSectionModel,
     EditFormModel: ShipmentSynchronizedEditFormModel,
@@ -124,7 +159,12 @@ async function mountUnifiedForm({
   engine.context.defineProperty('view', {
     value: {
       close: onClose,
-      inputArgs: { dataSourceKey: 'main', collectionName: 'transport_runs', ...(editing ? { filterByTk: '10' } : {}) },
+      inputArgs: {
+        dataSourceKey: 'main',
+        collectionName: 'transport_runs',
+        workspaceCargoOrderIds,
+        ...(editing ? { filterByTk: '10' } : {}),
+      },
     },
   });
   const source = engine.context.dataSourceManager.getDataSource('main');
@@ -650,6 +690,35 @@ describe('FlowEngine permissions and shared native detach action', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: label }));
   }
 
+  it('сохраняет заказы из реестра только с целевой ДТ и не отправляет незавершённый заказ', async () => {
+    const { model, request } = await mountUnifiedForm({ vehicles: true, workspaceCargoOrderIds: ['38', '39'] });
+    expect(await screen.findByText('38,39')).toBeVisible();
+    const graph = within(screen.getByRole('region', { name: 'Связи процесса' }));
+    expect(await graph.findByRole('button', { name: /КГ-38/ })).toHaveTextContent('К привязке');
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'INV-38' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ввод заказа' }));
+    await act(async () => {
+      await expect(model.submit()).rejects.toThrow(/заказ карго/);
+    });
+    expect(httpRequests(request, 'transport_runs:create')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить к карточке ДТ' }));
+    expect(await screen.findByText('38,39,40')).toBeVisible();
+    await selectShipmentAction('Создать новую карточку ДТ');
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'INV-41' } });
+    fireEvent.click(graph.getByRole('button', { name: /Новый заказ 1/ }));
+    expect(screen.getByRole('textbox')).toHaveValue('INV-38');
+    await model.submit();
+    const shipments = submittedShipments(httpRequests(request, 'transport_runs:create')[0].data);
+    expect(shipments).toHaveLength(2);
+    expect(shipments[0]).toMatchObject({
+      invoice_number: 'INV-38',
+      _workspaceCargoOrderIds: ['38', '39', '40'],
+      _workspaceCargoOrders: [{ client_id: '23', goods: [{ name: 'Лампа', quantity: 1 }] }],
+    });
+    expect(shipments[1]).not.toHaveProperty('_workspaceCargoOrderIds');
+    expect(shipments[1]).not.toHaveProperty('_workspaceCargoOrders');
+  });
+
   it('keeps invalid shipment rows on their own tabs and saves both when corrected', async () => {
     const { model, request } = await mountUnifiedForm();
     await screen.findByText('Карточек ДТ пока нет');
@@ -695,6 +764,10 @@ describe('FlowEngine permissions and shared native detach action', () => {
     fireEvent.change(original, { target: { value: 'МОЯ ПРАВКА' } });
     for (const id of ['12', '11', '10']) {
       fireEvent.click(screen.getByRole('tab', { name: 'AUTO-' + id }));
+      const graph = within(screen.getByRole('region', { name: 'Связи процесса' }));
+      await waitFor(() =>
+        expect(graph.getByRole('button', { name: 'AUTO-' + id })).toHaveAttribute('aria-pressed', 'true'),
+      );
       expect(screen.getByRole('textbox')).toHaveValue(id === '10' ? 'МОЯ ПРАВКА' : 'INV-' + id);
     }
     expect(fetched()).toEqual(['10', '11', '12']);
@@ -744,8 +817,11 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await attach();
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Сначала' } });
     fireEvent.click(screen.getByRole('button', { name: 'Добавить ТС' }));
-    await screen.findByRole('tab', { name: 'Новое ТС 2' });
+    const graph = within(screen.getByRole('region', { name: 'Связи процесса' }));
+    await graph.findByRole('button', { name: 'Новое ТС 2' });
     await attach();
+    await waitFor(() => expect(graph.getAllByRole('button', { name: /^Новая привязка · / })).toHaveLength(1));
+    expect(graph.getByRole('button', { name: /^Новая привязка · / })).toHaveTextContent('Общая');
     expect(screen.getByRole('textbox')).toHaveValue('Сначала');
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Итог' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
@@ -787,9 +863,9 @@ describe('FlowEngine permissions and shared native detach action', () => {
     fireEvent.click(screen.getByRole('button', { name: /Отвязать$/ }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Отвязать' }));
     await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Карточка №2' })).toHaveAttribute('title', 'Карточка №2 · ТС AUTO-10'),
+      expect(screen.getByRole('button', { name: 'Карточка №2' })).toHaveAttribute('title', 'Карточка №2 · ТС AUTO-10'),
     );
-    expect(screen.getByRole('tab', { name: 'Карточка №2' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('button', { name: 'Карточка №2' })).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     await waitFor(() => expect(screen.queryByRole('tab', { name: /AUTO-11/ })).toBeNull());
     expect(screen.getByRole('tab', { name: /AUTO-10/ })).toHaveAttribute('aria-selected', 'true');
@@ -813,9 +889,9 @@ describe('FlowEngine permissions and shared native detach action', () => {
     fireEvent.click(screen.getByRole('button', { name: /Отвязать$/ }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Отвязать' }));
     await waitFor(() =>
-      expect(screen.getByRole('tab', { name: 'Карточка №2' })).toHaveAttribute('title', 'Карточка №2 · ТС AUTO-11'),
+      expect(screen.getByRole('button', { name: 'Карточка №2' })).toHaveAttribute('title', 'Карточка №2 · ТС AUTO-11'),
     );
-    expect(screen.getByRole('tab', { name: 'Карточка №2' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('button', { name: 'Карточка №2' })).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
     fireEvent.click(await screen.findByRole('tab', { name: 'AUTO-11 · вне процесса' }));
     expect(screen.getByText(/ТС больше не входит/)).toBeVisible();

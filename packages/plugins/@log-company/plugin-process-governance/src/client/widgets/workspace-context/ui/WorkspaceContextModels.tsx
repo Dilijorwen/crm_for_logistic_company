@@ -64,7 +64,8 @@ export class LogisticsWorkspaceContextBlockModel extends BlockModel {
   }
 
   render() {
-    if (this.processTab && !this.context.flowSettingsEnabled) return this.renderComponent();
+    if ((this.processTab || this.uid === 'lcwsnewruncontext') && !this.context.flowSettingsEnabled)
+      return this.renderComponent();
     return super.render();
   }
 

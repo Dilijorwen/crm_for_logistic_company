@@ -11,9 +11,11 @@ import { Application, openView } from '@nocobase/client';
 import { FlowModel, ViewNavigation, type ViewParam } from '@nocobase/flow-engine';
 import { describe, expect, it, vi } from 'vitest';
 import { LogisticsWorkspacePopupActionModel } from '../WorkspacePopupActionModel';
+import { LogisticsWorkspaceNewRunActionModel } from '../WorkspaceActionModels';
 import {
   openWorkspaceView,
   openWorkspaceCreateShipment,
+  openWorkspaceCreateProcess,
   openWorkspaceShipment,
   openWorkspaceRun,
 } from '../openWorkspaceView';
@@ -42,6 +44,22 @@ function setup(stack: ViewParam[] = [{ viewUid: 'lclogworkspace' }]) {
 }
 
 describe('workspace native view navigation', () => {
+  it('передаёт выбор из реестра в новый процесс через состояние навигации без данных клиента в URL', async () => {
+    const { owner, engine, navigate, open, navigation } = setup([{ viewUid: 'cargo' }]);
+    engine.registerModels({ LogisticsWorkspaceNewRunActionModel });
+    const model = engine.createModel({ uid: 'lclogworknewrun', use: 'LogisticsWorkspaceNewRunActionModel' });
+    await openWorkspaceCreateProcess(owner, [
+      { id: '98', label: 'КГ-98 — Клиент' },
+      { id: '99', label: 'КГ-99' },
+    ]);
+    expect(navigate).toHaveBeenCalledWith('/admin/cargo/view/lclogworknewrun', {
+      state: { workspaceCargoOrderIds: ['98', '99'] },
+    });
+    engine.context.defineProperty('router', { value: { navigate, state: { location: navigate.mock.calls[0][1] } } });
+    await model.applyFlow('popupSettings', { triggerByRouter: true, navigation, collectionName: 'transport_runs' });
+    expect(open.mock.calls[0][0].inputArgs).toMatchObject({ workspaceCargoOrderIds: ['98', '99'] });
+  });
+
   it('opens the exact run repeatedly without changing shared model parents or contexts', async () => {
     const { owner, models, navigate } = setup();
     const contexts = models.map((model) => model.context.view);

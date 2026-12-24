@@ -31,9 +31,11 @@ import { LogisticsWorkspaceContextBlockModel, LogisticsWorkspaceTabsBlockModel }
 
 describe('native workspace source context', () => {
   it.each([
-    ['lclogworknewrun', LogisticsWorkspaceNewRunActionModel, 'lcwsnewruncontext'],
-    ['lcwsrecordpopup', LogisticsWorkspacePopupActionModel, 'lcwsruncontext'],
-  ] as const)('показывает единственную кнопку возврата над формой в окне %s', async (uid, action, blockUid) => {
+    ['lclogworknewrun', LogisticsWorkspaceNewRunActionModel, 'lcwsnewruncontext', 'dialog'],
+    ['lcwsrecordpopup', LogisticsWorkspacePopupActionModel, 'lcwsruncontext', 'dialog'],
+    ['lclogworknewrun', LogisticsWorkspaceNewRunActionModel, 'lcwsnewruncontext', 'embed'],
+    ['lcwsrecordpopup', LogisticsWorkspacePopupActionModel, 'lcwsruncontext', 'embed'],
+  ] as const)('учитывает встроенный возврат в окне %s (вариант %#)', async (uid, action, blockUid, mode) => {
     const app = new Application();
     const engine = app.flowEngine;
     await new PluginFlowEngine({}, app).load();
@@ -52,7 +54,7 @@ describe('native workspace source context', () => {
       workspaceRunId: creation ? null : '10',
       formData: {},
     };
-    const view = { inputArgs, close };
+    const view = { inputArgs, close, type: mode };
     engine.context.defineProperty('view', { value: view });
     const open = vi.fn(async (_options: { content: (view: unknown) => ReactElement }) => undefined);
     engine.context.defineProperty('viewer', { value: { open } });
@@ -76,7 +78,7 @@ describe('native workspace source context', () => {
           openView: {
             dataSourceKey: 'main',
             collectionName: 'transport_runs',
-            mode: 'dialog',
+            mode,
             size: 'large',
             navigation: false,
           },
@@ -91,11 +93,16 @@ describe('native workspace source context', () => {
       </FlowEngineProvider>,
     );
     const input = await page.findByRole('textbox', { name: 'Номер ТС' });
-    const back = page.getByRole('button', { name: 'К списку процессов' });
     const navigation = page.getByRole('navigation', { name: 'Навигация по процессу' });
-    expect(navigation).toContainElement(back);
+    expect(await page.findByRole('heading', { name: creation ? 'Новый процесс' : 'Процесс №1' })).toBeVisible();
     expect(page.container.firstElementChild).toBe(navigation);
     expect(navigation).not.toContainElement(input);
+    if (mode === 'embed') {
+      expect(page.queryByRole('button', { name: 'К списку процессов' })).toBeNull();
+      return;
+    }
+    const back = page.getByRole('button', { name: 'К списку процессов' });
+    expect(navigation).toContainElement(back);
     fireEvent.change(input, { target: { value: 'A001' } });
     fireEvent.click(back);
     expect(close).toHaveBeenCalledOnce();

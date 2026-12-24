@@ -26,6 +26,14 @@ const selectedByResource = new WeakMap<SingleRecordResource, Map<string, Shipmen
 const savedFields = new WeakMap<ShipmentRow, ShipmentRow>();
 
 const pendingSelection = new WeakSet<SingleRecordResource>();
+const editingOrders = new WeakMap<SingleRecordResource, Set<string>>();
+
+export function setCargoEditing(resource: SingleRecordResource, key: string, editing: boolean) {
+  const pending = editingOrders.get(resource) ?? new Set<string>();
+  if (editing) pending.add(key);
+  else pending.delete(key);
+  editingOrders.set(resource, pending);
+}
 
 export function setShipmentSelectionPending(resource: SingleRecordResource, pending: boolean): void {
   if (pending) pendingSelection.add(resource);
@@ -56,6 +64,8 @@ function shipmentOriginals(resource: SingleRecordResource) {
 
 function prepareVehicle(resource: SingleRecordResource, data: Record<string, unknown>) {
   if (pendingSelection.has(resource)) throw new Error('Дождитесь загрузки выбранных карточек ДТ.');
+  if (editingOrders.get(resource)?.size)
+    throw new Error('Добавьте заказ карго к карточке ДТ или отмените ввод заказа.');
   if (!Array.isArray(data?.shipments)) return data;
   const originals = shipmentOriginals(resource);
   const shipments = (data.shipments as ShipmentRow[]).map((row) => {

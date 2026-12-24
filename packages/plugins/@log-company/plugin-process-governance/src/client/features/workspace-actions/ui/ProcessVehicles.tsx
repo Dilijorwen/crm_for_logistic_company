@@ -24,6 +24,7 @@ import React, {
 import type { WorkspaceProcessVehicle } from '../../../../shared/workspace';
 import { ProcessRelations } from './ProcessRelations';
 import {
+  WorkspaceEditorHeader,
   NativeBlockTemplates,
   ScopedNativeBlock,
   VehiclePanel,
@@ -71,47 +72,30 @@ const isDraft = (key: string) => key.startsWith('draft-');
 export function ProcessEditor({
   host,
   runId,
-  back,
+  onBack,
   children,
-}: React.PropsWithChildren<{ host: WorkspaceViewHost; runId: string; back?: React.ReactNode }>) {
-  const { token } = theme.useToken();
+}: React.PropsWithChildren<{ host: WorkspaceViewHost; runId: string; onBack?: () => void }>) {
   const { data, error, retry } = useWorkspaceProcess(host, runId);
   return (
     <VehicleEditor host={host} runId={runId} data={data}>
-      <nav
-        aria-label="Навигация по процессу"
-        style={{
-          display: 'flex',
-          gap: token.marginSM,
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          paddingBlock: token.paddingXS,
-        }}
-      >
-        {back}
-        {error ? (
-          <Alert
-            type="warning"
-            message="Не удалось загрузить состав процесса"
-            action={<Button onClick={retry}>Повторить</Button>}
-          />
-        ) : data ? (
-          <Typography.Text
-            strong
-            style={{
-              fontSize: token.fontSizeHeading4,
-              ...(back && {
-                paddingInlineStart: token.paddingSM,
-                borderInlineStart: '1px solid ' + token.colorBorderSecondary,
-              }),
-            }}
-          >
-            Процесс{data.trip.number ? ' №' + data.trip.number : ''}
-          </Typography.Text>
-        ) : (
-          <Skeleton.Input active />
-        )}
-      </nav>
+      <WorkspaceEditorHeader
+        label="Навигация по процессу"
+        backLabel="К списку процессов"
+        onBack={onBack}
+        title={
+          error ? (
+            <Alert
+              type="warning"
+              message="Не удалось загрузить состав процесса"
+              action={<Button onClick={retry}>Повторить</Button>}
+            />
+          ) : data ? (
+            'Процесс' + (data.trip.number ? ' №' + data.trip.number : '')
+          ) : (
+            <Skeleton.Input active />
+          )
+        }
+      />
       {children}
     </VehicleEditor>
   );
@@ -262,19 +246,13 @@ export function ProcessForm({ children }: React.PropsWithChildren) {
   const vehicles = vehicleTabs(editor);
   return (
     <SharedShipmentNavigation
-      graph={Boolean(editor.runId && editor.data?.trip.vehicles?.length && !editor.detached.length)}
+      graph={!editor.runId || Boolean(editor.data?.trip.vehicles?.length && !editor.detached.length)}
       cardNumbers={editor.data?.trip.cardNumbers}
       vehicles={vehicles}
       selectVehicle={editor.select}
       edits={editor.group.edits}
     >
-      <ProcessRelations
-        host={editor.host}
-        editing={Boolean(editor.runId)}
-        data={editor.data}
-        active={editor.active}
-        saving={editor.saving}
-      >
+      <ProcessRelations host={editor.host} data={editor.data} active={editor.active} saving={editor.saving}>
         <NativeBlockTemplates>
           {[...keys].map((key) => (
             <VehicleKeyContext.Provider key={key} value={key}>
@@ -461,7 +439,9 @@ function ProcessVehicles(editor: ProcessState) {
           )}
         </Space>
       </div>
-      {!graph && items.length > 0 && <Tabs activeKey={active} onTabClick={select} items={items} />}
+      {items.length > 0 && (
+        <Tabs activeKey={active} onTabClick={select} items={items.map(({ key, label }) => ({ key, label }))} />
+      )}
       {outside && (
         <Alert
           type="warning"

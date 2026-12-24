@@ -9,6 +9,7 @@
 
 import { ArrowRightOutlined, LinkOutlined } from '@ant-design/icons';
 import { Button, Popover, Space, Typography, theme, type FormInstance } from 'antd';
+import type { WorkspaceCargoOrder } from './WorkspaceCargo';
 import type { CreateFormModel } from '@nocobase/client';
 import type { SharedShipmentEdits } from '../lib';
 import React, { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
@@ -24,6 +25,7 @@ export interface ProcessCardTab {
   shipmentId?: string;
   label: string;
   invoice?: string;
+  pendingCargo?: WorkspaceCargoOrder[];
 }
 
 interface CardTabs {
@@ -95,7 +97,7 @@ export function SharedShipmentLinks({
   shipmentId?: number | string;
   rows?: { id?: number | string; invoice_number?: string }[];
   currentKey?: string;
-  items: { key: string; label: string }[];
+  items: ProcessCardTab[];
   form: FormInstance;
   emitter: CreateFormModel['emitter'];
   select(id: string): void;
