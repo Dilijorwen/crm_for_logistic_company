@@ -113,9 +113,10 @@ test.describe('CRM chats', () => {
       buffer: contents,
     });
     await page.getByRole('button', { name: 'Send' }).click();
+    await page.getByText('shipping-note.txt').click({ button: 'right' });
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByRole('button', { name: 'Скачать shipping-note.txt' }).click(),
+      page.getByRole('menuitem', { name: 'Скачать' }).click(),
     ]);
     expect(download.suggestedFilename()).toBe('shipping-note.txt');
     expect(await readFile(await download.path())).toEqual(contents);

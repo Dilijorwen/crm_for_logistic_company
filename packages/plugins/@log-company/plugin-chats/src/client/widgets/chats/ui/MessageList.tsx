@@ -13,11 +13,12 @@ import dayjs from 'dayjs';
 import { useChatTranslation } from '../../../shared/lib';
 import type { ChatMessage } from '../../../entities/chat';
 import { MessageItem } from './MessageItem';
+import type { ChatSelection } from '../model/useChatSelection';
 
 interface MessageListProps {
   isGroup: boolean;
   onReply?: (id: string) => void;
-  onForward: (id: string) => void;
+  selection: ChatSelection;
   messages: ChatMessage[];
   currentUserId: string;
   loading: boolean;
@@ -30,7 +31,7 @@ interface MessageListProps {
 export function MessageList({
   isGroup,
   onReply,
-  onForward,
+  selection,
   messages,
   currentUserId,
   loading,
@@ -140,7 +141,7 @@ export function MessageList({
               isGroup={isGroup}
               currentUserId={currentUserId}
               onReply={onReply}
-              onForward={onForward}
+              selection={selection}
               original={message.replyToMessageId ? byId.get(message.replyToMessageId) : undefined}
               message={message}
               onDelete={onDelete}

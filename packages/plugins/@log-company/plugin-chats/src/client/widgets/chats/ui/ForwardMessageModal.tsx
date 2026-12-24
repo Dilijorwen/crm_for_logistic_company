@@ -14,14 +14,14 @@ import {
   ChatAvatar,
   dispatchChatRefresh,
   errorMessage,
-  forwardChatMessage,
+  forwardChatMessages,
   type ChatListItem,
-  type ChatMessage,
 } from '../../../entities/chat';
+import type { SelectedMessage } from '../model/useChatSelection';
 import { messageQuote, MessageQuote } from './MessageQuote';
 
 interface Props {
-  source: ChatMessage;
+  source: SelectedMessage[];
   currentUserId: string;
   chats: ChatListItem[];
   onClose: () => void;
@@ -36,18 +36,23 @@ export function ForwardMessageModal({ source, currentUserId, chats, onClose, onF
   );
   const [destination, setDestination] = useState<string>();
   const [sending, setSending] = useState(false);
-  const choices = chats.filter((chat) => !chat.unavailable && chat.id !== source.chatId);
+  const sourceChatId = source[0].message.chatId;
+  const choices = chats.filter((chat) => !chat.unavailable && chat.id !== sourceChatId);
   const canSend = choices.some((chat) => chat.id === destination);
   async function submit() {
     if (!canSend || !destination || sending) return;
     setSending(true);
     try {
-      await forwardChatMessage(api, source, destination, requestId);
+      const items = source.map(({ message, files, whole }) => ({
+        messageId: message.id,
+        attachmentIds: whole ? undefined : files.map((file) => file.id),
+      }));
+      await forwardChatMessages(api, sourceChatId, items, destination, requestId);
       dispatchChatRefresh();
       onClose();
       onForwarded(destination);
     } catch (error) {
-      message.error(errorMessage(error, 'Не удалось переслать сообщение'));
+      message.error(errorMessage(error, 'Не удалось переслать выбранное'));
     } finally {
       setSending(false);
     }
@@ -55,7 +60,7 @@ export function ForwardMessageModal({ source, currentUserId, chats, onClose, onF
   return (
     <Modal
       open
-      title="Переслать сообщение"
+      title={source.length === 1 && source[0].whole ? 'Переслать сообщение' : 'Переслать выбранное'}
       onCancel={() => {
         if (!sending) onClose();
       }}
@@ -66,7 +71,19 @@ export function ForwardMessageModal({ source, currentUserId, chats, onClose, onF
       okButtonProps={{ disabled: !canSend }}
       cancelButtonProps={{ disabled: sending }}
     >
-      <MessageQuote quote={messageQuote(source)} currentUserId={currentUserId} />
+      <Flex vertical gap={6} style={{ maxHeight: '22dvh', overflowY: 'auto' }}>
+        {source.map(({ message, files, whole }) => (
+          <div key={message.id}>
+            <MessageQuote
+              quote={{
+                ...messageQuote(message),
+                text: [whole ? message.text : null, ...files.map((file) => file.fileName)].filter(Boolean).join(' · '),
+              }}
+              currentUserId={currentUserId}
+            />
+          </div>
+        ))}
+      </Flex>
       {!choices.length ? (
         <Empty description="Нет других доступных чатов" />
       ) : (

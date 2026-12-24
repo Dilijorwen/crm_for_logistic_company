@@ -8,6 +8,7 @@
  */
 
 import type { APIClient } from '@nocobase/client';
+import type { ChatForwardItem } from '../../../../shared/chatTypes';
 import type { ChatMessage, MessagePage } from '../model/types';
 import { unwrapResponse } from './apiResponse';
 
@@ -37,11 +38,17 @@ export async function sendChatMessage(
   );
 }
 
-export async function forwardChatMessage(api: APIClient, source: ChatMessage, chatId: string, requestId: string) {
+export async function forwardChatMessages(
+  api: APIClient,
+  sourceChatId: string,
+  items: ChatForwardItem[],
+  chatId: string,
+  requestId: string,
+) {
   await api.request({
     url: 'chatMessages:forward',
     method: 'post',
-    data: { sourceChatId: source.chatId, messageId: source.id, chatId, requestId },
+    data: { sourceChatId, items, chatId, requestId },
   });
 }
 

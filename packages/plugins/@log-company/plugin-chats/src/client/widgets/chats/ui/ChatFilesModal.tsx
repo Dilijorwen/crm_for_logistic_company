@@ -10,12 +10,24 @@
 import { useAPIClient } from '@nocobase/client';
 import { Button, Empty, Flex, Modal, Spin, Typography } from 'antd';
 import React, { useEffect, useState } from 'react';
-import { listChatMessages, type ChatAttachment } from '../../../entities/chat';
+import { listChatMessages, type ChatMessage, type ChatListItem } from '../../../entities/chat';
+import { useChatSelection } from '../model/useChatSelection';
+import { SelectionBar } from './SelectionBar';
+import { ForwardMessageModal } from './ForwardMessageModal';
 import { AttachmentItem } from './AttachmentItem';
 
-export function ChatFilesModal({ chatId, onClose }: { chatId: string; onClose: () => void }) {
+interface Props {
+  chatId: string;
+  onClose: () => void;
+  currentUserId: string;
+  chats: ChatListItem[];
+  onForwarded: (id: string) => void;
+}
+
+export function ChatFilesModal({ chatId, onClose, currentUserId, chats, onForwarded }: Props) {
   const api = useAPIClient();
-  const [files, setFiles] = useState<ChatAttachment[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const selection = useChatSelection(messages);
   const [cursor, setCursor] = useState<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -29,8 +41,8 @@ export function ChatFilesModal({ chatId, onClose }: { chatId: string; onClose: (
       try {
         const page = await listChatMessages(api, chatId, cursor, true);
         if (!active) return;
-        const batch = page.items.flatMap((item) => item.attachments);
-        setFiles((current) => (cursor ? [...current, ...batch] : batch));
+        const batch = [...page.items].reverse();
+        setMessages((current) => (cursor ? [...batch, ...current] : batch));
         setNext(page.nextCursor);
       } catch {
         if (active) setError(true);
@@ -44,11 +56,29 @@ export function ChatFilesModal({ chatId, onClose }: { chatId: string; onClose: (
     };
   }, [api, chatId, cursor, attempt]);
   return (
-    <Modal open onCancel={onClose} title="Вложения чата" footer={null}>
+    <Modal
+      open
+      onCancel={onClose}
+      title="Вложения чата"
+      footer={selection.count ? <SelectionBar selection={selection} /> : null}
+    >
+      {selection.forward.length ? (
+        <ForwardMessageModal
+          source={selection.forward}
+          chats={chats}
+          currentUserId={currentUserId}
+          onForwarded={onForwarded}
+          onClose={selection.closeForward}
+        />
+      ) : null}
       <Flex vertical gap={12} style={{ maxHeight: '60dvh', overflowY: 'auto' }}>
-        {files.map((file) => (
-          <AttachmentItem key={file.id} attachment={file} />
-        ))}
+        {[...messages]
+          .reverse()
+          .flatMap((source) =>
+            source.attachments.map((file) => (
+              <AttachmentItem key={file.id} attachment={file} source={source} selection={selection} fileMenu />
+            )),
+          )}
         {loading ? (
           <Spin aria-label="Загрузка вложений" />
         ) : error ? (
@@ -58,7 +88,7 @@ export function ChatFilesModal({ chatId, onClose }: { chatId: string; onClose: (
           </>
         ) : next ? (
           <Button onClick={() => setCursor(next)}>Показать ещё</Button>
-        ) : !files.length ? (
+        ) : !messages.length ? (
           <Empty description="Вложений пока нет" />
         ) : null}
       </Flex>

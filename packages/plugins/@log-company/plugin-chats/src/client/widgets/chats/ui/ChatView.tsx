@@ -27,6 +27,8 @@ import { MessageComposer } from './MessageComposer';
 import { MessageList } from './MessageList';
 import { ForwardMessageModal } from './ForwardMessageModal';
 import { ChatFilesModal } from './ChatFilesModal';
+import { SelectionBar } from './SelectionBar';
+import { useChatSelection } from '../model/useChatSelection';
 
 interface ChatViewProps {
   chatId: string | null;
@@ -55,9 +57,8 @@ export function ChatView({ chatId, showBack, onBack, onLeft, chats, onForwarded 
   const [deleting, setDeleting] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const [replyId, setReplyId] = useState<string>();
-  const [forwardId, setForwardId] = useState<string>();
+  const selection = useChatSelection(messages);
   const reply = messages.find((item) => item.id === replyId && !item.deletedAt);
-  const forward = messages.find((item) => item.id === forwardId && !item.deletedAt);
 
   if (!chatId) {
     return <Empty description={t('chat.select')} style={{ margin: 'auto' }} />;
@@ -139,7 +140,7 @@ export function ChatView({ chatId, showBack, onBack, onLeft, chats, onForwarded 
       <MessageList
         isGroup={details.type === 'group'}
         onReply={details.unavailable ? undefined : setReplyId}
-        onForward={setForwardId}
+        selection={selection}
         messages={messages}
         currentUserId={currentUserId}
         loading={loading}
@@ -148,24 +149,45 @@ export function ChatView({ chatId, showBack, onBack, onLeft, chats, onForwarded 
         onLoadOlder={loadOlder}
         onDelete={remove}
       />
-      <MessageComposer
-        disabled={details.unavailable}
-        onSend={send}
-        narrow={!screens.lg}
-        currentUserId={currentUserId}
-        reply={reply}
-        onCancelReply={(id) => setReplyId((current) => (current === id ? undefined : current))}
-      />
-      {forward ? (
+      {selection.count ? (
+        <div
+          style={{
+            padding: 'var(--chat-gutter)',
+            paddingInlineEnd: 'var(--chat-composer-end)',
+            borderTop: '1px solid ' + token.colorBorderSecondary,
+          }}
+        >
+          <SelectionBar selection={selection} />
+        </div>
+      ) : null}
+      <div hidden={Boolean(selection.count)}>
+        <MessageComposer
+          disabled={details.unavailable}
+          onSend={send}
+          narrow={!screens.lg}
+          currentUserId={currentUserId}
+          reply={reply}
+          onCancelReply={(id) => setReplyId((current) => (current === id ? undefined : current))}
+        />
+      </div>
+      {selection.forward.length ? (
         <ForwardMessageModal
           currentUserId={currentUserId}
           chats={chats}
-          source={forward}
-          onClose={() => setForwardId(undefined)}
+          source={selection.forward}
+          onClose={selection.closeForward}
           onForwarded={onForwarded}
         />
       ) : null}
-      {filesOpen ? <ChatFilesModal chatId={details.id} onClose={() => setFilesOpen(false)} /> : null}
+      {filesOpen ? (
+        <ChatFilesModal
+          chatId={details.id}
+          chats={chats}
+          currentUserId={currentUserId}
+          onForwarded={onForwarded}
+          onClose={() => setFilesOpen(false)}
+        />
+      ) : null}
       <ManageMembersModal
         open={manageOpen}
         chat={details}

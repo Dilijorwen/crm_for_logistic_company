@@ -2,8 +2,11 @@
   "name": "@log-company/plugin-chats",
   "displayName": "CRM chats",
   "description": "Direct and group CRM chats with MinIO-backed attachments.",
-  "version": "2.0.68",
+  "version": "2.0.69",
   "main": "dist/server/index.js",
+  "devDependencies": {
+    "fflate": "^0.8.2"
+  },
   "peerDependencies": {
     "@log-company/plugin-file-storage": "^2.0.60",
     "@ant-design/icons": "*",

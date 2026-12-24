@@ -7,14 +7,23 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { DeleteOutlined, EllipsisOutlined, RollbackOutlined, ShareAltOutlined, CheckOutlined } from '@ant-design/icons';
-import { App, Button, Dropdown, Flex, Typography, theme, type MenuProps } from 'antd';
+import {
+  DeleteOutlined,
+  EllipsisOutlined,
+  RollbackOutlined,
+  ShareAltOutlined,
+  CheckOutlined,
+  CheckSquareOutlined,
+  DownloadOutlined,
+} from '@ant-design/icons';
+import { App, Button, Checkbox, Dropdown, Flex, Typography, theme, type MenuProps } from 'antd';
 import dayjs from 'dayjs';
 import React from 'react';
 import { useChatTranslation } from '../../../shared/lib';
 import { AttachmentItem } from './AttachmentItem';
 import { formatSystemMessage, ChatAvatar, authorColor, errorMessage, type ChatMessage } from '../../../entities/chat';
 import { MessageQuote, messageQuote } from './MessageQuote';
+import type { ChatSelection } from '../model/useChatSelection';
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -23,7 +32,7 @@ interface MessageItemProps {
   isGroup: boolean;
   onDelete: (messageId: string) => Promise<void>;
   onReply?: (id: string) => void;
-  onForward: (id: string) => void;
+  selection: ChatSelection;
 }
 
 export function MessageItem({
@@ -32,7 +41,7 @@ export function MessageItem({
   currentUserId,
   isGroup,
   onReply,
-  onForward,
+  selection,
   onDelete,
 }: MessageItemProps) {
   const { t } = useChatTranslation();
@@ -52,7 +61,32 @@ export function MessageItem({
   const items: MenuProps['items'] = [];
   if (onReply)
     items.push({ key: 'reply', icon: <RollbackOutlined />, label: 'Ответить', onClick: () => onReply(message.id) });
-  items.push({ key: 'forward', icon: <ShareAltOutlined />, label: 'Переслать', onClick: () => onForward(message.id) });
+  const { selected, count, toggle, openForward, download, downloading } = selection;
+  const chosen = selected.find((item) => item.message.id === message.id);
+  const selecting = Boolean(count && !message.deletedAt);
+  items.push({
+    key: 'forward',
+    icon: <ShareAltOutlined />,
+    label: 'Переслать',
+    onClick: () => openForward([{ message, whole: true, files: message.attachments }]),
+  });
+  if (message.attachments.length)
+    items.push({
+      key: 'download',
+      icon: <DownloadOutlined />,
+      label: message.attachments.length === 1 ? 'Скачать' : 'Скачать все (ZIP)',
+      disabled: downloading,
+      onClick: () => download(message.attachments),
+    });
+  items.push({ key: 'select', icon: <CheckSquareOutlined />, label: 'Выбрать', onClick: () => toggle(message) });
+  if (message.text && message.attachments.length === 1) {
+    items.push({
+      key: 'selectFile',
+      icon: <CheckSquareOutlined />,
+      label: 'Выбрать только файл',
+      onClick: () => toggle(message, message.attachments[0]),
+    });
+  }
   if (message.canDelete) {
     items.push(
       { type: 'divider' },
@@ -82,7 +116,16 @@ export function MessageItem({
   const menu = { items };
   const bubble = (
     <div
+      onClick={
+        selecting
+          ? (event) => {
+              if (!(event.target as Element).closest('button,a,input,label,video,audio,.ant-image')) toggle(message);
+            }
+          : undefined
+      }
       style={{
+        cursor: selecting ? 'pointer' : undefined,
+        outline: chosen?.whole ? '2px solid ' + token.colorPrimary : undefined,
         maxWidth: 'min(720px, 100%)',
         minWidth: 0,
         padding: '10px 15px',
@@ -125,7 +168,13 @@ export function MessageItem({
           ) : null}
           {message.text ? <span style={{ whiteSpace: 'pre-wrap' }}>{message.text}</span> : null}
           {message.attachments.map((attachment) => (
-            <AttachmentItem key={attachment.id} attachment={attachment} />
+            <AttachmentItem
+              key={attachment.id}
+              attachment={attachment}
+              source={message}
+              selection={selection}
+              fileMenu={message.attachments.length > 1}
+            />
           ))}
         </>
       )}
@@ -164,7 +213,19 @@ export function MessageItem({
           <ChatAvatar name={message.authorName} identity={message.authorId} size={34} />
         </div>
       ) : null}
-      {message.deletedAt ? (
+      {selecting ? (
+        <>
+          {bubble}
+          <Checkbox
+            checked={Boolean(chosen?.whole)}
+            indeterminate={Boolean(chosen && !chosen.whole)}
+            aria-label={`Выбрать сообщение: ${message.text?.slice(0, 40) || message.attachments[0]?.fileName}`}
+            disabled={downloading}
+            onChange={() => toggle(message)}
+            style={{ padding: 10, flexShrink: 0 }}
+          />
+        </>
+      ) : message.deletedAt ? (
         bubble
       ) : (
         <>

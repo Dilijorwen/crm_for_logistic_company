@@ -36,13 +36,25 @@ const message: ChatMessage = {
 };
 
 function setup(isGroup: boolean, item = message) {
-  const actions = { onReply: vi.fn(), onForward: vi.fn(), onDelete: vi.fn() };
+  const actions = { onReply: vi.fn(), onDelete: vi.fn() };
+  const selection = {
+    selected: [],
+    count: 0,
+    files: [],
+    forward: [],
+    downloading: false,
+    toggle: vi.fn(),
+    clear: vi.fn(),
+    openForward: vi.fn(),
+    closeForward: vi.fn(),
+    download: vi.fn(),
+  };
   render(
     <App>
-      <MessageItem message={item} currentUserId="1" isGroup={isGroup} {...actions} />
+      <MessageItem message={item} currentUserId="1" isGroup={isGroup} {...actions} selection={selection} />
     </App>,
   );
-  return actions;
+  return { ...actions, ...selection };
 }
 
 it('в личном чате не повторяет имя, даёт ответить по ПКМ, не предлагает удаление без прав', async () => {
@@ -56,12 +68,12 @@ it('в личном чате не повторяет имя, даёт ответ
 });
 
 it('в группе показывает имя с инициалами и даёт переслать через троеточие', async () => {
-  const { onForward } = setup(true);
+  const { openForward } = setup(true);
   expect(screen.getByText(message.authorName)).toBeTruthy();
   expect(screen.getByText('АС')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Действия с сообщением' }));
   fireEvent.click(await screen.findByText('Переслать'));
-  expect(onForward).toHaveBeenCalledWith(message.id);
+  expect(openForward).toHaveBeenCalledWith([{ message, whole: true, files: [] }]);
 });
 
 it('скрывает содержимое удалённой цитаты и подписывает собственное сообщение в группе', () => {

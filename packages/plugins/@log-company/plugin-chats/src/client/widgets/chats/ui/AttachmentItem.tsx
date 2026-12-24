@@ -7,37 +7,54 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { DownloadOutlined, FileOutlined, ExportOutlined } from '@ant-design/icons';
-import { useAPIClient } from '@nocobase/client';
+import {
+  DownloadOutlined,
+  FileOutlined,
+  ExportOutlined,
+  ShareAltOutlined,
+  EllipsisOutlined,
+  CheckSquareOutlined,
+} from '@ant-design/icons';
 import { filePreviewTypes } from '@nocobase/plugin-file-manager/client';
-import { App, Button, Flex, Image, Modal, Spin, Typography, theme } from 'antd';
+import { Button, Checkbox, Dropdown, Flex, Image, Modal, Spin, Typography, theme } from 'antd';
 import React, { useState } from 'react';
-import { downloadChatAttachment } from '../../../entities/chat';
-import { errorMessage } from '../../../entities/chat';
 import { useAttachmentPreview } from '../../../entities/chat';
 import { attachmentPreviewKind } from '../../../entities/chat';
 import { formatFileSize } from '../../../entities/chat';
-import type { ChatAttachment } from '../../../entities/chat';
+import type { ChatAttachment, ChatMessage } from '../../../entities/chat';
+import type { ChatSelection } from '../model/useChatSelection';
 
-export function AttachmentItem({ attachment }: { attachment: ChatAttachment }) {
+interface AttachmentProps {
+  attachment: ChatAttachment;
+  source: ChatMessage;
+  selection: ChatSelection;
+  fileMenu: boolean;
+}
+
+export function AttachmentItem({ attachment, source, selection, fileMenu }: AttachmentProps) {
   const { token } = theme.useToken();
   const kind = attachmentPreviewKind(attachment.mimeType);
   const preview = useAttachmentPreview(attachment.id, kind !== null && kind !== 'document');
-  const api = useAPIClient();
-  const { message } = App.useApp();
-  const [downloading, setDownloading] = useState(false);
   const [open, setOpen] = useState(false);
-
-  const download = async (): Promise<void> => {
-    if (downloading) return;
-    setDownloading(true);
-    try {
-      await downloadChatAttachment(api, attachment.id, attachment.fileName);
-    } catch (error) {
-      message.error(errorMessage(error, 'Не удалось скачать вложение'));
-    } finally {
-      setDownloading(false);
-    }
+  const { count, selected, toggle, download: downloadFiles, downloading, openForward } = selection;
+  const checked = selected.some((item) => item.files.some((file) => file.id === attachment.id));
+  const download = () => downloadFiles([attachment]);
+  const menu = {
+    items: [
+      { key: 'download', label: 'Скачать', icon: <DownloadOutlined />, disabled: downloading, onClick: download },
+      {
+        key: 'select',
+        label: 'Выбрать файл',
+        icon: <CheckSquareOutlined />,
+        onClick: () => toggle(source, attachment),
+      },
+      {
+        key: 'forward',
+        label: 'Переслать файл',
+        icon: <ShareAltOutlined />,
+        onClick: () => openForward([{ message: source, files: [attachment], whole: false }]),
+      },
+    ],
   };
 
   const previewFile = {
@@ -60,8 +77,26 @@ export function AttachmentItem({ attachment }: { attachment: ChatAttachment }) {
     <Spin aria-label="Загрузка вложения" />
   ) : null;
 
-  return (
-    <div ref={preview.containerRef} style={{ maxWidth: '100%', marginBlock: 4 }}>
+  const card = (
+    <div
+      ref={preview.containerRef}
+      onClick={
+        count
+          ? (event) => {
+              event.stopPropagation();
+              if (!(event.target as Element).closest('button,input,label,video,audio,a,.ant-image,.ant-modal'))
+                toggle(source, attachment);
+            }
+          : undefined
+      }
+      style={{
+        maxWidth: '100%',
+        marginBlock: 4,
+        cursor: count ? 'pointer' : undefined,
+        background: checked ? token.colorPrimaryBg : undefined,
+        borderRadius: 8,
+      }}
+    >
       {kind === 'image' && preview.url ? (
         <Image
           src={preview.url}
@@ -98,22 +133,32 @@ export function AttachmentItem({ attachment }: { attachment: ChatAttachment }) {
         </Flex>
       ) : null}
       <Flex gap={8} align="center">
-        <Flex
-          align="center"
-          justify="center"
-          style={{
-            height: 40,
-            width: 40,
-            flexShrink: 0,
-            borderRadius: 9,
-            background: attachment.mimeType === 'application/pdf' ? token.colorErrorBg : token.colorPrimaryBg,
-            color: attachment.mimeType === 'application/pdf' ? token.colorErrorText : token.colorPrimaryText,
-            fontWeight: 700,
-            fontSize: 13,
-          }}
-        >
-          {attachment.mimeType === 'application/pdf' ? 'PDF' : <FileOutlined style={{ fontSize: 20 }} />}
-        </Flex>
+        {count ? (
+          <Checkbox
+            checked={checked}
+            disabled={downloading}
+            onChange={() => toggle(source, attachment)}
+            aria-label={`Выбрать файл ${attachment.fileName}`}
+            style={{ padding: 8, flexShrink: 0 }}
+          />
+        ) : (
+          <Flex
+            align="center"
+            justify="center"
+            style={{
+              height: 40,
+              width: 40,
+              flexShrink: 0,
+              borderRadius: 9,
+              background: attachment.mimeType === 'application/pdf' ? token.colorErrorBg : token.colorPrimaryBg,
+              color: attachment.mimeType === 'application/pdf' ? token.colorErrorText : token.colorPrimaryText,
+              fontWeight: 700,
+              fontSize: 13,
+            }}
+          >
+            {attachment.mimeType === 'application/pdf' ? 'PDF' : <FileOutlined style={{ fontSize: 20 }} />}
+          </Flex>
+        )}
         <div style={{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>
           <Typography.Text strong>{attachment.fileName}</Typography.Text>
           <Flex gap={6} wrap align="center" style={{ color: token.colorTextSecondary, fontSize: 13 }}>
@@ -133,14 +178,16 @@ export function AttachmentItem({ attachment }: { attachment: ChatAttachment }) {
             ) : null}
           </Flex>
         </div>
-        <Button
-          type="text"
-          style={{ flexShrink: 0 }}
-          icon={<DownloadOutlined />}
-          loading={downloading}
-          onClick={download}
-          aria-label={`Скачать ${attachment.fileName}`}
-        />
+        {fileMenu && !count ? (
+          <Dropdown menu={menu} trigger={['click']}>
+            <Button
+              type="text"
+              style={{ flexShrink: 0 }}
+              icon={<EllipsisOutlined />}
+              aria-label={`Действия с файлом ${attachment.fileName}`}
+            />
+          </Dropdown>
+        ) : null}
       </Flex>
       <Modal
         open={open}
@@ -159,6 +206,14 @@ export function AttachmentItem({ attachment }: { attachment: ChatAttachment }) {
         {documentContent}
         {preview.error ? <Button onClick={preview.request}>Повторить загрузку</Button> : null}
       </Modal>
+    </div>
+  );
+  if (!fileMenu || count) return card;
+  return (
+    <div onContextMenu={(event) => event.stopPropagation()}>
+      <Dropdown trigger={['contextMenu']} menu={menu}>
+        {card}
+      </Dropdown>
     </div>
   );
 }

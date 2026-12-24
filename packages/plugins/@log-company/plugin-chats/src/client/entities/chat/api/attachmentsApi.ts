@@ -8,7 +8,9 @@
  */
 
 import type { APIClient } from '@nocobase/client';
-import type { ChatMessage } from '../model/types';
+import { Zip, ZipPassThrough } from 'fflate';
+import type { ChatMessage, ChatAttachment } from '../model/types';
+import { CHAT_LIMITS } from '../../../../shared/chatLimits';
 import { unwrapResponse } from './apiResponse';
 
 export async function uploadChatAttachments(
@@ -39,8 +41,7 @@ export async function loadChatAttachment(api: APIClient, attachmentId: string, p
   return response.data;
 }
 
-export async function downloadChatAttachment(api: APIClient, attachmentId: string, fileName: string): Promise<void> {
-  const blob = await loadChatAttachment(api, attachmentId);
+function saveBlob(blob: Blob, fileName: string) {
   const objectUrl = window.URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;
@@ -50,6 +51,48 @@ export async function downloadChatAttachment(api: APIClient, attachmentId: strin
     link.click();
   } finally {
     link.remove();
-    window.URL.revokeObjectURL(objectUrl);
+    window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
   }
+}
+
+function archiveName(name: string, used: Set<string>) {
+  const clean =
+    name
+      .normalize('NFKC')
+      .replace(/[^\p{L}\p{N}._ ()-]/gu, '_')
+      .replace(/^[. ]+|[. ]+$/g, '') || 'Файл';
+  const dot = clean.lastIndexOf('.');
+  const stem = dot < 0 ? clean : clean.slice(0, dot);
+  const ext = dot < 0 ? '' : clean.slice(dot);
+  let candidate = clean;
+  for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = `${stem} (${n})${ext}`;
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
+export async function downloadChatAttachments(api: APIClient, files: ChatAttachment[]) {
+  if (!files.length) return;
+  if (files.length === 1) {
+    const [file] = files;
+    saveBlob(await loadChatAttachment(api, file.id), file.fileName);
+    return;
+  }
+  const used = new Set<string>();
+  const chunks: Blob[] = [];
+  const zip = new Zip((error, data) => {
+    if (error) throw error;
+    chunks.push(new Blob([data]));
+  });
+  let bytes = 0;
+  for (const file of files) {
+    const blob = await loadChatAttachment(api, file.id);
+    bytes += blob.size;
+    if (bytes > CHAT_LIMITS.maximumSelectionBytes || blob.size !== file.size)
+      throw new Error('Invalid attachment size');
+    const entry = new ZipPassThrough(archiveName(file.fileName, used));
+    zip.add(entry);
+    entry.push(new Uint8Array(await blob.arrayBuffer()), true);
+  }
+  zip.end();
+  saveBlob(new Blob(chunks, { type: 'application/zip' }), 'Вложения.zip');
 }
