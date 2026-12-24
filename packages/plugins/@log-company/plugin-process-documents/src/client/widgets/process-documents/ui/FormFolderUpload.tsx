@@ -34,6 +34,7 @@ function FormFolderUploadComponent({ children, ...source }: FormDocumentSource &
     batches,
     removals,
     stageRemoval,
+    cancelRemovals,
     busy,
     error,
     revision,
@@ -67,9 +68,18 @@ function FormFolderUploadComponent({ children, ...source }: FormDocumentSource &
 
   const canShowUpload = canStage && (!shipmentDraft || folder !== null);
   const clearDraftButton = (batches.length > 0 || removals.length > 0) && (
-    <Button disabled={busy} onClick={clearDraft}>
-      Очистить черновик
-    </Button>
+    <>
+      {removals.length > 0 && (
+        <Button disabled={busy} onClick={cancelRemovals}>
+          Отменить удаление
+        </Button>
+      )}
+      {batches.length > 0 && (
+        <Button disabled={busy} onClick={clearDraft}>
+          Очистить черновик
+        </Button>
+      )}
+    </>
   );
   const draftError = error && <Alert type="error" showIcon message={error} />;
 

@@ -232,6 +232,11 @@ export interface DocumentFolderDto {
 export interface ProcessDocumentDto extends DocumentFolderDto {
   original_filename?: string;
   mime_type?: string;
+  deletionVersion?: string;
+}
+
+export function isDocumentDeletionVersion(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
 export interface DocumentsListResponse {
@@ -254,6 +259,8 @@ export interface DocumentsListResponse {
 }
 
 export interface FolderDeleteSummary {
+  title?: string;
+  deletionVersion?: string;
   folders: number;
   files: number;
 }

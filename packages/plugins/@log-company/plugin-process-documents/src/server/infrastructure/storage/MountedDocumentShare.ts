@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, type Hash } from 'node:crypto';
 import { constants, createWriteStream } from 'node:fs';
 import {
   copyFile,
@@ -22,6 +22,7 @@ import {
   rm,
   rmdir,
   unlink,
+  utimes,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -258,26 +259,43 @@ export class MountedDocumentShare implements DocumentShare {
     });
   }
 
+  async folderVersion(segments: readonly string[]): Promise<string | null> {
+    return this.run(async () => {
+      const directory = await this.directory(segments, 'optional');
+      if (!directory) return null;
+      const digest = createHash('sha256');
+      await this.inspectTree(directory, undefined, digest);
+      return digest.digest('hex');
+    });
+  }
+
   async remove(
     segments: readonly string[],
     kind: 'file' | 'folder',
     knownPaths?: ReadonlySet<string>,
     expected?: { size: number; modified: number },
+    verifyFolder?: (version: string | null) => void,
   ): Promise<SharedEntryChange | null> {
     return this.run(async () => {
       const ownerRoot = kind === 'folder' && knownPaths !== undefined && segments.length === 2 &&
         ['Поставки', 'Рейсы'].includes(segments[0]) && /^[1-9]\d*$/.test(segments[1]);
       const staged = await this.stageEntry(segments, kind, expected, ownerRoot);
-      if (!staged || !knownPaths) return staged;
+      if (!staged) {
+        verifyFolder?.(null);
+        return null;
+      }
+      if (!knownPaths) return staged;
       try {
         const remaining = new Set(knownPaths);
-        await this.assertKnownEntries(staged.stagedPath, remaining);
+        const digest = verifyFolder ? createHash('sha256') : undefined;
+        await this.inspectTree(staged.stagedPath, remaining, digest);
         if ([...remaining].some((name) => !name.endsWith('/'))) {
           throw new ProcessDocumentsError(
             'DOCUMENT_ACCESS_CONFLICT',
             'В папке отсутствуют документы. Проверьте целостность файлов.',
           );
         }
+        if (digest) verifyFolder?.(digest.digest('hex'));
         return staged;
       } catch (error) {
         await staged.rollback();
@@ -323,8 +341,10 @@ export class MountedDocumentShare implements DocumentShare {
       await rm(temporary, { recursive: true, force: true });
     };
     const rollback = async () => {
-      if (kind === 'file') await copyFile(stagedPath, original, constants.COPYFILE_EXCL);
-      else await this.moveFolder(stagedPath, original);
+      if (kind === 'file') {
+        await copyFile(stagedPath, original, constants.COPYFILE_EXCL);
+        await utimes(original, entry.atime, entry.mtime);
+      } else await this.moveFolder(stagedPath, original);
       await commit();
     };
     return { parent, original, stagedPath, entry, rollback, commit };
@@ -344,17 +364,27 @@ export class MountedDocumentShare implements DocumentShare {
     await rename(source, destination);
   }
 
-  private async assertKnownEntries(directory: string, known: Set<string>, parent = '') {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
+  private async inspectTree(directory: string, known: Set<string> | undefined, digest?: Hash, parent = '') {
+    const entries = await readdir(directory, { withFileTypes: true });
+    if (digest) entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
       const path = parent + entry.name;
       const expected = entry.isDirectory() ? path + '/' : path;
-      if ((!entry.isFile() && !entry.isDirectory()) || !known.delete(expected)) {
+      if ((!entry.isFile() && !entry.isDirectory()) || (known && !known.delete(expected))) {
         throw new ProcessDocumentsError(
           'DOCUMENT_NAME_CONFLICT',
           'В сетевой папке есть элементы, отсутствующие в CRM.',
         );
       }
-      if (entry.isDirectory()) await this.assertKnownEntries(join(directory, entry.name), known, expected);
+      const child = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        digest?.update(JSON.stringify([expected]));
+        await this.inspectTree(child, known, digest, expected);
+      } else if (digest) {
+        const file = await lstat(child);
+        if (!file.isFile()) throw unavailable();
+        digest.update(JSON.stringify([path, file.size, file.mtimeMs]));
+      }
     }
   }
 

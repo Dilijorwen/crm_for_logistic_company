@@ -15,6 +15,13 @@ export interface TransactionContext {
   afterCommit?(callback: () => void | Promise<void>): void;
 }
 
+export interface WorkspaceDocumentSelection {
+  runIds: readonly string[];
+  shipmentIds: readonly string[];
+  lock: boolean;
+  transaction: TransactionContext;
+}
+
 export interface DocumentActor {
   userId: string | null;
   isRoot: boolean;
@@ -136,6 +143,7 @@ export interface ProcessDocumentsRepository {
   ): Promise<ProcessDocumentRecord[]>;
   createFolder(input: CreateFolderRecordInput, transaction?: TransactionContext): Promise<DocumentFolderRecord>;
   lockDocumentScope(scope: DocumentScope, transaction: TransactionContext): Promise<void>;
+  workspaceDocumentRevision(selection: WorkspaceDocumentSelection): Promise<string | null>;
   createDocument(input: CreateDocumentRecordInput, transaction?: TransactionContext): Promise<ProcessDocumentRecord>;
   setFolderGrants?(
     id: string,

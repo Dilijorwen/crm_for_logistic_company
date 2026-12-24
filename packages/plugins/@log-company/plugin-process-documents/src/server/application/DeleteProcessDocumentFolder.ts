@@ -10,6 +10,7 @@
 import { calculateFolderDepth } from '../domain/documents/FolderHierarchy';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { assertRecordMatchesScope } from '../domain/documents/DocumentScope';
+import type { DocumentDeletionVersions } from './DocumentDeletionVersions';
 import { DocumentScopeService, type FormRemovalContext } from './DocumentScopeService';
 import type { DocumentStorage } from './ports/DocumentStorage';
 import { isSharedDocumentKey, type SharedEntryChange } from './ports/DocumentShare';
@@ -20,6 +21,7 @@ export interface DeleteProcessDocumentFolderInput {
   folderId: string;
   draftToken: string | null;
   actor: DocumentActor;
+  deletionVersion?: string;
 }
 
 export class DeleteProcessDocumentFolder {
@@ -27,6 +29,7 @@ export class DeleteProcessDocumentFolder {
     private readonly repository: ProcessDocumentsRepository,
     private readonly scopeService: DocumentScopeService,
     private readonly storage: DocumentStorage,
+    private readonly versions: DocumentDeletionVersions,
     private readonly shared?: SharedProcessDocuments,
   ) {}
 
@@ -58,6 +61,14 @@ export class DeleteProcessDocumentFolder {
         orderedFolders.map((item) => item.id),
         transaction,
       );
+      const verify =
+        form || input.deletionVersion !== undefined
+          ? (shared: string | null) =>
+              this.versions.assertCurrent(
+                input.deletionVersion,
+                this.versions.folder(affectedFolders, affectedDocuments, shared),
+              )
+          : undefined;
       if (this.shared?.supports(scope) && record) {
         record(
           await this.shared.removeFolder(
@@ -66,6 +77,7 @@ export class DeleteProcessDocumentFolder {
             orderedFolders.map(({ id }) => id),
             affectedDocuments,
             transaction,
+            verify,
           ),
         );
         await this.shared.record(
@@ -84,8 +96,11 @@ export class DeleteProcessDocumentFolder {
           ],
           transaction,
         );
-      } else if (affectedDocuments.some((document) => isSharedDocumentKey(document.storageKey))) {
-        throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Папка содержит документы из сетевого хранилища.');
+      } else {
+        verify?.(null);
+        if (affectedDocuments.some((document) => isSharedDocumentKey(document.storageKey))) {
+          throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Папка содержит документы из сетевого хранилища.');
+        }
       }
       for (const document of affectedDocuments) {
         await this.repository.deleteDocument(document.id, transaction);

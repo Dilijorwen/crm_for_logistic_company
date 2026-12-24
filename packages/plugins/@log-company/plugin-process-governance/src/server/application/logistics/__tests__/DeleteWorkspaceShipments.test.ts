@@ -21,6 +21,7 @@ function setup(emptyRuns: string[] = []) {
     lockSelection: vi.fn(async ({ shipmentIds }) => ({ shipmentIds, runIds: shipmentIds.length ? ['10', '11'] : [] })),
     findLinks: vi.fn(async () => []),
     permittedRecords: vi.fn(async () => new Map()),
+    documentRevision: vi.fn(async () => undefined),
     revision: vi.fn(() => ''),
     assertShipmentDeletion: vi.fn(async () => undefined),
     assertRunDeletion: vi.fn(async () => undefined),
@@ -165,7 +166,9 @@ describe('Удаление процесса целиком', () => {
     expect(preview.processNumbers).toEqual(['7']);
     expect(preview.runs.map(({ id }) => id)).toEqual(['10', '11', '12']);
     expect(preview.shipments.map(({ id }) => id)).toEqual(['100', '101']);
+    expect(session.documentRevision).toHaveBeenCalledWith({ ...mixed, runIds: ['10', '12', '11'] });
     await useCase.executeSelection({ ...mixed, expectedRevision: preview.revision });
+    expect(session.documentRevision).toHaveBeenCalledTimes(2);
     expect(session.processMembers).toHaveBeenLastCalledWith(['7'], true);
     expect(session.destroyShipments).toHaveBeenCalledWith(['100', '101']);
     expect(session.destroyRuns).toHaveBeenCalledWith(['10', '12', '11']);
@@ -196,6 +199,7 @@ describe('Удаление процесса целиком', () => {
     await expect(useCase.executeSelection({ ...selection, expectedRevision: preview.revision })).rejects.toMatchObject({
       code: 'FORBIDDEN',
     });
+    expect(session.documentRevision).toHaveBeenCalledTimes(1);
     expect(session.detachShipments).not.toHaveBeenCalled();
     expect(session.destroyRuns).not.toHaveBeenCalled();
   });

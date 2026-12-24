@@ -9,6 +9,7 @@
 
 import type { Plugin } from '@nocobase/server';
 import type { Transaction } from '@nocobase/database';
+import { createHash } from 'node:crypto';
 import { ProcessDocumentsError } from '../../../domain/documents/DocumentErrors';
 import { documentScopeLockKey, type DocumentScope } from '../../../domain/documents/DocumentScope';
 import type {
@@ -19,6 +20,7 @@ import type {
   ProcessDocumentsRepository,
   SharedDocumentMetadata,
   TransactionContext,
+  WorkspaceDocumentSelection,
 } from '../../../application/ports/ProcessDocumentsRepository';
 
 import type { CompanyDocumentArea, FolderAccess } from '../../../../contracts/processDocuments';
@@ -26,6 +28,10 @@ import type { CompanyDocumentArea, FolderAccess } from '../../../../contracts/pr
 const SHIPMENTS_COLLECTION = 'shipments';
 const FOLDERS_COLLECTION = 'process_document_folders';
 const DOCUMENTS_COLLECTION = 'process_documents';
+
+function documentLockName(scope: DocumentScope): string {
+  return `log-company:documents:${documentScopeLockKey(scope)}`;
+}
 
 interface FolderRow {
   access_grants?: FolderAccess | null;
@@ -73,11 +79,43 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
   }
 
   async lockDocumentScope(scope: DocumentScope, transaction: TransactionContext): Promise<void> {
-    const owner = documentScopeLockKey(scope);
     await this.plugin.db.sequelize.query('select pg_advisory_xact_lock(hashtextextended(:owner, 0))', {
-      replacements: { owner: `log-company:documents:${owner}` },
+      replacements: { owner: documentLockName(scope) },
       transaction: this.asTransaction(transaction),
     });
+  }
+
+  async workspaceDocumentRevision({
+    runIds,
+    shipmentIds,
+    lock,
+    transaction,
+  }: WorkspaceDocumentSelection): Promise<string | null> {
+    const tx = this.asTransaction(transaction);
+    if (lock) {
+      // The workspace already holds the owner rows. An upload may hold a scope lock and need those rows for its FK.
+      const owners = [
+        ...runIds.map((runId) => documentLockName({ mode: 'run', runId })),
+        ...shipmentIds.map((shipmentId) => documentLockName({ mode: 'shipment', shipmentId })),
+      ].sort();
+      const [locks] = (await this.plugin.db.sequelize.query(
+        `select pg_try_advisory_xact_lock(hashtextextended(owner, 0)) as locked
+         from unnest($1::text[]) as scopes(owner)`,
+        { bind: [owners], transaction: tx },
+      )) as [Array<{ locked: boolean }>, unknown];
+      if (locks.length !== owners.length || locks.some(({ locked }) => !locked)) return null;
+    }
+
+    // Take a fresh snapshot after locking. xmin identifies a row version even for same-size file replacements.
+    const selected = 'shipment_id = any($1::bigint[]) or transport_run_id = any($2::bigint[])';
+    const [rows] = await this.plugin.db.sequelize.query(
+      `select 'file' as kind, id::text as id, xmin::text as version from ${DOCUMENTS_COLLECTION} where ${selected}
+       union all
+       select 'folder', id::text, xmin::text from ${FOLDERS_COLLECTION} where ${selected}
+       order by kind, id`,
+      { bind: [shipmentIds, runIds], transaction: tx },
+    );
+    return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
   }
 
   async shipmentExists(shipmentId: string, transaction?: TransactionContext): Promise<boolean> {

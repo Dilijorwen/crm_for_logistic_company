@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { DocumentDeletionVersions } from './DocumentDeletionVersions';
 import { DocumentScopeService, type FormRemovalContext } from './DocumentScopeService';
 import type { DocumentStorage } from './ports/DocumentStorage';
 import { isSharedDocumentKey, type SharedEntryChange } from './ports/DocumentShare';
@@ -19,6 +20,7 @@ export interface DeleteProcessDocumentInput {
   documentId: string;
   draftToken: string | null;
   actor: DocumentActor;
+  deletionVersion?: string;
 }
 
 export class DeleteProcessDocument {
@@ -26,6 +28,7 @@ export class DeleteProcessDocument {
     private readonly repository: ProcessDocumentsRepository,
     private readonly scopeService: DocumentScopeService,
     private readonly storage: DocumentStorage,
+    private readonly versions: DocumentDeletionVersions,
     private readonly shared?: SharedProcessDocuments,
   ) {}
 
@@ -47,12 +50,14 @@ export class DeleteProcessDocument {
       assertRecordMatchesScope(current, scope);
       await this.scopeService.resolveForDocument(current, input.draftToken, 'delete', input.actor, transaction);
       if (form) await this.scopeService.assertFormRemoval(form, scope, current.folderId);
+      const checkVersion = Boolean(form) || input.deletionVersion !== undefined;
+      if (checkVersion) this.versions.assertCurrent(input.deletionVersion, this.versions.file(current));
       const sharedFile = isSharedDocumentKey(current.storageKey);
       if (sharedFile) {
         if (!this.shared || !record) {
           throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Удалите этот файл в сетевой папке.');
         }
-        const change = await this.shared.removeFile(scope, current, transaction, Boolean(form));
+        const change = await this.shared.removeFile(scope, current, transaction, checkVersion);
         if (!change)
           throw new ProcessDocumentsError(
             'DOCUMENT_ACCESS_CONFLICT',

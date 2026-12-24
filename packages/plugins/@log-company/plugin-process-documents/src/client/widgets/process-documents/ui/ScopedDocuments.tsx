@@ -177,7 +177,13 @@ export function ScopedDocuments({
     draftToken: requestScope?.draftToken,
     onChange: reportChange,
     stageRemoval:
-      draft?.stageRemoval && owner ? (kind, id) => draft.stageRemoval?.(owner.resource, owner.id, kind, id) : undefined,
+      draft?.stageRemoval && owner
+        ? (kind, id, deletionVersion) =>
+            draft.stageRemoval?.(owner.resource, owner.id, kind, id, deletionVersion, [
+              ...(listing.rootPath ?? []),
+              ...breadcrumbs.map((folder) => 'folder:' + folder.id),
+            ])
+        : undefined,
     closePreview: () => setPreview(undefined),
     reload: load,
   });

@@ -12,6 +12,7 @@ import {
   companyRequestFolderTitle,
   companyRequestFolderTypes,
   isCompanyRequestFolder,
+  isDocumentDeletionVersion,
 } from '../../../../contracts/processDocuments';
 import type {
   DocumentIdentifier,
@@ -51,6 +52,14 @@ function responseData(response: unknown): Record<string, unknown> {
 function isDocument(value: unknown): value is DocumentsListResponse['folders'][number] {
   const item = record(value);
   return (typeof item.id === 'string' || typeof item.id === 'number') && typeof item.title === 'string';
+}
+
+function deletionVersionFields(deletionVersion: unknown) {
+  if (deletionVersion === undefined) return {};
+  if (!isDocumentDeletionVersion(deletionVersion)) {
+    throw new Error('Не удалось проверить версию документа. Откройте форму заново.');
+  }
+  return { deletionVersion };
 }
 
 export class ProcessDocumentsApi {
@@ -391,8 +400,8 @@ export class ProcessDocumentsApi {
     await this.request('setSectionAccess', { section, companyId, rules, expectedRules });
   }
 
-  async deleteFile(documentId: DocumentIdentifier, draftToken?: string): Promise<void> {
-    await this.request('deleteFile', { documentId, draftToken });
+  async deleteFile(documentId: DocumentIdentifier, draftToken?: string, deletionVersion?: string): Promise<void> {
+    await this.request('deleteFile', { documentId, draftToken, ...deletionVersionFields(deletionVersion) });
   }
 
   async folderDeleteSummary(folderId: DocumentIdentifier, draftToken?: string): Promise<FolderDeleteSummary> {
@@ -407,11 +416,16 @@ export class ProcessDocumentsApi {
     ) {
       throw new Error('Сервер вернул некорректное содержимое папки');
     }
-    return { folders: data.folders, files: data.files };
+    return {
+      folders: data.folders,
+      files: data.files,
+      ...(typeof data.title === 'string' && data.title && { title: data.title }),
+      ...deletionVersionFields(data.deletionVersion),
+    };
   }
 
-  async deleteFolder(folderId: DocumentIdentifier, draftToken?: string): Promise<void> {
-    await this.request('deleteFolder', { folderId, draftToken });
+  async deleteFolder(folderId: DocumentIdentifier, draftToken?: string, deletionVersion?: string): Promise<void> {
+    await this.request('deleteFolder', { folderId, draftToken, ...deletionVersionFields(deletionVersion) });
   }
 
   private request(action: string, data: unknown): Promise<unknown> {

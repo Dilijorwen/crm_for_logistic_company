@@ -7,10 +7,11 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Context } from '@nocobase/actions';
 import { Database, type Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,6 +23,9 @@ import sectionRulesCollection from '../../../collections/processDocumentSectionR
 import { SaveDocumentAccessChanges } from '../../../application/SaveDocumentAccessChanges';
 import { ManageDocumentFolderPatterns } from '../../../application/ManageDocumentFolderPatterns';
 import { DocumentScopeService } from '../../../application/DocumentScopeService';
+import { DocumentDeletionVersions } from '../../../application/DocumentDeletionVersions';
+import { GetProcessDocumentFolderDeleteSummary } from '../../../application/GetProcessDocumentFolderDeleteSummary';
+import { DeleteProcessDocumentFolder } from '../../../application/DeleteProcessDocumentFolder';
 import { DeleteProcessDocumentsForProcess } from '../../../application/DeleteProcessDocumentsForProcess';
 import type { DocumentStorage } from '../../../application/ports/DocumentStorage';
 import { sharedDocumentKey, type SharedEntryChange } from '../../../application/ports/DocumentShare';
@@ -29,6 +33,8 @@ import { SharedProcessDocuments } from '../../../application/SharedProcessDocume
 import { MountedDocumentShare } from '../../../infrastructure/storage/MountedDocumentShare';
 import { FileDeletionQueue } from '../../../../../../plugin-file-storage/src/server/infrastructure/nocobase/FileDeletionQueue';
 import type { FileStorageService } from '../../../../../../plugin-file-storage/src/server/infrastructure/FileStorageService';
+import { DeleteWorkspaceShipments } from '../../../../../../plugin-process-governance/src/server/application/logistics/DeleteWorkspaceShipments';
+import { NocoBaseWorkspaceDeletion } from '../../../../../../plugin-process-governance/src/server/infrastructure/persistence/nocobase/NocoBaseWorkspaceDeletion';
 
 const run = process.env.PROCESS_DOCUMENTS_POSTGRES_INTEGRATION === '1' && process.env.DB_DIALECT === 'postgres';
 
@@ -37,6 +43,7 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
   let database: Database;
   let mount: string;
   let share: MountedDocumentShare;
+  let shared: SharedProcessDocuments;
   let repository: NocoBaseProcessDocumentsRepository;
   let queue: FileDeletionQueue;
   let storage: DocumentStorage;
@@ -72,6 +79,17 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
       fields: [
         { type: 'string', name: 'title' },
         { type: 'string', name: 'shipment_number' },
+      ],
+    });
+    database.collection({
+      name: 'transport_runs',
+      fields: [{ type: 'string', name: 'registration_number_input' }],
+    });
+    database.collection({
+      name: 'transport_run_shipments',
+      fields: [
+        { type: 'bigInt', name: 'transport_run_id' },
+        { type: 'bigInt', name: 'shipment_id' },
       ],
     });
     database.collection(sectionRulesCollection);
@@ -124,7 +142,7 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
           transaction: transaction as Transaction | undefined,
         }),
     };
-    const shared = new SharedProcessDocuments(
+    shared = new SharedProcessDocuments(
       share,
       repository,
       new DocumentScopeService(repository, { assertAccess: vi.fn() }),
@@ -146,7 +164,8 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
 
   beforeEach(async () => {
     await database.sequelize.query(
-      'truncate log_company_file_deletions, process_documents, process_document_folders, shipments cascade',
+      `truncate log_company_file_deletions, process_documents, process_document_folders,
+        shipments, transport_runs, transport_run_shipments cascade`,
     );
     await database.sequelize.query(
       'insert into shipments (id, title, "createdAt", "updatedAt") values (72001, \'Synthetic shipment\', now(), now())',
@@ -196,6 +215,72 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
       'select object_key from log_company_file_deletions order by object_key',
     );
     return (rows as Array<{ object_key: string }>).map((row) => row.object_key);
+  }
+
+  it('keeps both files and their rows when a colleague adds a document before the form is saved', async () => {
+    const scope = { mode: 'shipment' as const, shipmentId: '72001' };
+    const scopes = new DocumentScopeService(repository, { assertAccess: vi.fn() });
+    const versions = new DocumentDeletionVersions((value) => createHash('sha256').update(value).digest('hex'));
+    const summary = new GetProcessDocumentFolderDeleteSummary(repository, scopes, versions, shared);
+    const remove = new DeleteProcessDocumentFolder(repository, scopes, storage, versions, shared);
+    const folder = {
+      folderId: '81001',
+      draftToken: null,
+      actor: { isRoot: true, userId: '1', authorizationContext: {} },
+    };
+    await database.sequelize.query(
+      "insert into process_document_folders (id, shipment_id, title) values (81001, 72001, 'Акты')",
+    );
+    const directory = ['Поставки', '72001', 'Акты'];
+    const addFile = async (id: string, title: string) => {
+      const source = join(mount, title);
+      await writeFile(source, id);
+      await repository.withTransaction(async (transaction) => {
+        await repository.lockDocumentScope(scope, transaction);
+        await share.store([...directory, title], source);
+        await repository.createDocument(
+          {
+            id,
+            title,
+            originalFilename: title,
+            scope,
+            folderId: folder.folderId,
+            storageKey: sharedDocumentKey(id),
+            mimeType: 'text/plain',
+            fileSize: id.length,
+            actorId: '2',
+          },
+          transaction,
+        );
+      });
+    };
+    const save = (deletionVersion: string) =>
+      shared.edit((transaction, recordChange) =>
+        remove.execute(
+          { ...folder, deletionVersion },
+          { collection: 'shipments', recordId: scope.shipmentId, transaction, recordChange },
+        ),
+      );
+    await addFile('73003', 'first.txt');
+    const confirmed = await summary.execute(folder);
+    expect(confirmed.files).toBe(1);
+    await addFile('73004', 'second.txt');
+    await expect(save(confirmed.deletionVersion)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
+    expect(await repository.listDocumentsInFolders(scope, [folder.folderId])).toHaveLength(2);
+    expect(await readFile(join(mount, ...directory, 'first.txt'), 'utf8')).toBe('73003');
+    expect(await readFile(join(mount, ...directory, 'second.txt'), 'utf8')).toBe('73004');
+    expect(await queuedKeys()).toEqual([]);
+    const fresh = await summary.execute(folder);
+    expect(fresh.files).toBe(2);
+    await save(fresh.deletionVersion);
+    expect(await repository.findFolderById(folder.folderId)).toBeNull();
+    expect(await repository.listDocumentsInFolders(scope, [folder.folderId])).toEqual([]);
+    expect(await readdir(join(mount, 'Поставки', scope.shipmentId))).toEqual([]);
+  });
+
+  function workspaceDeletion() {
+    const context = { state: {}, can: () => ({}) } as unknown as Context;
+    return new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(database, context));
   }
 
   it('counts scoped folders in PostgreSQL and rolls back a shared rule with a stale local update', async () => {
@@ -254,6 +339,82 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
     expect(await queuedKeys()).toEqual([attachedDraftKey, currentKey, 'shipments/72001/'].sort());
     await queue.flush();
     expect([...objects]).toEqual([anotherShipmentKey]);
+    expect(await queuedKeys()).toEqual([]);
+  });
+
+  it('rejects a stale workspace preview before staging newly uploaded files or enqueueing deletions', async () => {
+    const action = workspaceDeletion();
+    const selection = { shipmentIds: ['72001'], runIds: [] };
+    const preview = await action.previewSelection(selection);
+    const scope = { mode: 'shipment' as const, shipmentId: '72001' };
+    const path = ['Поставки', '72001', 'late.txt'];
+    const source = join(mount, 'late.txt');
+    await writeFile(source, 'CRM');
+    await share.store(path, source);
+    await repository.createDocument({
+      id: '73003',
+      title: 'late.txt',
+      originalFilename: 'late.txt',
+      scope,
+      folderId: null,
+      storageKey: sharedDocumentKey('73003'),
+      mimeType: 'text/plain',
+      fileSize: 3,
+      actorId: null,
+    });
+    await expect(action.executeSelection({ ...selection, expectedRevision: preview.revision })).rejects.toMatchObject({
+      code: 'SELECTION_CHANGED',
+    });
+    expect(await database.getRepository('shipments').count()).toBe(1);
+    expect(await repository.listDocumentsByOwner(scope)).toHaveLength(3);
+    expect(await readdir(join(mount, 'Поставки', '72001'))).toEqual(['late.txt']);
+    expect(await queuedKeys()).toEqual([]);
+
+    const fresh = await action.previewSelection(selection);
+    expect(JSON.stringify(fresh)).not.toContain('late.txt');
+    await action.executeSelection({ ...selection, expectedRevision: fresh.revision });
+    expect(await readdir(join(mount, 'Поставки'))).toEqual([]);
+    expect(await queuedKeys()).toEqual([attachedDraftKey, currentKey, 'shipments/72001/'].sort());
+  });
+
+  it('invalidates only the affected previews when a file changes or a run gains a folder', async () => {
+    await database.sequelize.query(
+      'insert into transport_runs (id, "createdAt", "updatedAt") values (71001, now(), now())',
+    );
+    const action = workspaceDeletion();
+    const selection = { shipmentIds: [], runIds: ['71001'] };
+    const preview = await action.previewSelection(selection);
+    const mixed = { ...selection, shipmentIds: ['72001'] };
+    const combined = await action.previewSelection(mixed);
+    await database.sequelize.query("update process_documents set title = 'renamed.pdf' where id = 73001");
+    expect(await action.previewSelection(selection)).toEqual(preview);
+    await expect(action.executeSelection({ ...mixed, expectedRevision: combined.revision })).rejects.toMatchObject({
+      code: 'SELECTION_CHANGED',
+    });
+    await database.sequelize.query(
+      "insert into process_document_folders (id, transport_run_id, title) values (81001, 71001, 'Архив')",
+    );
+    await expect(action.executeSelection({ ...selection, expectedRevision: preview.revision })).rejects.toMatchObject({
+      code: 'SELECTION_CHANGED',
+    });
+    expect(await database.getRepository('transport_runs').count()).toBe(1);
+    expect(await database.getRepository('shipments').count()).toBe(1);
+    expect(await repository.findFolderById('81001')).toMatchObject({ runId: '71001' });
+    expect(await queuedKeys()).toEqual([]);
+  });
+
+  it('rejects confirmation while a document writer holds the same scope lock', async () => {
+    const action = workspaceDeletion();
+    const selection = { shipmentIds: ['72001'], runIds: [] };
+    const preview = await action.previewSelection(selection);
+    await repository.withTransaction(async (transaction) => {
+      await repository.lockDocumentScope({ mode: 'shipment', shipmentId: '72001' }, transaction);
+      expect(await action.previewSelection(selection)).toEqual(preview);
+      await expect(
+        action.executeSelection({ ...selection, expectedRevision: preview.revision, lock: false }),
+      ).rejects.toMatchObject({ code: 'SELECTION_CHANGED' });
+    });
+    expect(await database.getRepository('shipments').count()).toBe(1);
     expect(await queuedKeys()).toEqual([]);
   });
 

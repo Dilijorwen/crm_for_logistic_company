@@ -189,4 +189,14 @@ describe('ProcessDocumentsApi contract', () => {
     const api = new ProcessDocumentsApi({ request: vi.fn().mockResolvedValue({ files, folders: 0 }) });
     await expect(api.folderDeleteSummary('folder')).rejects.toThrow('некорректное содержимое');
   });
+
+  it('не заменяет некорректную версию удалением без проверки', async () => {
+    const invalid = 'A'.repeat(64);
+    const request = vi.fn().mockResolvedValue({ data: { folders: 0, files: 1, deletionVersion: invalid } });
+    const api = new ProcessDocumentsApi({ request });
+    await expect(api.folderDeleteSummary('12')).rejects.toThrow('Откройте форму заново');
+    await expect(api.deleteFile('13', undefined, invalid)).rejects.toThrow('Откройте форму заново');
+    await expect(api.deleteFolder('12', undefined, invalid)).rejects.toThrow('Откройте форму заново');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
 });

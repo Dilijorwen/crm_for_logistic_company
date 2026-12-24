@@ -9,6 +9,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { DocumentScopeService } from '../DocumentScopeService';
+import { DocumentDeletionVersions } from '../DocumentDeletionVersions';
 import { DeleteProcessDocument } from '../DeleteProcessDocument';
 import type { DocumentStorage } from '../ports/DocumentStorage';
 import type {
@@ -17,6 +18,7 @@ import type {
   TransactionContext,
 } from '../ports/ProcessDocumentsRepository';
 
+const versions = new DocumentDeletionVersions((value) => value);
 const document: ProcessDocumentRecord = {
   id: '101',
   title: 'invoice.pdf',
@@ -60,9 +62,29 @@ function dependencies() {
 }
 
 describe('DeleteProcessDocument', () => {
+  it('distinguishes a same-size edit from the same modification time in another time zone', async () => {
+    const deps = dependencies();
+    const remove = new DeleteProcessDocument(deps.repository, deps.scopeService, deps.storage, versions);
+    const current = { ...document, updatedAt: '2026-11-04T15:00:00+10:00' };
+    deps.requireDocument.mockResolvedValue(current);
+    const target = {
+      documentId: current.id,
+      draftToken: null,
+      actor: { userId: '7', isRoot: false, authorizationContext: {} },
+    };
+    const versionAt = (updatedAt: Date) => versions.file({ ...document, updatedAt });
+    await expect(
+      remove.execute({ ...target, deletionVersion: versionAt(new Date('2026-11-04T04:59:59Z')) }),
+    ).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
+    expect(deps.deleteDocument).not.toHaveBeenCalled();
+    expect(deps.enqueueDeletion).not.toHaveBeenCalled();
+    await remove.execute({ ...target, deletionVersion: versionAt(new Date('2026-11-04T05:00:00Z')) });
+    expect(deps.deleteDocument).toHaveBeenCalledOnce();
+  });
+
   it('records the exact object key in the metadata deletion transaction', async () => {
     const deps = dependencies();
-    const useCase = new DeleteProcessDocument(deps.repository, deps.scopeService, deps.storage);
+    const useCase = new DeleteProcessDocument(deps.repository, deps.scopeService, deps.storage, versions);
 
     await useCase.execute({
       documentId: document.id,
@@ -81,7 +103,7 @@ describe('DeleteProcessDocument', () => {
     const deps = dependencies();
     const denied = new Error('Access denied');
     deps.resolveForDocument.mockRejectedValueOnce(denied);
-    const useCase = new DeleteProcessDocument(deps.repository, deps.scopeService, deps.storage);
+    const useCase = new DeleteProcessDocument(deps.repository, deps.scopeService, deps.storage, versions);
 
     await expect(
       useCase.execute({
@@ -99,7 +121,7 @@ describe('DeleteProcessDocument', () => {
     const deps = dependencies();
     const storageError = new Error('Queue unavailable');
     deps.enqueueDeletion.mockRejectedValue(storageError);
-    const useCase = new DeleteProcessDocument(deps.repository, deps.scopeService, deps.storage);
+    const useCase = new DeleteProcessDocument(deps.repository, deps.scopeService, deps.storage, versions);
 
     await expect(
       useCase.execute({

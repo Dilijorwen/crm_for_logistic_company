@@ -30,11 +30,13 @@ export interface DocumentShare {
     expected?: { size: number; modified: number },
   ): Promise<{ content: unknown; size: number }>;
   rename(path: readonly string[], title: string, kind: 'file' | 'folder'): Promise<SharedEntryChange | null>;
+  folderVersion(path: readonly string[]): Promise<string | null>;
   remove(
     path: readonly string[],
     kind: 'file' | 'folder',
     knownPaths?: ReadonlySet<string>,
     expected?: { size: number; modified: number },
+    verifyFolder?: (version: string | null) => void,
   ): Promise<SharedEntryChange | null>;
 }
 

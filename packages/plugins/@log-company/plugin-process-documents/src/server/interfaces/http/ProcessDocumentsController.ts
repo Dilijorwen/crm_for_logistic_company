@@ -14,7 +14,7 @@ import type { Context, Next } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
 import { koaMulter as multer } from '@nocobase/utils';
 import { processDocumentUpload } from '@log-company/plugin-file-storage';
-import type { DocumentsListResponse } from '../../../contracts/processDocuments';
+import { isDocumentDeletionVersion, type DocumentsListResponse } from '../../../contracts/processDocuments';
 import type { PreviewSource } from '../../application/PreviewDocument';
 import type { DocumentSectionAccess } from '../../application/DocumentSectionAccess';
 import type { NocoBaseProcessDocumentAccess } from '../../infrastructure/nocobase/NocoBaseProcessDocumentAccess';
@@ -53,6 +53,13 @@ import { documentArchiveActions } from './documentArchiveActions';
 import type { ProcessDocumentsActions } from './ProcessDocumentsActions';
 
 export type { ProcessDocumentsActions } from './ProcessDocumentsActions';
+
+function deletionVersion(value: unknown) {
+  if (value !== undefined && !isDocumentDeletionVersion(value)) {
+    throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Некорректная версия удаляемого документа.');
+  }
+  return value;
+}
 
 const RESOURCE = 'processDocuments';
 type UploadContext = Context & { files?: UploadedFile[] };
@@ -354,7 +361,12 @@ export class ProcessDocumentsController {
   });
 
   private readonly deleteFile = documentAction(async (context, actor) => {
-    await this.actions.deleteFile.execute({ ...fileTarget(actionValues(context)), actor });
+    const values = actionValues(context);
+    await this.actions.deleteFile.execute({
+      ...fileTarget(values),
+      actor,
+      deletionVersion: deletionVersion(values.deletionVersion),
+    });
     context.body = true;
   });
 
@@ -363,7 +375,12 @@ export class ProcessDocumentsController {
   });
 
   private readonly deleteFolder = documentAction(async (context, actor) => {
-    await this.actions.deleteFolder.execute({ ...folderTarget(actionValues(context)), actor });
+    const values = actionValues(context);
+    await this.actions.deleteFolder.execute({
+      ...folderTarget(values),
+      actor,
+      deletionVersion: deletionVersion(values.deletionVersion),
+    });
     context.body = true;
   });
 
@@ -400,6 +417,7 @@ export class ProcessDocumentsController {
   private serializeDocument(document: ProcessDocumentRecord) {
     return {
       id: document.id,
+      deletionVersion: this.actions.deletionVersions.file(document),
       title: document.title,
       original_filename: document.originalFilename,
       shipment_id: document.shipmentId,

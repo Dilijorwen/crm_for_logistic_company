@@ -16,6 +16,7 @@ import type { RecordListing } from '../../application/DocumentDrive';
 import type { DocumentIntegrity } from '../../application/DocumentIntegrity';
 import type { DownloadProcessDocument } from '../../application/DownloadProcessDocument';
 import type { GetDocumentFolderConstraints } from '../../application/GetDocumentFolderConstraints';
+import type { DocumentDeletionVersions } from '../../application/DocumentDeletionVersions';
 import type { GetProcessDocumentFolderDeleteSummary } from '../../application/GetProcessDocumentFolderDeleteSummary';
 import type { ListProcessDocuments } from '../../application/ListProcessDocuments';
 import type { ManageDocumentFolderPatterns } from '../../application/ManageDocumentFolderPatterns';
@@ -33,6 +34,7 @@ import type { UploadProcessDocuments } from '../../application/UploadProcessDocu
 export interface ProcessDocumentsActions {
   permitRecord?: RecordListing;
   list: ListProcessDocuments;
+  deletionVersions: DocumentDeletionVersions;
   integrity: DocumentIntegrity;
   permitCatalog: ReadPermitCatalog;
   companyFileCatalog: ReadCompanyFileCatalog;

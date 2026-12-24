@@ -58,7 +58,7 @@ export function scopedEditActions({
   draftToken?: string;
   onChange?: () => void;
   closePreview: () => void;
-  stageRemoval?: (kind: 'file' | 'folder', id: DocumentFolderDto['id']) => void;
+  stageRemoval?: (kind: 'file' | 'folder', id: DocumentFolderDto['id'], deletionVersion?: string) => void;
   reload: () => Promise<void>;
 }) {
   async function rename(kind: 'file' | 'folder', id: DocumentFolderDto['id'], name: string) {
@@ -73,22 +73,21 @@ export function scopedEditActions({
     }
   }
 
-  async function remove(kind: 'file' | 'folder', id: DocumentFolderDto['id']) {
-    if (stageRemoval) {
-      try {
-        stageRemoval(kind, id);
+  async function remove(kind: 'file' | 'folder', id: DocumentFolderDto['id'], deletionVersion?: string) {
+    try {
+      if (stageRemoval) {
+        stageRemoval(kind, id, deletionVersion);
         closePreview();
         return;
-      } catch (reason) {
-        message.error(getDocumentErrorText(reason, 'Не удалось добавить удаление в черновик.'));
-        throw reason;
       }
+      if (kind === 'file') await api.deleteFile(id, draftToken, deletionVersion);
+      else await api.deleteFolder(id, draftToken, deletionVersion);
+      closePreview();
+      onChange?.();
+      await reload();
+    } catch (reason) {
+      message.error(getDocumentErrorText(reason, 'Не удалось удалить документ.'));
     }
-    if (kind === 'file') await api.deleteFile(id, draftToken);
-    else await api.deleteFolder(id, draftToken);
-    closePreview();
-    onChange?.();
-    await reload();
   }
 
   function renameFolder(folder: DocumentFolderDto) {
@@ -98,9 +97,10 @@ export function scopedEditActions({
   async function deleteFolder(folder: DocumentFolderDto) {
     try {
       const summary = await api.folderDeleteSummary(folder.id, draftToken);
+      const title = summary.title ?? folder.title;
       modal.confirm({
-        title: `Удалить папку «${folder.title}»?`,
-        content: `Будут удалены папка «${folder.title}», ${summary.folders || 0} вложенных папок и ${
+        title: `Удалить папку «${title}»?`,
+        content: `Будут удалены папка «${title}», ${summary.folders || 0} вложенных папок и ${
           summary.files || 0
         } файлов. ${
           stageRemoval
@@ -110,7 +110,7 @@ export function scopedEditActions({
         okText: 'Удалить папку',
         okButtonProps: { danger: true },
         cancelText: 'Отмена',
-        onOk: () => remove('folder', folder.id),
+        onOk: () => remove('folder', folder.id, summary.deletionVersion),
       });
     } catch (error) {
       message.error(getDocumentErrorText(error, 'Не удалось подготовить удаление папки'));
@@ -120,7 +120,7 @@ export function scopedEditActions({
   return {
     ...fileEditActions(modal, {
       rename: (file, name) => rename('file', file.id, name),
-      remove: (file) => remove('file', file.id),
+      remove: (file) => remove('file', file.id, file.deletionVersion),
       deleteMessage: stageRemoval
         ? 'Файл будет удалён только после сохранения карточки. Если отменить изменения, файл останется.'
         : 'Файл будет безвозвратно удалён из CRM и хранилища. Восстановить его будет невозможно.',

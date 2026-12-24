@@ -215,12 +215,17 @@ export class SharedProcessDocuments {
     };
   }
 
+  async folderVersion(scope: DocumentScope, folderId: string) {
+    return this.share.folderVersion(await this.path(scope, folderId));
+  }
+
   async removeFolder(
     scope: DocumentScope,
     folderId: string,
     folderIds: readonly string[],
     documents: readonly ProcessDocumentRecord[],
     transaction: TransactionContext,
+    verifyFolder?: (version: string | null) => void,
   ) {
     const root = await this.path(scope, folderId, transaction);
     const paths = new Map<string, string>([[folderId, '']]);
@@ -237,7 +242,7 @@ export class SharedProcessDocuments {
       const parent = paths.get(document.folderId);
       if (parent !== undefined) known.add(parent + document.title);
     }
-    const change = await this.share.remove(root, 'folder', known);
+    const change = await this.share.remove(root, 'folder', known, undefined, verifyFolder);
     if (!change && documents.some((document) => isSharedDocumentKey(document.storageKey))) {
       throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
     }

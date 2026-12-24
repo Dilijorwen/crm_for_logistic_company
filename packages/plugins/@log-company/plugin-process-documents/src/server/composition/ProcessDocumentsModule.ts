@@ -27,6 +27,7 @@ import { ReadDocumentAccessJournal } from '../application/ReadDocumentAccessJour
 import { NocoBaseAccessJournalCatalog } from '../infrastructure/nocobase/NocoBaseAccessJournalCatalog';
 import { NocoBaseFolderPatternCatalog } from '../infrastructure/nocobase/NocoBaseFolderPatternCatalog';
 import { CreateProcessDocumentFolder } from '../application/CreateProcessDocumentFolder';
+import { DocumentDeletionVersions } from '../application/DocumentDeletionVersions';
 import { DeleteProcessDocument } from '../application/DeleteProcessDocument';
 import { DeleteProcessDocumentFolder } from '../application/DeleteProcessDocumentFolder';
 import { DeleteProcessDocumentsForProcess } from '../application/DeleteProcessDocumentsForProcess';
@@ -110,16 +111,12 @@ export class ProcessDocumentsModule {
 
     const sizeReader = new NocoBaseFolderSizeReader(this.plugin.db);
     const sizes = new ReadFolderSizes(sizeReader, scopeService, rules, (id, actor) => access.cargoOrders(id, actor));
+    const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+    const deletionVersions = new DocumentDeletionVersions(digest);
     const actions = {
+      deletionVersions,
       catalogSizes: new ReadCatalogFolderSizes(sizes, sizeReader, (id, actor) => access.sectionPermissions(id, actor)),
-      integrity: new DocumentIntegrity(
-        repository,
-        scopeService,
-        journal,
-        share,
-        (value) => createHash('sha256').update(value).digest('hex'),
-        shared,
-      ),
+      integrity: new DocumentIntegrity(repository, scopeService, journal, share, digest, shared),
       list: new ListProcessDocuments(repository, scopeService, shared, sizes),
       companyFileCatalog: new ReadCompanyFileCatalog(
         new NocoBaseCompanyFileCatalog(this.plugin.db, fileManager),
@@ -161,7 +158,7 @@ export class ProcessDocumentsModule {
         shared,
       ),
       download: new DownloadProcessDocument(scopeService, storage, shared),
-      deleteFile: new DeleteProcessDocument(repository, scopeService, storage, shared),
+      deleteFile: new DeleteProcessDocument(repository, scopeService, storage, deletionVersions, shared),
       deleteAttachment: new DeleteRecordAttachment(
         new NocoBaseRecordAttachmentRepository(
           this.plugin.db,
@@ -186,8 +183,13 @@ export class ProcessDocumentsModule {
           fileStorage.deletionQueue.enqueueLocal.bind(fileStorage.deletionQueue),
         ),
       ),
-      folderDeleteSummary: new GetProcessDocumentFolderDeleteSummary(repository, scopeService),
-      deleteFolder: new DeleteProcessDocumentFolder(repository, scopeService, storage, shared),
+      folderDeleteSummary: new GetProcessDocumentFolderDeleteSummary(
+        repository,
+        scopeService,
+        deletionVersions,
+        shared,
+      ),
+      deleteFolder: new DeleteProcessDocumentFolder(repository, scopeService, storage, deletionVersions, shared),
       attachDraftDocuments: new AttachDraftDocumentsToProcess(repository, sectionAccess, scopeService.folderPatterns),
     };
 
@@ -254,9 +256,16 @@ export class ProcessDocumentsModule {
               transaction.afterCommit(() => shared.finishChange(change, 'commit'));
             },
           };
+          const { deletionVersion } = target;
           if (field === 'folder')
-            return actions.deleteFolder.execute({ folderId: attachmentId, draftToken: null, actor }, form);
-          return actions.deleteFile.execute({ documentId: attachmentId, draftToken: null, actor }, form);
+            return actions.deleteFolder.execute(
+              { folderId: attachmentId, draftToken: null, actor, deletionVersion },
+              form,
+            );
+          return actions.deleteFile.execute(
+            { documentId: attachmentId, draftToken: null, actor, deletionVersion },
+            form,
+          );
         }
         if (target.field === 'documents') {
           const section = target.collection === 'permit_documents' ? 'permits' : 'contracts';

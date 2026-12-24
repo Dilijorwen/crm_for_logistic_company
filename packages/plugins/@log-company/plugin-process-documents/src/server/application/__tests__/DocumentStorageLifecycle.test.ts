@@ -7,8 +7,9 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { createHash } from 'node:crypto';
 import { DocumentIntegrity } from '../DocumentIntegrity';
-import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,6 +18,8 @@ import { DownloadProcessDocument } from '../DownloadProcessDocument';
 import { DeleteProcessDocumentsForProcess } from '../DeleteProcessDocumentsForProcess';
 import { DeleteProcessDocument } from '../DeleteProcessDocument';
 import { DeleteProcessDocumentFolder } from '../DeleteProcessDocumentFolder';
+import { DocumentDeletionVersions } from '../DocumentDeletionVersions';
+import { GetProcessDocumentFolderDeleteSummary } from '../GetProcessDocumentFolderDeleteSummary';
 import { DocumentFolderService } from '../DocumentFolderService';
 import { DocumentScopeService } from '../DocumentScopeService';
 import { ListProcessDocuments } from '../ListProcessDocuments';
@@ -186,6 +189,7 @@ function dependencies(
     ? new SharedProcessDocuments(share, repository, scopeService, identifiers, importDocument, logger, journal)
     : undefined;
   const folderService = new DocumentFolderService(repository, scopeService, identifiers, shared);
+  const versions = new DocumentDeletionVersions((value) => createHash('sha256').update(value).digest('hex'));
   const upload = new UploadProcessDocuments(
     repository,
     storage,
@@ -210,13 +214,102 @@ function dependencies(
     list: new ListProcessDocuments(repository, scopeService, shared),
     download: new DownloadProcessDocument(scopeService, storage, shared),
     rename: new RenameProcessDocumentEntry(repository, scopeService, shared),
-    deleteFile: new DeleteProcessDocument(repository, scopeService, storage, shared),
-    deleteFolder: new DeleteProcessDocumentFolder(repository, scopeService, storage, shared),
+    versions,
+    summary: new GetProcessDocumentFolderDeleteSummary(repository, scopeService, versions, shared),
+    deleteFile: new DeleteProcessDocument(repository, scopeService, storage, versions, shared),
+    deleteFolder: new DeleteProcessDocumentFolder(repository, scopeService, storage, versions, shared),
     cleanup: new DeleteProcessDocumentsForProcess(repository, storage, shared),
   };
 }
 
 describe('document storage lifecycle', () => {
+  it('сохраняет новые вложения в подкаталоге и требует повторно проверить папку перед удалением', async () => {
+    const deps = dependencies();
+    const owner = { shipmentId: '42', draftToken: null, folderId: null, actor };
+    const upload = (originalName: string, folderId: string | null) =>
+      deps.upload.execute({
+        ...owner,
+        folderId,
+        files: [{ path: 'source', originalName, mimeType: 'text/plain', size: 3 }],
+      });
+    const { folders, files } = await upload('Акты/Май/Первый.txt', null);
+    const input = { folderId: folders[0].id, draftToken: null, actor };
+    const form = { collection: 'shipments' as const, recordId: '42', transaction: {}, recordChange: vi.fn() };
+    const preview = await deps.summary.execute(input);
+    expect(preview).toMatchObject({ title: 'Акты', files: 1, folders: 1 });
+    expect(preview.deletionVersion).toMatch(/^[a-f0-9]{64}$/);
+    const remove = (deletionVersion: string) => deps.deleteFolder.execute({ ...input, deletionVersion }, form);
+    await upload('От коллеги.txt', files[0].folderId);
+    await expect(remove(preview.deletionVersion)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
+    expect(deps.storedKeys.size).toBe(2);
+    const reviewed = await deps.summary.execute(input);
+    expect(reviewed.files).toBe(2);
+    await deps.repository.renameEntry('file', files[0].id, 'Изменён.txt', form.transaction);
+    await expect(remove(reviewed.deletionVersion)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
+    expect(deps.storedKeys.size).toBe(2);
+    const latest = await deps.summary.execute(input);
+    await upload('Отдельный.txt', null);
+    await remove(latest.deletionVersion);
+    expect(deps.storedKeys.size).toBe(1);
+    expect(await deps.repository.findFolderById(input.folderId)).toBeNull();
+  });
+
+  it('отклоняет старую версию одного файла после переименования, даже если его ID не менялся', async () => {
+    const deps = dependencies();
+    const { files } = await deps.upload.execute({
+      shipmentId: '42',
+      draftToken: null,
+      actor,
+      folderId: null,
+      files: [{ path: 'source', originalName: 'Акт.txt', mimeType: 'text/plain', size: 3 }],
+    });
+    const target = { documentId: files[0].id, draftToken: null, actor };
+    const deletionVersion = deps.versions.file(files[0]);
+    const form = { collection: 'shipments' as const, recordId: '42', transaction: {}, recordChange: vi.fn() };
+    await deps.repository.renameEntry('file', target.documentId, 'Другой.txt', form.transaction);
+    await expect(deps.deleteFile.execute({ ...target, deletionVersion }, form)).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_CONFLICT',
+    });
+    expect(deps.storedKeys.size).toBe(1);
+    const current = await deps.scopeService.requireDocument(target.documentId);
+    await deps.deleteFile.execute({ ...target, deletionVersion: deps.versions.file(current) }, form);
+    expect(deps.storedKeys.size).toBe(0);
+  });
+
+  it('откатывает перенос папки при изменении SMB-файла без синхронизации с CRM', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-folder-version-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), '');
+      const source = join(root, 'test.txt');
+      await writeFile(source, 'CRM');
+      const deps = dependencies(new MountedDocumentShare(root));
+      const { folders } = await deps.upload.execute({
+        shipmentId: '42',
+        draftToken: null,
+        actor,
+        folderId: null,
+        files: [{ path: source, originalName: 'Акты/Май/Документ.txt', mimeType: 'text/plain', size: 3 }],
+      });
+      const folder = { folderId: folders[0].id, draftToken: null, actor };
+      const { deletionVersion } = await deps.summary.execute(folder);
+      const parent = join(root, 'Поставки', '42');
+      const file = join(parent, 'Акты', 'Май', 'Документ.txt');
+      await writeFile(file, 'NEW');
+      await utimes(file, 1700000000, 1700000000);
+      await expect(deps.deleteFolder.execute({ ...folder, deletionVersion })).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_CONFLICT',
+      });
+      expect(await readFile(file, 'utf8')).toBe('NEW');
+      expect(await readdir(parent)).toEqual(['Акты']);
+      const current = await deps.summary.execute(folder);
+      expect(current.files).toBe(1);
+      await deps.deleteFolder.execute({ ...folder, deletionVersion: current.deletionVersion });
+      expect(await readdir(parent)).toEqual([]);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it('проверяет раздел карточки до удаления папки и файла и сохраняет возможность отката на диске', async () => {
     const root = await mkdtemp(join(tmpdir(), 'crm-form-remove-'));
     try {
@@ -240,7 +333,13 @@ describe('document storage lifecycle', () => {
           if (entry) pending.push(entry);
         },
       };
-      const deletion = { documentId: files[0].id, draftToken: null, actor };
+      const deletion = {
+        documentId: files[0].id,
+        draftToken: null,
+        actor,
+        deletionVersion: deps.versions.file(files[0]),
+      };
+      const modified = (await stat(path)).mtime.getTime();
       await expect(deps.deleteFile.execute(deletion, form)).rejects.toMatchObject({ code: 'CROSS_SCOPE_FOLDER' });
       await expect(
         deps.deleteFolder.execute({ folderId: folders[0].id, draftToken: null, actor }, form),
@@ -251,6 +350,7 @@ describe('document storage lifecycle', () => {
       expect(pending).toHaveLength(1);
       await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
       await pending[0].rollback();
+      expect((await stat(path)).mtime.getTime()).toBe(modified);
       expect(await readFile(path, 'utf8')).toBe('CRM');
     } finally {
       await rm(root, { force: true, recursive: true });
@@ -277,7 +377,13 @@ describe('document storage lifecycle', () => {
       })),
     });
     const form = { collection: 'our_companies' as const, recordId: '10', transaction: {}, recordChange: vi.fn() };
-    const remove = (documentId: string) => deps.deleteFile.execute({ documentId, draftToken: null, actor }, form);
+    const remove = async (documentId: string) => {
+      const file = await deps.scopeService.requireDocument(documentId);
+      return deps.deleteFile.execute(
+        { documentId, draftToken: null, actor, deletionVersion: deps.versions.file(file) },
+        form,
+      );
+    };
     await expect(remove(files[0].id)).rejects.toMatchObject({ code: 'CROSS_SCOPE_FOLDER' });
     await remove(files[1].id);
     expect(deps.storedKeys.size).toBe(1);
@@ -645,6 +751,7 @@ describe('document storage lifecycle', () => {
       ensureFolder: vi.fn(),
       open: vi.fn(),
       rename: vi.fn(),
+      folderVersion: vi.fn(),
       remove: vi.fn(),
     });
     await deps.createDocument({
@@ -686,6 +793,7 @@ describe('document storage lifecycle', () => {
       ensureFolder,
       open,
       rename: vi.fn(),
+      folderVersion: vi.fn(),
       remove: vi.fn(),
     };
     const deps = dependencies(share);
@@ -756,6 +864,7 @@ describe('document storage lifecycle', () => {
         ensureFolder: vi.fn(),
         open,
         rename: vi.fn(),
+        folderVersion: vi.fn(),
         remove: vi.fn(),
       },
       importDocument,

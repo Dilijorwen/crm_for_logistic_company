@@ -21,6 +21,7 @@ import type { DocumentStorage } from '../../application/ports/DocumentStorage';
 import type {
   ProcessDocumentsRepository,
   TransactionContext,
+  WorkspaceDocumentSelection,
 } from '../../application/ports/ProcessDocumentsRepository';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import type { DocumentScope } from '../../domain/documents/DocumentScope';
@@ -99,6 +100,13 @@ export class ProcessDocumentsHooks {
           transaction: options.transaction,
         });
         await this.folderService.ensureShipmentDepartmentFolders(shipmentId, actorId, options.transaction);
+      },
+    );
+
+    this.plugin.db.on(
+      'logistics.workspaceDocumentRevision',
+      async (request: WorkspaceDocumentSelection & { setRevision(value: string | null): void }) => {
+        request.setRevision(await this.repository.workspaceDocumentRevision(request));
       },
     );
 

@@ -12,7 +12,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { FlowContext, SingleRecordResource } from '@nocobase/flow-engine';
 import type { Collection } from '@nocobase/flow-engine';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FORM_DOCUMENT_REMOVALS_HEADER } from '../../../../../contracts/processDocuments';
+import { FORM_DOCUMENT_DRAFT_HEADER, FORM_DOCUMENT_REMOVALS_HEADER } from '../../../../../contracts/processDocuments';
 import { ProcessDocumentsBlock } from '../ProcessDocumentsBlock';
 import { FormFolderUpload } from '../FormFolderUpload';
 import type { DocumentFormBinding, ShipmentDocumentDraftBinding } from '../FormFolderUpload';
@@ -363,6 +363,8 @@ describe('Режимы документов в компании', () => {
   it.each(['our_companies', 'shipments', 'transport_runs'] as const)(
     'удаляет файл %s только вместе с формой и обновляет второй открытый список',
     async (collection) => {
+      const deletionVersion = 'a'.repeat(64);
+      const expectedHeader = collection + ',10,file:12:' + deletionVersion;
       const current = { collection, filterByTk: '10' };
       const resource = new SingleRecordResource(new FlowContext()).setResourceName(collection);
       resource.setFilterByTk(10);
@@ -373,12 +375,15 @@ describe('Режимы документов в компании', () => {
         if (config.url === 'processDocumentDrafts:shipmentPermissions')
           return { data: { data: { canRead: true, canWrite: false } } };
         const response = await load?.(config);
-        if (config.url === 'processDocuments:list' && removed) response.data.files = [];
+        if (config.url === 'processDocuments:list') {
+          if (removed) response.data.files = [];
+          else response.data.files[0].deletionVersion = deletionVersion;
+        }
         return response;
       });
       const save = vi
         .fn()
-        .mockRejectedValueOnce(new Error('Ошибка сохранения'))
+        .mockRejectedValueOnce({ response: { status: 409, data: { message: 'Документ изменился.' } } })
         .mockImplementationOnce(async () => {
           removed = true;
           return { data: { data: { id: 10 } } };
@@ -403,26 +408,79 @@ describe('Режимы документов в компании', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: 'Удалить' }));
         await waitFor(() => expect(edit.queryByText('Устав.pdf')).toBeNull());
         expect(view.getByText('Устав.pdf')).toBeVisible();
-        expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBe(collection + ',10,file:12');
+        expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBe(expectedHeader);
       }
       await mark();
-      fireEvent.click(edit.getByRole('button', { name: 'Очистить черновик' }));
+      fireEvent.click(edit.getByRole('button', { name: 'Отменить удаление' }));
       await edit.findByText('Устав.pdf');
       expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBeUndefined();
       await mark();
       await act(async () => {
         await expect(resource.save({}, { refresh: false })).rejects.toBeDefined();
       });
+      expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBe(expectedHeader);
+      expect(edit.queryByText('Устав.pdf')).toBeNull();
       expect(view.getByText('Устав.pdf')).toBeVisible();
       expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:deleteFile' }));
       await act(async () => {
         await resource.save({}, { refresh: false });
       });
-      expect(save.mock.calls[1][0].headers[FORM_DOCUMENT_REMOVALS_HEADER]).toBe(collection + ',10,file:12');
+      expect(save.mock.calls[1][0].headers[FORM_DOCUMENT_REMOVALS_HEADER]).toBe(expectedHeader);
       await waitFor(() => expect(view.queryByText('Устав.pdf')).toBeNull());
       expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER]).toBeUndefined();
     },
   );
+
+  it('заменяет удаление файла удалением родителя и позволяет отменить его без потери загрузок', async () => {
+    const resource = new SingleRecordResource(new FlowContext()).setResourceName('transport_runs');
+    resource.setFilterByTk('10');
+    const form = { resource, model: { emitter: { on: vi.fn(), off: vi.fn() } } };
+    const parent = { id: '60', title: 'Документы перевозчика' };
+    const file = { id: '61', title: 'Акт.pdf', deletionVersion: 'a'.repeat(64) };
+    const summary = { title: parent.title, folders: 0, files: 1, deletionVersion: 'b'.repeat(64) };
+    const load = request.getMockImplementation();
+    request.mockImplementation(async (config) => {
+      if (config.url === 'processDocuments:folderDeleteSummary') return { data: summary };
+      if (config.url !== 'processDocuments:list') return load?.(config);
+      return {
+        data: config.data.folderId
+          ? { permissions, currentFolder: parent, breadcrumbs: [parent], folders: [], files: [file] }
+          : { permissions, breadcrumbs: [], folders: [parent], files: [] },
+      };
+    });
+    render(
+      <ProcessDocumentsBlock
+        modelContext={{ collection: 'transport_runs', filterByTk: '10' }}
+        folderMode="upload"
+        findForm={() => form as unknown as DocumentFormBinding}
+      />,
+    );
+    const header = () => resource.getRequestOptions().headers?.[FORM_DOCUMENT_REMOVALS_HEADER];
+    async function mark(title: string, button: string) {
+      fireEvent.click(await screen.findByRole('button', { name: 'Действия: ' + title }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Удалить' }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: button }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    fireEvent.click(await screen.findByRole('button', { name: parent.title }));
+    await mark(file.title, 'Удалить');
+    expect(header()).toBe('transport_runs,10,file:61:' + file.deletionVersion);
+    fireEvent.click(await screen.findByRole('button', { name: 'К списку файлов' }));
+    await mark(parent.title, 'Удалить папку');
+    expect(header()).toBe('transport_runs,10,folder:60:' + summary.deletionVersion);
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:deleteFolder' }));
+    fireEvent.drop(screen.getByRole('region', { name: 'Список документов' }), {
+      dataTransfer: { items: [], types: ['Files'], files: [new File(['test'], 'Договор.txt')] },
+    });
+    await screen.findByText('Договор.txt');
+    fireEvent.click(await screen.findByRole('button', { name: 'Отменить удаление' }));
+    await screen.findByRole('button', { name: parent.title });
+    expect(header()).toBeUndefined();
+    expect(resource.getRequestOptions().headers?.[FORM_DOCUMENT_DRAFT_HEADER]).toBe('batch');
+    expect(screen.getByText('Договор.txt')).toBeVisible();
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocumentDrafts:discard' }));
+  });
 
   it('обновляет открытые подробности только нужного разрешения после успешной отправки файлов', async () => {
     const resource = new SingleRecordResource(new FlowContext()).setResourceName('permit_documents');

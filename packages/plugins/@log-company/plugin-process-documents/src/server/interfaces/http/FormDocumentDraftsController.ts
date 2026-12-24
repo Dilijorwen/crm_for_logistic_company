@@ -19,6 +19,7 @@ import {
   FORM_DOCUMENT_DRAFT_PENDING,
   MAX_DOCUMENT_UPLOAD_ENTRIES,
   documentRecordId,
+  isDocumentDeletionVersion,
   isDocumentFormResource,
   supportsFormFolderUploads,
 } from '../../../contracts/processDocuments';
@@ -68,9 +69,10 @@ function formRemovals(header: string, form: FormDocumentSaveTarget) {
   const unique = [...new Set(entries)];
   if (!scoped) unique.sort();
   return unique.map((entry) => {
-    const [field, attachmentId, ...extra] = entry.split(':');
+    const [field, attachmentId, deletionVersion, ...extra] = entry.split(':');
     if (
       extra.length ||
+      (deletionVersion !== undefined && (!scoped || !isDocumentDeletionVersion(deletionVersion))) ||
       !/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(field) ||
       !documentRecordId(attachmentId) ||
       (scoped && field !== 'file' && field !== 'folder') ||
@@ -78,7 +80,10 @@ function formRemovals(header: string, form: FormDocumentSaveTarget) {
     ) {
       throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Не удалось определить удаляемое вложение.');
     }
-    return { collection, recordId: id, field, attachmentId };
+    if (scoped && !deletionVersion) {
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Откройте карточку заново и подтвердите удаление.');
+    }
+    return { collection, recordId: id, field, attachmentId, ...(deletionVersion && { deletionVersion }) };
   });
 }
 
@@ -508,9 +513,12 @@ export class FormDocumentDraftsController {
           ? 403
           : error.code.endsWith('_NOT_FOUND')
             ? 404
-            : error.code === 'FORM_DRAFT_BUSY' || error.code === 'FORM_DRAFT_EXPIRED'
+            : error.code === 'FORM_DRAFT_BUSY' ||
+                error.code === 'FORM_DRAFT_EXPIRED' ||
+                error.code === 'DOCUMENT_NAME_CONFLICT' ||
+                error.code === 'DOCUMENT_ACCESS_CONFLICT'
               ? 409
-              : error.code === 'STORAGE_UPLOAD_FAILED'
+              : error.code === 'STORAGE_UPLOAD_FAILED' || error.code === 'DOCUMENT_SHARE_UNAVAILABLE'
                 ? 503
                 : 400;
         context.throw(status, error.message);

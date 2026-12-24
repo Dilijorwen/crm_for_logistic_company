@@ -10,7 +10,10 @@
 import type { FlowModel, SingleRecordResource } from '@nocobase/flow-engine';
 import type { FormInstance } from 'antd';
 import {
+  FORM_DOCUMENT_REMOVALS_HEADER,
+  MAX_DOCUMENT_UPLOAD_ENTRIES,
   documentRecordId,
+  isDocumentDeletionVersion,
   type DocumentRequestScope,
   type DocumentFormResource,
 } from '../../../../contracts/processDocuments';
@@ -32,6 +35,37 @@ export interface FormDocumentSource {
   findForm?: () => DocumentFormBinding | undefined;
   shipmentDraft?: ShipmentDocumentDraftBinding;
   draftCompany?: unknown;
+}
+
+export interface FormDocumentRemoval {
+  key: string;
+  deletionVersion?: string;
+  ancestors: string[];
+}
+
+export function prepareFormRemoval(
+  collection: DocumentFormResource,
+  id: string,
+  previous: FormDocumentRemoval[],
+  removal: FormDocumentRemoval,
+) {
+  const scoped = collection !== 'contracts' && collection !== 'permit_documents';
+  if (scoped && !isDocumentDeletionVersion(removal.deletionVersion)) {
+    throw new Error('Не удалось проверить версию документа. Откройте форму заново.');
+  }
+  if (previous.some(({ key }) => removal.ancestors.includes(key))) {
+    throw new Error('Родительская папка уже отмечена для удаления.');
+  }
+  const removals = previous.filter(({ key, ancestors }) => key !== removal.key && !ancestors.includes(removal.key));
+  removals.push(removal);
+  const entries = removals.map(({ key, deletionVersion }) => (scoped ? key + ':' + deletionVersion : key));
+  const header = [collection, id, ...entries].join(',');
+  // Все части заголовка состоят из ASCII. Учитываем также имя, разделитель и перевод строки.
+  const headerSize = (FORM_DOCUMENT_REMOVALS_HEADER + ': ' + header + '\r\n').length;
+  if (entries.length > MAX_DOCUMENT_UPLOAD_ENTRIES || headerSize > 8 * 1024) {
+    throw new Error('Выбрано слишком много файлов и папок. Сохраните форму и продолжите удаление.');
+  }
+  return { removals, header };
 }
 
 export const catalogAttachmentsChanged = 'log-company:catalog:attachments:changed';

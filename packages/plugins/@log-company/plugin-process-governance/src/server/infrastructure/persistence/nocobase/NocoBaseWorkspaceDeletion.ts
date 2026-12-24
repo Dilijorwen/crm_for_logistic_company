@@ -223,6 +223,20 @@ class DeletionSession implements WorkspaceDeletionSession {
     );
   }
 
+  async documentRevision({ runIds, shipmentIds }: WorkspaceDeletionSelection): Promise<string | null | undefined> {
+    let revision: string | null = null;
+    const handled = await this.db.emitAsync('logistics.workspaceDocumentRevision', {
+      runIds,
+      shipmentIds,
+      lock: this.verifyPreview,
+      transaction: this.transaction,
+      setRevision(value: string | null) {
+        revision = value;
+      },
+    });
+    return handled ? revision : undefined;
+  }
+
   revision(value: string): string {
     return createHash('sha256').update(value).digest('hex');
   }

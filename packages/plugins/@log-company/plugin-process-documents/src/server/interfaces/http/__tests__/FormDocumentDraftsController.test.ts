@@ -180,10 +180,16 @@ describe('Сохранение записи с временными докуме
       };
       await expect(submit('documents:12')).rejects.toMatchObject({ status: 400 });
       expect(removeAttachment).not.toHaveBeenCalled();
-      await submit('file:12,folder:16,file:12');
+      await expect(submit('file:12')).rejects.toMatchObject({ status: 409 });
+      await expect(submit('folder:16:bad')).rejects.toMatchObject({ status: 400 });
+      expect(removeAttachment).not.toHaveBeenCalled();
+      const file = 'a'.repeat(64);
+      const folder = 'b'.repeat(64);
+      const entries = 'file:12:' + file + ',folder:16:' + folder;
+      await submit(entries + ',file:12:' + file);
       expect(removeAttachment.mock.calls.map(([item]) => item)).toEqual([
-        { collection, recordId: '7', field: 'file', attachmentId: '12' },
-        { collection, recordId: '7', field: 'folder', attachmentId: '16' },
+        { collection, recordId: '7', field: 'file', attachmentId: '12', deletionVersion: file },
+        { collection, recordId: '7', field: 'folder', attachmentId: '16', deletionVersion: folder },
       ]);
       expect(removeAttachment.mock.calls[0][2]).toBe(removeAttachment.mock.calls[1][2]);
 
@@ -194,8 +200,17 @@ describe('Сохранение записи с временными докуме
         });
         if (field === 'folder') throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет права');
       });
-      await expect(submit('file:12,folder:16')).rejects.toMatchObject({ status: 403 });
+      await expect(submit(entries)).rejects.toMatchObject({ status: 403 });
       expect(restored).toEqual(['folder', 'file']);
+      for (const [code, status] of [
+        ['DOCUMENT_ACCESS_CONFLICT', 409],
+        ['DOCUMENT_NAME_CONFLICT', 409],
+        ['DOCUMENT_SHARE_UNAVAILABLE', 503],
+      ] as const) {
+        removeAttachment.mockRejectedValueOnce(new ProcessDocumentsError(code, 'Папка изменилась.'));
+        await expect(submit(entries)).rejects.toMatchObject({ status });
+      }
+      expect(await records.count()).toBe(1);
     },
   );
 

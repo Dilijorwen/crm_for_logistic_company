@@ -50,6 +50,8 @@ export interface WorkspaceDeletionSession {
     ids: string[],
     links?: WorkspaceDeletionLink[],
   ): Promise<Map<string, WorkspaceDeletionRecord>>;
+  /** Undefined without the documents plugin, null while a selected owner is being edited. */
+  documentRevision(selection: WorkspaceDeletionSelection): Promise<string | null | undefined>;
   revision(value: string): string;
   assertShipmentDeletion(shipmentId: string): Promise<void>;
   assertRunDeletion(runId: string): Promise<void>;
@@ -65,7 +67,7 @@ export interface WorkspaceDeletionUnitOfWork {
 function selectionChanged(): WorkspaceDeletionError {
   return new WorkspaceDeletionError(
     'SELECTION_CHANGED',
-    'Состав или связи записей изменились. Проверьте выбор ещё раз.',
+    'Изменились записи, их связи или документы. Повторите предпросмотр перед удалением.',
   );
 }
 
@@ -297,7 +299,9 @@ export class DeleteWorkspaceShipments {
       .concat(runLinks.filter((link) => removedRuns.has(link.runId) && !removedShipments.has(link.shipmentId)))
       .map(({ runId, shipmentId }) => `${runId}:${shipmentId}`)
       .sort();
-    return { ...impact, revision: session.revision(JSON.stringify({ impact, selectedLinks, processes })) };
+    const documents = await session.documentRevision(selection);
+    if (documents === null) throw selectionChanged();
+    return { ...impact, revision: session.revision(JSON.stringify({ impact, selectedLinks, processes, documents })) };
   }
 
   private parseSelection(input: Record<string, unknown>, hasLimit: boolean): WorkspaceDeletionSelection {

@@ -27,9 +27,11 @@ import {
 import {
   draftLocation,
   formRecordId,
+  prepareFormRemoval,
   catalogAttachmentsChanged,
   recordAttachmentsChangedEvent,
   type DocumentFormBinding,
+  type FormDocumentRemoval,
   type FormDocumentSource,
 } from './formDocumentDraft';
 import type { UploadSelection } from './uploadSelection';
@@ -67,7 +69,7 @@ function clearRemovals(session: DraftSession) {
 }
 
 interface DraftSession {
-  removals: string[];
+  removals: FormDocumentRemoval[];
   batches: FormDocumentBatch[];
   binding?: DocumentFormBinding;
   unbind?: () => void;
@@ -89,7 +91,8 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
   const client = useAPIClient();
   const api = useMemo(() => new FormDocumentDraftsApi(client), [client]);
   const access = useDraftAccess(source, api);
-  const [removals, setRemovals] = useState<string[]>([]);
+  const [pendingRemovals, setRemovals] = useState<FormDocumentRemoval[]>([]);
+  const removals = pendingRemovals.map(({ key }) => key);
   const [batches, setBatches] = useState<FormDocumentBatch[]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -240,7 +243,14 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
     }
   }
 
-  function stageRemoval(resource: string, recordId: DocumentIdentifier, field: string, fileId: DocumentIdentifier) {
+  function stageRemoval(
+    resource: string,
+    recordId: DocumentIdentifier,
+    field: string,
+    fileId: DocumentIdentifier,
+    deletionVersion?: string,
+    ancestors: string[] = [],
+  ) {
     const current = session.current;
     const form = findForm?.();
     const id = documentRecordId(recordId);
@@ -260,21 +270,29 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
     ) {
       throw new Error('Для удаления откройте форму редактирования этой записи.');
     }
+    const next = prepareFormRemoval(collection, id, current.removals, {
+      key: field + ':' + attachmentId,
+      deletionVersion,
+      ancestors,
+    });
     bind(form, id);
-    const next = [...new Set([...current.removals, field + ':' + attachmentId])];
-    form.resource.addRequestHeader(FORM_DOCUMENT_REMOVALS_HEADER, [collection, id, ...next].join(','));
-    current.removals = next;
-    setRemovals(next);
+    form.resource.addRequestHeader(FORM_DOCUMENT_REMOVALS_HEADER, next.header);
+    current.removals = next.removals;
+    setRemovals(next.removals);
+  }
+
+  function cancelRemovals() {
+    if (!session.current.removals.length) return;
+    clearRemovals(session.current);
+    setRemovals(session.current.removals);
+    setRevision((value) => value + 1);
   }
 
   async function clearDraft() {
     try {
       await updateDraft(async (previous, active) => {
         await api.discard(tokens(previous));
-        if (active()) {
-          clearRemovals(session.current);
-          setRemovals(session.current.removals);
-        }
+        if (active()) cancelRemovals();
         return [];
       });
     } catch (reason) {
@@ -291,5 +309,17 @@ export function useFormDocumentDraft(source: FormDocumentSource, folder: string 
     });
   }
 
-  return { ...access, batches, removals, stageRemoval, busy, error, revision, stage, clearDraft, editFile };
+  return {
+    ...access,
+    batches,
+    removals,
+    stageRemoval,
+    cancelRemovals,
+    busy,
+    error,
+    revision,
+    stage,
+    clearDraft,
+    editFile,
+  };
 }

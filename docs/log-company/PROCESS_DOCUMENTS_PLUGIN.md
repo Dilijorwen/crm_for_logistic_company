@@ -44,7 +44,7 @@
 
 | Карточка | Что открывает блок |
 | --- | --- |
-| Рейс | Документы ТС. В разделе «ВЭД» папка ТС и карточки ДТ расположены на одном уровне внутри процесса. |
+| Рейс | Документы ТС. В разделе «ВЭД» папки связанных карточек ДТ находятся внутри папки ТС. |
 | Поставка | Документы этой поставки, общие для всех её рейсов. |
 | Разрешительный документ | Штатное поле «Документы». Новые файлы, добавленные через блок, хранятся в MinIO. |
 | Компания | «Компания / По запросу / Учредительные документы». |
@@ -107,6 +107,12 @@
 файлов и папок до сохранения связанной формы. При ошибке транзакции сервер восстанавливает сетевые документы.
 После сохранения открытые списки и результаты поиска в той же вкладке обновляются автоматически.
 В файловом менеджере и в самостоятельных блоках без связанной формы удаление выполняется при подтверждении.
+
+С версии `2.0.154` при удалении из формы компании, ТС или ДТ сервер сверяет версию выбранного файла
+или всего дерева папки с версией на момент подтверждения. Для сетевой папки проверяются также имена,
+размеры и время изменения файлов на диске. Если содержимое изменилось, CRM отменяет сохранение с кодом 409.
+Нажмите «Отменить удаление», проверьте обновлённый список и повторите выбор. Добавленные в черновик файлы сохранятся.
+При удалении родительской папки повторно выбирать вложенные файлы не требуется.
 
 Удаление из черновика поставки и привязка файлов к поставке используют общую блокировку.
 Если поставка уже сохранена, старый запрос удаления отклоняется. Удалять такой файл нужно из самой поставки.
@@ -279,9 +285,9 @@ export PLUGIN_PACKAGE_PREFIX=@nocobase/plugin-,@nocobase/preset-,@nocobase/plugi
 yarn build @log-company/plugin-file-storage @log-company/plugin-process-governance @log-company/plugin-process-documents
 yarn tar @log-company/plugin-file-storage @log-company/plugin-process-governance @log-company/plugin-process-documents
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.63.tgz
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-governance-2.0.182.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-governance-2.0.184.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.153.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.154.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```

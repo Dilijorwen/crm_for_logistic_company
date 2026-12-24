@@ -761,7 +761,7 @@ describe('Доступ к открытой папке', () => {
   ])(
     'учитывает права удаления в каталоге ВЭД ($type, право $canDelete, просмотр $readOnly)',
     async ({ type, canDelete, readOnly, showsDelete }) => {
-      const file = { id: '18', title: 'Инвойс.pdf' };
+      const file = { id: '18', title: 'Инвойс.pdf', deletionVersion: 'a'.repeat(64) };
       let files = [file];
       request.mockImplementation(async ({ url }) => {
         if (url === 'processDocuments:deleteFile') {
@@ -801,7 +801,7 @@ describe('Доступ к открытой папке', () => {
       expect(request).toHaveBeenCalledWith(
         expect.objectContaining({
           url: 'processDocuments:deleteFile',
-          data: expect.objectContaining({ documentId: file.id }),
+          data: expect.objectContaining({ documentId: file.id, deletionVersion: file.deletionVersion }),
         }),
       );
     },
@@ -844,8 +844,10 @@ describe('Доступ к открытой папке', () => {
 
   it('запрашивает состав папки и удаляет её только после подтверждения', async () => {
     let folders = [{ id: '46', title: 'Отчёты' }];
+    const deletionVersion = 'b'.repeat(64);
     request.mockImplementation(async ({ url }) => {
-      if (url === 'processDocuments:folderDeleteSummary') return { data: { folders: 2, files: 3 } };
+      if (url === 'processDocuments:folderDeleteSummary')
+        return { data: { title: 'Отчёты за год', folders: 2, files: 3, deletionVersion } };
       if (url === 'processDocuments:deleteFolder') {
         folders = [];
         return { data: true };
@@ -856,6 +858,7 @@ describe('Доступ к открытой папке', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Действия: Отчёты' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Удалить' }));
     const modal = within(await screen.findByRole('dialog'));
+    expect(modal.getByText('Удалить папку «Отчёты за год»?')).toBeInTheDocument();
     expect(modal.getByText(/2 вложенных папок и 3 файлов/)).toBeInTheDocument();
     expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:deleteFolder' }));
     fireEvent.click(modal.getByRole('button', { name: 'Удалить папку' }));
@@ -863,7 +866,7 @@ describe('Доступ к открытой папке', () => {
     expect(request).toHaveBeenCalledWith(
       expect.objectContaining({
         url: 'processDocuments:deleteFolder',
-        data: expect.objectContaining({ folderId: '46' }),
+        data: expect.objectContaining({ folderId: '46', deletionVersion }),
       }),
     );
   });

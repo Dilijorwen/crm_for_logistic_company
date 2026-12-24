@@ -21,6 +21,7 @@ import type {
 } from '../../../entities/process-document';
 import { ProcessDocumentsApi, useDocumentsList } from '../../../entities/process-document';
 import { useFolderWrites } from '../model/useFolderWrites';
+import type { useFormDocumentDraft } from '../model/useFormDocumentDraft';
 import { formatSize, type DocumentUploadTarget } from '../model/uploadSelection';
 import { DocumentBrowser, openDocumentFolderDialog } from './DocumentBrowser';
 import { DocumentActionsButton, documentEntryMenu, uploadMenu } from './DocumentActionsButton';
@@ -35,7 +36,7 @@ export const FormDocumentListContext = createContext<{
   }) => React.ReactNode;
   files: ProcessDocumentDto[];
   removals?: string[];
-  stageRemoval?: (resource: string, recordId: FolderItem['id'], field: string, fileId: FolderItem['id']) => void;
+  stageRemoval?: ReturnType<typeof useFormDocumentDraft>['stageRemoval'];
   emptyFolders?: string[];
   renameFile?: (file: ProcessDocumentDto) => void;
   deleteFile?: (file: ProcessDocumentDto) => void;

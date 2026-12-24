@@ -7,6 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { DocumentDeletionVersions } from './DocumentDeletionVersions';
+import type { SharedProcessDocuments } from './SharedProcessDocuments';
 import { DocumentScopeService } from './DocumentScopeService';
 import type { DocumentActor, ProcessDocumentsRepository } from './ports/ProcessDocumentsRepository';
 
@@ -20,6 +22,8 @@ export class GetProcessDocumentFolderDeleteSummary {
   constructor(
     private readonly repository: ProcessDocumentsRepository,
     private readonly scopeService: DocumentScopeService,
+    private readonly versions: DocumentDeletionVersions,
+    private readonly shared?: SharedProcessDocuments,
   ) {}
 
   async execute(input: GetProcessDocumentFolderDeleteSummaryInput) {
@@ -33,7 +37,9 @@ export class GetProcessDocumentFolderDeleteSummary {
       folder.id,
       ...descendants.map((item) => item.id),
     ]);
+    const shared = this.shared?.supports(scope) ? await this.shared.folderVersion(scope, folder.id) : null;
     return {
+      deletionVersion: this.versions.folder([folder, ...descendants], documents, shared),
       title: folder.title,
       folders: descendants.length,
       files: documents.length,
