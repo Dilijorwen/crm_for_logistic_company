@@ -14,11 +14,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../../../../entities/chat';
 import { useChatSelection } from '../../model/useChatSelection';
 import { MessageItem } from '../MessageItem';
+import { ChatFilesModal } from '../ChatFilesModal';
 import { SelectionBar } from '../SelectionBar';
 import { ForwardMessageModal } from '../ForwardMessageModal';
 
-const { request, download } = vi.hoisted(() => ({ request: vi.fn(), download: vi.fn() }));
-vi.mock('@nocobase/client', () => ({ useAPIClient: () => ({ request }) }));
+const { api, download } = vi.hoisted(() => ({ api: { request: vi.fn() }, download: vi.fn() }));
+const { request } = api;
+vi.mock('@nocobase/client', () => ({ useAPIClient: () => api }));
 vi.mock('@nocobase/plugin-file-manager/client', () => ({ filePreviewTypes: {} }));
 vi.mock('../../../../shared/lib', () => ({ useChatTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../../../../entities/chat', async () => ({
@@ -59,8 +61,7 @@ const files = ['a.txt', 'b.txt'].map((fileName, i) => ({
 }));
 const documentMessage: ChatMessage = { ...plain, id: '10', text: 'Подпись', messageType: 'file', attachments: files };
 
-function TestChat() {
-  const messages = [plain, documentMessage];
+function TestChat({ messages = [plain, documentMessage] }: { messages?: ChatMessage[] }) {
   const selection = useChatSelection(messages);
   return (
     <>
@@ -109,6 +110,62 @@ it('downloads a single file through the context menu without a separate button',
   fireEvent.click(await screen.findByText('Скачать'));
   await waitFor(() => expect(download).toHaveBeenCalledWith(expect.anything(), [files[1]]));
 });
+
+it('drops an attachment and its pending forward when polling reports a deletion in the open files view', async () => {
+  request.mockResolvedValueOnce({ data: { items: [documentMessage], nextCursor: null } });
+  const view = (history: ChatMessage[]) => (
+    <App>
+      <ChatFilesModal
+        chatId="7"
+        history={history}
+        chats={[]}
+        currentUserId="1"
+        onClose={vi.fn()}
+        onForwarded={vi.fn()}
+      />
+    </App>
+  );
+  const { rerender } = render(view([]));
+  fireEvent.contextMenu(await screen.findByText('b.txt'));
+  fireEvent.click(await screen.findByText('Переслать файл'));
+  expect(await screen.findByText('Переслать выбранное')).toBeTruthy();
+  rerender(view([{ ...documentMessage, deletedAt: plain.createdAt, text: null, attachments: [] }]));
+  expect(screen.queryByText('Переслать выбранное')).toBeNull();
+  expect(screen.queryByText('b.txt')).toBeNull();
+  expect(screen.getByText('Вложений пока нет')).toBeTruthy();
+});
+
+it.each([
+  {
+    reason: 'deleted message',
+    replacement: { ...documentMessage, deletedAt: plain.createdAt, text: null, attachments: [] },
+  },
+  { reason: 'missing attachment', replacement: { ...documentMessage, attachments: [files[0]] } },
+])(
+  'closes the forward dialog instead of silently forwarding an incomplete selection: $reason',
+  async ({ replacement }) => {
+    const view = (messages: ChatMessage[]) => (
+      <App>
+        <TestChat messages={messages} />
+      </App>
+    );
+    const { rerender } = render(view([plain, documentMessage]));
+    fireEvent.click(screen.getByRole('button', { name: 'Действия с файлом b.txt' }));
+    fireEvent.click(await screen.findByText('Выбрать файл'));
+    fireEvent.click(screen.getByText('Привет'));
+    fireEvent.click(screen.getByRole('button', { name: 'Переслать' }));
+    fireEvent.click(await screen.findByText('Терминал'));
+    rerender(view([{ ...plain }, { ...documentMessage }]));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    rerender(view([plain, replacement]));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('Выбрано: 1')).toBeTruthy();
+    rerender(view([plain, documentMessage]));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('Выбрано: 1')).toBeTruthy();
+    expect(request).not.toHaveBeenCalled();
+  },
+);
 
 it('forwards only the selected attachment and the earlier message in conversation order', async () => {
   render(

@@ -9,7 +9,7 @@
 
 import { useAPIClient } from '@nocobase/client';
 import { App } from 'antd';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CHAT_LIMITS } from '../../../../shared/chatLimits';
 import { downloadChatAttachments, errorMessage, type ChatMessage, type ChatAttachment } from '../../../entities/chat';
 
@@ -22,19 +22,36 @@ export interface SelectedMessage {
 // A whole message includes the caption. A list of file IDs never includes it.
 type Selection = Map<string, true | string[]>;
 
-export function useChatSelection(messages: ChatMessage[]) {
-  const api = useAPIClient();
-  const { message: notice } = App.useApp();
-  const [selection, setSelection] = useState<Selection>(new Map());
-  const [forward, setForward] = useState<SelectedMessage[]>([]);
-  const [downloading, setDownloading] = useState(false);
+function toSelection(items: SelectedMessage[]): Selection {
+  return new Map(items.map(({ message, whole, files }) => [message.id, whole ? true : files.map(({ id }) => id)]));
+}
+
+function resolveSelection(messages: ChatMessage[], selection: Selection) {
   const selected: SelectedMessage[] = [];
+  let incomplete = false;
+  if (!selection.size) return { selected, incomplete };
   for (const message of messages) {
     const value = selection.get(message.id);
     if (!value || message.deletedAt || message.messageType === 'system') continue;
     const files = value === true ? message.attachments : message.attachments.filter((file) => value.includes(file.id));
+    if (value !== true && value.length !== files.length) incomplete = true;
     if (value === true || files.length) selected.push({ message, files, whole: value === true });
   }
+  return { selected, incomplete: incomplete || selection.size > selected.length };
+}
+
+export function useChatSelection(messages: ChatMessage[]) {
+  const api = useAPIClient();
+  const { message: notice } = App.useApp();
+  const [selection, setSelection] = useState<Selection>(new Map());
+  const [pending, setPending] = useState<Selection>(new Map());
+  const [downloading, setDownloading] = useState(false);
+  const { selected, incomplete } = resolveSelection(messages, selection);
+  const forward = resolveSelection(messages, pending);
+  useEffect(() => {
+    if (incomplete) setSelection(toSelection(selected));
+    if (forward.incomplete) setPending(new Map());
+  }, [incomplete, selected, forward.incomplete]);
   const files = selected.flatMap((item) => item.files);
   const count = selected.reduce((sum, item) => sum + (item.whole ? 1 : item.files.length), 0);
 
@@ -76,7 +93,7 @@ export function useChatSelection(messages: ChatMessage[]) {
         items.length,
       )
     )
-      setForward(items);
+      setPending(toSelection(items));
   }
 
   async function download(attachments: ChatAttachment[]) {
@@ -98,9 +115,9 @@ export function useChatSelection(messages: ChatMessage[]) {
     files,
     clear,
     toggle,
-    forward,
+    forward: forward.incomplete ? [] : forward.selected,
     openForward,
-    closeForward: () => setForward([]),
+    closeForward: () => setPending(new Map()),
     download,
     downloading,
   };

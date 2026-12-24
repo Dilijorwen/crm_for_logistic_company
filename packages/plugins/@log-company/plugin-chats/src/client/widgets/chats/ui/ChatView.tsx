@@ -182,6 +182,7 @@ export function ChatView({ chatId, showBack, onBack, onLeft, chats, onForwarded 
       {filesOpen ? (
         <ChatFilesModal
           chatId={details.id}
+          history={messages}
           chats={chats}
           currentUserId={currentUserId}
           onForwarded={onForwarded}

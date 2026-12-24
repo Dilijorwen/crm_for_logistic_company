@@ -18,15 +18,20 @@ import { AttachmentItem } from './AttachmentItem';
 
 interface Props {
   chatId: string;
+  history: ChatMessage[];
   onClose: () => void;
   currentUserId: string;
   chats: ChatListItem[];
   onForwarded: (id: string) => void;
 }
 
-export function ChatFilesModal({ chatId, onClose, currentUserId, chats, onForwarded }: Props) {
+export function ChatFilesModal({ chatId, history, onClose, currentUserId, chats, onForwarded }: Props) {
   const api = useAPIClient();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [pages, setPages] = useState<ChatMessage[]>([]);
+  const current = new Map(history.map((message) => [message.id, message]));
+  const messages = pages
+    .map((item) => current.get(item.id) ?? item)
+    .filter((item) => !item.deletedAt && item.attachments.length);
   const selection = useChatSelection(messages);
   const [cursor, setCursor] = useState<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -42,7 +47,11 @@ export function ChatFilesModal({ chatId, onClose, currentUserId, chats, onForwar
         const page = await listChatMessages(api, chatId, cursor, true);
         if (!active) return;
         const batch = [...page.items].reverse();
-        setMessages((current) => (cursor ? [...batch, ...current] : batch));
+        setPages((previous) => {
+          if (!cursor) return batch;
+          const known = new Set(previous.map((message) => message.id));
+          return [...batch.filter((message) => !known.has(message.id)), ...previous];
+        });
         setNext(page.nextCursor);
       } catch {
         if (active) setError(true);
