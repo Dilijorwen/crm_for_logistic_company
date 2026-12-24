@@ -24,7 +24,7 @@ import {
   unlink,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { inspectUpload, InvalidUploadError } from '@log-company/plugin-file-storage';
 import { documentTransfer } from './documentTransfer';
@@ -265,7 +265,9 @@ export class MountedDocumentShare implements DocumentShare {
     expected?: { size: number; modified: number },
   ): Promise<SharedEntryChange | null> {
     return this.run(async () => {
-      const staged = await this.stageEntry(segments, kind, expected);
+      const ownerRoot = kind === 'folder' && knownPaths !== undefined && segments.length === 2 &&
+        ['Поставки', 'Рейсы'].includes(segments[0]) && /^[1-9]\d*$/.test(segments[1]);
+      const staged = await this.stageEntry(segments, kind, expected, ownerRoot);
       if (!staged || !knownPaths) return staged;
       try {
         const remaining = new Set(knownPaths);
@@ -288,11 +290,15 @@ export class MountedDocumentShare implements DocumentShare {
     segments: readonly string[],
     kind: 'file' | 'folder',
     expected?: { size: number; modified: number },
+    ownerRoot = false,
   ) {
     this.validate(segments);
-    const parent = await this.directory(segments.slice(0, -1), 'optional');
+    // Validate the full owner directory and mount identity before touching its parent.
+    const directory = await this.directory(ownerRoot ? segments : segments.slice(0, -1), 'optional');
+    if (!directory) return null;
+    const parent = ownerRoot ? dirname(directory) : directory;
     const title = segments[segments.length - 1];
-    if (!parent || !(await readdir(parent)).includes(title)) return null;
+    if (!ownerRoot && !(await readdir(parent)).includes(title)) return null;
     const original = join(parent, title);
     const entry = await lstat(original);
     if (kind === 'file' ? !entry.isFile() : !entry.isDirectory()) throw unavailable();

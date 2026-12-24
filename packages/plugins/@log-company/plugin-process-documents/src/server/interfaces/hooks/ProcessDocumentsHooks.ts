@@ -42,6 +42,7 @@ interface NocoBaseModel {
 }
 
 interface HookOptions {
+  deferWorkspaceRemoval?: DeleteProcessDocumentsForProcessInput['deferWorkspaceRemoval'];
   transaction?: TransactionContext;
   context?: {
     state?: {
@@ -108,12 +109,14 @@ export class ProcessDocumentsHooks {
 
     this.plugin.db.on('transport_runs.beforeDestroy', async (model: NocoBaseModel, options: HookOptions) => {
       const runId = parseIdentifier(model.get('id'));
-      if (runId) await this.beforeOwnerDestroy({ runId, transaction: options.transaction });
+      if (runId)
+        await this.beforeOwnerDestroy({ runId, transaction: options.transaction }, options.deferWorkspaceRemoval);
     });
 
     this.plugin.db.on(`${SHIPMENTS_COLLECTION}.beforeDestroy`, async (model: NocoBaseModel, options: HookOptions) => {
       const shipmentId = parseIdentifier(model.get('id'));
-      if (shipmentId) await this.beforeOwnerDestroy({ shipmentId, transaction: options.transaction });
+      if (shipmentId)
+        await this.beforeOwnerDestroy({ shipmentId, transaction: options.transaction }, options.deferWorkspaceRemoval);
     });
 
     this.plugin.db.on(`${FOLDERS_COLLECTION}.beforeDestroy`, async (model: NocoBaseModel) => {
@@ -165,7 +168,24 @@ export class ProcessDocumentsHooks {
     });
   }
 
-  private async beforeOwnerDestroy(input: DeleteProcessDocumentsForProcessInput) {
+  private async beforeOwnerDestroy(
+    input: DeleteProcessDocumentsForProcessInput,
+    defer?: HookOptions['deferWorkspaceRemoval'],
+  ) {
+    if (typeof defer === 'function' && input.transaction) {
+      input.deferWorkspaceRemoval = (prepare) =>
+        defer(async () => {
+          try {
+            return await prepare();
+          } catch (error) {
+            this.plugin.app.logger.error('Не удалось подготовить удаление сетевых документов.', { error });
+            throw Object.assign(
+              new ProcessDocumentsError('OWNER_HAS_SHARED_DOCUMENTS', 'Не удалось удалить файлы в сетевой папке.'),
+              { status: 409, statusCode: 409 },
+            );
+          }
+        });
+    }
     try {
       await this.deleteProcessDocuments.execute(input);
     } catch (error) {

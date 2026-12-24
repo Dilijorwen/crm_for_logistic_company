@@ -59,6 +59,30 @@ function dependencies(documents: ProcessDocumentRecord[]) {
 }
 
 describe('DeleteProcessDocumentsForProcess', () => {
+  it('передаёт в очередь MinIO только объектные ключи и не распространяет подтверждение на карго', async () => {
+    const deps = dependencies([
+      documentRecord('1', 'shipments/drafts/token/file'),
+      documentRecord('2', sharedDocumentKey('2')),
+    ]);
+    const prepare = vi.fn();
+    const shared = { prepareOwnerRemoval: vi.fn().mockResolvedValue(prepare) };
+    const cleanup = new DeleteProcessDocumentsForProcess(deps.repository, deps.storage, shared);
+    const deferWorkspaceRemoval = vi.fn();
+    const options = { transaction: deps.transaction, deferWorkspaceRemoval };
+    await expect(cleanup.execute({ cargoOrderId: '3', ...options })).rejects.toMatchObject({
+      code: 'OWNER_HAS_SHARED_DOCUMENTS',
+    });
+    await expect(cleanup.execute({ shipmentId: '3', transaction: deps.transaction })).rejects.toMatchObject({
+      code: 'OWNER_HAS_SHARED_DOCUMENTS',
+    });
+    expect(deferWorkspaceRemoval).not.toHaveBeenCalled();
+    await cleanup.execute({ shipmentId: '3', ...options });
+    expect(deferWorkspaceRemoval).toHaveBeenCalledWith(prepare);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(deps.enqueueDeletion).toHaveBeenCalledWith(['shipments/drafts/token/file'], deps.transaction);
+    expect(deps.enqueuePrefixDeletion).toHaveBeenCalledWith('shipments/3/', deps.transaction);
+  });
+
   it.each([{ shipmentId: '41' }, { runId: '42' }, { cargoOrderId: '43' }])(
     'сохраняет документы и папки владельца %j, пока есть хотя бы один сетевой файл',
     async (owner) => {

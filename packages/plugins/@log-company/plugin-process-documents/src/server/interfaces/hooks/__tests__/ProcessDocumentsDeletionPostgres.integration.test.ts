@@ -8,6 +8,9 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Database, type Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +24,9 @@ import { ManageDocumentFolderPatterns } from '../../../application/ManageDocumen
 import { DocumentScopeService } from '../../../application/DocumentScopeService';
 import { DeleteProcessDocumentsForProcess } from '../../../application/DeleteProcessDocumentsForProcess';
 import type { DocumentStorage } from '../../../application/ports/DocumentStorage';
-import { sharedDocumentKey } from '../../../application/ports/DocumentShare';
+import { sharedDocumentKey, type SharedEntryChange } from '../../../application/ports/DocumentShare';
+import { SharedProcessDocuments } from '../../../application/SharedProcessDocuments';
+import { MountedDocumentShare } from '../../../infrastructure/storage/MountedDocumentShare';
 import { FileDeletionQueue } from '../../../../../../plugin-file-storage/src/server/infrastructure/nocobase/FileDeletionQueue';
 import type { FileStorageService } from '../../../../../../plugin-file-storage/src/server/infrastructure/FileStorageService';
 
@@ -30,6 +35,8 @@ const run = process.env.PROCESS_DOCUMENTS_POSTGRES_INTEGRATION === '1' && proces
 describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => {
   const schema = `pd_fixture_${randomUUID().replaceAll('-', '')}`;
   let database: Database;
+  let mount: string;
+  let share: MountedDocumentShare;
   let repository: NocoBaseProcessDocumentsRepository;
   let queue: FileDeletionQueue;
   let storage: DocumentStorage;
@@ -94,7 +101,10 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
         retry_at timestamptz not null default current_timestamp
       );
     `);
-    const plugin = { db: database } as unknown as Plugin;
+    mount = await mkdtemp(join(tmpdir(), 'crm-pg-removal-'));
+    await writeFile(join(mount, '.crm-smb-share'), '');
+    share = new MountedDocumentShare(mount);
+    const plugin = { db: database, app: { logger: { error: vi.fn() } } } as unknown as Plugin;
     repository = new NocoBaseProcessDocumentsRepository(plugin);
     const objectStorage = {
       area: () => ({
@@ -114,12 +124,20 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
           transaction: transaction as Transaction | undefined,
         }),
     };
+    const shared = new SharedProcessDocuments(
+      share,
+      repository,
+      new DocumentScopeService(repository, { assertAccess: vi.fn() }),
+      { generate: randomUUID },
+      vi.fn(),
+      { warn: vi.fn(), error: vi.fn() },
+    );
     new ProcessDocumentsHooks(
       plugin,
       repository,
       storage,
       {} as ConstructorParameters<typeof ProcessDocumentsHooks>[3],
-      new DeleteProcessDocumentsForProcess(repository, storage),
+      new DeleteProcessDocumentsForProcess(repository, storage, shared),
       {} as ConstructorParameters<typeof ProcessDocumentsHooks>[5],
       {} as ConstructorParameters<typeof ProcessDocumentsHooks>[6],
       {} as ConstructorParameters<typeof ProcessDocumentsHooks>[7],
@@ -169,6 +187,7 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
       await database.sequelize.query(`drop schema if exists ${schema} cascade`);
     } finally {
       await database.close();
+      if (mount) await rm(mount, { recursive: true, force: true });
     }
   });
 
@@ -236,6 +255,44 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
     await queue.flush();
     expect([...objects]).toEqual([anotherShipmentKey]);
     expect(await queuedKeys()).toEqual([]);
+  });
+
+  it('stages only the confirmed shipment folder and excludes shared keys from the deletion queue', async () => {
+    await database.sequelize.query(`
+      insert into process_document_folders (id, shipment_id, title) values (81001, 72001, 'Архив');
+    `);
+    const scope = { mode: 'shipment' as const, shipmentId: '72001' };
+    await repository.createDocument({
+      id: '73003',
+      title: 'shared.txt',
+      originalFilename: 'shared.txt',
+      scope,
+      folderId: '81001',
+      storageKey: sharedDocumentKey('73003'),
+      mimeType: 'text/plain',
+      fileSize: 3,
+      actorId: null,
+    });
+    const path = ['Поставки', '72001', 'Архив', 'shared.txt'];
+    const source = join(mount, 'source.txt');
+    await writeFile(source, 'CRM');
+    await share.store(path, source);
+    const pending: (() => Promise<SharedEntryChange | null>)[] = [];
+    const change = await database.sequelize.transaction(async (transaction) => {
+      const options = {
+        filter: { id: { $in: [72001] } },
+        transaction,
+        deferWorkspaceRemoval: (prepare: (typeof pending)[number]) => pending.push(prepare),
+      };
+      await database.getRepository('shipments').destroy(options);
+      expect(pending).toHaveLength(1);
+      expect(await readdir(join(mount, ...path.slice(0, -1)))).toEqual(['shared.txt']);
+      return pending[0]();
+    });
+    await change?.commit();
+    expect(await readdir(join(mount, 'Поставки'))).toEqual([]);
+    expect(await repository.listDocumentsByOwner(scope)).toEqual([]);
+    expect(await queuedKeys()).toEqual([attachedDraftKey, currentKey, 'shipments/72001/'].sort());
   });
 
   it('keeps the shipment and all file metadata when a shared file blocks deletion', async () => {

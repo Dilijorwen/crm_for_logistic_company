@@ -28,11 +28,21 @@ type AuthorizedContext = Context & {
   can?: (request: { resource: string; action: string }) => WorkspacePermission | null;
 };
 
+interface StagedRemoval {
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+}
+
+type PrepareRemoval = () => Promise<StagedRemoval | null>;
+
 class DeletionSession implements WorkspaceDeletionSession {
+  private verifyPreview = false;
+
   constructor(
     private readonly db: Database,
     private readonly context: AuthorizedContext,
     private readonly transaction: Transaction,
+    private readonly pending: PrepareRemoval[],
   ) {}
 
   private async visibleWorkspaceRows(permission: WorkspacePermission, runIds: string[]) {
@@ -102,6 +112,7 @@ class DeletionSession implements WorkspaceDeletionSession {
     { shipmentIds, runIds: selectedRuns }: WorkspaceDeletionSelection,
     verifyPreview = false,
   ): Promise<WorkspaceDeletionSelection> {
+    this.verifyPreview = verifyPreview;
     const selectedRunLinks = verifyPreview ? await this.findLinks({ runIds: selectedRuns, shipmentIds: [] }) : [];
     const lockedShipmentIds = new Set([...shipmentIds, ...selectedRunLinks.map((link) => link.shipmentId)]);
     await this.lockRecords('shipments', [...lockedShipmentIds]);
@@ -274,15 +285,22 @@ class DeletionSession implements WorkspaceDeletionSession {
     }
   }
 
-  async destroyShipments(ids: string[]): Promise<void> {
-    await this.db
-      .getRepository('shipments')
-      .destroy({ filter: { id: { $in: ids } }, transaction: this.transaction, context: this.context });
+  private async destroy(resource: 'shipments' | 'transport_runs', ids: string[]) {
+    await this.db.getRepository(resource).destroy({
+      filter: { id: { $in: ids } },
+      transaction: this.transaction,
+      context: this.context,
+      // Only a server-side callback can opt a confirmed selection into shared-file cleanup.
+      ...(this.verifyPreview && { deferWorkspaceRemoval: (prepare: PrepareRemoval) => this.pending.push(prepare) }),
+    });
   }
+
+  async destroyShipments(ids: string[]): Promise<void> {
+    await this.destroy('shipments', ids);
+  }
+
   async destroyRuns(ids: string[]): Promise<void> {
-    await this.db
-      .getRepository('transport_runs')
-      .destroy({ filter: { id: { $in: ids } }, transaction: this.transaction, context: this.context });
+    await this.destroy('transport_runs', ids);
   }
 }
 
@@ -292,8 +310,34 @@ export class NocoBaseWorkspaceDeletion implements WorkspaceDeletionUnitOfWork {
     private readonly context: AuthorizedContext,
   ) {}
   async run<T>(work: (session: WorkspaceDeletionSession) => Promise<T>): Promise<T> {
-    return this.db.sequelize.transaction((transaction) =>
-      work(new DeletionSession(this.db, this.context, transaction)),
-    );
+    const pending: PrepareRemoval[] = [];
+    const staged: StagedRemoval[] = [];
+    let result: T;
+    try {
+      result = await this.db.sequelize.transaction(async (transaction) => {
+        const value = await work(new DeletionSession(this.db, this.context, transaction, pending));
+        // Destroy hooks may run concurrently. Stage only once every database operation succeeded.
+        for (const prepare of pending) {
+          const change = await prepare();
+          if (change) staged.push(change);
+        }
+        return value;
+      });
+    } catch (error) {
+      await this.finish(staged.reverse(), 'rollback');
+      throw error;
+    }
+    await this.finish(staged, 'commit');
+    return result;
+  }
+
+  private async finish(changes: StagedRemoval[], operation: 'commit' | 'rollback') {
+    for (const change of changes) {
+      try {
+        await change[operation]();
+      } catch (error) {
+        this.db.logger.error('[logistics-workspace] Failed to finalize document removal', { operation, error });
+      }
+    }
   }
 }

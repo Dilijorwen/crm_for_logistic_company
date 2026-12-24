@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { isDocumentNameSegment } from '../domain/documents/DocumentName';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { FolderIssue, UnavailableFile } from '../../contracts/documentIntegrity';
 import type { DocumentChange, DocumentJournal } from './ports/DocumentJournal';
@@ -171,6 +172,47 @@ export class SharedProcessDocuments {
       size: document.fileSize,
       modified: new Date(document.updatedAt ?? 0).getTime(),
     });
+  }
+
+  async prepareOwnerRemoval(
+    scope: Extract<DocumentScope, { mode: 'shipment' | 'run' }>,
+    documents: readonly ProcessDocumentRecord[],
+    transaction: TransactionContext,
+  ) {
+    const root = this.ownerPath(scope);
+    const folders = await this.repository.listFoldersByOwner(scope, transaction);
+    const children = new Map<string | null, typeof folders>();
+    for (const folder of folders) {
+      const siblings = children.get(folder.parentFolderId) ?? [];
+      siblings.push(folder);
+      children.set(folder.parentFolderId, siblings);
+    }
+    const paths = new Map<string | null, string>([[null, '']]);
+    const conflict = () =>
+      new ProcessDocumentsError('OWNER_HAS_SHARED_DOCUMENTS', 'Проверьте содержимое сетевой папки.');
+    const known = new Set<string>();
+    // Walk down from the root. Cycles and foreign parents leave unreachable folders.
+    for (const [parent, prefix] of paths) {
+      for (const folder of children.get(parent) ?? []) {
+        const path = prefix + folder.title + '/';
+        if (!isDocumentNameSegment(folder.title) || known.has(path) || paths.has(folder.id)) throw conflict();
+        known.add(path);
+        paths.set(folder.id, path);
+      }
+    }
+    if (paths.size !== folders.length + 1) throw conflict();
+    const files = documents.filter((document) => isSharedDocumentKey(document.storageKey));
+    for (const file of files) {
+      const parent = paths.get(file.folderId);
+      if (parent === undefined || !isDocumentNameSegment(file.title)) throw conflict();
+      if (known.has(parent + file.title)) throw conflict();
+      known.add(parent + file.title);
+    }
+    return async () => {
+      const change = await this.share.remove(root, 'folder', known);
+      if (!change && files.length) throw conflict();
+      return change;
+    };
   }
 
   async removeFolder(

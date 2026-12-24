@@ -103,7 +103,7 @@ export class ProcessDocumentsModule {
         )
       : undefined;
     const folderService = new DocumentFolderService(repository, scopeService, identifierGenerator, shared);
-    const deleteProcessDocuments = new DeleteProcessDocumentsForProcess(repository, storage);
+    const deleteProcessDocuments = new DeleteProcessDocumentsForProcess(repository, storage, shared);
 
     const actions = {
       integrity: new DocumentIntegrity(

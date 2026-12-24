@@ -11,7 +11,7 @@ export const WORKSPACE_DELETION_LIMIT = 200;
 export const SHARED_DOCUMENTS_CONFLICT = {
   code: 'OWNER_HAS_SHARED_DOCUMENTS',
   message:
-    'У выбранных записей есть файлы в сетевой папке. Сохраните нужные файлы и удалите их через блок «Документы» перед удалением записей.',
+    'Не удалось удалить файлы в сетевой папке. Проверьте доступ и совпадение содержимого папки с CRM. Удаление отменено.',
 } as const;
 
 export interface WorkspaceDeletionInput {

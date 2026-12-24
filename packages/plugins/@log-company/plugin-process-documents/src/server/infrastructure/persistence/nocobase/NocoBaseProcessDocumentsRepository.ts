@@ -258,6 +258,17 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     return rows.map((row) => this.mapDocument(row));
   }
 
+  async listFoldersByOwner(
+    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' }>,
+    transaction: TransactionContext,
+  ): Promise<DocumentFolderRecord[]> {
+    const [rows] = (await this.plugin.db.sequelize.query(
+      `select * from ${FOLDERS_COLLECTION} where ${this.scopePredicate(owner)}`,
+      { replacements: this.scopeReplacements(owner), transaction: this.asTransaction(transaction) },
+    )) as [FolderRow[], unknown];
+    return rows.map((row) => this.mapFolder(row));
+  }
+
   async listDocumentsByOwner(
     owner: Extract<DocumentScope, { mode: 'shipment' | 'run' | 'cargo' }>,
     transaction?: TransactionContext,

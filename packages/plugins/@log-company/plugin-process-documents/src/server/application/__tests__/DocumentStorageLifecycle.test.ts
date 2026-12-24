@@ -23,7 +23,7 @@ import { ListProcessDocuments } from '../ListProcessDocuments';
 import { RenameProcessDocumentEntry } from '../RenameProcessDocumentEntry';
 import { SharedProcessDocuments } from '../SharedProcessDocuments';
 import { UploadProcessDocuments } from '../UploadProcessDocuments';
-import type { DocumentShare, SharedDocumentFile } from '../ports/DocumentShare';
+import type { DocumentShare, SharedDocumentFile, SharedEntryChange } from '../ports/DocumentShare';
 import type { DocumentStorage } from '../ports/DocumentStorage';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import { recordMatchesScope, type DocumentScope } from '../../domain/documents/DocumentScope';
@@ -143,8 +143,8 @@ function dependencies(
       if (item) item.title = title;
     },
     createDocument,
-    listDocumentsByOwner: async (owner: { shipmentId: string }) =>
-      documents.filter((item) => item.shipmentId === owner.shipmentId),
+    listFoldersByOwner: async (owner: DocumentScope) => folders.filter((item) => recordMatchesScope(item, owner)),
+    listDocumentsByOwner: async (owner: DocumentScope) => documents.filter((item) => recordMatchesScope(item, owner)),
     deleteDocumentsByOwner: vi.fn(async () => undefined),
     deleteFoldersByOwner: vi.fn(async () => undefined),
     attachDraftToShipment: async (draftToken: string, shipmentId: string) => {
@@ -212,11 +212,65 @@ function dependencies(
     rename: new RenameProcessDocumentEntry(repository, scopeService, shared),
     deleteFile: new DeleteProcessDocument(repository, scopeService, storage, shared),
     deleteFolder: new DeleteProcessDocumentFolder(repository, scopeService, storage, shared),
-    cleanup: new DeleteProcessDocumentsForProcess(repository, storage),
+    cleanup: new DeleteProcessDocumentsForProcess(repository, storage, shared),
   };
 }
 
 describe('document storage lifecycle', () => {
+  it.each([
+    { owner: { shipmentId: '42' }, directory: 'Поставки' },
+    { owner: { runId: '42' }, directory: 'Рейсы' },
+  ])(
+    'подтверждённое удаление папки $directory проверяет состав, поддерживает откат и сохраняет соседние файлы',
+    async ({ owner, directory }) => {
+      const root = await mkdtemp(join(tmpdir(), 'crm-delete-owner-'));
+      try {
+        await writeFile(join(root, '.crm-smb-share'), '');
+        const source = join(root, 'upload.txt');
+        await writeFile(source, 'CRM');
+        const share = new MountedDocumentShare(root);
+        const deps = dependencies(share);
+        const names = ['Первый.txt', 'Акты/Архив/Второй.txt'];
+        await deps.upload.execute({
+          shipmentId: null,
+          ...owner,
+          draftToken: null,
+          folderId: null,
+          actor,
+          files: names.map((originalName) => ({ path: source, originalName, mimeType: 'text/plain', size: 3 })),
+        });
+        const other = [directory, '43', 'Сосед.txt'];
+        await share.store(other, source);
+        await share.store(['Карго', '42', 'Заказ.txt'], source);
+        const path = join(root, directory, '42');
+        const pending: (() => Promise<SharedEntryChange | null>)[] = [];
+        await deps.cleanup.execute({
+          ...owner,
+          transaction: {},
+          deferWorkspaceRemoval: (prepare) => pending.push(prepare),
+        });
+        expect(pending).toHaveLength(1);
+        expect(await readFile(join(path, names[0]), 'utf8')).toBe('CRM');
+        const extra = join(path, 'Акты', 'Неизвестный.txt');
+        await writeFile(extra, 'extra');
+        await expect(pending[0]()).rejects.toMatchObject({ code: 'DOCUMENT_NAME_CONFLICT' });
+        expect(await readFile(extra, 'utf8')).toBe('extra');
+        await rm(extra);
+        const staged = await pending[0]();
+        await expect(readdir(path)).rejects.toMatchObject({ code: 'ENOENT' });
+        await staged?.rollback();
+        for (const name of names) expect(await readFile(join(path, name), 'utf8')).toBe('CRM');
+        const confirmed = await pending[0]();
+        await confirmed?.commit();
+        expect(await readdir(join(root, directory))).toEqual(['43']);
+        expect(await readFile(join(root, ...other), 'utf8')).toBe('CRM');
+        expect(await readFile(join(root, 'Карго', '42', 'Заказ.txt'), 'utf8')).toBe('CRM');
+      } finally {
+        await rm(root, { force: true, recursive: true });
+      }
+    },
+  );
+
   it('для архива проверяет просмотр и скачивание без запроса прав на изменение', async () => {
     const deps = dependencies();
     const result = await deps.list.execute(

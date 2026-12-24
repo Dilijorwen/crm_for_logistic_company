@@ -126,6 +126,10 @@ export interface ProcessDocumentsRepository {
     folderIds: string[],
     transaction?: TransactionContext,
   ): Promise<ProcessDocumentRecord[]>;
+  listFoldersByOwner(
+    owner: Extract<DocumentScope, { mode: 'shipment' | 'run' }>,
+    transaction: TransactionContext,
+  ): Promise<DocumentFolderRecord[]>;
   listDocumentsByOwner(
     owner: Extract<DocumentScope, { mode: 'shipment' | 'run' | 'cargo' }>,
     transaction?: TransactionContext,

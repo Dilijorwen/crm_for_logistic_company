@@ -92,6 +92,46 @@ describe('workspace deletion transaction with real repositories', () => {
     return new DeleteWorkspaceShipments(new NocoBaseWorkspaceDeletion(db, context));
   }
 
+  it.each([true, false])('завершает удаление файлов вместе с транзакцией, сбой при обработке ТС: %s', async (fail) => {
+    const events: string[] = [];
+    type Stage = () => Promise<{ commit(): Promise<void>; rollback(): Promise<void> }>;
+    for (const resource of ['shipments', 'transport_runs']) {
+      db.on(
+        `${resource}.beforeDestroy`,
+        async (model: Model, options: { deferWorkspaceRemoval: (prepare: Stage) => void }) => {
+          const id = String(model.get('id'));
+          options.deferWorkspaceRemoval(async () => {
+            events.push('stage ' + id);
+            if (fail && resource === 'transport_runs') throw new Error('share unavailable');
+            return {
+              async commit() {
+                events.push('commit ' + id);
+              },
+              async rollback() {
+                events.push('rollback ' + id);
+              },
+            };
+          });
+        },
+      );
+    }
+    const selection = { shipmentIds: ['101'], runIds: ['10'] };
+    const action = deletion();
+    const preview = await action.previewSelection(selection);
+    expect(events).toEqual([]);
+    const removal = action.executeSelection({ ...selection, expectedRevision: preview.revision });
+    if (fail) {
+      await expect(removal).rejects.toThrow('share unavailable');
+      expect(events).toEqual(['stage 101', 'stage 10', 'rollback 101']);
+      expect(await db.getRepository('transport_run_shipments').count()).toBe(3);
+    } else {
+      await removal;
+      expect(events).toEqual(['stage 101', 'stage 10', 'commit 101', 'commit 10']);
+    }
+    expect(await db.getRepository('shipments').count()).toBe(fail ? 2 : 1);
+    expect(await db.getRepository('transport_runs').count()).toBe(fail ? 2 : 1);
+  });
+
   it('скрывает исключённые поля в подтверждении удаления и связанных записях', async () => {
     const context = {
       state: {},
