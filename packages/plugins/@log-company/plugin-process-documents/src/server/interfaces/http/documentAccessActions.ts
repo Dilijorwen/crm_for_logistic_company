@@ -32,6 +32,7 @@ export function documentAccessActions(
   access: NocoBaseProcessDocumentAccess,
   sectionAccess: DocumentSectionAccess,
   clearReviews: () => void,
+  catalogRevision: (actor: DocumentActor) => Promise<string>,
 ) {
   return {
     getFolderConstraints: documentAction(async (context, actor) => {
@@ -103,7 +104,8 @@ export function documentAccessActions(
 
     sectionPermissions: documentAction(async (context, actor) => {
       const companyId = ownerId(actionValues(context).companyId);
-      context.body = await access.sectionPermissions(companyId, actor);
+      const permissions = await access.sectionPermissions(companyId, actor);
+      context.body = companyId ? permissions : { ...permissions, accessRevision: await catalogRevision(actor) };
     }),
 
     attachmentPermissions: documentAction(async (context, actor) => {

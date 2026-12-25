@@ -168,11 +168,12 @@ export function CompanyFileWindows({
     let current = true;
     let loading = false;
     let vedAccess: string | undefined;
+    let previousRevision: string | undefined;
     async function refresh() {
       if (loading || document.hidden) return;
       loading = true;
       try {
-        const { canManageAccess, sections } = await documents.sectionPermissions();
+        const { canManageAccess, sections, accessRevision } = await documents.sectionPermissions();
         if (!current) return;
         setCanManage(canManageAccess && !readOnly);
         const rows = new Map<string, CatalogItem>();
@@ -189,13 +190,15 @@ export function CompanyFileWindows({
           .map((row) => String(row.id))
           .sort();
         const nextVedAccess = JSON.stringify([!!sections.ved, vedCompanies]);
-        // Скрытая вкладка и переход из поиска сохраняют дерево, пока доступен тот же набор компаний.
-        if (vedAccess !== undefined && vedAccess !== nextVedAccess) {
+        if (previousRevision !== undefined && previousRevision !== accessRevision) {
+          onAccessChanged();
+        } else if (vedAccess !== undefined && vedAccess !== nextVedAccess) {
           cancelSearch();
           setLocations(({ ved, ...rest }) => rest);
           setVisitedCompany((id) => (id === 'ved' ? undefined : id));
           setVedRevision((value) => value + 1);
         }
+        previousRevision = accessRevision;
         vedAccess = nextVedAccess;
         setVedAllowed(!!sections.ved || vedCompanies.length > 0);
         const next = all.filter(hasCompanyFiles);
@@ -217,7 +220,7 @@ export function CompanyFileWindows({
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [catalog, documents, revision, readOnly, cancelSearch]);
+  }, [catalog, documents, revision, readOnly, cancelSearch, onAccessChanged]);
 
   function changeQuery(value: string) {
     navigation.cancel();

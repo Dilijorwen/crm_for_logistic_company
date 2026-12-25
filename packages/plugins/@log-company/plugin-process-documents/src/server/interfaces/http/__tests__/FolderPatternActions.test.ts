@@ -12,7 +12,7 @@ import { expect, it, vi } from 'vitest';
 import { DocumentIntegrity } from '../../../application/DocumentIntegrity';
 import { ProcessDocumentsController } from '../ProcessDocumentsController';
 
-function fixture() {
+function fixture(query = vi.fn()) {
   type Action = (context: Context, next: Next) => Promise<void>;
   let actions: Record<string, Action> = {};
   const register = ({ actions: registered }: { actions: Record<string, Action> }) => {
@@ -21,7 +21,10 @@ function fixture() {
   const editor = { get: vi.fn(), companyRoots: vi.fn(), save: vi.fn(), journal: vi.fn() };
   const list = vi.fn().mockResolvedValue({ files: [], folders: [] });
   const createFolder = vi.fn().mockResolvedValue({ id: '7', title: 'Отчёты' });
-  const plugin = { app: { resourceManager: { define: register, use: vi.fn() }, acl: { allow: vi.fn() } } };
+  const plugin = {
+    app: { resourceManager: { define: register, use: vi.fn() }, acl: { allow: vi.fn() } },
+    db: { sequelize: { query } },
+  };
   const integrity = {
     assertAdmin: DocumentIntegrity.prototype.assertAdmin,
     scan: vi.fn(),
@@ -39,11 +42,11 @@ function fixture() {
       accessJournal: { execute: editor.journal },
     },
     {},
-    {},
+    { sectionPermissions: async () => ({ sections: { ved: true }, canManageAccess: false }) },
     {},
   ] as unknown as ConstructorParameters<typeof ProcessDocumentsController>;
   new ProcessDocumentsController(...args).register();
-  const call = (action: string, body: unknown, role = 'root', method = 'POST') => {
+  const call = async (action: string, body: unknown, role = 'root', method = 'POST') => {
     const context = {
       method,
       request: { body },
@@ -52,10 +55,33 @@ function fixture() {
         throw Object.assign(new Error(message), { status });
       },
     } as unknown as Context;
-    return actions[action](context, vi.fn());
+    await actions[action](context, vi.fn());
+    return context.body;
   };
   return { call, editor, integrity, actions, list, createFolder, allow: plugin.app.acl.allow };
 }
+
+it('два экземпляра видят одну версию каталога и замечают отзыв доступа к отдельной ДТ и папке', async () => {
+  const rule = { kind: 'role', subject: 'manager', rights: { read: true } };
+  const other = { ...rule, subject: 'other', rights: { read: false } };
+  const rows = [{ id: 'vedTarget:shipment:23', grants: [rule, other] }];
+  const query = vi.fn().mockResolvedValue(rows);
+  const first = fixture(query);
+  const second = fixture(query);
+  const permissions = async (instance: typeof first) =>
+    (await instance.call('sectionPermissions', {}, 'manager')) as { accessRevision: string };
+  const original = await permissions(first);
+  expect(original.accessRevision).toEqual(expect.any(String));
+  expect(JSON.stringify(original)).not.toContain('shipment:23');
+  other.rights.read = true;
+  expect(await permissions(second)).toEqual(original);
+  rule.rights.read = false;
+  const revoked = await permissions(second);
+  expect(revoked.accessRevision).not.toEqual(original.accessRevision);
+  expect(await permissions(first)).toEqual(revoked);
+  rows.push({ id: 'folder:7', grants: [] });
+  expect((await permissions(first)).accessRevision).not.toEqual(revoked.accessRevision);
+});
 
 it('проверяет идентификатор ДТ до чтения и записи папки, включая ссылки на запись', async () => {
   const { call, list, createFolder } = fixture();

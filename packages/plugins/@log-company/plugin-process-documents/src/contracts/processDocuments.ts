@@ -281,6 +281,7 @@ export type FolderAccessConstraint =
     };
 
 export interface SectionPermissions {
+  accessRevision?: string;
   sections: Record<(typeof documentFileSections)[number], boolean> &
     Partial<Record<(typeof documentSubsections)[number], boolean>>;
   canManageAccess: boolean;

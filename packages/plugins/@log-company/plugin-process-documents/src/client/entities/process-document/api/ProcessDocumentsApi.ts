@@ -438,6 +438,7 @@ export class ProcessDocumentsApi {
     const data = responseData(await this.request('sectionPermissions', { companyId }));
     if (!data.sections || typeof data.sections !== 'object') throw new Error('Сервер не вернул права на документы.');
     return {
+      ...(typeof data.accessRevision === 'string' && { accessRevision: data.accessRevision }),
       sections: data.sections as SectionPermissions['sections'],
       canManageAccess: data.canManageAccess === true,
     };

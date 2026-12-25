@@ -29,6 +29,7 @@ import { NocoBaseProcessDocumentAccess } from '../NocoBaseProcessDocumentAccess'
 import { NocoBaseDocumentSectionRules } from '../NocoBaseDocumentSectionRules';
 import { NocoBaseAccessJournalCatalog } from '../NocoBaseAccessJournalCatalog';
 import { createCatalogSearchCursorCodec } from '../CatalogSearchCursorCodec';
+import { catalogAccessRevision } from '../catalogAccessRevision';
 
 const run = process.env.PROCESS_DOCUMENTS_POSTGRES_INTEGRATION === '1' && process.env.DB_DIALECT === 'postgres';
 
@@ -278,11 +279,16 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
     );
     const manager = { kind: 'role' as const, subject: 'manager' };
     const reader = { kind: 'role' as const, subject: 'reader', rights: { read: true } };
+    const observer = { ...actor, roles: ['observer'] };
+    const previousAccess = await catalogAccessRevision(database, actor);
+    const observerAccess = await catalogAccessRevision(database, observer);
     await database.sequelize.transaction(async (transaction) => {
       await rules.saveVed('process:1', [reader], [], transaction);
       await rules.saveVed('run:71', [{ ...manager, rights: { read: false } }], [], transaction);
       await rules.saveVed('shipment:81', [{ ...reader, rights: { read: false } }], [], transaction);
     });
+    expect(await catalogAccessRevision(database, actor)).not.toBe(previousAccess);
+    expect(await catalogAccessRevision(database, observer)).toBe(observerAccess);
     const scopedActor = { ...actor, roles: ['reader'] };
     const settings = await journal.execute({ ...actor, isRoot: true });
     expect(settings.ved?.rows).toContainEqual({

@@ -191,6 +191,50 @@ describe('Действия с документами из общего файл�
     expect(screen.queryByText('Процесс Востока')).toBeNull();
   });
 
+  it('при отзыве одного процесса обновляет открытое дерево и общий поиск, даже если набор компаний прежний', async () => {
+    let revoked = false;
+    const east = { id: '1', title: 'Процесс Востока', items: [{ id: '87', title: 'ТС №87' }] };
+    const north = { id: '2', title: 'Процесс Севера' };
+    const nodes = [{ type: 'ved' }, { type: 'processGroup', folder: east }, { type: 'run', run: east.items[0] }];
+    const hit = { id: '51', title: 'Инвойс.pdf', nodes, folders: [], target: { kind: 'scoped' } };
+    client.request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:sectionPermissions')
+        return { data: { sections: { ved: true }, accessRevision: revoked ? 'second' : 'first' } };
+      if (url === 'processDocuments:catalogList')
+        return {
+          data: { data: [{ id: '1', title: 'Восток', visibleSections: ['contracts', 'ved'] }], meta: { total: 1 } },
+        };
+      if (url === 'processDocuments:catalogRunFolders') return { data: { folders: revoked ? [north] : [east, north] } };
+      if (url === 'processDocuments:search') return { data: { data: revoked ? [] : [hit] } };
+      throw new Error(url);
+    });
+    vi.mocked(ProcessDocumentsApi.prototype.list).mockResolvedValue({
+      ...empty,
+      files: [{ id: '51', title: 'Инвойс.pdf' }],
+    });
+    render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'ВЭД' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Процесс Востока' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ТС №87' }));
+    expect(await screen.findByText('Инвойс.pdf')).toBeVisible();
+    await act(async () => {
+      fireEvent.focus(window);
+    });
+    expect(screen.getByText('Инвойс.pdf')).toBeVisible();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по файлам' }), { target: { value: 'инвойс' } });
+    expect(await screen.findByRole('group', { name: 'Путь к «Инвойс.pdf»' })).toBeVisible();
+    revoked = true;
+    await act(async () => {
+      fireEvent.focus(window);
+    });
+    expect(screen.queryByRole('group', { name: 'Путь к «Инвойс.pdf»' })).toBeNull();
+    expect(await screen.findByText('Ничего не найдено')).toBeVisible();
+    expect(screen.queryByText('Инвойс.pdf')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по файлам' }), { target: { value: '' } });
+    expect(await screen.findByRole('button', { name: 'Процесс Севера' })).toBeVisible();
+    expect(screen.queryByText('Процесс Востока')).toBeNull();
+  });
+
   it('открывает из общего поиска папку ДТ без доступа к компаниям', async () => {
     const path = [
       { id: '2026', title: '2026' },

@@ -18,6 +18,7 @@ import { isDocumentDeletionVersion, type DocumentsListResponse } from '../../../
 import type { PreviewSource } from '../../application/PreviewDocument';
 import type { DocumentSectionAccess } from '../../application/DocumentSectionAccess';
 import type { NocoBaseProcessDocumentAccess } from '../../infrastructure/nocobase/NocoBaseProcessDocumentAccess';
+import { catalogAccessRevision } from '../../infrastructure/nocobase/catalogAccessRevision';
 import type { ApplicationLogger } from '../../application/ports/DocumentStorage';
 import type {
   DocumentActor,
@@ -114,7 +115,13 @@ export class ProcessDocumentsController {
       deleteAttachment: this.deleteAttachment,
       folderDeleteSummary: this.folderDeleteSummary,
       deleteFolder: this.deleteFolder,
-      ...documentAccessActions(this.actions, this.access, this.sectionAccess, () => this.reviews.clear()),
+      ...documentAccessActions(
+        this.actions,
+        this.access,
+        this.sectionAccess,
+        () => this.reviews.clear(),
+        (actor) => catalogAccessRevision(this.plugin.db, actor),
+      ),
       renameEntry: this.renameEntry,
     };
     const actionNames = Object.keys(actions);
