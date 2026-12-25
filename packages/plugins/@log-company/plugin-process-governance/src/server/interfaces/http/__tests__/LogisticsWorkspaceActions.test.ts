@@ -58,6 +58,13 @@ describe('logistics workspace authorization and live search', () => {
         shipmentChineseClientsField,
       ],
     });
+    db.collection({
+      name: 'transport_run_shipments',
+      fields: [
+        { type: 'bigInt', name: 'transport_run_id' },
+        { type: 'bigInt', name: 'shipment_id' },
+      ],
+    });
     db.collection({ ...logisticsWorkItems, view: false });
     await db.sync();
     await db.getRepository('transport_runs').create({
@@ -70,6 +77,13 @@ describe('logistics workspace authorization and live search', () => {
       values: [
         { id: 100, status: 'queue', ntm_export_declaration_required: false },
         { id: 101, status: 'release', ntm_export_declaration_required: false },
+      ],
+    });
+    await db.getRepository('transport_run_shipments').create({
+      values: [
+        { transport_run_id: 10, shipment_id: 100 },
+        { transport_run_id: 10, shipment_id: 101 },
+        { transport_run_id: 11, shipment_id: 100 },
       ],
     });
     await db.getRepository('logistics_work_items').create({
@@ -337,6 +351,16 @@ describe('logistics workspace authorization and live search', () => {
 
     await edit({ filterByTk: '10:0', values: { transport_type: 'sea' } });
     expect((await db.getRepository('transport_runs').findById(10))?.get('transport_type')).toBe('sea');
+  });
+
+  it('rejects a stale workspace row after its shared shipment has been detached', async () => {
+    await db.getRepository('transport_run_shipments').destroy({ filter: { transport_run_id: 10, shipment_id: 100 } });
+    const values = { ntm_export_declaration_required: true };
+    await expect(edit({ filterByTk: '10:100', values })).rejects.toMatchObject({ status: 404 });
+    const shipments = db.getRepository('shipments');
+    expect((await shipments.findById(100)).get('ntm_export_declaration_required')).toBe(false);
+    await edit({ filterByTk: '11:100', values });
+    expect((await shipments.findById(100)).get('ntm_export_declaration_required')).toBe(true);
   });
 
   it('requires permission on the visible row, source record and field', async () => {

@@ -27,27 +27,47 @@ export class NocoBaseWorkspaceCellWriter {
     context: Context,
   ): Promise<'updated' | 'row-unavailable' | 'no-shipment' | 'source-forbidden'> {
     return this.db.sequelize.transaction(async (transaction) => {
-      const row = await this.db.getRepository('logistics_work_items').findOne({
-        filterByTk: rowId,
-        filter: rowScope,
-        fields: ['run_id', 'shipment_id'],
-        transaction,
-      });
+      const findRow = () =>
+        this.db.getRepository('logistics_work_items').findOne({
+          filterByTk: rowId,
+          filter: rowScope,
+          fields: ['run_id', 'shipment_id'],
+          transaction,
+        });
+      const row = await findRow();
       if (!row) return 'row-unavailable';
-      const sourceId = row.get(source.resource === 'transport_runs' ? 'run_id' : 'shipment_id');
+      const runId = row.get('run_id');
+      const shipmentId = row.get('shipment_id');
+      const sourceId = source.resource === 'transport_runs' ? runId : shipmentId;
       if (sourceId == null) return 'no-shipment';
 
-      const repository = this.db.getRepository(source.resource);
-      // Association scopes can add GROUP BY, which PostgreSQL cannot lock with FOR UPDATE.
-      const locked = await repository.findOne({
-        filterByTk: String(sourceId),
-        fields: ['id'],
-        lock: transaction.LOCK.UPDATE,
-        transaction,
-      });
-      if (!locked) return 'source-forbidden';
+      // Match workspace deletion's lock order. Removing a link does not lock either parent.
+      for (const [resource, id] of [
+        ['shipments', shipmentId],
+        ['transport_runs', runId],
+      ] as const) {
+        if (id == null) continue;
+        const locked = await this.db.getModel(resource).findOne({
+          where: { id },
+          attributes: ['id'],
+          lock: resource === source.resource ? transaction.LOCK.UPDATE : transaction.LOCK.SHARE,
+          transaction,
+        });
+        if (!locked) return resource === source.resource ? 'source-forbidden' : 'row-unavailable';
+      }
+      if (shipmentId != null) {
+        const link = await this.db.getModel('transport_run_shipments').findOne({
+          where: { transport_run_id: runId, shipment_id: shipmentId },
+          attributes: ['shipment_id'],
+          lock: transaction.LOCK.SHARE,
+          transaction,
+        });
+        if (!link) return 'row-unavailable';
+      }
 
-      const updated = await repository.update({
+      // The scoped view may have changed while waiting. Its association filters cannot take FOR UPDATE.
+      if (!(await findRow())) return 'row-unavailable';
+      const updated = await this.db.getRepository(source.resource).update({
         filterByTk: String(sourceId),
         filter: sourceScope,
         values: { [source.sourceField]: value },
