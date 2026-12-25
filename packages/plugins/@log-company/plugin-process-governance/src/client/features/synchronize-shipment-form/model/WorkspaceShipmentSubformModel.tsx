@@ -205,6 +205,7 @@ function WorkspaceShipmentSubform({
     model.props.onChange(remaining);
   }
   const number = rows[index] && numberOf(rows[index]);
+  const sectionGap = graph ? token.margin : token.marginSM;
   const detachLabel = shipmentId == null ? 'Убрать черновик' : 'Отвязать';
   return (
     <div className={graph ? 'lc-process-column' : undefined}>
@@ -299,7 +300,7 @@ function WorkspaceShipmentSubform({
         if (row.id != null && row.__is_stored__) {
           const id = String(row.id);
           return (
-            <div key={id} hidden={rowIndex !== index} style={{ marginTop: token.marginSM }}>
+            <div key={id} hidden={rowIndex !== index} style={{ marginTop: sectionGap }}>
               {draftOrders(
                 row,
                 id,
@@ -330,14 +331,14 @@ function WorkspaceShipmentSubform({
           draftBindings.current.set(key, binding);
         }
         return (
-          <div key={key} hidden={rowIndex !== index} style={{ marginTop: token.marginSM }}>
+          <div key={key} hidden={rowIndex !== index} style={{ marginTop: sectionGap }}>
             {draftOrders(row, key)}
             <ScopedNativeBlock host={model} templateUid="lcwspagedocs" shipmentDraft={binding} />
           </div>
         );
       })}
       {shipmentId != null && !rows[index].__is_stored__ && (
-        <Space direction="vertical" size={token.marginSM} style={{ width: '100%', marginTop: token.marginSM }}>
+        <Space direction="vertical" size={sectionGap} style={{ width: '100%', marginTop: sectionGap }}>
           <VehicleDocuments>
             <ScopedNativeBlock
               key={shipmentId}

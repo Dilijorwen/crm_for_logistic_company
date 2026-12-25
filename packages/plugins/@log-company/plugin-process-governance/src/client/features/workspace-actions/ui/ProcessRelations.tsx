@@ -87,7 +87,7 @@ function ProcessContent({
             '--lc-stroke': token.colorBorderSecondary,
             '--lc-radius': token.borderRadiusLG + 'px',
             '--lc-accent': token.colorPrimaryText,
-            '--lc-gap-bg': token.colorBgLayout,
+            '--lc-section-gap': token.margin + 'px',
           } as React.CSSProperties
         }
       >
@@ -239,6 +239,7 @@ function RelationsPanel({ graph, navigation, active, saving }: PanelProps) {
   return (
     <section
       aria-label="Связи процесса"
+      className="lc-process-relations"
       style={{
         marginBottom: token.margin,
         overflow: 'auto',
@@ -249,9 +250,7 @@ function RelationsPanel({ graph, navigation, active, saving }: PanelProps) {
         background: token.colorBgContainer,
       }}
     >
-      <div
-        style={{ display: 'grid', gridTemplateColumns: layout, minWidth: cargo ? 740 : 450, rowGap: token.marginXXS }}
-      >
+      <div style={{ display: 'grid', gridTemplateColumns: layout, rowGap: token.marginXXS }}>
         {heading('ТС', vehicles.length)}
         <span />
         {heading('Карточки ДТ', cards.length)}
