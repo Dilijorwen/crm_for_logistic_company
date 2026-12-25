@@ -19,6 +19,7 @@ export interface ProcessDocumentAccess {
     companyId: string,
     operation: ProcessDocumentOperation,
     actor: DocumentActor,
+    transaction?: TransactionContext,
   ): Promise<boolean>;
   assertDraftAccess?(
     operation: ProcessDocumentOperation,

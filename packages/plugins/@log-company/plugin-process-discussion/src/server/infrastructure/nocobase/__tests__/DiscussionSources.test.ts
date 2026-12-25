@@ -65,6 +65,39 @@ beforeEach(async () => {
 afterEach(async () => db.close());
 
 describe('Чтение источников пересылки', () => {
+  it('подставляет поля текущего пользователя в правила доступа внутри транзакции', async () => {
+    await db.getRepository('users').create({ values: { id: 5, username: 'А123ВС' } });
+    const ctx = reader({ transport_runs: { params: { filter: { registration_number_input: '{{$user.username}}' } } } });
+    await db.sequelize.transaction(async (tx) => {
+      const queries = vi.spyOn(db.sequelize, 'query');
+      try {
+        expect((await sources.read(ctx, processComment, tx))?.id).toBe('1');
+        expect(await sources.read(ctx, vehicleComment, tx)).toBeUndefined();
+        expect(queries.mock.calls.every(([, options]) => options?.transaction === tx)).toBe(true);
+      } finally {
+        queries.mockRestore();
+      }
+    });
+  });
+
+  it('блокирует все выбранные комментарии обеих коллекций в одном порядке', async () => {
+    const query = vi.fn().mockResolvedValue([]);
+    const source = new DiscussionSources({
+      sequelize: { getDialect: () => 'postgres', query },
+      getCollection: () => ({}),
+      getRepository: () => ({ find: async () => [] }),
+    } as unknown as typeof db);
+    await db.sequelize.transaction(async (tx) => {
+      await source.files(reader(), [vehicleComment, shipmentComment, { kind: 'run', id: '1' }], undefined, tx);
+      const locks = query.mock.calls.filter(([sql]) => sql.includes('FOR SHARE'));
+      expect(locks).toHaveLength(2);
+      expect(locks[0][0]).toMatch(/shipment_comments .*ORDER BY id FOR SHARE/);
+      expect(locks[1][0]).toMatch(/transport_run_comments .*ORDER BY id FOR SHARE/);
+      expect(locks[0][1].replacements.ids).toEqual(['1']);
+      expect(locks[1][1].replacements.ids).toEqual(expect.arrayContaining(['1', '2']));
+      expect(locks.every(([, options]) => options.transaction === tx)).toBe(true);
+    });
+  });
   it('проверяет владельца, конкретный комментарий и право поля, разделяет одинаковые ID', async () => {
     expect(await sources.read(reader(), processComment)).toMatchObject({ kind: 'run', text: 'Проверьте [упоминание]' });
     expect(await sources.read(reader(), shipmentComment)).toMatchObject({ kind: 'shipment', text: 'От поставки' });

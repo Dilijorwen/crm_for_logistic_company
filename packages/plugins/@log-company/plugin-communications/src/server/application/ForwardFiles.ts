@@ -42,7 +42,7 @@ class RejectedBatch extends Error {
 export interface FilePorts<T> extends Pick<ForwardPorts<T>, 'read' | 'transaction'> {
   digest(value: string): string;
   files(keys: CommentKey[], selection?: Selection, tx?: T): Promise<Choice[]>;
-  document(key: DocumentKey): Promise<(Details & { fingerprint: string }) | undefined>;
+  document(key: DocumentKey, tx?: T): Promise<(Details & { fingerprint: string }) | undefined>;
   write(
     input: {
       actorId: string;
@@ -56,7 +56,7 @@ export interface FilePorts<T> extends Pick<ForwardPorts<T>, 'read' | 'transactio
     tx: T,
   ): Promise<'denied' | 'invalid' | 'ok' | 'conflict'>;
   processLinks?(ids: string[], selection?: Selection, tx?: T): Promise<Stored[]>;
-  links(actor: string, chatId: string, ids: string[]): Promise<Stored[]>;
+  links(actor: string, chatId: string, ids: string[], tx?: T): Promise<Stored[]>;
   download(link: Reference): Promise<{ filename: string; content: unknown } | undefined>;
   preview(key: DocumentKey, fingerprint: string): Promise<unknown>;
 }
@@ -85,7 +85,7 @@ export class ForwardFiles<T> {
       );
       if (files.length || source.kind === 'shipment' || !this.ports.processLinks) return files;
       const links = await this.ports.processLinks([source.id], source, tx);
-      const visible = (await this.resolveLinks(links)).get(source.id);
+      const visible = (await this.resolveLinks(links, tx)).get(source.id);
       return links.flatMap((link) => {
         const details = visible?.get(link.position);
         return details ? [{ ...link, ...details, selectionId: String(link.position + 1) }] : [];
@@ -93,7 +93,7 @@ export class ForwardFiles<T> {
     }
     const { id: fileId, kind, ownerId, companyId } = source;
     const key = { kind, fileId, ownerId, ...(companyId && { companyId }) };
-    const file = await this.ports.document(key);
+    const file = await this.ports.document(key, tx);
     return file ? [{ ...key, ...file }] : [];
   }
 
@@ -186,26 +186,26 @@ export class ForwardFiles<T> {
     );
   }
 
-  private links(chatId: string | undefined, ids: string[]) {
-    if (chatId === undefined) return this.ports.processLinks?.(ids) ?? [];
-    return this.ports.links(this.actor, chatId, ids);
+  private links(chatId: string | undefined, ids: string[], tx?: T) {
+    if (chatId === undefined) return this.ports.processLinks?.(ids, undefined, tx) ?? [];
+    return this.ports.links(this.actor, chatId, ids, tx);
   }
 
-  async details(chatId: string | undefined, ids: string[]) {
-    return this.resolveLinks(await this.links(chatId, ids));
+  async details(chatId: string | undefined, ids: string[], tx?: T) {
+    return this.resolveLinks(await this.links(chatId, ids, tx), tx);
   }
 
-  private async resolveLinks(links: Stored[]) {
+  private async resolveLinks(links: Stored[], tx?: T) {
     const keys = new Map<string, CommentKey>();
     for (const { kind, ownerId } of links)
       if (kind === 'run' || kind === 'shipment') keys.set(kind + ':' + ownerId, { kind, id: ownerId });
-    const attachments = keys.size ? await this.ports.files([...keys.values()]) : [];
+    const attachments = keys.size ? await this.ports.files([...keys.values()], undefined, tx) : [];
     const docs = new Map<string, Awaited<ReturnType<FilePorts<T>['document']>>>();
     const result = new Map<string, Map<number, Details>>();
     for (const link of links) {
       const key = documentKey(link);
       const index = JSON.stringify(key);
-      if (key && !docs.has(index)) docs.set(index, await this.ports.document(key));
+      if (key && !docs.has(index)) docs.set(index, await this.ports.document(key, tx));
       const info = key
         ? docs.get(index)
         : attachments.find(
@@ -219,8 +219,8 @@ export class ForwardFiles<T> {
     return result;
   }
 
-  async canForward(chatId: string, messageId: string, count: number) {
-    return (await this.details(chatId, [messageId])).get(messageId)?.size === count;
+  async canForward(chatId: string, messageId: string, count: number, tx?: T) {
+    return (await this.details(chatId, [messageId], tx)).get(messageId)?.size === count;
   }
 
   async get(chatId: string | undefined, messageId: string, position: number, download: boolean) {

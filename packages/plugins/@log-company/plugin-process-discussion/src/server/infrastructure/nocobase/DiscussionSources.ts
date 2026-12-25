@@ -168,14 +168,19 @@ export class DiscussionSources {
     ];
     const shipmentIds = select('shipment');
     const runIds = select('run');
-    // Freeze the selected comment and its owner while the destination is being written.
+    // Lock both collections in a stable order, including mixed batches of linked files.
     if (transaction && this.db.sequelize.getDialect() === 'postgres') {
-      const table = shipmentIds.length ? 'shipment_comments' : RUN_COMMENTS_COLLECTION;
-      await this.db.sequelize.query('SELECT id FROM ' + table + ' WHERE id=:id FOR SHARE', {
-        replacements: { id: sources[0].id },
-        type: QueryTypes.SELECT,
-        transaction,
-      });
+      for (const [table, ids] of [
+        ['shipment_comments', shipmentIds],
+        [RUN_COMMENTS_COLLECTION, runIds],
+      ] as const) {
+        if (!ids.length) continue;
+        await this.db.sequelize.query('SELECT id FROM ' + table + ' WHERE id IN (:ids) ORDER BY id FOR SHARE', {
+          replacements: { ids },
+          type: QueryTypes.SELECT,
+          transaction,
+        });
+      }
     }
     if (shipmentIds.length) {
       const comments = await visibleRows(

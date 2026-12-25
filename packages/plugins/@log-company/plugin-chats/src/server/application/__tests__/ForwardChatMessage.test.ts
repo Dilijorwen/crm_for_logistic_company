@@ -78,6 +78,18 @@ function setup(transactions = transactionManager()) {
 }
 
 describe('ForwardChatMessage', () => {
+  it('проверяет право на ссылку в той же транзакции, что и запись в чат', async () => {
+    const tx = Symbol();
+    const { action, messages } = setup({ execute: (work) => work(tx) });
+    messages.findById = async () => chatMessage({ links: [{}] });
+    const canForwardLinks = vi.fn().mockResolvedValue(true);
+    await action.execute({ ...input, canForwardLinks });
+    expect(canForwardLinks).toHaveBeenCalledWith(input.sourceChatId, '500', 1, tx);
+    expect(messages.create).toHaveBeenCalledWith(expect.objectContaining({ copyLinksFrom: '500' }), tx);
+    canForwardLinks.mockResolvedValue(false);
+    await expect(action.execute({ ...input, canForwardLinks })).rejects.toThrow();
+    expect(messages.create).toHaveBeenCalledOnce();
+  });
   it('keeps message order and copies only requested files without their caption', async () => {
     const { action, messages, original, attachments, storage, chats } = setup();
     messages.findById = async (id) =>

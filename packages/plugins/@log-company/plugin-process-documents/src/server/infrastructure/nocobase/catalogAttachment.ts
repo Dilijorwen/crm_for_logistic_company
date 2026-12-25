@@ -7,10 +7,11 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { Model, Database } from '@nocobase/database';
+import type { Model, Database, Transaction } from '@nocobase/database';
 import type PluginFileManager from '@nocobase/plugin-file-manager/server';
 import type { AttachmentModel } from '@nocobase/plugin-file-manager/server';
 import type { CatalogItem } from '../../../contracts/documentCatalog';
+import type { TransactionContext } from '../../application/ports/ProcessDocumentsRepository';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 
 function fileTitle(file: Model): string {
@@ -65,11 +66,14 @@ export async function readRecordFile(
   collection: 'our_companies' | 'contracts' | 'permit_documents',
   recordId: string,
   attachmentId: string,
+  tx?: TransactionContext,
 ) {
+  const transaction = tx as Transaction | undefined;
   const owner = await database
     .getRepository(collection)
-    .findOne({ filter: { id: recordId, 'documents.id': attachmentId }, fields: ['id'] });
-  const file = owner && (await database.getRepository('attachments').findOne({ filterByTk: attachmentId }));
+    .findOne({ filter: { id: recordId, 'documents.id': attachmentId }, fields: ['id'], transaction });
+  const file =
+    owner && (await database.getRepository('attachments').findOne({ filterByTk: attachmentId, transaction }));
   if (!file) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Вложение не найдено.');
   return openCatalogAttachment(storage, file);
 }

@@ -388,7 +388,7 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
     await expect(forward.execute(batch)).rejects.toThrow();
     const canForwardLinks = vi.fn().mockResolvedValue(true);
     await forward.execute({ ...batch, canForwardLinks });
-    expect(canForwardLinks).toHaveBeenCalledWith(input.chatId, messageId, 1);
+    expect(canForwardLinks).toHaveBeenCalledWith(input.chatId, messageId, 1, expect.anything());
     const [second] = await list(batch.chatId);
     await forward.execute({
       ...batch,

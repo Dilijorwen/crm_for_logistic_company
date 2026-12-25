@@ -48,11 +48,19 @@ export async function visibleRows(
   const permission = context.can?.({ resource, action: 'list' });
   if (!permission || !db.getCollection(resource)) return [];
   const scope = permission.params?.filter;
+  const currentUser = context.state.currentUser;
   const filter = scope
     ? await parseJsonTemplate(scope, {
         state: context.state,
         timezone: context.get('x-timezone'),
-        userProvider: createUserProvider({ db, currentUser: context.state.currentUser }),
+        // The native provider always obtains a separate connection for $user fields.
+        userProvider: transaction
+          ? async ({ fields }) => {
+              const names = fields.filter((field) => field && db.getFieldByPath('users.' + field));
+              if (!currentUser || !names.length) return;
+              return db.getRepository('users').findOne({ filterByTk: currentUser.id, fields: names, transaction });
+            }
+          : createUserProvider({ db, currentUser }),
       })
     : undefined;
   return db

@@ -5,10 +5,10 @@
   "version": "2.0.66",
   "main": "dist/server/index.js",
   "peerDependencies": {
-    "@log-company/plugin-chats": "^2.0.77",
+    "@log-company/plugin-chats": "^2.0.78",
     "@log-company/plugin-file-storage": "2.0.64",
-    "@log-company/plugin-process-documents": "^2.0.165",
-    "@log-company/plugin-process-discussion": "^2.0.88",
+    "@log-company/plugin-process-documents": "^2.0.166",
+    "@log-company/plugin-process-discussion": "^2.0.89",
     "@nocobase/client": "2.x",
     "@nocobase/server": "2.x",
     "@nocobase/test": "2.x",

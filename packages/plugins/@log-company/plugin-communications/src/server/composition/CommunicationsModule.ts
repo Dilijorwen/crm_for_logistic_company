@@ -38,9 +38,9 @@ export class CommunicationsModule {
     const chats = chatPlugin?.discussionForwards;
     const destination = app.pm.get<Discussions>('@log-company/plugin-process-discussion')?.discussionDestination;
     if (!actor || !chats?.parts || !destination) return;
-    const copies = new ProcessAttachmentCopies(this.plugin, String(actor), async (id, user) => {
+    const copies = new ProcessAttachmentCopies(this.plugin, String(actor), async (id, user, tx) => {
       if (!chatPlugin.chatFiles) throw new Error('Файлы чата недоступны.');
-      return chatPlugin.chatFiles.download.execute(id, user);
+      return chatPlugin.chatFiles.download.execute(id, user, undefined, tx);
     });
     return new ForwardToProcess<Transaction>({
       digest: (value) => createHash('sha256').update(value).digest('hex'),
@@ -54,6 +54,7 @@ export class CommunicationsModule {
           const visible = await this.files(ctx)?.details(
             chat,
             linked.map((row) => row.id),
+            tx,
           );
           if (linked.some((row) => visible?.get(row.id)?.size !== row.links.length)) return;
         }
@@ -79,10 +80,10 @@ export class CommunicationsModule {
         read: async (source, tx) => discussion?.read(ctx, source, tx),
         processLinks: async (ids, selection, tx) => (discussion ? discussion.links(ctx, ids, selection, tx) : []),
         files: async (keys, selection, tx) => (discussion ? discussion.files(ctx, keys, selection, tx) : []),
-        document: async (key) => {
+        document: async (key, tx) => {
           if (!docs) return;
           try {
-            return await docs.files.describe(key, docs.actor(ctx));
+            return await docs.files.describe(key, docs.actor(ctx), tx);
           } catch (error) {
             if (!(error instanceof Error && 'code' in error))
               app.logger.warn('Не удалось проверить документ пересылки.');
@@ -90,7 +91,7 @@ export class CommunicationsModule {
           }
         },
         write: (input, tx) => chats.write(input, tx),
-        links: (actor, chat, ids) => chats.links(actor, chat, ids),
+        links: (actor, chat, ids, tx) => chats.links(actor, chat, ids, tx),
         preview: async (key, version) => docs?.files.protectedPreview(key, docs.actor(ctx), version),
         download: async ({ kind, ownerId, fileId, companyId, fingerprint }) => {
           if (kind === 'run' || kind === 'shipment')

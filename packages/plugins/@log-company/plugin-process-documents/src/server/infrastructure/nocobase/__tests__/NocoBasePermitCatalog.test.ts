@@ -98,6 +98,24 @@ describe('Файлы разрешительных документов комп�
   });
   afterEach(async () => db.close());
 
+  it('проверяет разрешительный документ в транзакции пересылки, включая привязку к компании', async () => {
+    const metadata = new ReadPermitCatalog(new NocoBasePermitCatalog(db, 'metadata'), access);
+    await db.sequelize.transaction(async (tx) => {
+      const queries = vi.spyOn(db.sequelize, 'query');
+      try {
+        await expect(metadata.open('10', '50', '60', actor, 'download', tx)).resolves.toMatchObject({
+          filename: 'Скан.pdf',
+        });
+        await expect(metadata.open('10', '50', '61', actor, 'read', tx)).rejects.toMatchObject({
+          code: 'DOCUMENT_NOT_FOUND',
+        });
+        expect(queries.mock.calls.every(([, options]) => options?.transaction === tx)).toBe(true);
+      } finally {
+        queries.mockRestore();
+      }
+    });
+  });
+
   it('показывает дерево, список и содержимое по праву раздела без ACL карточки и общей коллекции вложений', async () => {
     const folders = await catalog.folders('10', actor);
     expect(folders[0].children?.[0].children?.[0]).toMatchObject({

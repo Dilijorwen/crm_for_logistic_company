@@ -182,6 +182,54 @@ describe('Каталог компаний по правам файлового �
     expect(can).not.toHaveBeenCalled();
   });
 
+  it('подставляет поля текущего пользователя в правила доступа внутри транзакции', async () => {
+    await setRule('allFiles', 'all', true);
+    await database.getRepository('users').create({ values: { id: 4, username: '10' } });
+    const current = {
+      ...actor,
+      authorizationContext: {
+        state: { currentUser: { id: 4 } },
+        get: vi.fn(),
+        can: () => ({ params: { filter: { name: '{{$user.username}}' } } }),
+      },
+    };
+    await database.sequelize.transaction(async (tx) => {
+      const queries = vi.spyOn(database.sequelize, 'query');
+      try {
+        await access.assertAttachmentRead('corporate', '10', current, tx);
+        await expect(access.assertAttachmentRead('corporate', '11', current, tx)).rejects.toMatchObject({
+          code: 'DOCUMENT_ACCESS_DENIED',
+        });
+        expect(queries.mock.calls.every(([, options]) => options?.transaction === tx)).toBe(true);
+      } finally {
+        queries.mockRestore();
+      }
+    });
+  });
+
+  it('проверяет контракт, компанию и вложение через одно соединение с пересылкой', async () => {
+    await setRule('contracts', '10', true);
+    await database.getRepository('attachments').create({ values: { id: 60, title: 'Документ', extname: '.pdf' } });
+    await database.getRepository('contracts').create({
+      values: { id: 20, is_active: true, importers: [10], documents: [60] },
+    });
+    const metadata = new ReadCompanyFileCatalog(new NocoBaseCompanyFileCatalog(database, 'metadata'), access);
+    await database.sequelize.transaction(async (tx) => {
+      const queries = vi.spyOn(database.sequelize, 'query');
+      try {
+        await expect(metadata.open('10', '20', '60', actor, 'read', tx)).resolves.toMatchObject({
+          filename: 'Документ.pdf',
+        });
+        await expect(metadata.open('10', '20', '61', actor, 'read', tx)).rejects.toMatchObject({
+          code: 'DOCUMENT_NOT_FOUND',
+        });
+        expect(queries.mock.calls.every(([, options]) => options?.transaction === tx)).toBe(true);
+      } finally {
+        queries.mockRestore();
+      }
+    });
+  });
+
   it('выдаёт основные документы только связанного контракта и только при доступе к его разделу', async () => {
     await setRule('contracts', '10', true);
     const files = database.getRepository('attachments');

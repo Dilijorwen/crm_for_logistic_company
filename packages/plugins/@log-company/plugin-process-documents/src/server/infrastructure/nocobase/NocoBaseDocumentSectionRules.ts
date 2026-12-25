@@ -88,7 +88,7 @@ export class NocoBaseDocumentSectionRules implements DocumentSectionRulesReposit
   constructor(private readonly plugin: Plugin) {}
 
   // One consistent read for the whole company window, including status folders.
-  async sectionPolicies(companyId: string | null) {
+  async sectionPolicies(companyId: string | null, tx?: TransactionContext) {
     const keys = new Set<string>();
     for (const id of companyId ? [null, companyId] : [null]) {
       for (const section of documentSections) keys.add(this.key(section, id));
@@ -98,6 +98,7 @@ export class NocoBaseDocumentSectionRules implements DocumentSectionRulesReposit
     const rows = await this.plugin.db.getCollection(documentSectionRulesCollection).model.findAll({
       attributes: ['id', 'rules'],
       where: { id: [...keys] },
+      transaction: tx as Transaction | undefined,
     });
     const data = new Map<string, DocumentAccessRule[]>(rows.map((row) => [String(row.get('id')), row.get('rules')]));
     const read = (id: string) => data.get(id) ?? data.get(previousKey(id) ?? '') ?? [];
@@ -120,12 +121,16 @@ export class NocoBaseDocumentSectionRules implements DocumentSectionRulesReposit
     return policies;
   }
 
-  async read(section: DocumentSection, companyId: string | null): Promise<DocumentAccessRule[]> {
-    return this.readKey(this.key(section, companyId));
+  async read(
+    section: DocumentSection,
+    companyId: string | null,
+    tx?: TransactionContext,
+  ): Promise<DocumentAccessRule[]> {
+    return this.readKey(this.key(section, companyId), tx as Transaction | undefined);
   }
 
-  readLegacyAllFiles(companyId: string | null) {
-    return this.readKey(`vedLegacy:${companyId ?? 'all'}`);
+  readLegacyAllFiles(companyId: string | null, tx?: TransactionContext) {
+    return this.readKey(`vedLegacy:${companyId ?? 'all'}`, tx as Transaction | undefined);
   }
 
   async vedTargets() {
@@ -149,11 +154,11 @@ export class NocoBaseDocumentSectionRules implements DocumentSectionRulesReposit
     return targets;
   }
 
-  private async readKey(id: string): Promise<DocumentAccessRule[]> {
+  private async readKey(id: string, transaction?: Transaction): Promise<DocumentAccessRule[]> {
     const model = this.plugin.db.getCollection(documentSectionRulesCollection).model;
     const old = previousKey(id);
-    if (!old) return (await model.findByPk(id))?.get('rules') ?? [];
-    const records = await model.findAll({ attributes: ['id', 'rules'], where: { id: [id, old] } });
+    if (!old) return (await model.findByPk(id, { transaction }))?.get('rules') ?? [];
+    const records = await model.findAll({ attributes: ['id', 'rules'], where: { id: [id, old] }, transaction });
     const byId = new Map(records.map((row) => [row.get('id'), row.get('rules')]));
     return byId.get(id) ?? byId.get(old) ?? [];
   }

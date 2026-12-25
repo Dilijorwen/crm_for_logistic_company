@@ -9,6 +9,7 @@
 
 import type { Database, Model, MultipleRelationRepository, Transaction } from '@nocobase/database';
 import type PluginFileManager from '@nocobase/plugin-file-manager/server';
+import type { TransactionContext } from '../../application/ports/ProcessDocumentsRepository';
 import { catalogAttachment, catalogAuthorFields, openCatalogAttachment } from './catalogAttachment';
 import { permitCatalogFolders } from '../../../contracts/catalogFolders';
 import type { CatalogItem } from '../../../contracts/documentCatalog';
@@ -57,12 +58,24 @@ export class NocoBasePermitCatalog implements PermitCatalogReader {
     });
   }
 
-  async open(companyId: string, permitId: string, attachmentId: string, section: PermitSection) {
-    const file = await this.withPermit(companyId, permitId, section, async (relation, transaction) => {
-      const files: Model[] = await relation.find({ filter: { id: attachmentId }, limit: 1, transaction });
-      if (!files.length) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Вложение не найдено.');
-      return files[0];
-    });
+  async open(
+    companyId: string,
+    permitId: string,
+    attachmentId: string,
+    section: PermitSection,
+    tx?: TransactionContext,
+  ) {
+    const file = await this.withPermit(
+      companyId,
+      permitId,
+      section,
+      async (relation, transaction) => {
+        const files: Model[] = await relation.find({ filter: { id: attachmentId }, limit: 1, transaction });
+        if (!files.length) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Вложение не найдено.');
+        return files[0];
+      },
+      tx,
+    );
     return openCatalogAttachment(this.storage, file);
   }
 
@@ -71,8 +84,9 @@ export class NocoBasePermitCatalog implements PermitCatalogReader {
     permitId: string,
     section: PermitSection,
     read: (relation: MultipleRelationRepository, transaction: Transaction) => Promise<T>,
+    tx?: TransactionContext,
   ): Promise<T> {
-    return this.database.sequelize.transaction(async (transaction) => {
+    const load = async (transaction: Transaction) => {
       const owner = await this.database.getCollection('permit_documents')?.model.findOne({
         attributes: ['id', ...permitWorkspaceFields(this.database)],
         where: { id: permitId, company_id: companyId },
@@ -88,6 +102,7 @@ export class NocoBasePermitCatalog implements PermitCatalogReader {
         this.database.getRepository<MultipleRelationRepository>('permit_documents.documents', permitId),
         transaction,
       );
-    });
+    };
+    return tx ? load(tx as Transaction) : this.database.sequelize.transaction(load);
   }
 }

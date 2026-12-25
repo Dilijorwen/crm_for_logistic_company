@@ -40,6 +40,23 @@ function setup(scope: DocumentScope) {
   };
 }
 
+it('проверяет сетевой файл и доступ к вложению карточки в транзакции пересылки', async () => {
+  const tx = { afterCommit: vi.fn() };
+  const scope = { mode: 'company' as const, companyId: '71' };
+  const { service, scopes, files, meta } = setup(scope);
+  const shared = { ...file, storageKey: 'smb:17' };
+  scopes.requireDocument.mockResolvedValueOnce(shared);
+  await service.describe(key, actor, tx);
+  expect(scopes.requireDocument).toHaveBeenCalledWith('17', tx);
+  expect(scopes.resolveForDocument).toHaveBeenCalledWith(shared, null, 'read', actor, tx);
+  expect(scopes.resolveForDocument).toHaveBeenCalledWith(shared, null, 'download', actor, tx);
+  expect(files.sharedVersion).toHaveBeenCalledWith(scope, shared, tx);
+  await service.describe({ kind: 'contracts', ownerId: '86', fileId: '15', companyId: '71' }, actor, tx);
+  const source = { collection: 'contracts', recordId: '86', attachmentId: '15', companyId: '71' };
+  expect(meta.open).toHaveBeenCalledWith(source, actor, 'read', tx);
+  expect(meta.open).toHaveBeenCalledWith(source, actor, 'download', tx);
+});
+
 it.each<DocumentScope>([
   { mode: 'cargo', cargoOrderId: '7' },
   { mode: 'company', companyId: '11' },

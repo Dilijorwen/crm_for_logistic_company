@@ -6,7 +6,7 @@
 
 Файлы, загруженные в чат, копируются в обычные вложения процесса и остаются доступны после удаления
 оригинала из чата. Ссылки на документы и вложения других обсуждений сохраняют проверку прав на оригинал.
-Нужны `plugin-chats` 2.0.77 и `plugin-communications` 2.0.65.
+Нужны `plugin-chats` 2.0.78 и `plugin-communications` 2.0.66.
 
 Для повтора используются существующие поля `mention_request` и `mention_data`. Ключ с префиксом `cf:`
 и контрольная сумма исключают повторное копирование. Имя автора передаётся при наличии права на поле
@@ -55,7 +55,7 @@ Enter отправляет сообщение, Shift+Enter добавляет с
 `updateAssociationValues`: изменение самих записей `attachments` для этого не требуется. Ранее ACL мог
 удалить вложения из запроса, оставив пустое сообщение, несмотря на успешную загрузку файла.
 
-Плагин `@log-company/plugin-process-discussion` версии `2.0.88` предоставляет самостоятельный блок
+Плагин `@log-company/plugin-process-discussion` версии `2.0.89` предоставляет самостоятельный блок
 `Обсуждение поставки` для конструктора NocoBase. Блок добавляется пользователем в popup или detail-форму записи
 коллекции `shipments`; готовую страницу и фиксированную компоновку плагин не создаёт.
 
@@ -189,7 +189,7 @@ CASCADE` в метаданных NocoBase. Поэтому при разрешё�
 yarn eslint --fix packages/plugins/@log-company/plugin-process-discussion/src
 yarn build @log-company/plugin-process-discussion
 yarn tar @log-company/plugin-process-discussion
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-discussion-2.0.88.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-discussion-2.0.89.tgz
 docker compose exec -T app yarn nocobase upgrade
 docker compose restart app
 ```

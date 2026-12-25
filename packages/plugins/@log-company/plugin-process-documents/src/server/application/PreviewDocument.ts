@@ -11,7 +11,7 @@ import type { ProtectedPreview } from '../../contracts/protectedPreview';
 import type { DownloadProcessDocument, DownloadProcessDocumentInput } from './DownloadProcessDocument';
 import type { ReadCompanyFileCatalog } from './ReadCompanyFileCatalog';
 import type { ReadPermitCatalog } from './ReadPermitCatalog';
-import type { DocumentActor } from './ports/ProcessDocumentsRepository';
+import type { DocumentActor, TransactionContext } from './ports/ProcessDocumentsRepository';
 
 type RecordSource = {
   collection: 'our_companies' | 'contracts' | 'permit_documents';
@@ -32,6 +32,7 @@ export class PreviewDocument {
       source: RecordSource,
       actor: DocumentActor,
       operation?: 'read' | 'download',
+      tx?: TransactionContext,
     ) => Promise<FileContent>,
     private readonly render: (file: FileContent) => Promise<ProtectedPreview>,
   ) {}
@@ -40,13 +41,18 @@ export class PreviewDocument {
     return this.render(await this.open(source, actor));
   }
 
-  async open(source: PreviewSource, actor: DocumentActor, operation: 'read' | 'download' = 'read') {
+  async open(
+    source: PreviewSource,
+    actor: DocumentActor,
+    operation: 'read' | 'download' = 'read',
+    tx?: TransactionContext,
+  ) {
     if ('documentId' in source) return this.files.execute({ ...source, actor, operation });
     const { companyId, recordId, attachmentId, collection } = source;
     if (companyId && collection === 'contracts')
-      return this.contracts.open(companyId, recordId, attachmentId, actor, operation);
+      return this.contracts.open(companyId, recordId, attachmentId, actor, operation, tx);
     if (companyId && collection === 'permit_documents')
-      return this.permits.open(companyId, recordId, attachmentId, actor, operation);
-    return operation === 'read' ? this.readRecord(source, actor) : this.readRecord(source, actor, operation);
+      return this.permits.open(companyId, recordId, attachmentId, actor, operation, tx);
+    return this.readRecord(source, actor, operation, tx);
   }
 }

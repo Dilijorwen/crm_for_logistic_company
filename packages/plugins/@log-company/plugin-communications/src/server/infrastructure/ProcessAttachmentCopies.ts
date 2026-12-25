@@ -28,6 +28,7 @@ const maxBytes = 25 * 1024 * 1024;
 type Download = (
   id: string,
   actor: string,
+  transaction: Transaction,
 ) => Promise<{ fileName: string; size: number; mimeType: string; content: unknown }>;
 
 // One instance per forwarding request. Only native uploads reach this adapter.
@@ -72,7 +73,7 @@ export class ProcessAttachmentCopies {
     const dir = await mkdtemp(join(tmpdir(), 'discussion-'));
     const filePath = join(dir, filename);
     try {
-      const source = await this.download(file.id, this.actor);
+      const source = await this.download(file.id, this.actor, transaction);
       if (!(source.content instanceof Readable)) throw new Error('Не удалось прочитать файл чата.');
       if (source.size !== size || source.fileName !== fileName || size > maxBytes) {
         source.content.destroy();

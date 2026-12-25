@@ -13,6 +13,7 @@ import type { ChatAttachmentRepository } from './ports/ChatAttachmentRepository'
 import type { ChatLogger } from './ports/ChatLogger';
 import type { ChatMessageRepository } from './ports/ChatMessageRepository';
 import type { ChatStorage } from './ports/ChatStorage';
+import type { TransactionContext } from './ports/TransactionManager';
 
 export interface DownloadChatAttachmentResult {
   content: unknown;
@@ -34,16 +35,17 @@ export class DownloadChatAttachment {
     attachmentId: string,
     actorId: string,
     expected?: { messageId: string; memberId: string },
+    transaction?: TransactionContext,
   ): Promise<DownloadChatAttachmentResult> {
-    const attachment = await this.attachments.findById(attachmentId);
+    const attachment = await this.attachments.findById(attachmentId, transaction);
     if (!attachment || (expected && attachment.messageId !== expected.messageId)) {
       throw new AttachmentNotFoundError();
     }
-    const message = await this.messages.findById(attachment.messageId);
+    const message = await this.messages.findById(attachment.messageId, transaction);
     if (!message || message.deletedAt) {
       throw new MessageNotFoundError();
     }
-    const { member } = await this.access.requireActiveMember(message.chatId, actorId);
+    const { member } = await this.access.requireActiveMember(message.chatId, actorId, transaction);
     if (expected && (member.id !== expected.memberId || member.isMuted)) throw new AttachmentNotFoundError();
     try {
       return {

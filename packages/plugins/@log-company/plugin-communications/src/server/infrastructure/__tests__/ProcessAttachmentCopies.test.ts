@@ -53,7 +53,7 @@ it('сохраняет независимую копию в хранилище �
   const { copies, download, store, pending, attachments, enqueue } = setup();
   expect(await copies.transaction((tx) => copies.copy(file, tx))).toBe('42');
   const { key, filePath } = store.mock.calls[0][0];
-  expect(download).toHaveBeenCalledWith(file.id, '3');
+  expect(download).toHaveBeenCalledWith(file.id, '3', attachments.create.mock.calls[0][0].transaction);
   expect(pending.get(key)).toEqual(bytes);
   expect(key).toMatch(/^docs\/[a-f0-9-]{36}\.pdf$/);
   expect(attachments.create.mock.calls[0][0].values).toMatchObject({

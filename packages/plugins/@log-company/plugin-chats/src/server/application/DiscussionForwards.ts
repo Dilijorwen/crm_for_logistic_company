@@ -179,11 +179,11 @@ export class DiscussionForwards {
     }
   }
 
-  async links(actorId: string, chatId: string, ids: string[]) {
+  async links(actorId: string, chatId: string, ids: string[], tx?: TransactionContext) {
     if (!ids.length) return [];
     try {
-      await this.access.requireActiveMember(chatId, actorId);
-      return await this.sources.links(chatId, ids);
+      await this.access.requireActiveMember(chatId, actorId, tx);
+      return await this.sources.links(chatId, ids, tx);
     } catch (error) {
       if (error instanceof ChatError) return [];
       throw error;

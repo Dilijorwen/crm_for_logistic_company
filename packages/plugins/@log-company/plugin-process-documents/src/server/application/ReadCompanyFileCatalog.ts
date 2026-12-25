@@ -22,7 +22,7 @@ import { allowsSectionOperation } from '../domain/documents/DocumentAccessRules'
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { actorsByRole } from './documentRoleAccess';
 import { processCatalogFolders, type ProcessCatalogRow } from './ProcessCatalog';
-import type { DocumentActor } from './ports/ProcessDocumentsRepository';
+import type { DocumentActor, TransactionContext } from './ports/ProcessDocumentsRepository';
 
 export type CatalogListQuery =
   | { kind: 'companies'; runId?: string }
@@ -69,6 +69,7 @@ interface CatalogReader {
     contractId: string,
     attachmentId: string,
     checkAccess: (active: boolean) => void,
+    transaction?: TransactionContext,
   ): Promise<{ filename: string; content: unknown }>;
 }
 
@@ -78,8 +79,13 @@ interface CatalogAccess {
     section: (typeof contractStatusSections)[number],
     companyId: string,
     actor: DocumentActor,
+    transaction?: TransactionContext,
   ): Promise<boolean>;
-  sectionPermissions(companyId: string, actor: DocumentActor): Promise<SectionPermissions>;
+  sectionPermissions(
+    companyId: string,
+    actor: DocumentActor,
+    transaction?: TransactionContext,
+  ): Promise<SectionPermissions>;
   assertRunAccess(runId: string, operation: 'read', actor: DocumentActor, companyId: string | null): Promise<void>;
 }
 
@@ -218,12 +224,14 @@ export class ReadCompanyFileCatalog {
     attachmentId: string,
     actor: DocumentActor,
     operation: 'read' | 'download' = 'download',
+    transaction?: TransactionContext,
   ) {
     return this.reader.open(
       companyId,
       contractId,
       attachmentId,
-      await this.contractAccess(companyId, actor, operation),
+      await this.contractAccess(companyId, actor, operation, transaction),
+      transaction,
     );
   }
 
@@ -232,13 +240,21 @@ export class ReadCompanyFileCatalog {
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам этого контракта.');
   }
 
-  private async contractAccess(companyId: string, actor: DocumentActor, operation: 'list' | 'read' | 'download') {
-    const sections = await this.assertSection(companyId, 'contracts', actor);
+  private async contractAccess(
+    companyId: string,
+    actor: DocumentActor,
+    operation: 'list' | 'read' | 'download',
+    transaction?: TransactionContext,
+  ) {
+    const sections = await this.assertSection(companyId, 'contracts', actor, transaction);
     const downloadable = new Set<DocumentSection>();
     if (operation !== 'read') {
       await Promise.all(
         contractStatusSections.map(async (section) => {
-          if (sections[section] !== false && (await this.access.catalogDownload(section, companyId, actor)))
+          if (
+            sections[section] !== false &&
+            (await this.access.catalogDownload(section, companyId, actor, transaction))
+          )
             downloadable.add(section);
         }),
       );
@@ -252,8 +268,13 @@ export class ReadCompanyFileCatalog {
     };
   }
 
-  private async assertSection(companyId: string, section: keyof SectionPermissions['sections'], actor: DocumentActor) {
-    const { sections } = await this.access.sectionPermissions(companyId, actor);
+  private async assertSection(
+    companyId: string,
+    section: keyof SectionPermissions['sections'],
+    actor: DocumentActor,
+    transaction?: TransactionContext,
+  ) {
+    const { sections } = await this.access.sectionPermissions(companyId, actor, transaction);
     if (!sections[section])
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к разделу компании.');
     return sections;

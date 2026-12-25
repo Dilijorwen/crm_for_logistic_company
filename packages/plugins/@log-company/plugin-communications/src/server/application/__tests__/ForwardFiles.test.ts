@@ -34,7 +34,7 @@ function setup() {
     links: async (actor, chatId, ids) =>
       actor === '1' && chatId === '7' && ids.includes('11') ? [{ ...ref, messageId: '11', position: 0 }] : [],
   };
-  return { service: new ForwardFiles(ports, '1'), tx, write, files, download };
+  return { service: new ForwardFiles(ports, '1'), ports, tx, write, files, download };
 }
 
 it('сохраняет только выбранные части из проверенного комментария без имени файла и пути', async () => {
@@ -83,6 +83,37 @@ it('не раскрывает замену и повторно проверяе�
   expect(await service.get('8', '11', 0, true)).toBeUndefined();
   expect(await service.get('7', '11', 1, true)).toBeUndefined();
   expect(download).toHaveBeenCalledOnce();
+});
+
+it('проверяет чат и все источники ссылок в транзакции пересылки', async () => {
+  const { service, ports, tx, files } = setup();
+  const doc = { kind: 'document' as const, ownerId: '23', fileId: '23' };
+  ports.links = vi.fn().mockResolvedValue([
+    { ...ref, messageId: '11', position: 0 },
+    { ...doc, messageId: '11', position: 1, fingerprint: 'v2' },
+  ]);
+  ports.document = vi.fn().mockResolvedValue({ name: 'Документ.pdf', fingerprint: 'v2', canDownload: false });
+  expect(await service.canForward('7', '11', 2, tx)).toBe(true);
+  expect(ports.links).toHaveBeenCalledWith('1', '7', ['11'], tx);
+  expect(files).toHaveBeenCalledWith([{ kind: 'run', id: '41' }], undefined, tx);
+  expect(ports.document).toHaveBeenCalledWith(doc, tx);
+});
+
+it('проверяет прямой документ и ссылку из обсуждения в транзакции отправки', async () => {
+  const { service, ports, tx, files, write } = setup();
+  const doc = { kind: 'document' as const, ownerId: '23', fileId: '23' };
+  ports.document = async (_key, current) =>
+    current === tx ? { name: 'Документ.pdf', fingerprint: 'v2', canDownload: false } : undefined;
+  expect(
+    await service.send({ ...request, source: { ...doc, id: doc.fileId }, files: [{ id: '23', version: 'v2' }] }),
+  ).toBe('ok');
+  files.mockResolvedValue([]);
+  ports.processLinks = async () => [{ ...doc, messageId: '41', position: 0, fingerprint: 'v2' }];
+  expect(await service.send({ ...request, files: [{ id: '1', version: 'v2' }] })).toBe('ok');
+  expect(write).toHaveBeenCalledTimes(2);
+  ports.document = async () => undefined;
+  expect(await service.send({ ...request, files: [{ id: '1', version: 'v2' }] })).toBe('denied');
+  expect(write).toHaveBeenCalledTimes(2);
 });
 
 const fromShipment = { source: { ...source, kind: 'shipment' as const }, files: [], textVersion: 't1' };

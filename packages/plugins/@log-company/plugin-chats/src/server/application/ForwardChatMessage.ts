@@ -37,7 +37,7 @@ interface ForwardInput {
   actorId: string;
   items: ChatForwardItem[];
   requestId: string;
-  canForwardLinks?: (chatId: string, messageId: string, count: number) => Promise<boolean>;
+  canForwardLinks?: (chatId: string, messageId: string, count: number, tx: TransactionContext) => Promise<boolean>;
 }
 
 function forwardKeys(prefix: string, items: ChatForwardItem[]) {
@@ -126,7 +126,7 @@ export class ForwardChatMessage {
             links += count;
             if (
               links + copies.length > CHAT_LIMITS.maximumSelection ||
-              !(await canForwardLinks?.(sourceChatId, messageId, count))
+              !(await canForwardLinks?.(sourceChatId, messageId, count, transaction))
             )
               throw new MessageNotFoundError();
           }

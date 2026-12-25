@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import type { DocumentActor } from './ports/ProcessDocumentsRepository';
+import type { DocumentActor, TransactionContext } from './ports/ProcessDocumentsRepository';
 import type { DocumentScopeService } from './DocumentScopeService';
 import type { DownloadProcessDocument } from './DownloadProcessDocument';
 import type { PreviewDocument } from './PreviewDocument';
@@ -32,17 +32,17 @@ export class DocumentLinks {
     private readonly digest: (value: string) => string,
   ) {}
 
-  private async resolve(key: DocumentLink, actor: DocumentActor) {
+  private async resolve(key: DocumentLink, actor: DocumentActor, tx?: TransactionContext) {
     const { kind, ownerId, fileId, companyId } = key;
     if (kind === 'document') {
       if (ownerId !== fileId || companyId) return;
-      const file = await this.scopes.requireDocument(fileId);
+      const file = await this.scopes.requireDocument(fileId, tx);
       if (file.draftToken) return;
-      const scope = await this.scopes.resolveForDocument(file, null, 'read', actor);
+      const scope = await this.scopes.resolveForDocument(file, null, 'read', actor, tx);
       if (scope.mode === 'draft') return;
       const modified = file.updatedAt ?? file.createdAt;
       const sharedVersion = isSharedDocumentKey(file.storageKey)
-        ? await this.files.sharedVersion(scope, file)
+        ? await this.files.sharedVersion(scope, file, tx)
         : undefined;
       if (sharedVersion && sharedVersion.size !== file.fileSize) return;
       const fingerprint = this.digest(
@@ -67,13 +67,13 @@ export class DocumentLinks {
         name: file.title,
         size: file.fileSize,
         fingerprint,
-        authorize: () => this.scopes.resolveForDocument(file, null, 'download', actor),
+        authorize: () => this.scopes.resolveForDocument(file, null, 'download', actor, tx),
         open: (operation: 'read' | 'download') =>
           this.files.execute({ documentId: fileId, draftToken: null, actor, operation, archive }),
       };
     }
     const source = { collection: kind, recordId: ownerId, attachmentId: fileId, companyId };
-    const meta = await this.metadata.open(source, actor);
+    const meta = await this.metadata.open(source, actor, 'read', tx);
     const info = meta.content;
     if (!info || typeof info !== 'object' || !('identity' in info) || typeof info.identity !== 'string') return;
     const { identity } = info;
@@ -82,12 +82,12 @@ export class DocumentLinks {
       name: meta.filename,
       size,
       fingerprint: this.digest(JSON.stringify([kind, ownerId, fileId, companyId, identity])),
-      authorize: () => this.metadata.open(source, actor, 'download'),
+      authorize: () => this.metadata.open(source, actor, 'download', tx),
       open: (operation: 'read' | 'download') => this.preview.open(source, actor, operation),
     };
   }
-  async describe(key: DocumentLink, actor: DocumentActor) {
-    const file = await this.resolve(key, actor);
+  async describe(key: DocumentLink, actor: DocumentActor, tx?: TransactionContext) {
+    const file = await this.resolve(key, actor, tx);
     if (!file) return;
     const { name, size, fingerprint } = file;
     let canDownload = false;

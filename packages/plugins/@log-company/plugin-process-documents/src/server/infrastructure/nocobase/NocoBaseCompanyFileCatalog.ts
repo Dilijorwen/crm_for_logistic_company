@@ -10,6 +10,7 @@
 import type { Database, Filter, Model, MultipleRelationRepository } from '@nocobase/database';
 import { Op, Transaction } from '@nocobase/database';
 import type PluginFileManager from '@nocobase/plugin-file-manager/server';
+import type { TransactionContext } from '../../application/ports/ProcessDocumentsRepository';
 import {
   catalogListPageSize,
   type CatalogCompanyVisibility,
@@ -166,13 +167,28 @@ export class NocoBaseCompanyFileCatalog {
     return runCatalogFolders(rows.map((run) => run.get({ plain: true })));
   }
 
-  async open(companyId: string, contractId: string, attachmentId: string, checkAccess: (active: boolean) => void) {
-    const file = await this.withContract(companyId, contractId, async (relation, transaction, active) => {
-      checkAccess(active);
-      const [match]: Model[] = await relation.find({ filter: { id: attachmentId }, limit: 1, transaction });
-      if (!match) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Вложение не найдено.');
-      return match;
+  async open(
+    companyId: string,
+    contractId: string,
+    attachmentId: string,
+    checkAccess: (active: boolean) => void,
+    tx?: TransactionContext,
+  ) {
+    // A single statement sees both memberships and the contract status in the same snapshot at READ COMMITTED.
+    const owner = await this.database.getCollection('contracts').model.findOne({
+      attributes: ['id', 'is_active'],
+      where: { id: contractId },
+      include: [
+        { association: 'importers', where: { id: companyId }, attributes: [], required: true },
+        { association: 'documents', where: { id: attachmentId }, required: false },
+      ],
+      subQuery: false,
+      transaction: tx as Transaction | undefined,
     });
+    if (!owner) throw new ProcessDocumentsError('OWNER_NOT_FOUND', 'Контракт не найден в компании.');
+    checkAccess(owner.get('is_active') === true);
+    const [file] = (owner.get('documents') as Model[] | undefined) ?? [];
+    if (!file) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Вложение не найдено.');
     return openCatalogAttachment(this.storage, file);
   }
 

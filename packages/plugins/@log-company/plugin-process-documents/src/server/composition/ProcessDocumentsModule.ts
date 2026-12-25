@@ -203,12 +203,12 @@ export class ProcessDocumentsModule {
         storage === 'metadata'
           ? new ReadPermitCatalog(new NocoBasePermitCatalog(this.plugin.db, storage), access)
           : actions.permitCatalog,
-        async ({ collection, recordId, attachmentId }, actor, operation) => {
+        async ({ collection, recordId, attachmentId }, actor, operation, tx) => {
           const section =
             collection === 'contracts' ? 'contracts' : collection === 'permit_documents' ? 'permits' : 'corporate';
-          await access.assertAttachmentRead(section, recordId, actor);
-          if (operation === 'download') await access.assertAttachmentSection(section, recordId, 'download', actor);
-          return readRecordFile(this.plugin.db, storage, collection, recordId, attachmentId);
+          await access.assertAttachmentRead(section, recordId, actor, tx);
+          if (operation === 'download') await access.assertAttachmentSection(section, recordId, 'download', actor, tx);
+          return readRecordFile(this.plugin.db, storage, collection, recordId, attachmentId, tx);
         },
         renderProtectedPreview,
       );

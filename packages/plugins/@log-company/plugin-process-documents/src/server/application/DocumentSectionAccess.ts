@@ -31,9 +31,12 @@ import type { DocumentActor, TransactionContext } from './ports/ProcessDocuments
 type VedOwner = { runId: string } | { shipmentId: string };
 
 export interface DocumentSectionRulesRepository {
-  read(section: DocumentSection, companyId: string | null): Promise<DocumentAccessRule[]>;
-  sectionPolicies?(companyId: string | null): Promise<ReadonlyMap<DocumentSection, SectionAccessResponse>>;
-  readLegacyAllFiles?(companyId: string | null): Promise<DocumentAccessRule[]>;
+  read(section: DocumentSection, companyId: string | null, tx?: TransactionContext): Promise<DocumentAccessRule[]>;
+  sectionPolicies?(
+    companyId: string | null,
+    tx?: TransactionContext,
+  ): Promise<ReadonlyMap<DocumentSection, SectionAccessResponse>>;
+  readLegacyAllFiles?(companyId: string | null, tx?: TransactionContext): Promise<DocumentAccessRule[]>;
   vedRules?(
     owner: VedOwner,
     transaction?: TransactionContext,
@@ -50,20 +53,26 @@ export interface DocumentSectionRulesRepository {
 export class DocumentSectionAccess {
   constructor(private readonly rules: DocumentSectionRulesRepository) {}
 
-  async get(section: DocumentSection, companyId: string | null) {
+  async get(section: DocumentSection, companyId: string | null, tx?: TransactionContext) {
     const [rules, inherited, allFiles] = await Promise.all([
-      this.rules.read(section, companyId),
-      companyId ? this.rules.read(section, null) : [],
+      this.rules.read(section, companyId, tx),
+      companyId ? this.rules.read(section, null, tx) : [],
       section === 'allFiles' || isDocumentSubsection(section)
         ? undefined
-        : this.allFilesPolicy(companyId, section === 'ved'),
+        : this.allFilesPolicy(companyId, section === 'ved', tx),
     ]);
     return { rules, inherited, allFiles };
   }
 
-  private async allFilesPolicy(companyId: string | null, ved: boolean): Promise<AllFilesPolicy | undefined> {
+  private async allFilesPolicy(
+    companyId: string | null,
+    ved: boolean,
+    tx?: TransactionContext,
+  ): Promise<AllFilesPolicy | undefined> {
     const read = (id: string | null) =>
-      ved && this.rules.readLegacyAllFiles ? this.rules.readLegacyAllFiles(id) : this.rules.read('allFiles', id);
+      ved && this.rules.readLegacyAllFiles
+        ? this.rules.readLegacyAllFiles(id, tx)
+        : this.rules.read('allFiles', id, tx);
     const [common, local] = await Promise.all([read(null), companyId ? read(companyId) : []]);
     return common.length || local.length ? { common, local } : undefined;
   }
@@ -101,8 +110,8 @@ export class DocumentSectionAccess {
   ) {
     if (actor.isRoot) return true;
     const scope = await this.rules.vedRules?.(owner, transaction);
-    if (!scope) return this.allows('ved', companyId, operation, actor);
-    const { rules, inherited, allFiles } = await this.get('ved', companyId);
+    if (!scope) return this.allows('ved', companyId, operation, actor, undefined, undefined, transaction);
+    const { rules, inherited, allFiles } = await this.get('ved', companyId, transaction);
     const policy = { common: companyId ? inherited : rules, local: companyId ? rules : [], allFiles };
     return allowsVedOperation(policy, scope.links, scope.targets, operation, actor);
   }
@@ -146,13 +155,13 @@ export class DocumentSectionAccess {
     await this.rules.save(section, companyId, rules, expectedRules);
   }
 
-  async visibleSections(companyId: string | null, actor: DocumentActor) {
-    const snapshot = actor.isRoot ? undefined : await this.rules.sectionPolicies?.(companyId);
+  async visibleSections(companyId: string | null, actor: DocumentActor, tx?: TransactionContext) {
+    const snapshot = actor.isRoot ? undefined : await this.rules.sectionPolicies?.(companyId, tx);
     const sections = [...documentFileSections, ...(companyId ? documentSubsections : [])];
     const visible = await Promise.all(
       sections.map(
         async (section) =>
-          [section, await this.allows(section, companyId, 'read', actor, undefined, snapshot)] as const,
+          [section, await this.allows(section, companyId, 'read', actor, undefined, snapshot, tx)] as const,
       ),
     );
     const permissions = Object.fromEntries(visible) as SectionPermissions['sections'];
@@ -167,11 +176,12 @@ export class DocumentSectionAccess {
     actor: DocumentActor,
     defaults?: DocumentRights,
     snapshot?: ReadonlyMap<DocumentSection, SectionAccessResponse>,
+    tx?: TransactionContext,
   ) {
     if (actor.isRoot) return true;
     let candidates = actorsByRole(actor);
     for (const part of documentSectionPath(section)) {
-      const { rules, inherited, allFiles } = snapshot?.get(part) ?? (await this.get(part, companyId));
+      const { rules, inherited, allFiles } = snapshot?.get(part) ?? (await this.get(part, companyId, tx));
       candidates = candidates.filter((candidate) =>
         allowsSectionOperation(
           companyId ? inherited : rules,
@@ -193,8 +203,9 @@ export class DocumentSectionAccess {
     operation: DocumentRight,
     actor: DocumentActor,
     defaults?: DocumentRights,
+    tx?: TransactionContext,
   ) {
-    if (!(await this.allows(section, companyId, operation, actor, defaults))) {
+    if (!(await this.allows(section, companyId, operation, actor, defaults, undefined, tx))) {
       const message =
         operation === 'write' && section === 'ved'
           ? 'У вас нет права загружать документы в разделе ВЭД.'

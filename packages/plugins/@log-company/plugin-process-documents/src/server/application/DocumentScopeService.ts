@@ -283,9 +283,9 @@ export class DocumentScopeService {
         throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к папке.');
       }
       if (path.length && isCompanyRequestFolder(path[0])) {
-        await this.assertCompanyFolderSection(scope, 'requests', operation, candidate);
+        await this.assertCompanyFolderSection(scope, 'requests', operation, candidate, transaction);
         if (path[1] === companyRequestFolderTypes.our_companies) {
-          await this.assertCompanyFolderSection(scope, 'corporate', operation, candidate);
+          await this.assertCompanyFolderSection(scope, 'corporate', operation, candidate, transaction);
         }
       }
     });
@@ -331,9 +331,12 @@ export class DocumentScopeService {
     section: 'requests' | 'corporate',
     operation: ProcessDocumentOperation,
     actor: DocumentActor,
+    transaction?: TransactionContext,
   ): Promise<boolean> {
     if (actor.isRoot || scope.mode !== 'company' || scope.companyArea !== 'company') return true;
-    return (await this.access.allowsCompanyFolderSection?.(section, scope.companyId, operation, actor)) ?? true;
+    return (
+      (await this.access.allowsCompanyFolderSection?.(section, scope.companyId, operation, actor, transaction)) ?? true
+    );
   }
 
   async assertCompanyFolderSection(
@@ -341,8 +344,9 @@ export class DocumentScopeService {
     section: 'requests' | 'corporate',
     operation: ProcessDocumentOperation,
     actor: DocumentActor,
+    transaction?: TransactionContext,
   ): Promise<void> {
-    if (!(await this.allowsCompanyFolderSection(scope, section, operation, actor))) {
+    if (!(await this.allowsCompanyFolderSection(scope, section, operation, actor, transaction))) {
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к папке.');
     }
   }
