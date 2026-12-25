@@ -9,7 +9,10 @@
 
 import type { CatalogFolder, CatalogItem } from '../../contracts/documentCatalog';
 import { catalogCompanySections } from '../../contracts/documentCatalog';
+import { allowsVedOperation, type VedRuleMap, type VedSectionPolicy } from '../../contracts/documentPermissions';
 import {
+  contractStatusSection,
+  contractStatusSections,
   defaultDocumentSectionRights,
   type DocumentAccessRule,
   type DocumentSection,
@@ -17,6 +20,7 @@ import {
 } from '../../contracts/processDocuments';
 import { allowsSectionOperation } from '../domain/documents/DocumentAccessRules';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
+import { actorsByRole } from './documentRoleAccess';
 import { processCatalogFolders, type ProcessCatalogRow } from './ProcessCatalog';
 import type { DocumentActor } from './ports/ProcessDocumentsRepository';
 
@@ -28,36 +32,53 @@ export type CatalogListQuery =
   | { kind: 'shipments'; companyId?: undefined; runId: string }
   | { kind: 'contractAttachments'; companyId: string; contractId: string };
 
+// The reader checks the actual status in the same snapshot as the contract and its attachments.
+export type CatalogReaderQuery =
+  | Exclude<CatalogListQuery, { kind: 'contractAttachments' }>
+  | (Extract<CatalogListQuery, { kind: 'contractAttachments' }> & { checkAccess: (active: boolean) => boolean });
+
 export const catalogListPageSize = 25;
 
 export interface CatalogCompanyVisibility {
   defaultVisible: boolean;
   exceptions: string[];
   readableOrphans?: string[];
+  ownerIds?: string[];
 }
 
 export interface CatalogSectionRuleSet {
   companyId: string | null;
   section: DocumentSection;
   rules: DocumentAccessRule[];
+  vedRules?: DocumentAccessRule[];
 }
 
 interface CatalogReader {
   sectionRules(sections: readonly DocumentSection[]): Promise<CatalogSectionRuleSet[]>;
+  vedTargets?(): Promise<VedRuleMap>;
   list(
-    query: CatalogListQuery,
+    query: CatalogReaderQuery,
     page: number,
     visibility?: CatalogCompanyVisibility,
   ): Promise<{ rows: CatalogItem[]; total: number }>;
   orphanRunShipments(runId: string): Promise<string[]>;
   processRows(): Promise<ProcessCatalogRow[]>;
-  runFolders(companyId: string): Promise<CatalogFolder[]>;
-  open(companyId: string, contractId: string, attachmentId: string): Promise<{ filename: string; content: unknown }>;
+  runFolders(companyId: string, runIds?: string[]): Promise<CatalogFolder[]>;
+  open(
+    companyId: string,
+    contractId: string,
+    attachmentId: string,
+    checkAccess: (active: boolean) => void,
+  ): Promise<{ filename: string; content: unknown }>;
 }
 
 interface CatalogAccess {
   readableOrphans(kind: 'run' | 'shipment', ids: string[], actor: DocumentActor): Promise<string[]>;
-  catalogDownload(section: 'contracts', companyId: string, actor: DocumentActor): Promise<boolean>;
+  catalogDownload(
+    section: (typeof contractStatusSections)[number],
+    companyId: string,
+    actor: DocumentActor,
+  ): Promise<boolean>;
   sectionPermissions(companyId: string, actor: DocumentActor): Promise<SectionPermissions>;
   assertRunAccess(runId: string, operation: 'read', actor: DocumentActor, companyId: string | null): Promise<void>;
 }
@@ -68,7 +89,11 @@ export class ReadCompanyFileCatalog {
     private readonly access: CatalogAccess,
   ) {}
 
-  async list(query: CatalogListQuery, page: number, actor: DocumentActor) {
+  async list(
+    query: CatalogListQuery,
+    page: number,
+    actor: DocumentActor,
+  ): Promise<{ rows: CatalogItem[]; total: number }> {
     if ('runId' in query && query.runId) {
       await this.access.assertRunAccess(
         query.runId,
@@ -77,9 +102,26 @@ export class ReadCompanyFileCatalog {
         'companyId' in query ? query.companyId ?? null : null,
       );
     }
-    if (query.kind === 'companies' || !query.companyId) {
+    if (
+      !actor.isRoot &&
+      (query.kind === 'runs' || query.kind === 'shipments' || (query.kind === 'companies' && query.runId))
+    ) {
+      const targets = await this.reader.vedTargets?.();
+      if (targets?.size) {
+        const { runs, cards, companies } = await this.processOwners(
+          actor,
+          targets,
+          'companyId' in query ? query.companyId : undefined,
+          'runId' in query ? query.runId : undefined,
+        );
+        const ids = query.kind === 'runs' ? runs : query.kind === 'shipments' ? cards : companies;
+        if (!ids.size) return { rows: [], total: 0 };
+        return this.reader.list(query, page, { defaultVisible: true, exceptions: [], ownerIds: [...ids] });
+      }
+    }
+    if (query.kind === 'companies' || (query.kind === 'shipments' && !query.companyId)) {
       const sections = query.kind === 'companies' && !query.runId ? catalogCompanySections : (['ved'] as const);
-      const { visibility, visibleSections } = await this.companyVisibility(sections, actor);
+      const { visibility, visibleSections, hiddenContractStatuses } = await this.companyVisibility(sections, actor);
       if (query.kind === 'shipments' && query.runId && visibility.defaultVisible && !actor.isRoot) {
         visibility.readableOrphans = await this.access.readableOrphans(
           'shipment',
@@ -91,49 +133,81 @@ export class ReadCompanyFileCatalog {
       if (query.kind !== 'companies' || query.runId) return result;
       return {
         ...result,
-        rows: result.rows.map((row) => ({ ...row, visibleSections: visibleSections(String(row.id)) })),
+        rows: result.rows.map((row) => {
+          const id = String(row.id);
+          const visible = visibleSections(id);
+          const hidden = visible.includes('contracts') ? hiddenContractStatuses(id) : [];
+          return { ...row, visibleSections: visible, ...(hidden.length ? { hiddenContractStatuses: hidden } : {}) };
+        }),
       };
     }
-    const section = query.kind === 'contracts' || query.kind === 'contractAttachments' ? 'contracts' : 'ved';
-    await this.assertSection(query.companyId, section, actor);
-    const result = await this.reader.list(query, page);
-    if (query.kind !== 'contractAttachments') return result;
-    const canDownload = await this.access.catalogDownload('contracts', query.companyId, actor);
-    return { ...result, rows: result.rows.map((item) => ({ ...item, canDownload })) };
+    if (query.kind === 'contractAttachments') {
+      const checkAccess = await this.contractAccess(query.companyId, actor, 'list');
+      return this.reader.list({ ...query, checkAccess }, page);
+    }
+    if (query.kind === 'contracts') {
+      const sections = await this.assertSection(query.companyId, 'contracts', actor);
+      this.assertStatus(sections, query.active);
+    } else await this.assertSection(query.companyId, 'ved', actor);
+    return this.reader.list(query, page);
   }
 
   async processFolders(actor: DocumentActor) {
-    const { visibility } = await this.companyVisibility(['ved'], actor);
-    if (!visibility.defaultVisible && !visibility.exceptions.length) return [];
-    const exceptions = new Set(visibility.exceptions);
-    const rows = await this.reader.processRows();
+    const targets = actor.isRoot ? undefined : await this.reader.vedTargets?.();
+    const { rows, runs, cards } = await this.processOwners(actor, targets ?? new Map());
+    return processCatalogFolders(rows, runs, cards);
+  }
+
+  private async processOwners(actor: DocumentActor, targets: VedRuleMap, companyFilter?: string, runFilter?: string) {
+    const { visibility, vedPolicy } = await this.companyVisibility(['ved'], actor);
+    const companies = new Set<string>();
     const runs = new Set<string>();
     const cards = new Set<string>();
+    if (!visibility.defaultVisible && !visibility.exceptions.length && !targets.size)
+      return { rows: [], runs, cards, companies };
+    const rows = await this.reader.processRows();
+    const links = new Map<string, ProcessCatalogRow[]>();
+    for (const row of rows) {
+      if (!row.shipmentId) continue;
+      const entries = links.get(row.shipmentId) ?? [];
+      entries.push(row);
+      links.set(row.shipmentId, entries);
+    }
     const orphanRuns = new Set<string>();
     const orphanCards = new Set<string>();
+    const checkedCards = new Set<string>();
     const assigned = new Set<string>();
-    for (const { companyId, runId, shipmentId } of rows) {
-      if (companyId) {
-        if (runId) assigned.add(runId);
-        if (visibility.defaultVisible === exceptions.has(companyId)) continue;
-      } else if (!actor.isRoot) {
-        if (runId) orphanRuns.add(runId);
-        if (shipmentId) orphanCards.add(shipmentId);
-        continue;
+    for (const { companyId, runId, shipmentId, processNumber } of rows) {
+      if ((companyFilter && companyId !== companyFilter) || (runFilter && runFilter !== runId)) continue;
+      const policy = vedPolicy(companyId);
+      if (runId && companyId) assigned.add(runId);
+      if (runId && allowsVedOperation(policy, [{ processNumber, runId, shipmentId: null }], targets, 'read', actor)) {
+        if (companyId) companies.add(companyId);
+        if (companyId || actor.isRoot) runs.add(runId);
+        else orphanRuns.add(runId);
       }
-      if (runId) runs.add(runId);
-      if (shipmentId) cards.add(shipmentId);
+      if (!shipmentId || checkedCards.has(shipmentId)) continue;
+      checkedCards.add(shipmentId);
+      if (allowsVedOperation(policy, links.get(shipmentId) ?? [], targets, 'read', actor)) {
+        if (companyId || actor.isRoot) cards.add(shipmentId);
+        else orphanCards.add(shipmentId);
+      }
     }
     // An unassigned owner additionally requires access to the underlying record.
-    if (visibility.defaultVisible) {
+    if (orphanRuns.size || orphanCards.size) {
       const unassigned = [...orphanRuns].filter((id) => !assigned.has(id));
       for (const id of await this.access.readableOrphans('run', unassigned, actor)) runs.add(id);
       for (const id of await this.access.readableOrphans('shipment', [...orphanCards], actor)) cards.add(id);
     }
-    return processCatalogFolders(rows, runs, cards);
+    return { rows, runs, cards, companies };
   }
 
   async runFolders(companyId: string, actor: DocumentActor) {
+    const targets = actor.isRoot ? undefined : await this.reader.vedTargets?.();
+    if (targets?.size) {
+      const { runs } = await this.processOwners(actor, targets, companyId);
+      return runs.size ? this.reader.runFolders(companyId, [...runs]) : [];
+    }
     await this.assertSection(companyId, 'ved', actor);
     return this.reader.runFolders(companyId);
   }
@@ -145,16 +219,44 @@ export class ReadCompanyFileCatalog {
     actor: DocumentActor,
     operation: 'read' | 'download' = 'download',
   ) {
-    await this.assertSection(companyId, 'contracts', actor);
-    if (operation === 'download' && !(await this.access.catalogDownload('contracts', companyId, actor)))
-      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет права скачивать документы контракта.');
-    return this.reader.open(companyId, contractId, attachmentId);
+    return this.reader.open(
+      companyId,
+      contractId,
+      attachmentId,
+      await this.contractAccess(companyId, actor, operation),
+    );
+  }
+
+  private assertStatus(sections: SectionPermissions['sections'], active: boolean) {
+    if (sections[contractStatusSection(active)] === false)
+      throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам этого контракта.');
+  }
+
+  private async contractAccess(companyId: string, actor: DocumentActor, operation: 'list' | 'read' | 'download') {
+    const sections = await this.assertSection(companyId, 'contracts', actor);
+    const downloadable = new Set<DocumentSection>();
+    if (operation !== 'read') {
+      await Promise.all(
+        contractStatusSections.map(async (section) => {
+          if (sections[section] !== false && (await this.access.catalogDownload(section, companyId, actor)))
+            downloadable.add(section);
+        }),
+      );
+    }
+    return (active: boolean) => {
+      this.assertStatus(sections, active);
+      const canDownload = downloadable.has(contractStatusSection(active));
+      if (operation === 'download' && !canDownload)
+        throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет права скачивать документы контракта.');
+      return canDownload;
+    };
   }
 
   private async assertSection(companyId: string, section: keyof SectionPermissions['sections'], actor: DocumentActor) {
     const { sections } = await this.access.sectionPermissions(companyId, actor);
     if (!sections[section])
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к разделу компании.');
+    return sections;
   }
 
   private async companyVisibility(sections: readonly DocumentSection[], actor: DocumentActor) {
@@ -162,14 +264,27 @@ export class ReadCompanyFileCatalog {
       return {
         visibility: { defaultVisible: true, exceptions: [] } as CatalogCompanyVisibility,
         visibleSections: () => [...sections],
+        hiddenContractStatuses: () => [],
+        vedPolicy: (): VedSectionPolicy => ({ common: [], local: [] }),
       };
     const byCompany = new Map<string | null, Map<DocumentSection, DocumentAccessRule[]>>();
-    for (const { companyId, section, rules } of await this.reader.sectionRules([...sections, 'allFiles'])) {
+    const legacy = new Map<string | null, DocumentAccessRule[]>();
+    for (const { companyId, section, rules, vedRules } of await this.reader.sectionRules([
+      ...sections,
+      'allFiles',
+      ...(sections.includes('contracts') ? contractStatusSections : []),
+    ])) {
+      if (section === 'allFiles') legacy.set(companyId, vedRules ?? rules);
       const entries = byCompany.get(companyId) ?? new Map<DocumentSection, DocumentAccessRule[]>();
       entries.set(section, rules);
       byCompany.set(companyId, entries);
     }
     const common = byCompany.get(null);
+    const vedPolicy = (companyId: string | null): VedSectionPolicy => ({
+      common: common?.get('ved') ?? [],
+      local: companyId ? byCompany.get(companyId)?.get('ved') ?? [] : [],
+      allFiles: { common: legacy.get(null) ?? [], local: companyId ? legacy.get(companyId) ?? [] : [] },
+    });
     const visibleSections = (companyId: string | null) =>
       sections.filter((section) =>
         allowsSectionOperation(
@@ -178,17 +293,41 @@ export class ReadCompanyFileCatalog {
           'read',
           actor,
           defaultDocumentSectionRights(section),
-          {
-            common: common?.get('allFiles') ?? [],
-            local: companyId ? byCompany.get(companyId)?.get('allFiles') ?? [] : [],
-          },
+          section === 'ved'
+            ? vedPolicy(companyId).allFiles
+            : {
+                common: common?.get('allFiles') ?? [],
+                local: companyId ? byCompany.get(companyId)?.get('allFiles') ?? [] : [],
+              },
         ),
       );
+    const hiddenContractStatuses = (companyId: string) => {
+      const local = byCompany.get(companyId);
+      return contractStatusSections.filter(
+        (section) =>
+          !actorsByRole(actor).some(
+            (candidate) =>
+              allowsSectionOperation(
+                common?.get('contracts') ?? [],
+                local?.get('contracts') ?? [],
+                'read',
+                candidate,
+                defaultDocumentSectionRights('contracts'),
+                { common: common?.get('allFiles') ?? [], local: local?.get('allFiles') ?? [] },
+              ) && allowsSectionOperation(common?.get(section) ?? [], local?.get(section) ?? [], 'read', candidate),
+          ),
+      );
+    };
     const visible = (companyId: string | null) => visibleSections(companyId).length > 0;
     const defaultVisible = visible(null);
     const exceptions = [...byCompany.keys()].filter(
       (id): id is string => id !== null && visible(id) !== defaultVisible,
     );
-    return { visibility: { defaultVisible, exceptions } as CatalogCompanyVisibility, visibleSections };
+    return {
+      visibility: { defaultVisible, exceptions } as CatalogCompanyVisibility,
+      visibleSections,
+      hiddenContractStatuses,
+      vedPolicy,
+    };
   }
 }

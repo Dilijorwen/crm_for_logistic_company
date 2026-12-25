@@ -9,6 +9,7 @@
 
 import { useAPIClient } from '@nocobase/client';
 import { Alert, Modal, message } from 'antd';
+import { useDocumentSharing } from './useDocumentSharing';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ProcessDocumentsApi, processDocumentTarget } from '../../../entities/process-document';
 import type {
@@ -183,6 +184,7 @@ export function ScopedDocuments({
     (file: FileItem) => processDocumentTarget(apiClient, file, requestScope?.draftToken),
     [apiClient, requestScope?.draftToken],
   );
+  const sharing = useDocumentSharing(fileTarget);
   const previewTarget = useMemo(() => preview && fileTarget(preview), [preview, fileTarget]);
   const downloadFile = useCallback((file: FileItem) => downloadWithFeedback(fileTarget(file)), [fileTarget]);
 
@@ -254,6 +256,7 @@ export function ScopedDocuments({
 
   const contents = (
     <>
+      {sharing.dialog}
       {modalHolder}
       {archive.dialog}
       <ScopedDocumentAlerts
@@ -353,6 +356,7 @@ export function ScopedDocuments({
           }}
           deleteFile={canDeleteEntries ? edits.deleteFile : undefined}
           downloadFile={downloadFile}
+          shareFile={sharing.action}
           previewFile={(file) => {
             if (!openDocumentTab(fileTarget(file))) setPreview(file);
           }}

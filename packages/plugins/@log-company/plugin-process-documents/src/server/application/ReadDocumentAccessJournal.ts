@@ -12,10 +12,13 @@ import {
   type DocumentAccessJournal,
   type DocumentAccessRule,
   type DocumentPatternOwner,
+  type VedAccessJournal,
+  type VedAccessRow,
 } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { standardFolderPatterns } from '../domain/documents/FolderPattern';
 import type { DocumentActor } from './ports/ProcessDocumentsRepository';
+import { processPath, type ProcessCatalogRow } from './ProcessCatalog';
 
 type Pattern = DocumentAccessJournal['patterns'][number];
 export type JournalFolder = Omit<DocumentAccessJournal['folders'][number], 'key'> & { owner: DocumentPatternOwner };
@@ -23,13 +26,25 @@ export type JournalFolder = Omit<DocumentAccessJournal['folders'][number], 'key'
 export interface AccessJournalCatalog {
   companies(): Promise<DocumentAccessJournal['companies']>;
   folders(): Promise<JournalFolder[]>;
+  processRows?(): Promise<ProcessCatalogRow[]>;
 }
 
 export interface AccessJournalRules {
   readJournal(patternKeys: string[]): Promise<{
     sections: DocumentAccessJournal['sections'];
     patterns: Map<string, DocumentAccessRule[]>;
+    ved?: Omit<VedAccessJournal, 'rows'>;
   }>;
+}
+
+function vedRow(row: ProcessCatalogRow): VedAccessRow {
+  const { processNumber, runId, shipmentId, companyId } = row;
+  const path = processPath(row, 'shipment');
+  const run = path.find((node) => node.type === 'run');
+  const shipment = path.find((node) => node.type === 'shipment');
+  const runTitle = run?.type === 'run' ? run.run.title : null;
+  const shipmentTitle = shipment?.type === 'shipment' ? shipment.shipment.title : null;
+  return { processNumber, runId, shipmentId, companyId, runTitle, shipmentTitle };
 }
 
 function sameOrigin(parent: JournalFolder, child: JournalFolder): boolean {
@@ -81,10 +96,19 @@ export class ReadDocumentAccessJournal {
     if (!actor.isRoot) {
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Настройка доступа доступна администратору.');
     }
-    const [companies, rows] = await Promise.all([this.catalog.companies(), this.catalog.folders()]);
+    const [companies, rows, processRows] = await Promise.all([
+      this.catalog.companies(),
+      this.catalog.folders(),
+      this.catalog.processRows?.(),
+    ]);
     const { folders, patterns } = indexFolders(rows);
     const rules = await this.rules.readJournal([...patterns.keys()]);
     for (const pattern of patterns.values()) pattern.rules = rules.patterns.get(pattern.key) ?? [];
-    return { companies, sections: rules.sections, folders, patterns: [...patterns.values()] };
+    const ved = processRows && {
+      rows: processRows.map(vedRow),
+      rules: rules.ved?.rules ?? [],
+      legacyAllFiles: rules.ved?.legacyAllFiles ?? [],
+    };
+    return { companies, sections: rules.sections, folders, patterns: [...patterns.values()], ...(ved && { ved }) };
   }
 }

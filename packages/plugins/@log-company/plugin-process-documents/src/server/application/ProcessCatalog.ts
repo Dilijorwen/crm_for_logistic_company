@@ -14,15 +14,33 @@ export interface ProcessCatalogRow {
   processNumber: number | null;
   createdAt: Date | string | null;
   runId: string | null;
+  runCreatedAt?: Date | string | null;
+  runUpdatedAt?: Date | string | null;
+  runUpdatedByName?: string | null;
   runNumber: number | null;
   registration: string | null;
   shipmentId: string | null;
+  shipmentCreatedAt?: Date | string | null;
+  shipmentUpdatedAt?: Date | string | null;
+  shipmentUpdatedByName?: string | null;
   shipmentNumber: number | null;
   cardNumber: number | null;
   companyId: string | null;
 }
 
 type Owner = 'run' | 'shipment';
+
+function timestamp(value: Date | string | null | undefined) {
+  return value instanceof Date ? value.toISOString() : value ?? undefined;
+}
+
+function ownerMetadata(row: ProcessCatalogRow, owner: Owner) {
+  return {
+    createdAt: timestamp(row[`${owner}CreatedAt`]),
+    updatedAt: timestamp(row[`${owner}UpdatedAt`]),
+    updatedByName: row[`${owner}UpdatedByName`] ?? undefined,
+  };
+}
 
 export function processPath(row: ProcessCatalogRow, owner: Owner): CatalogNode[] {
   const number = row.processNumber;
@@ -56,7 +74,10 @@ export function processCatalogFolders(rows: ProcessCatalogRow[], runs: Set<strin
       if (node.type === 'processGroup') {
         let group = groups.get(node.folder.id);
         if (!group) {
-          group = node.folder;
+          group =
+            node.folder.id === 'process-' + row.processNumber
+              ? { ...node.folder, createdAt: timestamp(row.createdAt) }
+              : node.folder;
           groups.set(group.id, group);
           const children = parent ? (parent.children ??= []) : roots;
           children.push(group);
@@ -67,12 +88,13 @@ export function processCatalogFolders(rows: ProcessCatalogRow[], runs: Set<strin
         const key = String(node.run.id);
         vehicle = vehicles.get(key);
         if (!vehicle) {
-          vehicle = node.run;
+          vehicle = { ...node.run, ...ownerMetadata(row, 'run') };
           vehicles.set(key, vehicle);
           (parent.items ??= []).push(vehicle);
         }
       }
-      if (parent && node.type === 'shipment') ((vehicle ?? parent).cards ??= []).push(node.shipment);
+      if (parent && node.type === 'shipment')
+        ((vehicle ?? parent).cards ??= []).push({ ...node.shipment, ...ownerMetadata(row, 'shipment') });
     }
   }
   const links = new Set<string>();

@@ -28,7 +28,7 @@ const { get, add, request, client } = vi.hoisted(() => {
     client: { resource: vi.fn(() => ({ get, add })), request, app: { eventBus: new EventTarget() } },
   };
 });
-vi.mock('@nocobase/client', () => ({ useAPIClient: () => client, css: () => '' }));
+vi.mock('@nocobase/client', () => ({ Plugin: class {}, useAPIClient: () => client, css: () => '' }));
 
 const fields = [{ name: 'documents', title: 'Документы', multiple: true, readOnly: false }];
 const canUpdateField = async () => true;

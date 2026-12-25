@@ -12,6 +12,8 @@ import { useAPIClient } from '@nocobase/client';
 import { LoadingOutlined } from '@ant-design/icons';
 import { Dropdown, Empty, Modal, Spin, message } from 'antd';
 import { DocumentFileRow, DocumentFolderRow, DocumentTreeContext } from './DocumentTreeRow';
+import { DocumentColumnContext, DocumentColumnHeader } from './DocumentColumns';
+import { compareDocuments, defaultDocumentColumns } from '../model/documentColumns';
 import type {
   DocumentFolderDto as FolderItem,
   DocumentRequestScope,
@@ -64,11 +66,9 @@ export function EmptyFormDocumentList() {
   );
 }
 
-export interface ExtraDocumentFolder {
+export interface ExtraDocumentFolder extends FolderItem {
   treeKey?: string;
-  file_size?: number;
   id: string;
-  title: string;
   open?(): void;
   children?: React.ReactNode;
   initiallyExpanded?: boolean;
@@ -99,6 +99,7 @@ interface DocumentsListProps<FileItem extends ProcessDocumentDto> {
   deleteFile?: (file: FileItem) => void;
   deleteDisabled?: boolean;
   downloadFile?: (file: FileItem) => void;
+  shareFile?: (file: FileItem) => (() => void) | undefined;
   previewFile?: (file: FileItem) => void;
   renameFile?: (file: FileItem) => void;
   uploadTo?: (folder?: FolderItem) => DocumentUploadTarget | undefined;
@@ -119,7 +120,14 @@ interface DocumentsListProps<FileItem extends ProcessDocumentDto> {
 
 type FileActions<Item extends ProcessDocumentDto> = Pick<
   DocumentsListProps<Item>,
-  'previewFile' | 'renameFile' | 'deleteFile' | 'deleteDisabled' | 'downloadFile' | 'fileLocations' | 'fileKey'
+  | 'shareFile'
+  | 'previewFile'
+  | 'renameFile'
+  | 'deleteFile'
+  | 'deleteDisabled'
+  | 'downloadFile'
+  | 'fileLocations'
+  | 'fileKey'
 >;
 
 export function DocumentsList<FileItem extends ProcessDocumentDto>(props: DocumentsListProps<FileItem>) {
@@ -173,13 +181,23 @@ function ExternalFolderList<FileItem extends ProcessDocumentDto>({
 
 function renderFile<Item extends ProcessDocumentDto>(
   file: Item,
-  { previewFile, renameFile, deleteFile, deleteDisabled, downloadFile, fileLocations, fileKey }: FileActions<Item>,
+  {
+    shareFile,
+    previewFile,
+    renameFile,
+    deleteFile,
+    deleteDisabled,
+    downloadFile,
+    fileLocations,
+    fileKey,
+  }: FileActions<Item>,
   state?: { draft?: boolean; undo?: () => void },
 ) {
   const open = previewFile && (() => previewFile(file));
   const openLocation = fileLocations && (() => fileLocations.open(file));
   const items = documentEntryMenu({
     kind: 'file',
+    share: state?.undo ? undefined : shareFile?.(file),
     preview: open,
     location: openLocation,
     download: downloadFile && file.canDownload !== false ? () => downloadFile(file) : undefined,
@@ -206,6 +224,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
   deleteFile,
   deleteDisabled,
   downloadFile,
+  shareFile,
   previewFile,
   renameFile,
   uploadTo,
@@ -224,13 +243,16 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
     folderNavigation ?? {};
   const draft = useContext(FormDocumentListContext);
   const nested = !!useContext(DocumentTreeContext);
+  const inherited = useContext(DocumentColumnContext);
+  const [settings, setSettings] = useState(defaultDocumentColumns);
+  const columns = nested ? inherited : settings;
   const heading = useContext(DocumentListHeading);
   function undoFor(key: string) {
     return draft?.removals?.includes(key) && draft.undoRemoval ? () => draft.undoRemoval?.(key) : undefined;
   }
   const draftFiles = draft?.files ?? [];
   const [dropRow, setDropRow] = useState<string>();
-  const extras = [...extraFolders, ...(draft?.draftFolders ?? [])];
+  const extras = [...extraFolders.map((folder) => ({ author: 'Система', ...folder })), ...(draft?.draftFolders ?? [])];
   const hasEntries = !!(folders.length || extras.length || files.length || draftFiles.length);
   const localPicker = useRef<UploadPicker>(null);
   const picker = uploadPicker ?? localPicker;
@@ -280,6 +302,12 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
     })),
   ];
 
+  function sorted<T extends FolderItem>(items: T[]) {
+    return columns.sort ? [...items].sort((a, b) => compareDocuments(a, b, columns)) : items;
+  }
+  // Индекс строки определяет папку назначения при перетаскивании.
+  if (columns.sort) rows.sort((a, b) => compareDocuments(a.folder, b.folder, columns));
+
   function destination(target: EventTarget) {
     const row = target instanceof Element ? target.closest<HTMLElement>('[data-document-drop-row]') : null;
     const targetRow = row ? rows[Number(row.dataset.documentDropRow)] : undefined;
@@ -288,7 +316,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
   }
 
   return (
-    <>
+    <DocumentColumnContext.Provider value={columns}>
       {!uploadPicker && (current || rows.some((row) => row.uploadTarget)) && (
         <DocumentUploadPicker key={String(folderId)} ref={picker} />
       )}
@@ -339,6 +367,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
             </div>
           )}
           <div className="process-documents-list-rows" role="group" tabIndex={0} aria-label="Содержимое папки">
+            {!nested && !fileLocations && hasEntries && <DocumentColumnHeader change={setSettings} />}
             {loading && !hasEntries ? (
               <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}>
                 <Spin indicator={<LoadingOutlined spin />} />
@@ -347,16 +376,25 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
             {!loading && !hasEntries && !hasOtherEntries ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyDescription} />
             ) : null}
-            {files.map((file) =>
+            {sorted(files).map((file) =>
               renderFile(
                 file,
-                { previewFile, renameFile, deleteFile, deleteDisabled, downloadFile, fileLocations, fileKey },
+                {
+                  shareFile,
+                  previewFile,
+                  renameFile,
+                  deleteFile,
+                  deleteDisabled,
+                  downloadFile,
+                  fileLocations,
+                  fileKey,
+                },
                 { undo: undoFor(`${draft?.removalField ?? 'file'}:${file.id}`) },
               ),
             )}
             {draftFiles.length > 0 && (
               <div role="list" aria-label="Файлы, ожидающие сохранения">
-                {draftFiles.map((file) => (
+                {sorted(draftFiles).map((file) => (
                   <div role="listitem" key={file.id}>
                     {renderFile(
                       file,
@@ -419,6 +457,6 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
           {!nested && draft?.footer}
         </section>
       </Dropdown>
-    </>
+    </DocumentColumnContext.Provider>
   );
 }

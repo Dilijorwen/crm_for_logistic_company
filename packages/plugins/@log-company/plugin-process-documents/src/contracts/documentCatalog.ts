@@ -22,10 +22,12 @@ export interface CatalogItem {
   title: string;
   isActive?: boolean;
   visibleSections?: DocumentSection[];
+  hiddenContractStatuses?: Array<'contractsActive' | 'contractsInactive'>;
   attachmentOwnerId?: CatalogId;
   updatedAt?: string;
   createdAt?: string;
   author?: string;
+  updatedByName?: string;
   file_size?: number;
 }
 export function hasCompanyFiles(company: CatalogItem): boolean {
@@ -40,6 +42,9 @@ export interface CatalogFolder {
   file_size?: number;
   id: string;
   title: string;
+  createdAt?: string;
+  updatedAt?: string;
+  updatedByName?: string;
   children?: CatalogFolder[];
   items?: CatalogRun[];
   cards?: CatalogItem[];

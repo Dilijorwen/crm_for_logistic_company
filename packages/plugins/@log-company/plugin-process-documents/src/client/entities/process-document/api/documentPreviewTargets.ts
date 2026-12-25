@@ -15,6 +15,7 @@ import type { DocumentsCatalogApi } from './DocumentsCatalogApi';
 import { recordDocuments, type RecordAttachmentsApi } from './RecordAttachmentsApi';
 
 export interface DocumentPreviewTarget {
+  chatSource?: { kind: string; id: string; ownerId?: string; companyId?: string };
   name: string;
   size?: number;
   load(signal?: AbortSignal): Promise<Blob>;
@@ -68,7 +69,26 @@ function previewTarget(
   load: DocumentPreviewTarget['load'],
   native = true,
 ): DocumentPreviewTarget {
-  return { name: file.title, size: file.file_size, load, ...documentActions(client, file, source, native) };
+  const chatSource =
+    'documentId' in source
+      ? !source.draftToken
+        ? { kind: 'document', id: String(source.documentId) }
+        : undefined
+      : native && downloadSource(source)
+        ? {
+            kind: source.collection,
+            id: String(source.attachmentId),
+            ownerId: String(source.recordId),
+            ...(source.companyId != null && { companyId: String(source.companyId) }),
+          }
+        : undefined;
+  return {
+    name: file.title,
+    size: file.file_size,
+    load,
+    ...(chatSource && { chatSource }),
+    ...documentActions(client, file, source, native),
+  };
 }
 
 export function processDocumentTarget(client: APIClient, file: PreviewFile, draftToken?: string) {

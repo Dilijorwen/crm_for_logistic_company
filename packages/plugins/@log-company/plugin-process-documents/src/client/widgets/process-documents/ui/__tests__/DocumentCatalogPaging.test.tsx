@@ -15,7 +15,7 @@ import type { DocumentsCatalogApi } from '../../../../entities/process-document'
 import { DocumentsCatalogList } from '../DocumentsCatalogList';
 import { DocumentPreviewDialog } from '../DocumentPreviewDialog';
 
-vi.mock('@nocobase/client', () => ({ css: () => '' }));
+vi.mock('@nocobase/client', () => ({ Plugin: class {}, css: () => '' }));
 
 beforeEach(() => {
   Object.defineProperty(window, 'matchMedia', {

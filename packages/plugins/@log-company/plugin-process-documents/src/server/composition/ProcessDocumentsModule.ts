@@ -72,10 +72,13 @@ import { MountedDocumentShare } from '../infrastructure/storage/MountedDocumentS
 import { SharedProcessDocuments } from '../application/SharedProcessDocuments';
 import { FormDocumentDraftsController } from '../interfaces/http/FormDocumentDraftsController';
 
+import { DocumentLinks } from '../application/DocumentLinks';
+import { documentActor } from '../interfaces/http/documentHttp';
+
 export class ProcessDocumentsModule {
   constructor(private readonly plugin: Plugin) {}
 
-  async initialize(): Promise<void> {
+  async initialize() {
     const repository = new NocoBaseProcessDocumentsRepository(this.plugin);
     const fileStorage = this.plugin.app.pm.get<PluginFileStorage>('@log-company/plugin-file-storage');
     const fileManager = this.plugin.app.pm.get(PluginFileManager);
@@ -122,12 +125,7 @@ export class ProcessDocumentsModule {
         new NocoBaseCompanyFileCatalog(this.plugin.db, fileManager),
         access,
       ),
-      permitCatalog: new ReadPermitCatalog(
-        new NocoBasePermitCatalog(this.plugin.db, fileManager),
-        (companyId, actor) => access.catalogDownload('permits', companyId, actor),
-        (companyId, actor) =>
-          access.assertCompanyAccess({ mode: 'company', companyId, companyArea: 'permits' }, 'read', actor),
-      ),
+      permitCatalog: new ReadPermitCatalog(new NocoBasePermitCatalog(this.plugin.db, fileManager), access),
       search: new SearchCatalogDocuments(
         (actor, request) => new NocoBaseCatalogSearch(this.plugin.db, scopeService, access, actor, request, sizes),
         createCatalogSearchCursorCodec(this.plugin.app.name),
@@ -142,8 +140,11 @@ export class ProcessDocumentsModule {
         new NocoBaseFolderPatternCatalog(this.plugin),
       ),
       setFolderAccess: new SetDocumentFolderAccess(repository, scopeService),
-      getFolderConstraints: new GetDocumentFolderConstraints(scopeService, sectionAccess, (scope) =>
-        access.documentCompanies(scope),
+      getFolderConstraints: new GetDocumentFolderConstraints(
+        scopeService,
+        sectionAccess,
+        (scope) => access.documentCompanies(scope),
+        async (id) => (await access.contractPolicy(id)).section,
       ),
       renameEntry: new RenameProcessDocumentEntry(repository, scopeService, shared),
       createFolder: new CreateProcessDocumentFolder(repository, scopeService, folderService),
@@ -193,19 +194,25 @@ export class ProcessDocumentsModule {
       attachDraftDocuments: new AttachDraftDocumentsToProcess(repository, sectionAccess, scopeService.folderPatterns),
     };
 
-    const preview = new PreviewDocument(
-      actions.download,
-      actions.companyFileCatalog,
-      actions.permitCatalog,
-      async ({ collection, recordId, attachmentId }, actor, operation) => {
-        const section =
-          collection === 'contracts' ? 'contracts' : collection === 'permit_documents' ? 'permits' : 'corporate';
-        await access.assertAttachmentRead(section, recordId, actor);
-        if (operation === 'download') await access.assertAttachmentSection(section, recordId, 'download', actor);
-        return readRecordFile(this.plugin.db, fileManager, collection, recordId, attachmentId);
-      },
-      renderProtectedPreview,
-    );
+    const reader = (storage: PluginFileManager | 'metadata') =>
+      new PreviewDocument(
+        actions.download,
+        storage === 'metadata'
+          ? new ReadCompanyFileCatalog(new NocoBaseCompanyFileCatalog(this.plugin.db, storage), access)
+          : actions.companyFileCatalog,
+        storage === 'metadata'
+          ? new ReadPermitCatalog(new NocoBasePermitCatalog(this.plugin.db, storage), access)
+          : actions.permitCatalog,
+        async ({ collection, recordId, attachmentId }, actor, operation) => {
+          const section =
+            collection === 'contracts' ? 'contracts' : collection === 'permit_documents' ? 'permits' : 'corporate';
+          await access.assertAttachmentRead(section, recordId, actor);
+          if (operation === 'download') await access.assertAttachmentSection(section, recordId, 'download', actor);
+          return readRecordFile(this.plugin.db, storage, collection, recordId, attachmentId);
+        },
+        renderProtectedPreview,
+      );
+    const preview = reader(fileManager);
     const archiveTickets = new DocumentArchiveTickets();
     archiveTickets.register(this.plugin);
     new ProcessDocumentsController(
@@ -282,5 +289,16 @@ export class ProcessDocumentsModule {
       new ValidateProcessDocumentPlacement(scopeService),
       folderService,
     ).register();
+    return {
+      files: new DocumentLinks(
+        scopeService,
+        actions.download,
+        reader('metadata'),
+        preview,
+        renderProtectedPreview,
+        digest,
+      ),
+      actor: documentActor,
+    };
   }
 }

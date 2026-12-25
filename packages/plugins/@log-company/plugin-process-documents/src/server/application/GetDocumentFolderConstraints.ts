@@ -10,7 +10,10 @@
 import {
   companyRequestFolderTitle,
   companyRequestFolderTypes,
+  contractAreaId,
+  type contractStatusSections,
   documentPatternSections,
+  subsectionTitles,
   isCompanyRequestFolder,
   type DocumentSection,
   type FolderAccessConstraint,
@@ -25,6 +28,7 @@ import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 type CustomsScope = Extract<DocumentScope, { mode: 'shipment' | 'run' }>;
 
 const titles: Record<DocumentSection, string> = {
+  ...subsectionTitles,
   allFiles: 'Все файлы',
   ved: 'ВЭД',
   company: 'Компания',
@@ -39,6 +43,7 @@ export class GetDocumentFolderConstraints {
     private readonly scopes: DocumentScopeService,
     private readonly sections: DocumentSectionAccess,
     private readonly documentCompanies: (scope: CustomsScope) => Promise<Array<string | null>>,
+    private readonly contractSection: (id: string) => Promise<(typeof contractStatusSections)[number]>,
   ) {}
 
   async execute(
@@ -63,15 +68,19 @@ export class GetDocumentFolderConstraints {
     const constraints: FolderAccessConstraint[] = [];
     if (scope.mode === 'run' || scope.mode === 'shipment') {
       const companies = await this.documentCompanies(scope);
-      const policies = await Promise.all(companies.map((id) => this.sections.get('ved', id)));
+      const policies = await this.sections.vedConstraints(scope, companies);
       const readPolicies =
-        scope.mode === 'run' && companyContext ? [await this.sections.get('ved', companyContext)] : policies;
+        scope.mode === 'run' && companyContext
+          ? policies.filter((_, index) => companies[index] === companyContext)
+          : policies;
       constraints.push({ type: 'section', section: 'ved', title: titles.ved, policies, readPolicies });
     } else if (scope.mode === 'company') {
       const sections = documentPatternSections(
         folderPatternOwner(scope),
         breadcrumbs.map(({ title }) => title),
       );
+      const contractId = contractAreaId(scope.companyArea);
+      if (contractId) sections.push(await this.contractSection(contractId));
       constraints.push(...(await this.companyConstraints(scope.companyId, sections)));
     }
     for (const ancestor of ancestors) {

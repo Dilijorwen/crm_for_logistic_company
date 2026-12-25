@@ -7,7 +7,11 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { allowsFolderOperation, allowsSectionOperation } from '../../../../contracts/documentPermissions';
+import {
+  allowsVedOperation,
+  allowsFolderOperation,
+  allowsSectionOperation,
+} from '../../../../contracts/documentPermissions';
 import {
   defaultDocumentSectionRights,
   documentRights,
@@ -34,6 +38,7 @@ export type PermissionValues = {
   allFiles?: AllFilesPolicy;
   constraints?: FolderAccessConstraint[];
   defaultAllow?: boolean | DocumentRights;
+  processNumber?: number;
 };
 
 export function folderAccessRules(access?: FolderAccess | null): DocumentAccessRule[] {
@@ -69,6 +74,13 @@ function actor(recipient: Recipient) {
 }
 
 function parentRestriction(values: PermissionValues, subject: ReturnType<typeof actor>, right: DocumentRight) {
+  if (values.processNumber && right !== 'read') {
+    const inherited = values.inherited ?? [];
+    const granted = (operation: DocumentRight) =>
+      allowsSectionOperation(inherited, [], operation, subject, defaultDocumentSectionRights('ved'), values.allFiles);
+    if (granted('read') && !granted(right))
+      return { type: 'folder' as const, title: 'ВЭД', grants: { rules: inherited } };
+  }
   if (values.allFiles) {
     const { common, local } = values.allFiles;
     if (!allowsSectionOperation(common, local, right, subject)) {
@@ -82,15 +94,23 @@ function parentRestriction(values: PermissionValues, subject: ReturnType<typeof 
   }
   function denied(constraint: FolderAccessConstraint, operation: DocumentRight) {
     if (constraint.type === 'folder') return !allowsFolderOperation(constraint.grants, operation, subject);
-    const allowed = ({ inherited, rules, allFiles }: (typeof constraint.policies)[number]) =>
-      allowsSectionOperation(
-        inherited,
-        rules,
-        operation,
-        subject,
-        defaultDocumentSectionRights(constraint.section),
-        allFiles,
-      );
+    const allowed = ({ inherited, rules, allFiles, ved }: (typeof constraint.policies)[number]) =>
+      ved
+        ? allowsVedOperation(
+            { common: inherited, local: rules, allFiles },
+            ved.links,
+            new Map(ved.rules.map((item) => [item.target, item.rules])),
+            operation,
+            subject,
+          )
+        : allowsSectionOperation(
+            inherited,
+            rules,
+            operation,
+            subject,
+            defaultDocumentSectionRights(constraint.section),
+            allFiles,
+          );
     return operation === 'read'
       ? !(constraint.readPolicies ?? constraint.policies).some(allowed)
       : !constraint.policies.every(allowed);
@@ -112,15 +132,20 @@ function permission(values: PermissionValues, recipient: Recipient, right: Docum
       blocked = parent;
       continue;
     }
-    const allowed = (operation: DocumentRight) =>
-      allowsSectionOperation(
-        values.inherited ?? [],
-        values.rules,
-        operation,
-        candidate,
-        values.defaultAllow,
-        values.allFiles,
-      );
+    const allowed = (operation: DocumentRight) => {
+      const common = values.inherited ?? [];
+      if (values.processNumber) {
+        const processNumber = values.processNumber;
+        return allowsVedOperation(
+          { common, local: [], allFiles: values.allFiles },
+          [{ processNumber, runId: null, shipmentId: null }],
+          new Map([[`process:${processNumber}` as const, values.rules]]),
+          operation,
+          candidate,
+        );
+      }
+      return allowsSectionOperation(common, values.rules, operation, candidate, values.defaultAllow, values.allFiles);
+    };
     if (allowed(right)) return { checked: true, editable: true };
     if (right === 'read' || allowed('read')) editable = true;
   }

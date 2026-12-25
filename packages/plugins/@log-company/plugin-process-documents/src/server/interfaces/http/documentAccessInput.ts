@@ -11,6 +11,7 @@ import {
   documentRecordId,
   documentRights,
   documentSections,
+  isVedRuleTarget,
   type DocumentAccessChange,
   type DocumentAccessRule,
   type FolderAccess,
@@ -20,6 +21,16 @@ import { asRecord, ownerId } from './documentInput';
 
 export function parseAccessChange(value: unknown): DocumentAccessChange {
   const item = asRecord(value);
+  if (item.kind === 'ved') {
+    if (!isVedRuleTarget(item.target) || item.companyId != null)
+      throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите папку ВЭД.');
+    return {
+      kind: 'ved',
+      target: item.target,
+      rules: parseSectionRules(item.rules),
+      expectedRules: parseSectionRules(item.expectedRules),
+    };
+  }
   if (item.kind === 'section') {
     const section = documentSections.find((section) => section === item.section);
     const companyId = documentRecordId(item.companyId);

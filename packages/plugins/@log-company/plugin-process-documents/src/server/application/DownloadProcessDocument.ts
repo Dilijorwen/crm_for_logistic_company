@@ -68,7 +68,7 @@ export class DownloadProcessDocument {
       if (!this.shared) {
         throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Сетевая папка документов недоступна.');
       }
-      const file = await this.shared.open(scope, document);
+      const file = expected ? await this.shared.openArchive(scope, document) : await this.shared.open(scope, document);
       return { ...file, filename: document.title, mimeType: document.mimeType };
     }
     return {

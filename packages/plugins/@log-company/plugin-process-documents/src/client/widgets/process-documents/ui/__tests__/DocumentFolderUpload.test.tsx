@@ -17,7 +17,7 @@ import { ScopedDocuments } from '../ScopedDocuments';
 import { DocumentsList, FormDocumentListContext } from '../DocumentsList';
 
 const client = vi.hoisted(() => ({ request: vi.fn(), app: { eventBus: new EventTarget() } }));
-vi.mock('@nocobase/client', () => ({ useAPIClient: () => client, css: () => '' }));
+vi.mock('@nocobase/client', () => ({ Plugin: class {}, useAPIClient: () => client, css: () => '' }));
 const scope = { companyId: '17', companyArea: 'company' as const };
 const folder = { id: '35', title: 'Отчёты' };
 const permissions = { canWrite: true, canDelete: true, canRename: true };

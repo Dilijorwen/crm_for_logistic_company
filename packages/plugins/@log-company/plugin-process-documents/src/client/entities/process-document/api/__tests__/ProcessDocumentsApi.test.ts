@@ -122,9 +122,64 @@ describe('ProcessDocumentsApi contract', () => {
       .mockResolvedValueOnce({ data: { data: journal } })
       .mockResolvedValueOnce({ data: { ...journal, patterns: [{}] } });
     const api = new ProcessDocumentsApi({ request });
-    expect(await api.accessJournal()).toEqual(journal);
+    expect(await api.accessJournal()).toStrictEqual(journal);
     expect(request).toHaveBeenCalledWith({ method: 'post', url: 'processDocuments:accessJournal', data: {} });
     await expect(api.accessJournal()).rejects.toThrow('некорректный журнал правил');
+  });
+
+  it('сохраняет связи ВЭД, ограничения процесса и прежние правила при чтении журнала', async () => {
+    const rule = { kind: 'role', subject: 'manager', rights: { read: true, download: false } };
+    const ved = {
+      rows: [
+        {
+          processNumber: 87,
+          runId: '12',
+          runTitle: 'ТС №12',
+          shipmentId: '34',
+          shipmentTitle: 'ДТ №34',
+          companyId: '5',
+        },
+        {
+          processNumber: null,
+          runId: null,
+          runTitle: null,
+          shipmentId: '35',
+          shipmentTitle: 'ДТ №35',
+          companyId: null,
+        },
+      ],
+      rules: [{ target: 'process:87', rules: [rule] }],
+      legacyAllFiles: [{ companyId: null, rules: [rule] }],
+    };
+    const journal = { companies: [], sections: [], patterns: [], folders: [], ved };
+    const request = vi.fn().mockResolvedValue({ data: { data: journal } });
+    await expect(new ProcessDocumentsApi({ request }).accessJournal()).resolves.toStrictEqual(journal);
+  });
+
+  it.each([
+    { rows: [{ processNumber: '87' }] },
+    { rules: [{ target: 'unknown:12', rules: [] }] },
+    { rules: [{ target: 'runs', rules: [{ kind: 'role', subject: 'manager', rights: { read: 'yes' } }] }] },
+    { legacyAllFiles: [{ companyId: null, rules: null }] },
+  ])('отклоняет журнал при нарушении формата ВЭД %j', async (invalid) => {
+    const ved = { rows: [], rules: [], legacyAllFiles: [], ...invalid };
+    const request = vi.fn().mockResolvedValue({ companies: [], sections: [], patterns: [], folders: [], ved });
+    await expect(new ProcessDocumentsApi({ request }).accessJournal()).rejects.toThrow('некорректный журнал правил');
+  });
+
+  it('читает ограничения ВЭД раздела и отклоняет неполные связи', async () => {
+    const ved = {
+      links: [{ processNumber: 87, runId: '12', shipmentId: '34' }],
+      rules: [{ target: 'shipment:34', rules: [{ kind: 'user', subject: '7', rights: { write: false } }] }],
+    };
+    const data = { rules: [], inherited: [], ved };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ data })
+      .mockResolvedValueOnce({ data: { ...data, ved: { ...ved, links: [{ processNumber: 87 }] } } });
+    const api = new ProcessDocumentsApi({ request });
+    await expect(api.sectionAccess('ved')).resolves.toStrictEqual(data);
+    await expect(api.sectionAccess('ved')).rejects.toThrow('некорректные правила ВЭД');
   });
 
   it('загружает вместе с разделом действующие права всех файлов', async () => {

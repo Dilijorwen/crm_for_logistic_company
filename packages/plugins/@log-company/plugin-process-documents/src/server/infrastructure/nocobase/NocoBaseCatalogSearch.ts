@@ -11,6 +11,7 @@ import type { ReadFolderSizes } from '../../application/ReadFolderSizes';
 import type { Database, Filter } from '@nocobase/database';
 import { readProcessRows } from './readProcessRows';
 import { processPath } from '../../application/ProcessCatalog';
+import { permitGroupSection } from '../../application/ReadPermitCatalog';
 import { runCatalogTitle } from '../../../contracts/catalogFolders';
 import { isCatalogCompanyVisible } from '../../../contracts/documentCatalog';
 import type {
@@ -23,6 +24,7 @@ import type {
 import {
   companyRequestFolderTypes,
   contractAreaId,
+  contractStatusSection,
   documentRecordId,
   isCompanyRequestFolder,
 } from '../../../contracts/processDocuments';
@@ -443,12 +445,15 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
         fields: ['id', 'name', 'is_active'],
         filter: { 'importers.id': company.id },
       });
-      if (!contract || !(await this.companySections(String(company.id))).sections.contracts) return [];
+      if (!contract) return [];
+      const active = contract.is_active === true;
+      const { sections } = await this.companySections(String(company.id));
+      if (!sections.contracts || sections[contractStatusSection(active)] === false) return [];
       return [
         [
           { type: 'company', company },
           { type: 'contracts', company },
-          { type: 'contractStatus', company, active: contract.is_active === true },
+          { type: 'contractStatus', company, active },
           { type: 'contract', company, contract: { id, title: String(contract.name ?? id) } },
         ],
       ];
@@ -498,11 +503,12 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
             const company = await this.company(documentRecordId(companyRef.id));
             if (!company) continue;
             const paths = await this.contractPaths(ownerId, company);
-            if (paths.length) {
-              const canDownload = await this.memo(['contract-download', company.id], () =>
-                this.access.catalogDownload('contracts', String(company.id), this.actor),
+            for (const nodes of paths) {
+              const section = contractStatusSection(nodes[2].active);
+              const canDownload = await this.memo(['contract-download', company.id, section], () =>
+                this.access.catalogDownload(section, String(company.id), this.actor),
               );
-              for (const nodes of paths) locations.push({ nodes, folders: [], target, canDownload });
+              locations.push({ nodes, folders: [], target, canDownload });
             }
           }
         } else if (standalonePermit) {
@@ -515,16 +521,15 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
             canDownload: await this.permitCardReadable(ownerId, 'download'),
           });
         } else {
-          const nodes = await this.permitPath(ownerId, documentRecordId(row.company_id));
-          if (nodes) {
-            const companyId = documentRecordId(row.company_id);
-            const canDownload =
-              !!companyId &&
-              (await this.memo(['permit-download', companyId], () =>
-                this.access.catalogDownload('permits', companyId, this.actor),
-              ));
-            locations.push({ nodes, folders: [], target, canDownload });
-          }
+          const companyId = documentRecordId(row.company_id);
+          if (!companyId) continue;
+          const path = await this.permitPath(ownerId, companyId);
+          if (!path) continue;
+          const { nodes, section } = path;
+          const canDownload = await this.memo(['permit-download', companyId, section], () =>
+            this.access.catalogDownload(section, companyId, this.actor),
+          );
+          locations.push({ nodes, folders: [], target, canDownload });
         }
       }
     }
@@ -543,20 +548,24 @@ export class NocoBaseCatalogSearch implements CatalogSearchReader {
     });
   }
 
-  private async permitPath(id: string, companyId: string | undefined): Promise<CatalogNode[] | undefined> {
-    if (!companyId) return;
+  private async permitPath(id: string, companyId: string) {
     const company = await this.company(companyId);
-    if (!company || !(await this.companySections(companyId)).sections.permits) return;
+    if (!company) return;
+    const { sections } = await this.companySections(companyId);
+    if (!sections.permits) return;
     const folders = await this.memo(['permit-folders', companyId], () =>
       readPermitCatalogFolders(this.database, companyId),
     );
     const path = locateFolder(folders, (folder) => !!folder.attachments?.some((owner) => String(owner) === id));
-    if (!path) return;
-    return [
+    if (!path?.length) return;
+    const section = permitGroupSection(path[0].id);
+    if (sections[section] === false) return;
+    const nodes: CatalogNode[] = [
       { type: 'company', company },
       { type: 'permits', company },
       ...path.map(({ id, title }): CatalogNode => ({ type: 'permitGroup', company, folder: { id, title } })),
     ];
+    return { nodes, section };
   }
 
   private async company(id: string | undefined): Promise<CatalogItem | undefined> {

@@ -50,7 +50,7 @@ it('возвращает правила ВЭД компании поставки
     requireFolder: vi.fn().mockResolvedValue(parent),
   } as unknown as DocumentScopeService;
   const companies = vi.fn().mockResolvedValue(['10']);
-  const result = await new GetDocumentFolderConstraints(scopes, sections, companies).execute('61', null, {
+  const result = await new GetDocumentFolderConstraints(scopes, sections, companies, vi.fn()).execute('61', null, {
     isRoot: true,
     userId: '1',
     authorizationContext: {},
@@ -77,7 +77,7 @@ it('применяет к виртуальной учредительной па
   } as unknown as DocumentScopeService;
   const sectionRead = vi.fn().mockResolvedValue([]);
   const sections = new DocumentSectionAccess({ read: sectionRead, save: vi.fn() });
-  const constraints = new GetDocumentFolderConstraints(scopes, sections, vi.fn());
+  const constraints = new GetDocumentFolderConstraints(scopes, sections, vi.fn(), vi.fn());
   const result = await constraints.virtualCorporate('10', '20', {
     isRoot: true,
     userId: '1',
@@ -88,5 +88,27 @@ it('применяет к виртуальной учредительной па
     expect.objectContaining({ section: 'requests' }),
     expect.objectContaining({ section: 'corporate' }),
     { type: 'folder', folderId: '20', title: 'По запросу', grants },
+  ]);
+});
+
+it('добавляет ограничение по статусу контракта для вложенных папок соглашений', async () => {
+  const scopes = {
+    requireFolderById: vi.fn().mockResolvedValue({ id: '60' }),
+    resolveForFolder: vi.fn().mockResolvedValue({ mode: 'company', companyId: '10', companyArea: 'contract:40' }),
+    getBreadcrumbs: vi.fn().mockResolvedValue([{ id: '60', title: 'Копии' }]),
+    folderPatternConstraints: vi.fn().mockResolvedValue([]),
+  } as unknown as DocumentScopeService;
+  const rule = { kind: 'role' as const, subject: 'manager', rights: { read: false } };
+  const sections = new DocumentSectionAccess({
+    read: async (section, company) => (section === 'contractsInactive' && company === '10' ? [rule] : []),
+    save: vi.fn(),
+  });
+  const status = vi.fn().mockResolvedValue('contractsInactive');
+  const constraints = new GetDocumentFolderConstraints(scopes, sections, vi.fn(), status);
+  const result = await constraints.execute('60', null, { isRoot: true, userId: '1', authorizationContext: {} });
+  expect(status).toHaveBeenCalledWith('40');
+  expect(result).toMatchObject([
+    { section: 'contracts' },
+    { section: 'contractsInactive', policies: [{ rules: [rule] }] },
   ]);
 });

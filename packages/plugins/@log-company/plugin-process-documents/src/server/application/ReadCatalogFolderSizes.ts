@@ -8,7 +8,7 @@
  */
 
 import type { CatalogFolder, CatalogItem } from '../../contracts/documentCatalog';
-import type { SectionPermissions } from '../../contracts/processDocuments';
+import { contractStatusSection, type SectionPermissions } from '../../contracts/processDocuments';
 import type { FolderSizeReader } from './ports/FolderSizeReader';
 import type { DocumentActor } from './ports/ProcessDocumentsRepository';
 import type { ReadFolderSizes } from './ReadFolderSizes';
@@ -24,7 +24,9 @@ export class ReadCatalogFolderSizes {
     const { sections } = await this.sections(companyId, actor);
     const result: Record<string, number> = {};
     if (sections.contracts) {
-      const contracts = await this.reader.attachments(companyId, 'contracts');
+      const contracts = (await this.reader.attachments(companyId, 'contracts')).filter(
+        ({ active }) => sections[contractStatusSection(active)] !== false,
+      );
       const agreements = await this.sizes.batch(
         {
           mode: 'company',
@@ -33,20 +35,22 @@ export class ReadCatalogFolderSizes {
         },
         actor,
       );
-      result['contractStatus:true'] = result['contractStatus:false'] = 0;
+      if (sections.contractsActive !== false) result['contractStatus:true'] = 0;
+      if (sections.contractsInactive !== false) result['contractStatus:false'] = 0;
       for (const { id, active, bytes } of contracts) {
         const extra = agreements.get('contract:' + id)?.bytes ?? 0;
         result['agreements:' + id] = extra;
         result['contract:' + id] = bytes + extra;
         result['contractStatus:' + active] += bytes + extra;
       }
-      result['contracts:' + companyId] = result['contractStatus:true'] + result['contractStatus:false'];
+      result['contracts:' + companyId] = (result['contractStatus:true'] ?? 0) + (result['contractStatus:false'] ?? 0);
     }
     if (sections.permits) {
       const attached = await this.reader.attachments(companyId, 'permit_documents');
       const legacy = await this.sizes.batch({ mode: 'company', companyId, areas: ['permits'] }, actor);
       let total = legacy.get('permits')?.bytes ?? 0;
-      for (const { id, bytes } of attached) {
+      for (const { id, bytes, permitSection } of attached) {
+        if (permitSection && sections[permitSection] === false) continue;
         result['permit:' + id] = bytes;
         total += bytes;
       }

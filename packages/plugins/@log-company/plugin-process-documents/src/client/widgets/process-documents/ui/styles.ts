@@ -137,11 +137,8 @@ export const blockClass = css`
     font-size: 13px;
     border-top: 1px solid var(--process-documents-border-secondary);
   }
-  .process-documents-branch {
-    margin-inline-start: clamp(0px, 100cqi - 245px, 18px);
-    border-inline-start: 1px solid var(--process-documents-border-secondary);
-  }
   .process-documents-branch .process-documents-list {
+    container-type: normal;
     height: auto;
     overflow: visible;
     border: 0;
@@ -161,31 +158,87 @@ export const blockClass = css`
   .process-documents-branch .ant-empty-image {
     display: none;
   }
+  .process-documents-columns,
   .process-documents-row {
+    display: grid;
+    grid-template-columns:
+      minmax(0, 1fr) clamp(138px, 18cqi, 190px) clamp(74px, 10cqi, 112px) clamp(124px, 19cqi, 240px)
+      28px;
+    align-items: center;
+    column-gap: 12px;
+    padding: 0 10px 0 13px;
+    min-height: 39px;
+  }
+  .process-documents-columns {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    min-height: 34px;
+    color: var(--process-documents-text-secondary);
+    background-color: var(--process-documents-bg);
+    border-bottom: 1px solid var(--process-documents-border-secondary);
+  }
+  .process-documents-columns button {
     display: flex;
     align-items: center;
-    min-height: 54px;
-    gap: 12px;
-    padding: 0 10px 0 13px;
-    border-bottom: 1px solid var(--process-documents-border-secondary);
-    transition: background-color 0.15s ease;
+    gap: 5px;
+    min-width: 0;
+    min-height: 32px;
+    padding: 0;
+    border: 0;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    white-space: nowrap;
   }
-  .process-documents-folder-head {
-    min-height: 41px;
+  .process-documents-columns button:hover,
+  .process-documents-columns button:focus-visible,
+  .process-documents-columns .ant-dropdown-open {
+    color: var(--process-documents-primary);
+  }
+  .process-documents-columns .anticon {
+    font-size: 10px;
+  }
+  .process-documents-short-label {
+    display: none;
+  }
+  .process-documents-column-person,
+  .process-documents-owner {
+    margin-inline-start: 6px;
+  }
+  .process-documents-column-size {
+    justify-content: flex-end;
+  }
+  .process-documents-row {
+    transition: background-color 0.15s ease;
+    --document-indent: min(calc(var(--documents-depth, 0) * 16px), max(0px, 45cqi - 185px), 180px);
+  }
+  :where(
+      .process-documents-file:nth-child(even),
+      .process-documents-folder:nth-child(even) > .process-documents-folder-head
+    ) {
     background-color: var(--process-documents-soft);
   }
   .process-documents-name {
     display: flex;
-    flex: 1;
+    grid-column: 1;
+    grid-row: 1;
     align-items: center;
     min-width: 0;
-    gap: 9px;
+    gap: 7px;
     color: var(--process-documents-text);
     font-size: 14px;
     line-height: 1.4;
     font-weight: 500;
     padding: 7px 0;
+    padding-inline-start: var(--document-indent);
     text-align: start;
+  }
+  .process-documents-file .process-documents-name {
+    padding-inline-start: calc(var(--document-indent) + 18px);
   }
   button.process-documents-name {
     align-self: stretch;
@@ -207,7 +260,7 @@ export const blockClass = css`
     color: var(--process-documents-primary);
   }
   .process-documents-folder-icon.anticon {
-    font-size: 19px;
+    font-size: 18px;
     color: var(--process-documents-primary);
   }
   .process-documents-arrow.anticon {
@@ -215,23 +268,11 @@ export const blockClass = css`
     color: var(--process-documents-text-secondary);
   }
   .process-documents-icon {
-    width: 27px;
-    height: 32px;
+    width: 18px;
+    height: 18px;
     flex-shrink: 0;
   }
-  .process-documents-file-info {
-    display: grid;
-    min-width: 0;
-    gap: 2px;
-  }
-  .process-documents-file-title {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    gap: 7px;
-  }
   .process-documents-meta,
-  .process-documents-owner > span,
   .process-documents-name-text {
     min-width: 0;
     white-space: nowrap;
@@ -244,23 +285,17 @@ export const blockClass = css`
     font-weight: 400;
     font-variant-numeric: tabular-nums;
   }
-  .process-documents-owner {
-    display: grid;
-    max-width: 30%;
-    text-align: end;
-    line-height: 1.55;
-  }
   .process-documents-size {
-    flex: none;
+    text-align: end;
   }
-  .process-documents-compact-owner {
-    display: none;
-  }
+  .process-documents-restore,
   .process-documents-actions {
-    display: flex;
-    gap: 2px;
-    flex: none;
-    align-items: center;
+    grid-column: -2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .is-removing > .process-documents-owner {
+    padding-inline-end: 60px;
   }
   .process-documents-actions .ant-btn {
     width: 28px;
@@ -271,10 +306,11 @@ export const blockClass = css`
     font-size: 18px;
   }
   .process-documents-file-location.ant-btn {
-    flex: 1;
+    grid-column: 1 / -1;
+    grid-row: 2;
     min-width: 0;
     justify-content: flex-start;
-    padding: 0;
+    padding: 0 0 6px;
     height: auto;
     white-space: normal;
     text-align: start;
@@ -309,50 +345,90 @@ export const blockClass = css`
   .process-documents-badge.is-draft {
     color: var(--process-documents-pending);
   }
-  @container (max-width: 520px) {
+  @container (max-width: 820px) {
+    .process-documents-name-text {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+  @container (max-width: 660px) {
+    .process-documents-columns,
     .process-documents-row {
-      gap: 6px;
+      grid-template-columns: minmax(0, 1fr) 110px 64px minmax(108px, 20cqi) 28px;
+      column-gap: 7px;
       padding-inline: 8px;
     }
     .process-documents-name {
       font-size: 13px;
-      gap: 6px;
     }
-    .process-documents-owner {
+    .process-documents-columns button {
+      font-size: 12px;
+      gap: 3px;
+    }
+    .process-documents-column-date > span:first-child {
       display: none;
     }
-    .process-documents-compact-owner {
+    .process-documents-column-date .process-documents-short-label {
       display: inline;
     }
-    .process-documents-size + .process-documents-compact-owner::before {
-      content: ' · ';
-    }
-    .process-documents-branch {
-      margin-inline-start: clamp(0px, 100cqi - 245px, 12px);
-    }
-    .process-documents-list-search .process-documents-row {
+    .process-documents-name:has(.process-documents-badge) {
       flex-wrap: wrap;
+      row-gap: 2px;
     }
-    .process-documents-file-location.ant-btn {
-      order: 1;
-      flex: 0 0 100%;
-      padding-block-end: 6px;
+    .process-documents-name:has(.process-documents-badge) .process-documents-name-text {
+      max-width: calc(100% - 44px);
     }
   }
-  @container (max-width: 375px) {
-    .process-documents-file-title {
-      display: grid;
-      gap: 2px;
-      justify-items: start;
-    }
-    .process-documents-name-text {
-      max-width: 100%;
-    }
-    .process-documents-folder-head.is-removing .process-documents-name {
+  @container (max-width: 519px) {
+    .process-documents-columns {
+      display: flex;
       flex-wrap: wrap;
+      justify-content: space-between;
+      column-gap: 6px;
     }
-    .process-documents-folder-head.is-removing .process-documents-name-text {
-      max-width: calc(100% - 48px);
+    .process-documents-column-person {
+      margin-inline-start: 0;
+    }
+    .process-documents-row {
+      grid-template-columns: 110px 64px minmax(0, 1fr) 28px;
+      padding-bottom: 6px;
+      --document-indent: min(calc(var(--documents-depth, 0) * 12px), 22cqi);
+    }
+    .process-documents-name {
+      grid-column: 1 / -2;
+      padding-block: 6px 2px;
+    }
+    .process-documents-row.is-removing .process-documents-name {
+      margin-inline-end: 60px;
+    }
+    .process-documents-meta {
+      grid-row: 2;
+    }
+    .process-documents-row > .process-documents-owner {
+      grid-column: 3 / -1;
+      padding-inline-end: 0;
+    }
+    .process-documents-file-location.ant-btn {
+      grid-row: 3;
+      padding: 3px 0 0;
+    }
+  }
+  @container (max-width: 310px) {
+    .process-documents-column-person > span:first-child {
+      display: none;
+    }
+    .process-documents-column-person .process-documents-short-label {
+      display: inline;
+    }
+    .process-documents-columns button,
+    .process-documents-meta {
+      font-size: 11px;
+    }
+    .process-documents-row {
+      grid-template-columns: 102px 52px minmax(0, 1fr) 28px;
     }
   }
 `;

@@ -58,7 +58,7 @@ describe.runIf(run)('события сетевых документов в Postg
       queryInterface: database.sequelize.getQueryInterface(),
     });
     await database.sequelize.query(`CREATE TABLE process_documents (
-      id bigint PRIMARY KEY, storage_key text, title text, file_size bigint, mime_type text, "updatedAt" timestamptz,
+      id bigint PRIMARY KEY, storage_key text, title text, file_size bigint, mime_type text, "updatedAt" timestamptz, "updatedById" bigint,
       company_id bigint, company_area text, folder_id bigint);
       CREATE TABLE process_document_folders (id bigint PRIMARY KEY, company_id bigint, company_area text, title text, parent_folder_id bigint)`);
     await migration.up();
@@ -133,6 +133,10 @@ describe.runIf(run)('события сетевых документов в Postg
         companyId: '10',
         storageKey: 'smb:102',
       });
+      const [restored] = await database.sequelize.query(
+        'SELECT "updatedById"::text AS editor FROM process_documents WHERE id = 102',
+      );
+      expect(restored).toEqual([{ editor: '7' }]);
       expect((await journal.history()).events.map((event) => event.kind)).toEqual(['restored', 'missingFolder']);
     } finally {
       await rm(root, { force: true, recursive: true });

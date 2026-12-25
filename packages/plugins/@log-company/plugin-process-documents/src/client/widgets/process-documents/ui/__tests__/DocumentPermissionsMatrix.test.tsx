@@ -9,7 +9,7 @@
 
 // @vitest-environment jsdom
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React, { useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { defaultDocumentSectionRights, type DocumentAccessRule } from '../../../../../contracts/processDocuments';
@@ -26,7 +26,7 @@ import {
 } from '../../model/permissionMatrix';
 
 const client = vi.hoisted(() => ({ list: vi.fn(), resource: vi.fn() }));
-vi.mock('@nocobase/client', () => ({ useAPIClient: () => client }));
+vi.mock('@nocobase/client', () => ({ css: () => '', useAPIClient: () => client }));
 const role = { name: 'manager', title: 'Менеджеры' };
 const employee = { id: '18', nickname: 'Анна', roles: [{ name: 'manager' }] };
 beforeEach(() => {
@@ -387,7 +387,7 @@ it.each(['общие', 'локальные'])(
     expect(screen.getByRole('checkbox', { name: 'По запросу · Просмотр' })).toBeDisabled();
     expect(screen.queryByText('Файлы в корне компании')).toBeNull();
     expect(screen.queryByText(/\d+ пап(ка|ки|ок)/)).toBeNull();
-    const root = company?.title ?? 'Все файлы всех компаний';
+    const root = 'Все папки';
     fireEvent.click(screen.getByRole('button', { name: root }));
     const parent = screen.getByRole('checkbox', { name: root + ' · Просмотр' });
     expect(parent).not.toBeChecked();
@@ -399,7 +399,10 @@ it.each(['общие', 'локальные'])(
     expect(child).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'По запросу · Скачивание' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'ВЭД' }));
-    expect(screen.getByRole('checkbox', { name: 'ВЭД · Просмотр' })).toBeChecked();
+    expect(screen.getByRole('combobox', { name: 'Процесс' })).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'Все папки · Просмотр' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Компании' }));
+    expect(screen.getByRole('checkbox', { name: 'По запросу · Просмотр' })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить правило' }));
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
@@ -441,10 +444,10 @@ it('переходит к единственной компании папки �
   );
   fireEvent.click(await screen.findByRole('button', { name: /Добавить правило/ }));
   await select('Кому', 'Менеджеры');
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Все файлы всех компаний · Просмотр' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Все папки · Просмотр' }));
   fireEvent.click(screen.getByRole('button', { name: 'Тест' }));
   expect(screen.getByRole('combobox', { name: 'Компания' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Альфа' })).toBeVisible();
+  expect(screen.getByText('Альфа', { selector: '.ant-select-selection-item' })).toBeVisible();
   const read = screen.getByRole('checkbox', { name: 'Тест · Просмотр' });
   expect(read).toBeChecked();
   fireEvent.click(read);
@@ -486,16 +489,15 @@ it('редактирует общее правило и ограничивает
   render(
     <DocumentSectionAccessDialog api={new ProcessDocumentsApi({ request })} onSaved={onSaved} onClose={vi.fn()} />,
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Изменить правило для ВЭД · Менеджеры' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'ВЭД · Удаление' }));
-  fireEvent.click(screen.getByRole('button', { name: /Ещё правило/ }));
-  await select('Кому', 'Менеджеры');
-  fireEvent.click(screen.getByRole('button', { name: 'Раскрыть ВЭД' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Раскрыть Поставки' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'ВЭД' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Изменить правило для Все папки · Менеджеры' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Все папки · Удаление' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Раскрыть Транспортные средства (ТС)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Раскрыть Таможенные декларации (ДТ)' }));
   fireEvent.click(screen.getByRole('button', { name: 'Бухгалтерия' }));
   const remove = screen.getByRole('checkbox', { name: 'Бухгалтерия · Удаление' });
   expect(remove).toBeChecked();
-  expect(screen.getAllByText('Унаследовано от «Поставки»').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Из «Таможенные декларации (ДТ)»').length).toBeGreaterThan(0);
   expect(screen.getByRole('checkbox', { name: 'Бухгалтерия · Переименование' })).toBeDisabled();
   fireEvent.click(remove);
   await select('Кому', 'Анна');
@@ -505,7 +507,12 @@ it('редактирует общее правило и ограничивает
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить правила' }));
   expect(await screen.findByText('Конфликт сохранения')).toBeVisible();
   expect(screen.getByRole('checkbox', { name: 'Бухгалтерия · Удаление' })).not.toBeChecked();
-  fireEvent.click(screen.getByRole('button', { name: 'Сохранить правила' }));
+  const retry = screen.getByRole('button', { name: 'Сохранить правила' });
+  await waitFor(() => {
+    expect(retry).toBeEnabled();
+    expect(retry).not.toHaveClass('ant-btn-loading');
+  });
+  fireEvent.click(retry);
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
   expect(request).toHaveBeenLastCalledWith({
     method: 'post',
@@ -594,25 +601,29 @@ it('сразу открывает сохранённые правила роли
   render(
     <DocumentSectionAccessDialog api={new ProcessDocumentsApi({ request })} onClose={vi.fn()} onSaved={vi.fn()} />,
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Изменить правило для ВЭД · Менеджеры' }));
-  const tab = (label: string) => screen.getByRole('button', { name: label + ' · Менеджеры' });
-  await waitFor(() => expect(tab('Контракты')).toBeVisible());
-  expect(tab('По запросу')).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Разрешительные документы · Менеджеры' })).toBeNull();
+  fireEvent.click(await screen.findByRole('button', { name: 'ВЭД' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Изменить правило для Все папки · Менеджеры' }));
+  const dot = (name: string) => within(screen.getByRole('button', { name })).queryByLabelText('Есть отдельное правило');
   const check = (name: string) => screen.getByRole('checkbox', { name });
-  expect(check('ВЭД · Скачивание')).toBeChecked();
-  fireEvent.click(check('ВЭД · Скачивание'));
-  expect(check('ВЭД · Загрузка')).toBeChecked();
-  fireEvent.click(tab('Контракты'));
+  expect(check('Все папки · Скачивание')).toBeChecked();
+  fireEvent.click(check('Все папки · Скачивание'));
+  expect(check('Все папки · Загрузка')).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Компании' }));
+  await waitFor(() => expect(dot('Контракты')).toBeVisible());
+  expect(dot('По запросу')).toBeVisible();
+  expect(dot('Разрешительные документы')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Контракты' }));
   expect(check('Контракты · Скачивание')).toBeChecked();
   fireEvent.click(check('Контракты · Загрузка'));
   expect(check('Контракты · Скачивание')).toBeChecked();
   await select('Кому', 'Анна');
-  expect(screen.queryByRole('button', { name: 'ВЭД · Менеджеры' })).toBeNull();
+  expect(dot('Контракты')).toBeNull();
   await select('Кому', 'Менеджеры');
-  fireEvent.click(screen.getByRole('button', { name: 'ВЭД · Менеджеры Изменено' }));
-  expect(check('ВЭД · Скачивание')).not.toBeChecked();
-  expect(tab('По запросу')).toBeVisible();
+  expect(check('Контракты · Загрузка')).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'ВЭД' }));
+  expect(check('Все папки · Скачивание')).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+  expect(screen.getByRole('button', { name: 'Изменить правило для Все папки · Менеджеры' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить правила' }));
   await waitFor(() =>
     expect(request).toHaveBeenLastCalledWith(
@@ -648,4 +659,61 @@ it('выдаёт новый просмотр без передачи файло�
   values.rules = togglePermission(values, [manager], 'write', true);
   values.rules = togglePermission(values, [manager], 'download', false);
   expect(values.rules[0].rights).toEqual({ read: true, write: true, download: false });
+});
+
+it('редактирует папки статусов в одной компании и возвращается к фильтру журнала из ВЭД', async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({
+      data: {
+        companies: [{ id: '1', title: 'Альфа' }],
+        sections: [
+          {
+            section: 'allFiles',
+            companyId: null,
+            rules: [{ kind: 'role', subject: 'manager', rights: { read: true, download: true } }],
+          },
+        ],
+        patterns: [],
+        folders: [],
+      },
+    })
+    .mockResolvedValue({ data: true });
+  render(
+    <DocumentSectionAccessDialog api={new ProcessDocumentsApi({ request })} onClose={vi.fn()} onSaved={vi.fn()} />,
+  );
+  await screen.findByRole('button', { name: 'Добавить правило' });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по правилам' }), { target: { value: 'менедж' } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Изменить правило для Все папки · Менеджеры' }));
+  await select('Компания', 'Альфа');
+  fireEvent.click(screen.getByRole('button', { name: 'Раскрыть Разрешительные документы' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Архив' }));
+  const read = screen.getByRole('checkbox', { name: 'Архив · Просмотр' });
+  expect(read).toBeChecked();
+  fireEvent.click(read);
+  fireEvent.click(screen.getByRole('button', { name: 'Раскрыть Контракты' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Недействующий' }));
+  expect(screen.getByRole('checkbox', { name: 'Недействующий · Скачивание' })).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'ВЭД' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Назад' }));
+  expect(screen.getByRole('textbox', { name: 'Поиск по правилам' })).toHaveValue('менедж');
+  expect(screen.getByRole('button', { name: 'Компании' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить правило' }));
+  await waitFor(() =>
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: {
+          changes: [
+            {
+              kind: 'section',
+              section: 'permitsArchive',
+              companyId: '1',
+              expectedRules: [],
+              rules: [{ kind: 'role', subject: 'manager', rights: { read: false } }],
+            },
+          ],
+        },
+      }),
+    ),
+  );
 });

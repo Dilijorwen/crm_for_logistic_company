@@ -14,6 +14,7 @@ import {
   catalogListPageSize,
   type CatalogCompanyVisibility,
   type CatalogListQuery,
+  type CatalogReaderQuery,
   type CatalogSectionRuleSet,
 } from '../../application/ReadCompanyFileCatalog';
 import { runCatalogFolders, runCatalogTitle } from '../../../contracts/catalogFolders';
@@ -22,9 +23,8 @@ import type { DocumentSection } from '../../../contracts/processDocuments';
 import { documentSectionRulesCollection } from '../../collections/processDocumentSectionRules';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import { readProcessRows } from './readProcessRows';
-import { catalogAttachment, catalogMetadata, openCatalogAttachment } from './catalogAttachment';
-
-const authorFields = ['createdBy.nickname', 'createdBy.username'];
+import { indexSectionRules, readVedTargets } from './NocoBaseDocumentSectionRules';
+import { catalogAttachment, catalogAuthorFields, catalogMetadata, openCatalogAttachment } from './catalogAttachment';
 
 function visibilityFilter(field: string, visibility?: CatalogCompanyVisibility): Filter {
   if (!visibility) return {};
@@ -35,49 +35,54 @@ function visibilityFilter(field: string, visibility?: CatalogCompanyVisibility):
 export class NocoBaseCompanyFileCatalog {
   constructor(
     private readonly database: Database,
-    private readonly storage: Pick<PluginFileManager, 'getFileStream'>,
+    private readonly storage: Pick<PluginFileManager, 'getFileStream'> | 'metadata',
   ) {}
 
   async sectionRules(sections: readonly DocumentSection[]): Promise<CatalogSectionRuleSet[]> {
+    const names = sections.includes('allFiles') ? [...sections, 'companyFiles', 'vedLegacy'] : sections;
     const rows = await this.database.getCollection(documentSectionRulesCollection).model.findAll({
-      where: { [Op.or]: sections.map((section) => ({ id: { [Op.like]: `${section}:%` } })) },
+      where: { [Op.or]: names.map((section) => ({ id: { [Op.like]: `${section}:%` } })) },
       attributes: ['id', 'rules'],
     });
-    return rows.flatMap((row) => {
-      const [name, id] = String(row.get('id')).split(':');
-      const section = sections.find((key) => key === name);
-      return section ? [{ section, companyId: id === 'all' ? null : id, rules: row.get('rules') }] : [];
-    });
+    return indexSectionRules(rows).sections;
   }
 
-  async list(query: CatalogListQuery, page: number, visibility?: CatalogCompanyVisibility) {
+  vedTargets() {
+    return readVedTargets(this.database);
+  }
+
+  async list(query: CatalogReaderQuery, page: number, visibility?: CatalogCompanyVisibility) {
     const limit = catalogListPageSize;
     const offset = (page - 1) * limit;
     if (query.kind === 'contractAttachments') {
-      return this.withContract(query.companyId, query.contractId, async (relation, transaction) => {
+      return this.withContract(query.companyId, query.contractId, async (relation, transaction, active) => {
+        const canDownload = query.checkAccess(active);
         const [files, total] = await relation.findAndCount({
           fields: ['id', 'title', 'extname', 'filename', 'size', 'createdAt', 'updatedAt'],
-          appends: authorFields,
+          appends: catalogAuthorFields(this.database, 'attachments'),
           sort: ['title', 'id'],
           limit,
           offset,
           transaction,
         });
-        return { rows: files.map((file: Model) => catalogAttachment(file, query.contractId)), total };
+        return {
+          rows: files.map((file: Model) => ({ ...catalogAttachment(file, query.contractId), canDownload })),
+          total,
+        };
       });
     }
     const { collection, label, filter } = this.ownerQuery(query, visibility);
     const withStatus = query.kind === 'companies' && this.database.getCollection(collection).getField('is_active');
     const [owners, total] = await this.database.getRepository(collection).findAndCount({
-      fields: ['id', label, 'createdAt', ...(withStatus ? ['is_active'] : [])],
+      fields: ['id', label, 'createdAt', 'updatedAt', ...(withStatus ? ['is_active'] : [])],
       appends: [
-        ...(this.database.getCollection(collection).getField('createdBy') ? authorFields : []),
+        ...catalogAuthorFields(this.database, collection),
         ...(query.kind === 'runs' ? ['vehicle.registration_number'] : []),
       ],
       sort: [label, 'id'],
       limit,
       offset,
-      filter,
+      filter: visibility?.ownerIds ? { ...filter, id: { $in: visibility.ownerIds } } : filter,
     });
     const rows: CatalogItem[] = owners.map((owner) => {
       const id = String(owner.get('id'));
@@ -150,10 +155,10 @@ export class NocoBaseCompanyFileCatalog {
     return readProcessRows(this.database);
   }
 
-  async runFolders(companyId: string) {
+  async runFolders(companyId: string, runIds?: string[]) {
     const runs = this.database.getRepository('transport_runs');
     const rows: Model[] = await runs.find({
-      filter: { 'shipments.company_id': companyId },
+      filter: { 'shipments.company_id': companyId, ...(runIds && { id: { $in: runIds } }) },
       fields: ['id', 'run_number'],
       appends: ['shipments.createdAt', 'vehicle.registration_number'],
       sort: ['id'],
@@ -161,8 +166,9 @@ export class NocoBaseCompanyFileCatalog {
     return runCatalogFolders(rows.map((run) => run.get({ plain: true })));
   }
 
-  async open(companyId: string, contractId: string, attachmentId: string) {
-    const file = await this.withContract(companyId, contractId, async (relation, transaction) => {
+  async open(companyId: string, contractId: string, attachmentId: string, checkAccess: (active: boolean) => void) {
+    const file = await this.withContract(companyId, contractId, async (relation, transaction, active) => {
+      checkAccess(active);
       const [match]: Model[] = await relation.find({ filter: { id: attachmentId }, limit: 1, transaction });
       if (!match) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Вложение не найдено.');
       return match;
@@ -173,14 +179,14 @@ export class NocoBaseCompanyFileCatalog {
   private withContract<T>(
     companyId: string,
     contractId: string,
-    read: (relation: MultipleRelationRepository, transaction: Transaction) => Promise<T>,
+    read: (relation: MultipleRelationRepository, transaction: Transaction, active: boolean) => Promise<T>,
   ) {
     // Membership in importers and membership in documents must describe the same version of the contract.
     return this.database.sequelize.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
       async (transaction) => {
         const owner = await this.database.getRepository('contracts').findOne({
-          fields: ['id'],
+          fields: ['id', 'is_active'],
           filter: { id: contractId, 'importers.id': companyId },
           transaction,
         });
@@ -188,6 +194,7 @@ export class NocoBaseCompanyFileCatalog {
         return read(
           this.database.getRepository<MultipleRelationRepository>('contracts.documents', contractId),
           transaction,
+          owner.get('is_active') === true,
         );
       },
     );

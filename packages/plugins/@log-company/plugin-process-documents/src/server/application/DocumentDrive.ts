@@ -22,7 +22,7 @@ import {
   type SectionPermissions,
 } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
-import { documentRecordId } from '../../contracts/processDocuments';
+import { contractStatusSection, documentRecordId } from '../../contracts/processDocuments';
 import { allowedActors, actorsByRole } from './documentRoleAccess';
 import type { DownloadProcessDocument } from './DownloadProcessDocument';
 import type { ListProcessDocuments, ListProcessDocumentsInput } from './ListProcessDocuments';
@@ -204,13 +204,17 @@ export class DocumentDrive {
     if (sections.contracts) {
       entries.push(
         folder({ type: 'contracts', company }, async () => ({
-          entries: [true, false].map((active) =>
-            folder({ type: 'contractStatus', company, active }, async (options) => ({
-              entries: (await this.all({ kind: 'contracts', companyId, active }, options)).map((contract) =>
-                folder({ type: 'contract', company, contract }, (options) => this.contract(company, contract, options)),
-              ),
-            })),
-          ),
+          entries: [true, false]
+            .filter((active) => sections[contractStatusSection(active)] !== false)
+            .map((active) =>
+              folder({ type: 'contractStatus', company, active }, async (options) => ({
+                entries: (await this.all({ kind: 'contracts', companyId, active }, options)).map((contract) =>
+                  folder({ type: 'contract', company, contract }, (options) =>
+                    this.contract(company, contract, options),
+                  ),
+                ),
+              })),
+            ),
         })),
       );
     }

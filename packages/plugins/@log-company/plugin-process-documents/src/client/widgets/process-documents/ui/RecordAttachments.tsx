@@ -9,6 +9,7 @@
 
 import { useAPIClient } from '@nocobase/client';
 import { Alert, Button, Modal, Select, Space, Spin, message } from 'antd';
+import { useDocumentSharing } from './useDocumentSharing';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   RecordAttachmentsApi,
@@ -110,7 +111,7 @@ function AttachmentFieldDocuments({
     setResult(undefined);
     async function load() {
       try {
-        const files = await api.load();
+        const files = await api.load({ includeAuthor: dataSourceKey === 'main' });
         const fieldAccess =
           !files.hidden &&
           !readOnly &&
@@ -161,6 +162,7 @@ function AttachmentFieldDocuments({
       ),
     [client, collection, recordId, name, dataSourceKey, api],
   );
+  const sharing = useDocumentSharing(target);
   const previewTarget = useMemo(() => preview && target(preview), [preview, target]);
 
   function downloadFile(file: RecordAttachment) {
@@ -214,6 +216,7 @@ function AttachmentFieldDocuments({
             downloadFolder: ({ title }) =>
               archive.open(['permit:' + recordId, ...[...directory, title].map((part) => 'name:' + part)]),
           }}
+          shareFile={sharing.action}
           previewFile={(file) => {
             if (!openDocumentTab(target(file))) setPreview(file);
           }}
@@ -226,6 +229,7 @@ function AttachmentFieldDocuments({
   }
   return (
     <DocumentBrowser title="Документы">
+      {sharing.dialog}
       {archive.dialog}
       {renderFolder([])}
       {deleting && (

@@ -29,6 +29,15 @@ const SHIPMENTS_COLLECTION = 'shipments';
 const FOLDERS_COLLECTION = 'process_document_folders';
 const DOCUMENTS_COLLECTION = 'process_documents';
 
+function selectWithAuthors(collection: typeof FOLDERS_COLLECTION | typeof DOCUMENTS_COLLECTION) {
+  return `select entry.*,
+                 coalesce(nullif(creator.nickname, ''), creator.username, '') as author,
+                 coalesce(nullif(editor.nickname, ''), editor.username, '') as "updatedByName"
+          from ${collection} entry
+          left join users creator on creator.id = entry."createdById"
+          left join users editor on editor.id = entry."updatedById"`;
+}
+
 function documentLockName(scope: DocumentScope): string {
   return `log-company:documents:${documentScopeLockKey(scope)}`;
 }
@@ -48,6 +57,7 @@ interface FolderRow {
   createdAt?: Date | string | null;
   updatedAt?: Date | string | null;
   author?: string | null;
+  updatedByName?: string | null;
 }
 
 interface DocumentRow {
@@ -69,6 +79,7 @@ interface DocumentRow {
   createdAt?: Date | string | null;
   updatedAt?: Date | string | null;
   author?: string | null;
+  updatedByName?: string | null;
 }
 
 export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepository {
@@ -158,8 +169,13 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     return rows.map((row) => this.mapFolder(row));
   }
 
-  async findFolderById(id: string, transaction?: TransactionContext): Promise<DocumentFolderRecord | null> {
-    const [rows] = (await this.plugin.db.sequelize.query(`select * from ${FOLDERS_COLLECTION} where id = :id limit 1`, {
+  async findFolderById(
+    id: string,
+    transaction?: TransactionContext,
+    withAuthors = false,
+  ): Promise<DocumentFolderRecord | null> {
+    const select = withAuthors ? selectWithAuthors(FOLDERS_COLLECTION) : `select * from ${FOLDERS_COLLECTION} entry`;
+    const [rows] = (await this.plugin.db.sequelize.query(`${select} where entry.id = :id limit 1`, {
       replacements: { id },
       transaction: this.asTransaction(transaction),
     })) as [FolderRow[], unknown];
@@ -181,12 +197,10 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
   ): Promise<DocumentFolderRecord[]> {
     const [rows] = (await this.plugin.db.sequelize.query(
       `
-        select f.*, coalesce(u.nickname, u.username, '') as author
-        from ${FOLDERS_COLLECTION} f
-        left join users u on u.id = f."createdById"
-        where ${this.scopePredicate(scope, 'f')}
-          and ((:parentFolderId is null and f.parent_folder_id is null) or f.parent_folder_id = :parentFolderId)
-        order by f.title asc, f.id asc
+        ${selectWithAuthors(FOLDERS_COLLECTION)}
+        where ${this.scopePredicate(scope, 'entry')}
+          and ((:parentFolderId is null and entry.parent_folder_id is null) or entry.parent_folder_id = :parentFolderId)
+        order by entry.title asc, entry.id asc
       `,
       {
         replacements: { ...this.scopeReplacements(scope), parentFolderId },
@@ -203,12 +217,10 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
   ): Promise<ProcessDocumentRecord[]> {
     const [rows] = (await this.plugin.db.sequelize.query(
       `
-        select d.*, coalesce(u.nickname, u.username, '') as author
-        from ${DOCUMENTS_COLLECTION} d
-        left join users u on u.id = d."createdById"
-        where ${this.scopePredicate(scope, 'd')}
-          and ((:folderId is null and d.folder_id is null) or d.folder_id = :folderId)
-        order by d.title asc, d.id asc
+        ${selectWithAuthors(DOCUMENTS_COLLECTION)}
+        where ${this.scopePredicate(scope, 'entry')}
+          and ((:folderId is null and entry.folder_id is null) or entry.folder_id = :folderId)
+        order by entry.title asc, entry.id asc
       `,
       { replacements: { ...this.scopeReplacements(scope), folderId }, transaction: this.asTransaction(transaction) },
     )) as [DocumentRow[], unknown];
@@ -409,16 +421,18 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
   async setFolderGrants(
     id: string,
     grants: FolderAccess | null,
+    actorId: string | null,
     expectedGrants?: FolderAccess | null,
     transaction?: TransactionContext,
   ): Promise<void> {
     const [rows] = await this.plugin.db.sequelize.query(
-      `update ${FOLDERS_COLLECTION} set access_grants = cast(:grants as jsonb), "updatedAt" = now()
+      `update ${FOLDERS_COLLECTION} set access_grants = cast(:grants as jsonb), "updatedAt" = now(), "updatedById" = :actorId
        where id = :id and (not :hasExpected or access_grants is not distinct from cast(:expected as jsonb))
        returning id`,
       {
         replacements: {
           id,
+          actorId,
           grants: grants === null ? null : JSON.stringify(grants),
           hasExpected: expectedGrants !== undefined,
           expected: expectedGrants == null ? null : JSON.stringify(expectedGrants),
@@ -441,12 +455,13 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     kind: 'folder' | 'file',
     id: string,
     title: string,
+    actorId: string | null,
     transaction: TransactionContext,
   ): Promise<void> {
     const collection = kind === 'folder' ? FOLDERS_COLLECTION : DOCUMENTS_COLLECTION;
     const [rows] = await this.plugin.db.sequelize.query(
-      `update ${collection} set title = :title, "updatedAt" = now() where id = :id returning id`,
-      { replacements: { id, title }, transaction: this.asTransaction(transaction) },
+      `update ${collection} set title = :title, "updatedAt" = CURRENT_TIMESTAMP, "updatedById" = :actorId where id = :id returning id`,
+      { replacements: { id, title, actorId }, transaction: this.asTransaction(transaction) },
     );
     if (!rows.length) {
       throw new ProcessDocumentsError(
@@ -475,12 +490,14 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     id: string,
     metadata: SharedDocumentMetadata,
     transaction: TransactionContext,
+    actorId?: string | null,
   ): Promise<void> {
     const [rows] = await this.plugin.db.sequelize.query(
       `update ${DOCUMENTS_COLLECTION}
        set title = :title, file_size = :fileSize, mime_type = :mimeType, "updatedAt" = :updatedAt
+       ${actorId === undefined ? '' : ', "updatedById" = :actorId'}
        where id = :id returning id`,
-      { replacements: { id, ...metadata }, transaction: this.asTransaction(transaction) },
+      { replacements: { id, ...metadata, actorId: actorId ?? null }, transaction: this.asTransaction(transaction) },
     );
     if (!rows.length) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ больше не существует.');
   }
@@ -545,15 +562,20 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     });
   }
 
-  async attachDraftToShipment(draftToken: string, shipmentId: string, transaction?: TransactionContext): Promise<void> {
+  async attachDraftToShipment(
+    draftToken: string,
+    shipmentId: string,
+    transaction?: TransactionContext,
+    actorId: string | null = null,
+  ): Promise<void> {
     const queryOptions = {
-      replacements: { shipmentId, draftToken },
+      replacements: { shipmentId, draftToken, actorId },
       transaction: this.asTransaction(transaction),
     };
     await this.plugin.db.sequelize.query(
       `
         update ${FOLDERS_COLLECTION}
-        set shipment_id = :shipmentId, draft_token = null, "updatedAt" = now()
+        set shipment_id = :shipmentId, draft_token = null, "updatedAt" = now(), "updatedById" = :actorId
         where shipment_id is null and draft_token = :draftToken
       `,
       queryOptions,
@@ -561,7 +583,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     await this.plugin.db.sequelize.query(
       `
         update ${DOCUMENTS_COLLECTION}
-        set shipment_id = :shipmentId, draft_token = null, "updatedAt" = now()
+        set shipment_id = :shipmentId, draft_token = null, "updatedAt" = now(), "updatedById" = :actorId
         where shipment_id is null and draft_token = :draftToken
       `,
       queryOptions,
@@ -610,6 +632,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       author: row.author || '',
+      updatedByName: row.updatedByName || '',
     };
   }
 
@@ -634,6 +657,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       author: row.author || '',
+      updatedByName: row.updatedByName || '',
     };
   }
 }

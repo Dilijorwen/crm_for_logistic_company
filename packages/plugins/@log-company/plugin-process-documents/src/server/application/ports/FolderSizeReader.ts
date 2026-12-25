@@ -9,6 +9,7 @@
 
 import type { FolderAccess } from '../../../contracts/processDocuments';
 import type { DocumentScope } from '../../domain/documents/DocumentScope';
+import type { PermitSection } from '../ReadPermitCatalog';
 
 export type SizeGroup =
   | { mode: 'run' | 'shipment' | 'cargo'; ids: string[] }
@@ -30,5 +31,5 @@ export interface FolderSizeReader {
   attachments(
     companyId: string,
     collection: 'contracts' | 'permit_documents',
-  ): Promise<{ id: string; active: boolean; bytes: number }[]>;
+  ): Promise<{ id: string; active: boolean; bytes: number; permitSection?: PermitSection }[]>;
 }

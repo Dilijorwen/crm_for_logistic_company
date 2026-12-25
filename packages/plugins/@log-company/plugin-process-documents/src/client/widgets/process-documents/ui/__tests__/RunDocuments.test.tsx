@@ -14,6 +14,7 @@ import type { DocumentRequestScope } from '../../../../entities/process-document
 import { RunDocuments } from '../RunDocuments';
 
 vi.mock('@nocobase/client', () => ({
+  Plugin: class {},
   useAPIClient: () => ({ resource: () => ({ list: async () => ({ data: { data: [], meta: { count: 0 } } }) }) }),
 }));
 vi.mock('../ScopedDocuments', () => ({

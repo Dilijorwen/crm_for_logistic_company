@@ -29,6 +29,6 @@ export class SetDocumentFolderAccess {
     }
     const folder = await this.scopes.requireFolderById(folderId);
     await this.scopes.resolveForFolder(folder, null, 'read', actor);
-    await this.repository.setFolderGrants(folderId, grants, expectedGrants);
+    await this.repository.setFolderGrants(folderId, grants, actor.userId, expectedGrants);
   }
 }

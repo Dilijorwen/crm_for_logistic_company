@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { useDocumentSharing } from './useDocumentSharing';
 import React, { useEffect, useState } from 'react';
 import { useAPIClient } from '@nocobase/client';
 import { Alert, Button, Input, Space, Typography } from 'antd';
@@ -147,6 +148,7 @@ function SearchResults({ companies, api, catalog, request, isVirtual, openFolder
     if (file.target.kind !== 'folder') await downloadWithFeedback(target(file));
   }
 
+  const sharing = useDocumentSharing(target);
   const folders = results.filter((file) => file.target.kind === 'folder');
   const byId = new Map(folders.map((file) => [file.id, file]));
   return (
@@ -169,6 +171,7 @@ function SearchResults({ companies, api, catalog, request, isVirtual, openFolder
           }
         />
       )}
+      {sharing.dialog}
       {companies ? (
         <CompanySearchResults
           companies={companies}
@@ -178,6 +181,7 @@ function SearchResults({ companies, api, catalog, request, isVirtual, openFolder
           incomplete={!!next || !!error}
           openFolder={openFolder}
           openArchive={openArchive}
+          shareFile={sharing.action}
           previewFile={previewFile}
           downloadFile={downloadFile}
         />
@@ -205,6 +209,7 @@ function SearchResults({ companies, api, catalog, request, isVirtual, openFolder
               fileKey={(file) => `${file.target.kind}:${file.id}`}
               loading={loading}
               emptyDescription={next ? 'В этой части выдачи нет доступных файлов' : 'Файлы не найдены'}
+              shareFile={sharing.action}
               previewFile={previewFile}
               downloadFile={downloadFile}
               fileLocations={{

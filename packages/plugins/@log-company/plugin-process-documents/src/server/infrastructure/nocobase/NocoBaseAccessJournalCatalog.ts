@@ -13,6 +13,7 @@ import { runCatalogTitle } from '../../../contracts/catalogFolders';
 import { contractAreaId, documentRecordId, isCompanyDocumentArea } from '../../../contracts/processDocuments';
 import type { AccessJournalCatalog, JournalFolder } from '../../application/ReadDocumentAccessJournal';
 import { folderPatternOwner } from '../../domain/documents/FolderPattern';
+import { readProcessRows } from './readProcessRows';
 
 type Origin = Pick<JournalFolder, 'owner' | 'ownerId'> & { companyId?: string };
 
@@ -53,7 +54,7 @@ const relations = {
     appends: ['shipments.company_id', 'vehicle.registration_number'],
   },
   shipment: { collection: 'shipments', fields: ['id', 'shipment_number', 'company_id'], appends: [] },
-  contract: { collection: 'contracts', fields: ['id', 'name'], appends: ['importers.id'] },
+  contract: { collection: 'contracts', fields: ['id', 'name', 'is_active'], appends: ['importers.id'] },
   cargo: { collection: 'cargo_orders', fields: ['id'], appends: ['shipment.company_id'] },
 };
 
@@ -61,7 +62,11 @@ function describe({ owner, ownerId, companyId }: Origin, record?: Record<string,
   if (companyId) {
     if (owner !== 'contract') return { ownerTitle: '', companyIds: [companyId] };
     if (!record || !relatedIds(record.importers, 'id').includes(companyId)) return;
-    return { ownerTitle: 'Контракт №' + (record.name ?? ownerId), companyIds: [companyId] };
+    return {
+      ownerTitle: 'Контракт №' + (record.name ?? ownerId),
+      companyIds: [companyId],
+      contractActive: record.is_active === true,
+    };
   }
   if (!record) return;
   if (owner === 'run') {
@@ -78,6 +83,10 @@ function describe({ owner, ownerId, companyId }: Origin, record?: Record<string,
 
 export class NocoBaseAccessJournalCatalog implements AccessJournalCatalog {
   constructor(private readonly plugin: Plugin) {}
+
+  processRows() {
+    return readProcessRows(this.plugin.db, {});
+  }
 
   async companies() {
     const rows: Model[] = await this.plugin.db.getRepository('our_companies').find({

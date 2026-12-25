@@ -50,6 +50,7 @@ function setup() {
     allFiles: false,
     company: true,
     contracts: true,
+    contractsActive: true,
     permits: true,
     ved: true,
     corporate: true,
@@ -211,6 +212,14 @@ describe('Содержимое архива файлового менеджер�
     await expect(read([company, 'contracts:10', 'contractStatus:false', 'contract:40'])).rejects.toMatchObject({
       code: 'FOLDER_NOT_FOUND',
     });
+  });
+
+  it('скрывает запрещённый статус и его файлы при обходе архива и обращении по пути', async () => {
+    const { read, sections, openContract } = setup();
+    sections.contractsActive = false;
+    await expect(read(contract.slice(0, 2))).resolves.toMatchObject({ children: [{ children: [] }] });
+    await expect(read(contract)).rejects.toMatchObject({ code: 'FOLDER_NOT_FOUND' });
+    expect(openContract).not.toHaveBeenCalled();
   });
 
   it('архивирует ДТ внутри ТС, отдельно от компании, и повторно проверяет доступ', async () => {

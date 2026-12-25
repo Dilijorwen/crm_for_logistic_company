@@ -13,6 +13,7 @@ import {
   type DocumentAccessChange,
   type DocumentAccessRule,
   type DocumentSection,
+  type VedRuleTarget,
 } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { documentScopeLockKey, type DocumentScope } from '../domain/documents/DocumentScope';
@@ -21,6 +22,12 @@ import type { DocumentScopeService } from './DocumentScopeService';
 import type { DocumentActor, ProcessDocumentsRepository, TransactionContext } from './ports/ProcessDocumentsRepository';
 
 interface DocumentRulesWriter {
+  saveVed?(
+    target: VedRuleTarget,
+    rules: DocumentAccessRule[],
+    expected: DocumentAccessRule[],
+    transaction: TransactionContext,
+  ): Promise<void>;
   saveSection(
     section: DocumentSection,
     companyId: string | null,
@@ -39,6 +46,8 @@ interface DocumentRulesWriter {
 // One order for all requests, independent of the order in which the user edited the table.
 function changeKey(change: DocumentAccessChange): string {
   switch (change.kind) {
+    case 'ved':
+      return `0:ved:${change.target}`;
     case 'section':
       return `0:section:${change.section}:${change.companyId ?? 'all'}`;
     case 'pattern':
@@ -76,7 +85,7 @@ export class SaveDocumentAccessChanges {
     const folders = new Map<string, DocumentScope>();
     const owners = new Map<string, DocumentScope>();
     for (const change of changes) {
-      if (change.kind === 'section') continue;
+      if (change.kind === 'section' || change.kind === 'ved') continue;
       if (change.kind === 'pattern' && change.folderId === undefined) {
         if (!standardFolderPatterns.some(({ owner, path }) => documentPatternKey(owner, path) === change.key)) {
           throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите существующую папку для этого правила.');
@@ -93,6 +102,12 @@ export class SaveDocumentAccessChanges {
     await this.repository.withTransaction(async (transaction) => {
       for (const scope of inLockOrder(owners)) await this.repository.lockDocumentScope(scope, transaction);
       for (const change of inLockOrder(ordered)) {
+        if (change.kind === 'ved') {
+          if (!this.rules.saveVed)
+            throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Настройка доступа недоступна.');
+          await this.rules.saveVed(change.target, change.rules, change.expectedRules, transaction);
+          continue;
+        }
         if (change.kind === 'section') {
           const companyId = change.companyId == null ? null : String(change.companyId);
           if (companyId) await this.assertCompany(companyId, actor, transaction);
@@ -110,7 +125,7 @@ export class SaveDocumentAccessChanges {
           await this.scopes.requireFolder(id, scope, transaction);
           if (!this.repository.setFolderGrants)
             throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Настройка доступа недоступна.');
-          await this.repository.setFolderGrants(id, change.grants, change.expectedGrants, transaction);
+          await this.repository.setFolderGrants(id, change.grants, actor.userId, change.expectedGrants, transaction);
           continue;
         }
         const path = (await this.scopes.getBreadcrumbs(id, scope, transaction)).map(({ title }) => title);

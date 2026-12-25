@@ -23,12 +23,13 @@ import {
   type CatalogNode,
   type CatalogSearchHit,
 } from '../../../../contracts/documentCatalog';
-import { DocumentFileIcon } from './DocumentTreeRow';
+import { FileIcon } from '@log-company/plugin-communication-ui/client';
 import { formatSize } from '../model/uploadSelection';
 import {
   CompanyDownloadButton,
   DocumentActionsButton,
   companyActionsMenu,
+  shareAction,
   downloadAction,
 } from './DocumentActionsButton';
 
@@ -148,6 +149,7 @@ export function CompanySearchResults({
   incomplete,
   openFolder,
   openArchive,
+  shareFile,
   previewFile,
   downloadFile,
 }: {
@@ -158,6 +160,7 @@ export function CompanySearchResults({
   incomplete: boolean;
   openFolder: (file: CatalogSearchHit) => void;
   openArchive?: (path: string[]) => void;
+  shareFile?: (file: CatalogSearchHit) => (() => void) | undefined;
   previewFile: (file: CatalogSearchHit) => void;
   downloadFile: (file: CatalogSearchHit) => void;
 }) {
@@ -177,6 +180,7 @@ export function CompanySearchResults({
     const download = folder
       ? openArchive && (() => openArchive(archiveHitPath(file)))
       : file.canDownload !== false && (() => downloadFile(file));
+    const share = !folder && shareFile?.(file);
     const menu: MenuProps = {
       items: [
         {
@@ -185,6 +189,7 @@ export function CompanySearchResults({
           icon: <FolderOpenOutlined aria-hidden="true" />,
           onClick: () => openFolder(file),
         },
+        ...(share ? [shareAction(share)] : []),
         ...(download ? [downloadAction(download)] : []),
       ],
     };
@@ -206,7 +211,7 @@ export function CompanySearchResults({
                 ) : folder ? (
                   <FolderOutlined aria-hidden="true" />
                 ) : (
-                  <DocumentFileIcon title={file.title} />
+                  <FileIcon className="process-documents-icon" title={file.title} />
                 )
               }
               onClick={() => previewFile(file)}

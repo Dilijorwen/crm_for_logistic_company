@@ -166,6 +166,7 @@ export class DocumentIntegrity {
           id,
           { title: current.title, updatedAt: restored.updatedAt, mimeType: restored.mimeType, fileSize: restored.size },
           tx,
+          actor.userId,
         );
       } else {
         // Never call remove here. A file returned by an external client must survive a stale request.

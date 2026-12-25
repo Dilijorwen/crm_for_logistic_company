@@ -148,6 +148,7 @@ export class UploadProcessDocuments {
           updatedAt: new Date(),
         },
         tx,
+        actor.userId,
       );
     });
   }

@@ -9,6 +9,7 @@
 
 import type { APIClient } from '@nocobase/client';
 import { catalogIdentifier } from './catalogFolders';
+import { contractStatusSections } from '../../../../contracts/processDocuments';
 import { recordDocuments } from './RecordAttachmentsApi';
 
 export { catalogIdentifier };
@@ -36,11 +37,19 @@ function catalogResponse(data: unknown): Record<string, unknown> {
   return record(record(data).data ?? data);
 }
 
+function validMetadata({ createdAt, updatedAt, author, updatedByName }: Record<string, unknown>) {
+  return [createdAt, updatedAt, author, updatedByName].every(
+    (value) => value === undefined || typeof value === 'string',
+  );
+}
+
 function isCatalogFolder(value: unknown): value is CatalogFolder {
-  const { id, title, children, items, cards, attachments } = record(value);
+  const folder = record(value);
+  const { id, title, children, items, cards, attachments } = folder;
   return (
     typeof id === 'string' &&
     typeof title === 'string' &&
+    validMetadata(folder) &&
     (children === undefined || (Array.isArray(children) && children.every(isCatalogFolder))) &&
     (items === undefined ||
       (Array.isArray(items) &&
@@ -55,18 +64,26 @@ function isCatalogFolder(value: unknown): value is CatalogFolder {
 }
 
 function isCatalogFile(value: unknown): value is CatalogItem {
-  const { id, title, createdAt, file_size, canDownload, author, isActive, visibleSections } = record(value);
+  const file = record(value);
+  const { id, title, file_size, canDownload, isActive, visibleSections } = file;
   return (
+    (file.hiddenContractStatuses === undefined ||
+      (Array.isArray(file.hiddenContractStatuses) &&
+        file.hiddenContractStatuses.every((value) => contractStatusSections.includes(value)))) &&
     catalogIdentifier(id) !== undefined &&
     typeof title === 'string' &&
     (isActive === undefined || typeof isActive === 'boolean') &&
     (visibleSections === undefined ||
       (Array.isArray(visibleSections) && visibleSections.every((key) => typeof key === 'string'))) &&
-    (createdAt === undefined || typeof createdAt === 'string') &&
+    validMetadata(file) &&
     (canDownload === undefined || typeof canDownload === 'boolean') &&
-    (file_size === undefined || typeof file_size === 'number') &&
-    (author === undefined || typeof author === 'string')
+    (file_size === undefined || typeof file_size === 'number')
   );
+}
+
+function permitAttachment(item: CatalogItem, attachmentOwnerId: CatalogId): CatalogItem {
+  const { id, title, createdAt, updatedAt, file_size, canDownload, author, updatedByName } = item;
+  return { id, title, createdAt, updatedAt, file_size, canDownload, author, updatedByName, attachmentOwnerId };
 }
 
 export class DocumentsCatalogApi {
@@ -107,15 +124,7 @@ export class DocumentsCatalogApi {
     if (query.kind === 'attachments') {
       const result = await recordDocuments(this.api, 'permit_documents', query.permitId).load({ includeAuthor: true });
       if (result.hidden) throw new Error('Нет доступа к вложениям разрешительного документа.');
-      const rows = result.files.map(({ id, title, createdAt, file_size, canDownload, author }) => ({
-        id,
-        title,
-        createdAt,
-        file_size,
-        canDownload,
-        author,
-        attachmentOwnerId: query.permitId,
-      }));
+      const rows = result.files.map((file) => permitAttachment(file, query.permitId));
       return {
         rows: rows.slice((page - 1) * catalogPageSize, page * catalogPageSize),
         total: rows.length,
@@ -159,17 +168,9 @@ export class DocumentsCatalogApi {
         if (!Array.isArray(items) || !items.every(isCatalogFile))
           throw new Error('Сервер вернул некорректный список файлов.');
         hasReadablePermit = true;
-        for (const { id, title, createdAt, file_size, canDownload, author } of items) {
-          if (!files.has(String(id)))
-            files.set(String(id), {
-              id,
-              title,
-              createdAt,
-              file_size,
-              canDownload,
-              author,
-              attachmentOwnerId: permitId,
-            });
+        for (const item of items) {
+          const id = String(item.id);
+          if (!files.has(id)) files.set(id, permitAttachment(item, permitId));
         }
       } catch (error) {
         failed = true;

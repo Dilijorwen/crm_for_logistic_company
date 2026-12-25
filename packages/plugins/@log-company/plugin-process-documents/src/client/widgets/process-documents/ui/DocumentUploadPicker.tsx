@@ -7,7 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { FileOutlined, FolderOutlined, UploadOutlined } from '@ant-design/icons';
+import { FileIcon, FileInput } from '@log-company/plugin-communication-ui/client';
+import { FolderOutlined, UploadOutlined } from '@ant-design/icons';
 import { Alert, Button, Flex, Modal, Spin, Tree, Typography, message } from 'antd';
 import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { getDocumentErrorText } from '../../../entities/process-document';
@@ -82,18 +83,14 @@ export const DocumentUploadPicker = forwardRef<UploadPicker>(function DocumentUp
     drop: (target, transfer) => prepare(target, () => readDroppedDocuments(transfer)),
   }));
 
-  function picked(event: React.ChangeEvent<HTMLInputElement>) {
+  function picked(selection: File[], directory = false) {
     const target = selected.current;
     selected.current = undefined;
-    const files = Array.from(event.currentTarget.files ?? [], (file) => ({
+    const files = selection.map((file) => ({
       file,
       name: file.webkitRelativePath || file.name,
     }));
-    event.currentTarget.value = '';
-    if (
-      event.currentTarget === folderInput.current &&
-      (!files.length || files.some(({ file }) => !file.webkitRelativePath))
-    ) {
+    if (directory && (!files.length || files.some(({ file }) => !file.webkitRelativePath))) {
       message.warning('Браузер не передал структуру папки. Перетащите папку в список документов.');
       return;
     }
@@ -114,8 +111,8 @@ export const DocumentUploadPicker = forwardRef<UploadPicker>(function DocumentUp
 
   return (
     <>
-      <input type="file" ref={fileInput} hidden multiple onChange={picked} />
-      <input type="file" ref={folderInput} {...{ webkitdirectory: '' }} hidden multiple onChange={picked} />
+      <FileInput ref={fileInput} onSelect={picked} />
+      <FileInput ref={folderInput} directory onSelect={(files) => picked(files, true)} />
       {reading && !review && <Spin fullscreen delay={200} tip="Читаем папку…" />}
       {review && (
         <Modal
@@ -169,7 +166,7 @@ export const DocumentUploadPicker = forwardRef<UploadPicker>(function DocumentUp
               height={300}
               titleRender={(node) => (
                 <Flex gap="small" align="center">
-                  {node.children ? <FolderOutlined aria-hidden="true" /> : <FileOutlined aria-hidden="true" />}
+                  {node.children ? <FolderOutlined aria-hidden="true" /> : <FileIcon title={node.title} />}
                   <Typography.Text strong={!!node.children} ellipsis={{ tooltip: node.title }}>
                     {node.title}
                   </Typography.Text>

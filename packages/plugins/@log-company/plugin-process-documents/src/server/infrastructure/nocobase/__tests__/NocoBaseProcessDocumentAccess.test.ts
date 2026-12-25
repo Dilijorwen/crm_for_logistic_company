@@ -22,7 +22,11 @@ function fixture() {
     }),
   );
   const plugin = {
-    db: { getRepository: (name: string) => ({ findOne: name === 'our_companies' ? findCompany : findRun }) },
+    db: {
+      getCollection: (name: string) =>
+        name === 'permit_documents' ? { getField: (key: string) => key === 'workspace_section' } : undefined,
+      getRepository: (name: string) => ({ findOne: name === 'our_companies' ? findCompany : findRun }),
+    },
   } as unknown as Plugin;
   const can = vi.fn(({ action }: { resource: string; action: string }) => (action === 'get' ? {} : null));
   const actor = { userId: '7', isRoot: false, authorizationContext: { can } };
@@ -55,16 +59,70 @@ it('различает разрешённые колонки и вложенны
   await expect(access.permissionFilter('contracts', 'list', actor, 'documents')).resolves.toEqual({});
 });
 
+function contractPlugin(importers = ['10']) {
+  const contract = { is_active: true, importers: importers.map((id) => ({ id })) };
+  const plugin = {
+    db: {
+      getRepository: (name: string) => ({
+        findOne: async () => (name === 'contracts' ? { get: () => contract } : { id: '10' }),
+      }),
+    },
+  } as unknown as Plugin;
+  return { plugin, contract };
+}
+
+it('проверяет статус договора и одну роль для всех компаний, вложений и допсоглашений', async () => {
+  const { plugin, contract } = contractPlugin(['10', '11']);
+  const role = {
+    kind: 'role' as const,
+    subject: 'manager',
+    rights: { read: true, write: true, download: true, rename: true, delete: true },
+  };
+  const sections = new DocumentSectionAccess({
+    read: async (section, company) => {
+      if (section === 'contracts' && !company) return [role];
+      if (section === 'contractsActive' && company === '10') return [{ ...role, rights: { read: false } }];
+      if (section === 'contractsActive' && company === '11') return [{ ...role, subject: 'assistant' }];
+      return [];
+    },
+    save: vi.fn(),
+  });
+  const actor = {
+    userId: '7',
+    isRoot: false,
+    roles: ['manager', 'assistant'],
+    authorizationContext: { can: () => ({}) },
+  };
+  const access = new NocoBaseProcessDocumentAccess(plugin, sections);
+  const scope = { mode: 'company', companyId: '10', companyArea: 'contract:40' } as const;
+  await expect(access.attachmentPermissions('contracts', '40', actor)).resolves.toEqual({
+    canRead: false,
+    canWrite: false,
+    canDownload: false,
+    canDelete: false,
+  });
+  for (const operation of ['read', 'write', 'rename', 'delete', 'download'] as const) {
+    await expect(access.assertCompanyAccess(scope, operation, actor)).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_DENIED',
+    });
+    await expect(access.assertAttachmentSection('contracts', '40', operation, actor)).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_DENIED',
+    });
+  }
+  await expect(access.assertCompanyAccess({ ...scope, companyId: '11' }, 'download', actor)).resolves.toBeUndefined();
+  contract.is_active = false;
+  await expect(access.assertCompanyAccess(scope, 'write', actor)).resolves.toBeUndefined();
+  await expect(access.attachmentPermissions('contracts', '40', actor)).resolves.toEqual({
+    canRead: true,
+    canWrite: true,
+    canDownload: true,
+    canDelete: true,
+  });
+});
+
 describe('Access to shared run documents', () => {
   it('проверяет связь контракта с компанией перед доступом к дополнительным соглашениям', async () => {
-    const plugin = {
-      db: {
-        getRepository: (name: string) =>
-          name === 'contracts.importers'
-            ? { find: async () => [{ get: () => '10' }] }
-            : { findOne: async () => ({ id: '10' }) },
-      },
-    } as unknown as Plugin;
+    const { plugin } = contractPlugin();
     const sections = new DocumentSectionAccess({
       read: async (section) =>
         section === 'contracts'
@@ -90,14 +148,7 @@ describe('Access to shared run documents', () => {
     });
   });
   it('выдаёт доступ к файлам компании и соглашениям без доступа к карточкам', async () => {
-    const plugin = {
-      db: {
-        getRepository: (name: string) =>
-          name === 'contracts.importers'
-            ? { find: async () => [{ get: () => '10' }] }
-            : { findOne: async () => ({ id: '10' }) },
-      },
-    } as unknown as Plugin;
+    const { plugin } = contractPlugin();
     const sections = new DocumentSectionAccess({
       read: async (_section, company) =>
         company === '10' ? [{ kind: 'role', subject: 'manager', rights: { read: true, rename: true } }] : [],

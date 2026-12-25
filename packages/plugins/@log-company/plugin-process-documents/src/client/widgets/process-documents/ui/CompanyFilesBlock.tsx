@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { useDocumentSharing } from './useDocumentSharing';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAPIClient } from '@nocobase/client';
 import { useDocumentAccess } from '../model/useDocumentAccess';
@@ -133,8 +134,14 @@ function Contents({
       return (
         <CatalogRows
           rows={[
-            { id: 'active', title: 'Действующий', author: 'Система' },
-            { id: 'inactive', title: 'Недействующий', author: 'Система' },
+            ...(permissions?.sections.contractsActive === false ||
+            node.company.hiddenContractStatuses?.includes('contractsActive')
+              ? []
+              : [{ id: 'active', title: 'Действующий', author: 'Система' }]),
+            ...(permissions?.sections.contractsInactive === false ||
+            node.company.hiddenContractStatuses?.includes('contractsInactive')
+              ? []
+              : [{ id: 'inactive', title: 'Недействующий', author: 'Система' }]),
           ]}
           {...actions.rows(({ id }) => ({ type: 'contractStatus', company: node.company, active: id === 'active' }))}
         />
@@ -169,7 +176,7 @@ function Contents({
     case 'ved':
       return <ProcessYears api={api} renderBranch={renderBranch} />;
     case 'processGroup': {
-      const nodes: CatalogNode[] = [
+      const nodes = [
         ...(node.folder.children ?? []).map((folder) => ({ type: 'processGroup' as const, folder })),
         ...(node.folder.items ?? []).map((run) => ({ type: 'run' as const, run })),
         ...(node.folder.cards ?? []).map((shipment) => ({ type: 'shipment' as const, shipment })),
@@ -178,7 +185,10 @@ function Contents({
       const members = node.folder.items || node.folder.cards;
       return (
         <CatalogRows
-          rows={nodes.map((child) => ({ id: catalogNodeKey(child), title: title(child), author: 'Система' }))}
+          rows={nodes.map((child) => {
+            const item = child.type === 'run' ? child.run : child.type === 'shipment' ? child.shipment : child.folder;
+            return { ...item, id: catalogNodeKey(child) };
+          })}
           editAccess={
             members && editOwner
               ? ({ id }) => {
@@ -210,8 +220,9 @@ function Contents({
             runId={node.run.id}
             readOnly
             extraFolders={node.run.cards?.map((shipment) => ({
+              ...shipment,
               id: 'shipment:' + shipment.id,
-              title: shipment.title,
+              author: 'Система',
               editAccess: editOwner && (() => editOwner({ shipmentId: shipment.id }, shipment.title)),
               ...actions.folder({ type: 'shipment', shipment }),
             }))}
@@ -262,7 +273,7 @@ function Contents({
       }
       return (
         <CatalogRows
-          rows={(node.folder.children ?? []).map(({ id, title }) => ({ id, title, author: 'Система' }))}
+          rows={node.folder.children ?? []}
           {...actions.rows(({ id }) => {
             const folder = node.folder.children?.find((item) => item.id === id);
             return folder && { ...node, folder };
@@ -359,7 +370,7 @@ function ProcessYears({ api, renderBranch }: { api: DocumentsCatalogApi; renderB
   if (!folders || status) return status;
   return (
     <CatalogRows
-      rows={folders.map(({ id, title }) => ({ id, title, author: 'Система' }))}
+      rows={folders}
       {...actions.rows(({ id }) => {
         const folder = folders.find((item) => item.id === id);
         return folder && { type: 'processGroup', folder };
@@ -401,7 +412,7 @@ function StandardFolders({
     );
   }
   if (status) return status;
-  const rows = (folders ?? []).map((folder) => ({ id: folder.id, title: folder.title, author: 'Система' }));
+  const rows: CatalogItem[] = [...(folders ?? [])];
   rows.push({ id: 'unassigned', title: 'Карточки ДТ без ТС', author: 'Система' });
   return (
     <CatalogRows
@@ -491,9 +502,12 @@ function CatalogAttachments({
       recordId: file.attachmentOwnerId,
     });
   }
+  const sharing = useDocumentSharing(target);
   return (
     <>
+      {sharing.dialog}
       <DocumentsCatalogList
+        shareFile={sharing.action}
         fileList
         extraFolders={extraFolders}
         api={api}

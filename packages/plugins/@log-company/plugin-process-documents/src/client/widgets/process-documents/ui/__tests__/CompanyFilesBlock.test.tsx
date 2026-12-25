@@ -19,7 +19,7 @@ import { catalogAttachmentsChanged } from '../../model/formDocumentDraft';
 const client = vi.hoisted(() => ({
   request: vi.fn(),
   auth: { role: 'operator' },
-  app: { eventBus: new EventTarget() },
+  app: { eventBus: new EventTarget(), getComponent: vi.fn() },
 }));
 const archiveResponse = {
   data: {
@@ -45,7 +45,7 @@ async function checkArchiveDialog(path: string[]) {
   fireEvent.click(dialog.getByRole('button', { name: 'Отмена' }));
 }
 
-vi.mock('@nocobase/client', () => ({ useAPIClient: () => client, css: () => '' }));
+vi.mock('@nocobase/client', () => ({ Plugin: class {}, useAPIClient: () => client, css: () => '' }));
 
 const empty = {
   files: [],
@@ -55,6 +55,7 @@ const empty = {
 };
 
 beforeEach(() => {
+  client.app.getComponent.mockReset();
   client.request.mockReset();
   client.auth.role = 'operator';
   vi.spyOn(window, 'open').mockReturnValue(null);
@@ -111,8 +112,8 @@ describe('Действия с документами из общего файл�
               {
                 id: 'process-1',
                 title: 'Процесс №1',
-                items: [{ id: '87', title: 'ТС №87 - А123ВС' }],
-                cards: [{ id: '87', title: 'ДТ №1' }],
+                items: [{ id: '87', title: 'ТС №87 - А123ВС', updatedAt: '2026-11-18T09:30:00' }],
+                cards: [{ id: '87', title: 'ДТ №1', updatedAt: '2026-11-19T13:40:00' }],
               },
             ],
           },
@@ -127,6 +128,9 @@ describe('Действия с документами из общего файл�
     fireEvent.click(screen.getByRole('button', { name: 'Ноябрь' }));
     expect(folders).toHaveBeenCalledWith('processes');
     fireEvent.click(screen.getByRole('button', { name: 'Процесс №1' }));
+    expect(screen.getByText('18.11.2026 09:30')).toBeVisible();
+    expect(screen.getByText('19.11.2026 13:40')).toBeVisible();
+    expect(screen.getByText('ДТ №1').closest('.process-documents-row')).toHaveTextContent('Система');
     expect(screen.getByRole('button', { name: 'ДТ №1' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'ТС №87 - А123ВС' }));
     expect(await screen.findByText('ТС.pdf')).toBeVisible();
@@ -727,6 +731,10 @@ describe('Действия с документами из общего файл�
       client.request.mockClear();
       const company = { id: '20', title: 'Компания' };
       const contract = { id: '17', title: 'Контракт №17' };
+      const dialog = vi.fn().mockReturnValue(null);
+      client.app.getComponent.mockImplementation((name: string) =>
+        name === 'SendFileLinksDialog' ? dialog : undefined,
+      );
       client.request.mockImplementation(async ({ url }) => {
         if (url === 'processDocuments:search')
           return {
@@ -759,6 +767,16 @@ describe('Действия с документами из общего файл�
       );
       if (mode === 'поиск')
         fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по файлам' }), { target: { value: 'Контракт' } });
+      fireEvent.contextMenu(await screen.findByRole('button', { name: 'Контракт.pdf' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Переслать' }));
+      await waitFor(() =>
+        expect(dialog.mock.calls[0]?.[0].source).toEqual({
+          kind: 'contracts',
+          id: '92',
+          ownerId: '17',
+          companyId: '20',
+        }),
+      );
       fireEvent.click(await screen.findByRole('button', { name: 'Контракт.pdf' }));
       await waitFor(() =>
         expect(client.request).toHaveBeenCalledWith(

@@ -47,3 +47,28 @@ it('оставляет название, но исключает ссылку н
   await filterNativeAttachments(body, async () => false);
   expect(body.documents).toEqual([{ id: 44, title: 'Скан', extname: '.pdf' }]);
 });
+
+it('при запрете скачивания сохраняет даты и только поля для отображения имён', async () => {
+  const body = {
+    id: 1,
+    documents: [
+      {
+        id: 45,
+        createdAt: '2026-01-02',
+        updatedAt: '2026-03-04',
+        createdBy: { id: 10, nickname: 'Автор' },
+        updatedBy: { id: 11, username: 'editor', email: 'private' },
+      },
+    ],
+  };
+  await filterNativeAttachments(body, async () => false);
+  expect(body.documents).toEqual([
+    {
+      id: 45,
+      createdAt: '2026-01-02',
+      updatedAt: '2026-03-04',
+      createdBy: { nickname: 'Автор' },
+      updatedBy: { username: 'editor' },
+    },
+  ]);
+});

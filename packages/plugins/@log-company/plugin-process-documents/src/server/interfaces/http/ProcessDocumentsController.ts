@@ -54,8 +54,9 @@ import type { ProcessDocumentsActions } from './ProcessDocumentsActions';
 
 export type { ProcessDocumentsActions } from './ProcessDocumentsActions';
 
-function deletionVersion(value: unknown) {
-  if (value !== undefined && !isDocumentDeletionVersion(value)) {
+function deletionVersion(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (!isDocumentDeletionVersion(value)) {
     throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Некорректная версия удаляемого документа.');
   }
   return value;
@@ -407,7 +408,8 @@ export class ProcessDocumentsController {
       parent_folder_id: folder.parentFolderId,
       createdById: folder.createdById,
       createdAt: folder.createdAt instanceof Date ? folder.createdAt.toISOString() : folder.createdAt,
-      updatedAt: folder.updatedAt,
+      updatedAt: folder.updatedAt instanceof Date ? folder.updatedAt.toISOString() : folder.updatedAt,
+      updatedByName: folder.updatedByName || '',
       type: 'folder',
       ...(canManageAccess ? { grants: folder.grants ?? null } : {}),
       author: folder.author || '',
@@ -427,7 +429,8 @@ export class ProcessDocumentsController {
       file_size: document.fileSize,
       createdById: document.createdById,
       createdAt: document.createdAt instanceof Date ? document.createdAt.toISOString() : document.createdAt,
-      updatedAt: document.updatedAt,
+      updatedAt: document.updatedAt instanceof Date ? document.updatedAt.toISOString() : document.updatedAt,
+      updatedByName: document.updatedByName || '',
       type: 'file',
       author: document.author || '',
     };

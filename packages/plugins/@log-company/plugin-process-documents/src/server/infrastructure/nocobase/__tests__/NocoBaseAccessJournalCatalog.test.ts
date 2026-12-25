@@ -41,7 +41,7 @@ it('показывает владельца и компании для обще�
       },
     ],
     shipments: [{ id: 4, shipment_number: '4200', company_id: 2 }],
-    contracts: [{ id: 5, name: 'А-1', importers: [{ id: 1 }] }],
+    contracts: [{ id: 5, name: 'А-1', is_active: true, importers: [{ id: 1 }] }],
     cargo_orders: [{ id: 6, shipment: { company_id: 1 } }],
   };
   const findAll = vi.fn(async () => rows.map(model));
@@ -56,7 +56,7 @@ it('показывает владельца и компании для обще�
     { id: '1', grants, owner: 'company', companyIds: ['1'] },
     { id: '2', owner: 'run', companyIds: ['2', '1'], ownerTitle: 'ТС №8 - С001' },
     { id: '3', owner: 'shipment', companyIds: ['2'], ownerTitle: 'Поставка №4200' },
-    { id: '4', owner: 'contract', companyIds: ['1'], ownerTitle: 'Контракт №А-1' },
+    { id: '4', owner: 'contract', companyIds: ['1'], ownerTitle: 'Контракт №А-1', contractActive: true },
     { id: '6', owner: 'cargo', companyIds: ['1'], ownerTitle: 'КГ-6' },
     { id: '8', parentId: '2', owner: 'run', companyIds: ['2', '1'] },
   ]);

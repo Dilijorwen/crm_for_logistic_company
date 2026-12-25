@@ -92,7 +92,7 @@ describe('Общие правила для папок', () => {
       root,
     );
     expect(policy.savePattern).toHaveBeenCalledWith(response.key, rules, [], transaction);
-    expect(repository.setFolderGrants).toHaveBeenCalledWith('90', { rules }, null, transaction);
+    expect(repository.setFolderGrants).toHaveBeenCalledWith('90', { rules }, root.userId, null, transaction);
   });
   it('отклоняет повторные изменения одной цели до первой записи', async () => {
     const { save, policy, repository } = fixture();

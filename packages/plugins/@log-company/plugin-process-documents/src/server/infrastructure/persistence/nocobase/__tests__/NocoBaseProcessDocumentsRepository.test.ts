@@ -13,6 +13,44 @@ import { expect, it } from 'vitest';
 import { NocoBaseProcessDocumentsRepository } from '../NocoBaseProcessDocumentsRepository';
 import AddFileProperties from '../../../../migrations/20261217010000-document-file-properties';
 
+it('показывает создателя и редактора файла и папки отдельно после переименования', async () => {
+  const db = new Database({ dialect: 'sqlite', storage: ':memory:', logging: false });
+  try {
+    const repository = new NocoBaseProcessDocumentsRepository({ db } as unknown as Plugin);
+    await db.sequelize.query('create table users (id text primary key, nickname text, username text)');
+    await db.sequelize.query("insert into users values ('1', 'Создатель', 'one'), ('2', '', 'Редактор')");
+    const fields = `id text primary key, title text, shipment_id text, "createdById" text, "updatedById" text,
+                    "createdAt" text, "updatedAt" text`;
+    await db.sequelize.query(`create table process_documents (${fields}, folder_id text)`);
+    await db.sequelize.query(`create table process_document_folders (${fields}, parent_folder_id text)`);
+    await db.sequelize.query(
+      `insert into process_documents values ('7','Акт.pdf','42','1','1','2025-01-01','2025-01-01','8')`,
+    );
+    await db.sequelize.query(
+      `insert into process_document_folders values ('8','Акты','42','1','1','2025-01-01','2025-01-01',null)`,
+    );
+    const scope = { mode: 'shipment', shipmentId: '42' } as const;
+    await repository.withTransaction(async (tx) => {
+      await repository.renameEntry('folder', '8', 'Отчёты', '2', tx);
+      await repository.renameEntry('file', '7', 'Отчёт.pdf', '2', tx);
+    });
+    const authors = { author: 'Создатель', updatedByName: 'Редактор', createdAt: '2025-01-01' };
+    const folders = await repository.listFolders(scope, null);
+    const files = await repository.listDocuments(scope, '8');
+    expect(folders).toMatchObject([{ ...authors, title: 'Отчёты' }]);
+    expect(files).toMatchObject([{ ...authors, title: 'Отчёт.pdf' }]);
+    expect(await repository.findFolderById('8', undefined, true)).toMatchObject(authors);
+    for (const entry of [...folders, ...files]) {
+      expect(entry.updatedAt).toBeTruthy();
+      expect(entry.updatedAt).not.toEqual(entry.createdAt);
+    }
+    await db.sequelize.query("delete from users where id = '2'");
+    expect(await repository.listDocuments(scope, '8')).toMatchObject([{ author: 'Создатель', updatedByName: '' }]);
+  } finally {
+    await db.close();
+  }
+});
+
 it('добавляет свойства к существующим документам и откатывает изменение целиком', async () => {
   const db = new Database({ dialect: 'sqlite', storage: ':memory:', logging: false });
   try {

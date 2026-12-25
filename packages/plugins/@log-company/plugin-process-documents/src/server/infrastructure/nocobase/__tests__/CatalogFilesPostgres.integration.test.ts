@@ -7,7 +7,9 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { DocumentLinks } from '../../../application/DocumentLinks';
+import { DownloadProcessDocument } from '../../../application/DownloadProcessDocument';
 import { Database } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -36,6 +38,9 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
   let database: Database;
   let search: SearchCatalogDocuments;
   let journal: ReadDocumentAccessJournal;
+  let links: DocumentLinks;
+  const open = vi.fn().mockResolvedValue('bytes');
+  const reference = (id: string) => ({ kind: 'document' as const, ownerId: id, fileId: id });
 
   beforeAll(async () => {
     const name = process.env.DB_DATABASE ?? '';
@@ -104,12 +109,34 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
     const rules = new NocoBaseDocumentSectionRules(plugin);
     const access = new NocoBaseProcessDocumentAccess(plugin, new DocumentSectionAccess(rules));
     const scopes = new DocumentScopeService(new NocoBaseProcessDocumentsRepository(plugin), access, rules);
+    const download = new DownloadProcessDocument(scopes, {
+      open,
+      store: vi.fn(),
+      delete: vi.fn(),
+      enqueueDeletion: vi.fn(),
+      enqueuePrefixDeletion: vi.fn(),
+    });
+    const records = { open: vi.fn() };
+    links = new DocumentLinks(
+      scopes,
+      download,
+      records,
+      records,
+      async () => ({ kind: 'text', text: 'Просмотр' }),
+      (value) => createHash('sha256').update(value).digest('hex'),
+    );
     journal = new ReadDocumentAccessJournal(new NocoBaseAccessJournalCatalog(plugin), rules);
     search = new SearchCatalogDocuments(
       (person, request) => new NocoBaseCatalogSearch(database, scopes, access, person, request),
       createCatalogSearchCursorCodec('catalog-test'),
     );
     await database.sequelize.query(`
+      CREATE TABLE users (id bigint PRIMARY KEY, nickname text, username text);
+      CREATE TABLE vehicles (id bigint PRIMARY KEY, registration_number text);
+      CREATE TABLE logistics_trip_memberships (transport_run_id bigint, trip_number integer);
+      CREATE TABLE logistics_process_dates (trip_number integer, created_at timestamptz);
+      CREATE TABLE logistics_process_cards (trip_number integer, shipment_id bigint, card_number integer);
+      INSERT INTO users VALUES (4, 'Менеджер', 'manager');
       insert into our_companies (id, name, is_active, "createdAt", "updatedAt") values
         (10, 'Альфа', true, now(), now()), (11,'Бета',false,now(),now());
       insert into process_document_folders (id, company_id, company_area, title, "createdAt", "updatedAt",access_grants) values
@@ -128,6 +155,18 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
     } finally {
       await database.close();
     }
+  });
+
+  it('проверяет доступ к папке каждой компании и не открывает одноимённый документ вместо исходного', async () => {
+    const source = reference('41');
+    const info = await links.describe(source, actor);
+    expect(info?.name).toBe('Акт_1.pdf');
+    await expect(links.describe(reference('42'), actor)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
+    const root = { ...actor, isRoot: true };
+    const second = await links.describe(reference('42'), root);
+    expect(second?.name).toBe(info?.name);
+    expect(await links.download(reference('42'), root, info?.fingerprint ?? '')).toBeUndefined();
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('объединяет совпадающие пути в журнале и сохраняет локальный запрет', async () => {
@@ -152,13 +191,15 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
 
   it('группирует по сохранённой дате процесса, исключает чужие и отвязанные ДТ и находит общую ДТ один раз', async () => {
     await database.sequelize.query(`
-      CREATE TABLE vehicles (id bigint PRIMARY KEY, registration_number text);
-      CREATE TABLE logistics_trip_memberships (transport_run_id bigint, trip_number integer);
-      CREATE TABLE logistics_process_dates (trip_number integer, created_at timestamptz);
-      CREATE TABLE logistics_process_cards (trip_number integer, shipment_id bigint, card_number integer);
       INSERT INTO vehicles VALUES (1,'А123ВС'),(2,'В456АА');
       INSERT INTO transport_runs(id,vehicle_id,run_number) VALUES (70,1,87),(71,2,88),(72,2,89),(73,2,90);
       INSERT INTO shipments(id,company_id,shipment_number) VALUES (80,10,1042),(81,11,1043),(82,10,1044);
+      ALTER TABLE transport_runs ADD COLUMN IF NOT EXISTS "createdAt" timestamptz,
+        ADD COLUMN IF NOT EXISTS "updatedAt" timestamptz, ADD COLUMN IF NOT EXISTS "updatedById" bigint;
+      ALTER TABLE shipments ADD COLUMN IF NOT EXISTS "createdAt" timestamptz,
+        ADD COLUMN IF NOT EXISTS "updatedAt" timestamptz, ADD COLUMN IF NOT EXISTS "updatedById" bigint;
+      UPDATE transport_runs SET "createdAt"='2026-11-01 01:00+00', "updatedAt"='2026-11-01 02:00+00', "updatedById"=4 WHERE id=70;
+      UPDATE shipments SET "createdAt"='2026-11-02 01:00+00', "updatedAt"='2026-11-02 02:00+00', "updatedById"=4 WHERE id=80;
       INSERT INTO transport_run_shipments(transport_run_id,shipment_id,"createdAt","updatedAt") VALUES (70,80,now(),now()),(71,80,now(),now()),(71,81,now(),now()),(72,81,now(),now());
       INSERT INTO logistics_trip_memberships VALUES (70,1),(71,1),(72,1);
       INSERT INTO logistics_process_dates VALUES (1,'2026-10-31 14:01:00+00');
@@ -186,8 +227,23 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
             children: [
               {
                 title: 'Процесс №1',
+                createdAt: '2026-10-31T14:01:00.000Z',
                 items: [
-                  { title: 'ТС №87 - А123ВС', cards: [{ id: '80', title: 'ДТ №1' }] },
+                  {
+                    title: 'ТС №87 - А123ВС',
+                    createdAt: '2026-11-01T01:00:00.000Z',
+                    updatedAt: '2026-11-01T02:00:00.000Z',
+                    updatedByName: 'Менеджер',
+                    cards: [
+                      {
+                        id: '80',
+                        title: 'ДТ №1',
+                        createdAt: '2026-11-02T01:00:00.000Z',
+                        updatedAt: '2026-11-02T02:00:00.000Z',
+                        updatedByName: 'Менеджер',
+                      },
+                    ],
+                  },
                   { title: 'ТС №88 - В456АА', cards: [{ id: '80', title: 'ДТ №1' }] },
                 ],
               },
@@ -220,13 +276,70 @@ describe.runIf(run)('Окна компаний и права в PostgreSQL', () 
     expect((await catalog.processFolders({ ...actor, isRoot: true })).map(({ title }) => title)).toContain(
       'ТС без процесса',
     );
+    const manager = { kind: 'role' as const, subject: 'manager' };
+    const reader = { kind: 'role' as const, subject: 'reader', rights: { read: true } };
+    await database.sequelize.transaction(async (transaction) => {
+      await rules.saveVed('process:1', [reader], [], transaction);
+      await rules.saveVed('run:71', [{ ...manager, rights: { read: false } }], [], transaction);
+      await rules.saveVed('shipment:81', [{ ...reader, rights: { read: false } }], [], transaction);
+    });
+    const scopedActor = { ...actor, roles: ['reader'] };
+    const settings = await journal.execute({ ...actor, isRoot: true });
+    expect(settings.ved?.rows).toContainEqual({
+      processNumber: 1,
+      runId: '70',
+      runTitle: 'ТС №87 - А123ВС',
+      shipmentId: '80',
+      shipmentTitle: 'ДТ №1',
+      companyId: '10',
+    });
+    expect(settings.ved?.rules.map((entry) => entry.target)).toEqual(['process:1', 'run:71', 'shipment:81']);
+    expect((await access.sectionPermissions(null, scopedActor)).sections.ved).toBe(true);
+    expect((await catalog.list({ kind: 'companies' }, 1, scopedActor)).rows).toEqual([]);
+    await expect(access.assertAccess('80', 'read', scopedActor)).resolves.toBeUndefined();
+    await expect(access.assertAccess('80', 'download', scopedActor)).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_DENIED',
+    });
+    await expect(access.assertAccess('80', 'read', actor)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
+    const lookup = (person: typeof actor) =>
+      search.execute({ path: [], includeFolders: true, query: 'Инвойс' }, person);
+    expect((await lookup(actor)).rows).toEqual([]);
+    expect((await lookup(scopedActor)).rows.map((row) => row.id)).toEqual(['43']);
+    const scopedTree = await catalog.processFolders(scopedActor);
+    expect(scopedTree).toHaveLength(1);
+    expect(
+      scopedTree[0].children?.[0].children?.[0].items?.flatMap((item) => item.cards?.map((card) => card.id) ?? []),
+    ).toEqual(['80', '80']);
+    const invoice = reference('43');
+    const link = await links.describe(invoice, scopedActor);
+    expect(link).toMatchObject({ name: 'Инвойс.pdf', canDownload: false });
+    const version = link?.fingerprint ?? '';
+    await expect(links.describe(invoice, actor)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
+    await expect(links.download(invoice, scopedActor, version)).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_DENIED',
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(await links.protectedPreview(invoice, scopedActor, version)).toEqual({ kind: 'text', text: 'Просмотр' });
+    expect(open).toHaveBeenCalledWith('folder/doc3');
+    await database.sequelize.query('DELETE FROM logistics_trip_memberships WHERE trip_number=1');
+    await expect(links.protectedPreview(invoice, scopedActor, version)).rejects.toMatchObject({
+      code: 'DOCUMENT_ACCESS_DENIED',
+    });
+    expect(open).toHaveBeenCalledOnce();
+    expect((await access.sectionPermissions(null, scopedActor)).sections.ved).toBe(false);
+    await expect(
+      database.sequelize.transaction((transaction) =>
+        rules.saveVed('process:1', [{ ...reader, rights: { read: false } }], [reader], transaction),
+      ),
+    ).rejects.toMatchObject({ code: 'OWNER_NOT_FOUND' });
+    await database.sequelize.transaction((transaction) => rules.saveVed('process:1', [], [reader], transaction));
+    const updated = await journal.execute({ ...actor, isRoot: true });
+    expect(updated.ved?.rules.some(({ target }) => target === 'process:1')).toBe(false);
   });
 
   it('показывает автора сетевого файла в поиске с учётом способа его добавления', async () => {
     database.collection({ name: 'users', timestamps: false });
     await database.sequelize.query(`
-      CREATE TABLE users (id bigint PRIMARY KEY, nickname text, username text);
-      INSERT INTO users VALUES (4, 'Менеджер', 'manager');
       ALTER TABLE process_documents ADD COLUMN IF NOT EXISTS "createdById" bigint;
       ALTER TABLE process_document_folders ADD COLUMN IF NOT EXISTS "createdById" bigint;
       INSERT INTO process_documents (id, company_id, company_area, folder_id, title, original_filename, storage_key, "createdById", "createdAt", "updatedAt") VALUES

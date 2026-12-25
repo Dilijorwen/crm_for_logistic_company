@@ -151,6 +151,21 @@ describe('Размер папки в CRM', () => {
     ]);
   });
 
+  it('исключает договоры и соглашения закрытого статуса из суммарного размера и списка идентификаторов', async () => {
+    const { catalog, reader, sections } = setup([
+      entry(null, null, 200, { owner: 'contract:17' }),
+      entry(null, null, 15, { owner: 'contract:18' }),
+    ]);
+    Object.assign(sections, { permits: false, contractsActive: false });
+    expect(await catalog.company('10', actor)).toEqual({
+      'contracts:10': 115,
+      'contractStatus:false': 115,
+      'contract:18': 115,
+      'agreements:18': 15,
+    });
+    expect(reader.read).toHaveBeenCalledWith({ mode: 'company', companyId: '10', areas: ['contract:18'] });
+  });
+
   it('учитывает приложения к контракту, разрешительные и их разделы только при наличии доступа', async () => {
     const { catalog, reader, sections } = setup([
       entry(null, null, 200, { owner: 'contract:17' }),

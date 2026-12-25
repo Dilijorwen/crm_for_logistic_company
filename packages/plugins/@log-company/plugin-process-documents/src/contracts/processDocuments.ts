@@ -93,18 +93,40 @@ export type FolderGrant = { kind: 'role' | 'user'; subject: string; level: 'read
 
 // The existing company key applies only to documents stored directly in the company.
 export const documentFileSections = ['company', 'corporate', 'ved', 'permits', 'contracts', 'requests'] as const;
-export const documentSections = [...documentFileSections, 'allFiles'] as const;
+export const contractStatusSections = ['contractsActive', 'contractsInactive'] as const;
+export function contractStatusSection(active: boolean): (typeof contractStatusSections)[number] {
+  return active ? 'contractsActive' : 'contractsInactive';
+}
+export const documentSubsections = [
+  ...contractStatusSections,
+  'permitsWorking',
+  'permitsArchive',
+  'permitsRenewed',
+] as const;
+export const documentSections = [...documentFileSections, ...documentSubsections, 'allFiles'] as const;
+export const subsectionTitles = {
+  permitsWorking: 'В работе',
+  permitsArchive: 'Архив',
+  permitsRenewed: 'Возобновлённые',
+  contractsActive: 'Действующий',
+  contractsInactive: 'Недействующий',
+} as const;
+export function isDocumentSubsection(section: DocumentSection): section is (typeof documentSubsections)[number] {
+  return documentSubsections.some((value) => value === section);
+}
 export const documentRights = ['read', 'write', 'download', 'rename', 'delete'] as const;
 export type DocumentSection = (typeof documentSections)[number];
 export type DocumentRight = (typeof documentRights)[number];
 export type DocumentRights = Partial<Record<DocumentRight, boolean>>;
 
 export function defaultDocumentSectionRights(section: DocumentSection): DocumentRights {
+  if (isDocumentSubsection(section)) return {};
   if (section === 'allFiles') return { read: false, write: false, download: false, rename: false, delete: false };
   return { read: false, rename: false, delete: false };
 }
 
 export function documentSectionPath(section: DocumentSection): DocumentSection[] {
+  if (isDocumentSubsection(section)) return [section.startsWith('contracts') ? 'contracts' : 'permits', section];
   if (section === 'corporate') return ['company', 'requests', 'corporate'];
   if (section === 'requests') return ['company', 'requests'];
   return [section];
@@ -137,7 +159,39 @@ export function documentPatternSections(owner: DocumentPatternOwner, path: reado
   return documentSectionPath(owner);
 }
 
+export type VedRuleTarget =
+  | 'runs'
+  | 'shipments'
+  | `process:${string}`
+  | `run:${string}`
+  | `shipment:${string}`
+  | `legacy:${string}`;
+
+export function isVedRuleTarget(value: unknown): value is VedRuleTarget {
+  if (value === 'runs' || value === 'shipments' || value === 'legacy:all') return true;
+  if (typeof value !== 'string') return false;
+  const [kind, id, extra] = value.split(':');
+  if (extra !== undefined || !documentRecordId(id)) return false;
+  return kind === 'run' || kind === 'shipment' || kind === 'legacy' || (kind === 'process' && Number(id) <= 2147483647);
+}
+
+export interface VedAccessRow {
+  processNumber: number | null;
+  runId: string | null;
+  runTitle: string | null;
+  shipmentId: string | null;
+  shipmentTitle: string | null;
+  companyId: string | null;
+}
+
+export interface VedAccessJournal {
+  rows: VedAccessRow[];
+  rules: { target: VedRuleTarget; rules: DocumentAccessRule[] }[];
+  legacyAllFiles: { companyId: string | null; rules: DocumentAccessRule[] }[];
+}
+
 export interface DocumentAccessJournal {
+  ved?: VedAccessJournal;
   companies: { id: string; title: string }[];
   sections: { section: DocumentSection; companyId: string | null; rules: DocumentAccessRule[] }[];
   patterns: {
@@ -156,6 +210,7 @@ export interface DocumentAccessJournal {
     companyIds: string[];
     ownerId: string;
     ownerTitle: string;
+    contractActive?: boolean;
     grants: FolderAccess | null;
   }[];
 }
@@ -178,6 +233,12 @@ export interface LocalFolderAccessChange {
 export const maxDocumentAccessChanges = 2000;
 
 export type DocumentAccessChange =
+  | {
+      kind: 'ved';
+      target: VedRuleTarget;
+      rules: DocumentAccessRule[];
+      expectedRules: DocumentAccessRule[];
+    }
   | {
       kind: 'section';
       section: DocumentSection;
@@ -203,6 +264,10 @@ export interface SectionAccessResponse {
   rules: DocumentAccessRule[];
   inherited: DocumentAccessRule[];
   allFiles?: AllFilesPolicy;
+  ved?: {
+    links: Pick<VedAccessRow, 'processNumber' | 'runId' | 'shipmentId'>[];
+    rules: VedAccessJournal['rules'];
+  };
 }
 
 export type FolderAccessConstraint =
@@ -216,7 +281,8 @@ export type FolderAccessConstraint =
     };
 
 export interface SectionPermissions {
-  sections: Record<(typeof documentFileSections)[number], boolean>;
+  sections: Record<(typeof documentFileSections)[number], boolean> &
+    Partial<Record<(typeof documentSubsections)[number], boolean>>;
   canManageAccess: boolean;
 }
 
@@ -225,7 +291,9 @@ export interface DocumentFolderDto {
   id: DocumentIdentifier;
   title: string;
   createdAt?: string | null;
+  updatedAt?: string | null;
   author?: string;
+  updatedByName?: string;
   grants?: FolderAccess | null;
   canRename?: boolean;
   canDelete?: boolean;

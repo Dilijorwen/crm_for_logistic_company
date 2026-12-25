@@ -43,7 +43,7 @@ describe('AttachDraftDocumentsToProcess', () => {
       transaction,
     });
 
-    expect(attachDraftToShipment).toHaveBeenCalledWith('draft-token-123456', 'shipment-1', transaction);
+    expect(attachDraftToShipment).toHaveBeenCalledWith('draft-token-123456', 'shipment-1', transaction, 'user-1');
   });
 
   it('повторно проверяет общее правило перед публикацией ранее загруженного черновика', async () => {
@@ -71,7 +71,7 @@ describe('AttachDraftDocumentsToProcess', () => {
     expect(readPatterns).toHaveBeenCalledWith(expect.arrayContaining([key]), request.transaction);
     readPatterns.mockResolvedValue(new Map());
     await action.execute(request);
-    expect(attachDraftToShipment).toHaveBeenCalledWith(base.draftToken, '42', request.transaction);
+    expect(attachDraftToShipment).toHaveBeenCalledWith(base.draftToken, '42', request.transaction, request.actorId);
   });
 
   it('rejects a draft containing records owned by another user', async () => {

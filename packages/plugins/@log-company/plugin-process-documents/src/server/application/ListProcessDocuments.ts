@@ -32,6 +32,14 @@ import { isSharedDocumentKey } from './ports/DocumentShare';
 import type { CompanyDocumentTarget, DocumentScope } from '../domain/documents/DocumentScope';
 import { isShipmentDepartmentFolder, isManagedCompanyFolder } from '../domain/documents/DocumentScope';
 
+function systemFolderAuthors(folder: DocumentFolderRecord) {
+  const unchanged =
+    folder.createdAt != null &&
+    folder.updatedAt != null &&
+    new Date(folder.createdAt).getTime() === new Date(folder.updatedAt).getTime();
+  return { author: 'Система', ...(unchanged && { updatedByName: 'Система' }) };
+}
+
 export interface ListProcessDocumentsInput extends CompanyDocumentTarget {
   shipmentId: string | null;
   draftToken: string | null;
@@ -107,7 +115,7 @@ export class ListProcessDocuments {
     let currentFolder: DocumentFolderRecord | null = null;
     if (folderId) {
       try {
-        currentFolder = await this.scopeService.requireFolder(folderId, scope);
+        currentFolder = await this.scopeService.requireFolder(folderId, scope, undefined, purpose === 'crm');
       } catch (error) {
         if (!(error instanceof ProcessDocumentsError) || error.code !== 'FOLDER_NOT_FOUND') throw error;
         folderId = null;
@@ -227,7 +235,7 @@ export class ListProcessDocuments {
         return [
           {
             ...folder,
-            ...(protectedFolder && { author: 'Система' }),
+            ...(protectedFolder && systemFolderAuthors(folder)),
             canWrite: !blocked && canWrite && (await allowed('write')),
             canRename: !blocked && !protectedFolder && !section && canRename && (await allowed('rename')),
             canDelete: !blocked && !protectedFolder && canDelete && (await allowed('delete')),
@@ -247,7 +255,7 @@ export class ListProcessDocuments {
       ...(inCargo && totals && { orderSizes: Object.fromEntries(totals.orders) }),
       currentFolder: currentFolder && {
         ...currentFolder,
-        ...(currentManaged && { author: 'Система' }),
+        ...(currentManaged && systemFolderAuthors(currentFolder)),
         canRename: canRename && !currentManaged,
       },
       breadcrumbs,

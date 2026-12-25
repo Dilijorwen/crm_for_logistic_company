@@ -7,12 +7,15 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { defaultDocumentSectionRights } from './processDocuments';
 import type {
   AllFilesPolicy,
   DocumentAccessRule,
   DocumentRight,
   DocumentRights,
   FolderAccess,
+  VedAccessRow,
+  VedRuleTarget,
 } from './processDocuments';
 
 export function allowsSectionOperation(
@@ -52,6 +55,63 @@ export function allowsSectionOperation(
       return typeof defaultAllow === 'boolean' ? right === 'download' || defaultAllow : defaultAllow[right] ?? true;
     };
     return allowed('read') && allowed(operation);
+  });
+}
+
+export type VedLink = Pick<VedAccessRow, 'processNumber' | 'runId' | 'shipmentId'>;
+export type VedRuleMap = ReadonlyMap<VedRuleTarget, DocumentAccessRule[]>;
+export type VedSectionPolicy = AllFilesPolicy & { allFiles?: AllFilesPolicy };
+
+// Check every route to a shared card under the same role. A process can be the
+// first grant, but its vehicles and cards can only narrow inherited permissions.
+export function allowsVedOperation(
+  { common, local, allFiles }: VedSectionPolicy,
+  links: readonly VedLink[],
+  targets: VedRuleMap,
+  operation: DocumentRight,
+  actor: Parameters<typeof allowsSectionOperation>[3],
+): boolean {
+  if (actor.isRoot) return true;
+  if (!links.length) return false;
+  const candidates = actor.roles?.length ? actor.roles.map((role) => ({ ...actor, roles: [role] })) : [actor];
+  return candidates.some((candidate) => {
+    const root = allowsSectionOperation(
+      common,
+      local,
+      operation,
+      candidate,
+      defaultDocumentSectionRights('ved'),
+      allFiles,
+    );
+    if (
+      !root &&
+      operation !== 'read' &&
+      allowsSectionOperation(common, local, 'read', candidate, defaultDocumentSectionRights('ved'), allFiles)
+    )
+      return false;
+    const allows = (rules: DocumentAccessRule[]) => allowsSectionOperation([], rules, operation, candidate);
+    const permitted = (target: VedRuleTarget) => allows(targets.get(target) ?? []);
+    return links.every(({ processNumber, runId, shipmentId }) => {
+      const process = processNumber ? targets.get(`process:${processNumber}`) : undefined;
+      if (process && !allows(process)) return false;
+      if (
+        !root &&
+        (!process ||
+          !allows(local) ||
+          !allowsSectionOperation(
+            common,
+            process,
+            operation,
+            candidate,
+            defaultDocumentSectionRights('allFiles'),
+            allFiles,
+          ))
+      )
+        return false;
+      if (runId && (!permitted('runs') || !permitted(`run:${runId}`))) return false;
+      if (shipmentId && (!permitted('shipments') || !permitted(`shipment:${shipmentId}`))) return false;
+      return true;
+    });
   });
 }
 

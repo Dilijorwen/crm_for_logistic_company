@@ -24,6 +24,7 @@ describe('Каталог компаний по правам файлового �
   const getFileStream = vi.fn(async () => ({ stream: Readable.from('pdf') }));
   let database: Database;
   let catalog: ReadCompanyFileCatalog;
+  let access: NocoBaseProcessDocumentAccess;
   async function setRule(section: string, company: string, read: boolean) {
     await database.getRepository(documentSectionRulesCollection).create({
       values: { id: `${section}:${company}`, rules: [{ kind: 'role', subject: 'manager', rights: { read } }] },
@@ -86,6 +87,7 @@ describe('Каталог компаний по правам файлового �
         ...['title', 'extname', 'filename', 'secret'].map((name) => ({ name, type: 'string' })),
         { name: 'size', type: 'integer' },
         { name: 'createdBy', type: 'belongsTo', target: 'users' },
+        { name: 'updatedBy', type: 'belongsTo', target: 'users' },
       ],
     });
     database.collection({
@@ -93,6 +95,7 @@ describe('Каталог компаний по правам файлового �
       fields: [
         { name: 'name', type: 'string' },
         { name: 'is_active', type: 'boolean' },
+        { name: 'updatedBy', type: 'belongsTo', target: 'users' },
         { name: 'importers', type: 'belongsToMany', target: 'our_companies' },
         { name: 'documents', type: 'belongsToMany', target: 'attachments' },
       ],
@@ -103,12 +106,25 @@ describe('Каталог компаний по правам файлового �
     }
     const plugin = { db: database } as Plugin;
     const sections = new DocumentSectionAccess(new NocoBaseDocumentSectionRules(plugin));
-    catalog = new ReadCompanyFileCatalog(
-      new NocoBaseCompanyFileCatalog(database, { getFileStream }),
-      new NocoBaseProcessDocumentAccess(plugin, sections),
-    );
+    access = new NocoBaseProcessDocumentAccess(plugin, sections);
+    catalog = new ReadCompanyFileCatalog(new NocoBaseCompanyFileCatalog(database, { getFileStream }), access);
   });
   afterEach(async () => database.close());
+
+  it('применяет новый корень компаний отдельно от ВЭД, сохраняя прежние запреты до явного изменения', async () => {
+    await setRule('allFiles', '10', true);
+    await setRule('companyFiles', '10', false);
+    await setRule('companyFiles', '11', true);
+    await setRule('allFiles', '12', true);
+    await setRule('vedLegacy', '12', false);
+    expect(await catalog.list({ kind: 'companies' }, 1, actor)).toMatchObject({
+      rows: [
+        { id: '10', visibleSections: ['ved'] },
+        { id: '11', visibleSections: ['company', 'permits', 'contracts'] },
+        { id: '12', visibleSections: ['company', 'permits', 'contracts'] },
+      ],
+    });
+  });
 
   it('показывает новые компании и применяет исключения для всей компании и её разделов', async () => {
     await setRule('allFiles', 'all', true);
@@ -197,6 +213,59 @@ describe('Каталог компаний по правам файлового �
     await expect(catalog.open('10', '20', '60', actor)).resolves.toMatchObject({ filename: 'Документ.pdf' });
     expect(getFileStream).toHaveBeenCalledTimes(1);
     expect(can).not.toHaveBeenCalled();
+  });
+
+  it('проверяет реальный статус при просмотре и скачивании напрямую и после смены статуса', async () => {
+    await setRule('contracts', '10', true);
+    await setRule('contractsInactive', 'all', false);
+    await database.getRepository(documentSectionRulesCollection).create({
+      values: { id: 'contractsActive:10', rules: [{ kind: 'role', subject: 'manager', rights: { download: false } }] },
+    });
+    await database
+      .getRepository('attachments')
+      .create({ values: { id: 60, title: 'Документ', extname: '.pdf', filename: 'object', size: 3 } });
+    const contracts = database.getRepository('contracts');
+    await contracts.create({ values: { id: 20, name: 'Договор', is_active: true, importers: [10], documents: [60] } });
+    const query = { kind: 'contractAttachments', companyId: '10', contractId: '20' } as const;
+    const agreements = { mode: 'company', companyId: '10', companyArea: 'contract:20' } as const;
+    const denied = { code: 'DOCUMENT_ACCESS_DENIED' };
+    await expect(access.assertCompanyAccess(agreements, 'read', actor)).resolves.toBeUndefined();
+    await expect(access.assertCompanyAccess(agreements, 'download', actor)).rejects.toMatchObject(denied);
+    await expect(catalog.list({ kind: 'contracts', companyId: '10', active: false }, 1, actor)).rejects.toMatchObject(
+      denied,
+    );
+    await expect(catalog.list(query, 1, actor)).resolves.toMatchObject({ rows: [{ id: '60', canDownload: false }] });
+    await expect(catalog.open('10', '20', '60', actor)).rejects.toMatchObject(denied);
+    await expect(catalog.open('10', '20', '60', actor, 'read')).resolves.toMatchObject({ filename: 'Документ.pdf' });
+    await contracts.update({ filterByTk: 20, values: { is_active: null } });
+    await expect(access.assertCompanyAccess(agreements, 'read', actor)).rejects.toMatchObject(denied);
+    await expect(access.assertAttachmentSection('contracts', '20', 'read', actor)).rejects.toMatchObject(denied);
+    await expect(catalog.list(query, 1, actor)).rejects.toMatchObject(denied);
+    await expect(catalog.open('10', '20', '60', actor, 'read')).rejects.toMatchObject(denied);
+    await expect(catalog.open('10', '20', '60', actor)).rejects.toMatchObject(denied);
+    expect(getFileStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('различает последнего редактора контракта и автора и редактора вложения', async () => {
+    await setRule('contracts', '10', true);
+    await database.getRepository('users').create({ values: { id: 1, nickname: 'Автор', username: 'creator' } });
+    await database.getRepository('users').create({ values: { id: 2, username: 'editor' } });
+    await database.getRepository('attachments').create({
+      values: { id: 60, title: 'Документ', createdById: 1, updatedById: 2 },
+    });
+    await database.getRepository('contracts').create({
+      values: { id: 20, name: 'Договор', is_active: true, importers: [10], documents: [60], updatedById: 1 },
+    });
+    const contracts = await catalog.list({ kind: 'contracts', companyId: '10', active: true }, 1, actor);
+    expect(contracts.rows[0]).toMatchObject({ updatedByName: 'Автор', updatedAt: expect.any(String) });
+    const files = await catalog.list({ kind: 'contractAttachments', companyId: '10', contractId: '20' }, 1, actor);
+    expect(files.rows[0]).toMatchObject({
+      author: 'Автор',
+      updatedByName: 'editor',
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+    });
+    expect(files.rows[0]).not.toHaveProperty('updatedById');
   });
 
   it('сохраняет права карточки у поставки без компании даже в доступном общем машине', async () => {

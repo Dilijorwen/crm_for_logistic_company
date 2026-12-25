@@ -19,6 +19,7 @@ interface CatalogActions {
   open?: (item: CatalogItem) => void;
   renderChildren?: (item: CatalogItem) => React.ReactNode;
   initiallyExpanded?: (item: CatalogItem) => boolean;
+  shareFile?: (file: CatalogItem) => (() => void) | undefined;
   fileList?: boolean;
   download?: (item: CatalogItem) => void;
   folderSize?: (item: CatalogItem) => number | undefined;
@@ -31,6 +32,7 @@ export function CatalogRows({
   open,
   renderChildren,
   initiallyExpanded,
+  shareFile,
   fileList,
   loading,
   download,
@@ -54,6 +56,7 @@ export function CatalogRows({
         files={fileList ? rows : []}
         loading={loading}
         extraFolders={extraFolders}
+        shareFile={shareFile}
         previewFile={open}
         downloadFile={download}
         folderNavigation={

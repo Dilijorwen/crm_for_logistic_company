@@ -68,22 +68,60 @@ describe('Documents catalog', () => {
 
   it('показывает вложения доступной карточки без права на общий список файлов', async () => {
     const list = vi.fn().mockRejectedValue(new Error('No permissions'));
+    const dates = { createdAt: '2026-03-16', updatedAt: '2026-05-01' };
+    const file = {
+      id: '52',
+      title: 'ДС',
+      extname: '.pdf',
+      size: 12,
+      ...dates,
+      createdBy: { nickname: 'Автор', username: 'creator' },
+      updatedBy: { username: 'editor' },
+    };
     const get = vi.fn().mockResolvedValue({
-      data: { data: { id: '10', documents: [{ id: '52', title: 'ДС', extname: '.pdf', size: 12 }] } },
+      data: { data: { id: '10', documents: [file] } },
     });
     const resource = vi.fn((name: string) => (name === 'permit_documents' ? { get } : { list }));
     const request = vi.fn().mockResolvedValue({ data: { canRead: true, canWrite: false, canDelete: false } });
     const api = new DocumentsCatalogApi({ resource, request } as unknown as APIClient);
     const result = await api.list({ kind: 'attachments', permitId: '10' }, 1);
     expect(result).toMatchObject({
-      rows: [{ id: '52', attachmentOwnerId: '10', title: 'ДС.pdf', file_size: 12 }],
+      rows: [
+        {
+          id: '52',
+          attachmentOwnerId: '10',
+          title: 'ДС.pdf',
+          file_size: 12,
+          ...dates,
+          author: 'Автор',
+          updatedByName: 'editor',
+        },
+      ],
       total: 1,
       incomplete: false,
     });
     expect(get).toHaveBeenCalledWith(
-      expect.objectContaining({ filterByTk: '10', appends: expect.arrayContaining(['documents']) }),
+      expect.objectContaining({
+        filterByTk: '10',
+        appends: expect.arrayContaining(['documents', 'documents.createdBy.nickname', 'documents.updatedBy.username']),
+      }),
     );
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it('сохраняет обе даты и обоих авторов при объединении разрешительных документов', async () => {
+    const file = {
+      id: '5',
+      title: 'ДС.pdf',
+      author: 'Автор',
+      updatedByName: 'Редактор',
+      createdAt: '2026-02-01',
+      updatedAt: '2026-02-03',
+    };
+    const request = vi.fn().mockResolvedValue({ data: { files: [file] } });
+    const api = new DocumentsCatalogApi({ request } as unknown as APIClient);
+    const { rows } = await api.listPermitAttachments('12', ['10', '11']);
+    expect(rows).toEqual([{ ...file, attachmentOwnerId: '10' }]);
   });
 
   it('учитывает запрет в каталоге и показывает частичный результат при доступной пустой папке', async () => {

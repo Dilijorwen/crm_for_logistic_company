@@ -50,6 +50,10 @@ export const companyWindowsClass = css`
     color: var(--process-documents-text-secondary);
     font-weight: 500;
   }
+  .documents-topbar .companies-filters .ant-btn:is(:hover, :focus-visible, :active) {
+    background: transparent;
+    color: var(--process-documents-primary);
+  }
   .documents-topbar .companies-filters .ant-btn[aria-pressed='true'] {
     color: var(--process-documents-primary);
     position: relative;
@@ -181,8 +185,8 @@ export const companyWindowsClass = css`
     color: var(--process-documents-text-secondary);
   }
   .company-hit-name .process-documents-icon {
-    width: 26px;
-    height: 30px;
+    width: 18px;
+    height: 18px;
   }
   @container (max-width: 640px) {
     .company-title {

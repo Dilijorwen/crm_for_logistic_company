@@ -7,32 +7,58 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { permitWorkspaceSection } from '../../contracts/catalogFolders';
 import type { CatalogFolder, CatalogItem } from '../../contracts/documentCatalog';
+import type { SectionPermissions } from '../../contracts/processDocuments';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import type { DocumentActor } from './ports/ProcessDocumentsRepository';
 
+const workspaceRules = { active: 'permitsWorking', archived: 'permitsArchive', resumed: 'permitsRenewed' } as const;
+export type PermitSection = (typeof workspaceRules)[keyof typeof workspaceRules];
+
+export function permitSection(workspace: unknown, status: unknown): PermitSection {
+  return workspaceRules[permitWorkspaceSection(workspace, status)];
+}
+
+export function permitGroupSection(id: string) {
+  // В старых базах без workspace_section первым уровнем остаётся статус.
+  return permitSection(id, id);
+}
+
+interface PermitCatalogAccess {
+  sectionPermissions(companyId: string, actor: DocumentActor): Promise<SectionPermissions>;
+  permitCatalogSection(companyId: string, permitId: string, actor: DocumentActor): Promise<PermitSection>;
+  catalogDownload(section: PermitSection, companyId: string, actor: DocumentActor): Promise<boolean>;
+}
+
 export interface PermitCatalogReader {
   folders(companyId: string): Promise<CatalogFolder[]>;
-  files(companyId: string, permitId: string): Promise<CatalogItem[]>;
-  open(companyId: string, permitId: string, attachmentId: string): Promise<{ filename: string; content: unknown }>;
+  files(companyId: string, permitId: string, section: PermitSection): Promise<CatalogItem[]>;
+  open(
+    companyId: string,
+    permitId: string,
+    attachmentId: string,
+    section: PermitSection,
+  ): Promise<{ filename: string; content: unknown }>;
 }
 
 export class ReadPermitCatalog {
   constructor(
     private readonly reader: PermitCatalogReader,
-    private readonly canDownload: (companyId: string, actor: DocumentActor) => Promise<boolean>,
-    private readonly assertRead: (companyId: string, actor: DocumentActor) => Promise<void>,
+    private readonly access: PermitCatalogAccess,
   ) {}
 
   async folders(companyId: string, actor: DocumentActor) {
-    await this.assertRead(companyId, actor);
-    return this.reader.folders(companyId);
+    const { sections } = await this.access.sectionPermissions(companyId, actor);
+    if (!sections.permits) throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к разделу компании.');
+    const groups = await this.reader.folders(companyId);
+    return groups.filter(({ id }) => sections[permitGroupSection(id)] !== false);
   }
 
   async files(companyId: string, permitId: string, actor: DocumentActor) {
-    await this.assertRead(companyId, actor);
-    const canDownload = await this.canDownload(companyId, actor);
-    return (await this.reader.files(companyId, permitId)).map((item) => ({ ...item, canDownload }));
+    const section = await this.access.permitCatalogSection(companyId, permitId, actor);
+    const canDownload = await this.access.catalogDownload(section, companyId, actor);
+    return (await this.reader.files(companyId, permitId, section)).map((item) => ({ ...item, canDownload }));
   }
 
   async open(
@@ -42,9 +68,9 @@ export class ReadPermitCatalog {
     actor: DocumentActor,
     operation: 'read' | 'download' = 'download',
   ) {
-    await this.assertRead(companyId, actor);
-    if (operation === 'download' && !(await this.canDownload(companyId, actor)))
+    const section = await this.access.permitCatalogSection(companyId, permitId, actor);
+    if (operation === 'download' && !(await this.access.catalogDownload(section, companyId, actor)))
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет права скачивать разрешительные документы.');
-    return this.reader.open(companyId, permitId, attachmentId);
+    return this.reader.open(companyId, permitId, attachmentId, section);
   }
 }

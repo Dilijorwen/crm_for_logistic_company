@@ -11,8 +11,10 @@ import {
   MAX_DOCUMENT_UPLOAD_ENTRIES,
   companyRequestFolderTitle,
   companyRequestFolderTypes,
+  documentRights,
   isCompanyRequestFolder,
   isDocumentDeletionVersion,
+  isVedRuleTarget,
 } from '../../../../contracts/processDocuments';
 import type {
   DocumentIdentifier,
@@ -26,6 +28,7 @@ import type {
   DocumentAccessRule,
   DocumentAccessChange,
   DocumentAccessJournal,
+  VedAccessJournal,
   DocumentSection,
   SectionAccessResponse,
   SectionPermissions,
@@ -52,6 +55,58 @@ function responseData(response: unknown): Record<string, unknown> {
 function isDocument(value: unknown): value is DocumentsListResponse['folders'][number] {
   const item = record(value);
   return (typeof item.id === 'string' || typeof item.id === 'number') && typeof item.title === 'string';
+}
+
+function isRuleList(value: unknown): value is DocumentAccessRule[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => {
+      const { kind, subject, rights } = record(item);
+      if ((kind !== 'role' && kind !== 'user') || typeof subject !== 'string') return false;
+      if (!rights || typeof rights !== 'object' || Array.isArray(rights)) return false;
+      const permissions = record(rights);
+      return documentRights.every((key) => permissions[key] === undefined || typeof permissions[key] === 'boolean');
+    })
+  );
+}
+
+function isVedRules(value: unknown): value is VedAccessJournal['rules'] {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => {
+      const { target, rules } = record(item);
+      return isVedRuleTarget(target) && isRuleList(rules);
+    })
+  );
+}
+
+function isVedLink(item: unknown) {
+  const { processNumber, runId, shipmentId } = record(item);
+  return (
+    (processNumber === null || Number.isSafeInteger(processNumber)) &&
+    (runId === null || typeof runId === 'string') &&
+    (shipmentId === null || typeof shipmentId === 'string')
+  );
+}
+
+function isVedAccessJournal(value: unknown): value is VedAccessJournal {
+  const { rows, rules, legacyAllFiles } = record(value);
+  return (
+    Array.isArray(rows) &&
+    rows.every((item) => {
+      const { runTitle, shipmentTitle, companyId } = record(item);
+      return (
+        isVedLink(item) &&
+        [runTitle, shipmentTitle, companyId].every((field) => field === null || typeof field === 'string')
+      );
+    }) &&
+    isVedRules(rules) &&
+    Array.isArray(legacyAllFiles) &&
+    legacyAllFiles.every((item) => {
+      const entry = record(item);
+      return (entry.companyId === null || typeof entry.companyId === 'string') && isRuleList(entry.rules);
+    })
+  );
 }
 
 function deletionVersionFields(deletionVersion: unknown) {
@@ -323,7 +378,7 @@ export class ProcessDocumentsApi {
   }
 
   async accessJournal(): Promise<DocumentAccessJournal> {
-    const { companies, sections, patterns, folders } = responseData(await this.request('accessJournal', {}));
+    const { companies, sections, patterns, folders, ved } = responseData(await this.request('accessJournal', {}));
     if (
       !Array.isArray(companies) ||
       !companies.every(isDocument) ||
@@ -344,7 +399,17 @@ export class ProcessDocumentsApi {
       )
     )
       throw new Error('Сервер вернул некорректный журнал правил.');
-    return { companies: companies.map(({ id, title }) => ({ id: String(id), title })), sections, patterns, folders };
+    const journal: DocumentAccessJournal = {
+      companies: companies.map(({ id, title }) => ({ id: String(id), title })),
+      sections,
+      patterns,
+      folders,
+    };
+    if (ved !== undefined) {
+      if (!isVedAccessJournal(ved)) throw new Error('Сервер вернул некорректный журнал правил ВЭД.');
+      journal.ved = ved;
+    }
+    return journal;
   }
 
   async setFolderPatternAccess(
@@ -387,6 +452,12 @@ export class ProcessDocumentsApi {
       const { common, local } = record(data.allFiles);
       if (!Array.isArray(common) || !Array.isArray(local)) throw new Error('Сервер не вернул правила всех файлов.');
       result.allFiles = { common, local };
+    }
+    if (data.ved !== undefined) {
+      const { links, rules } = record(data.ved);
+      if (!Array.isArray(links) || !links.every(isVedLink) || !isVedRules(rules))
+        throw new Error('Сервер вернул некорректные правила ВЭД.');
+      result.ved = { links, rules };
     }
     return result;
   }

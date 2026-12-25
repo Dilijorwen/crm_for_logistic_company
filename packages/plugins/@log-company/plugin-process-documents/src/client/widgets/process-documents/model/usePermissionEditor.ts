@@ -135,7 +135,7 @@ export function usePermissionEditor(api: ProcessDocumentsApi, targets: Permissio
     setSaveError(undefined);
     try {
       const keys = Object.keys(drafts);
-      const changes: DocumentAccessChange[] = keys.map((id) => {
+      const changes: Exclude<DocumentAccessChange, { kind: 'ved' }>[] = keys.map((id) => {
         const { target, rules, pattern } = entries[id];
         if (target.type === 'section')
           return {

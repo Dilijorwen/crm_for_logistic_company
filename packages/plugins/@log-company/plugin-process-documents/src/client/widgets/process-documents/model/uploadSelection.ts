@@ -56,10 +56,4 @@ export function previewUpload({ files, emptyFolders }: UploadSelection) {
   return { roots, size: files.reduce((total, { file }) => total + file.size, 0) };
 }
 
-export function formatSize(value?: number) {
-  const size = Number(value || 0);
-  if (size < 1024) return `${size} Б`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} КБ`;
-  if (size < 1024 * 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} МБ`;
-  return `${(size / 1024 / 1024 / 1024).toFixed(1)} ГБ`;
-}
+export { formatFileSize as formatSize } from '@log-company/plugin-communication-ui/client';

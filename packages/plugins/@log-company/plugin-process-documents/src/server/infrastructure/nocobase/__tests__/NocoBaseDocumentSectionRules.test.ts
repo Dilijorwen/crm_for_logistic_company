@@ -12,6 +12,52 @@ import { expect, it, vi } from 'vitest';
 import type { DocumentAccessRule } from '../../../../contracts/processDocuments';
 import { NocoBaseDocumentSectionRules } from '../NocoBaseDocumentSectionRules';
 
+it('независимо изменяет прежние правила для компаний и ВЭД без изменения исходных записей', async () => {
+  const original: DocumentAccessRule[] = [{ kind: 'role', subject: 'manager', rights: { read: true } }];
+  const denied: DocumentAccessRule[] = [{ kind: 'role', subject: 'manager', rights: { read: false } }];
+  const entries = new Map<string, DocumentAccessRule[]>([
+    ['allFiles:all', original],
+    ['allFiles:10', denied],
+  ]);
+  const record = (id: string) =>
+    entries.has(id) ? { get: (name: string) => (name === 'id' ? id : entries.get(id)) } : null;
+  const model = {
+    findByPk: async (id: string) => record(id),
+    findAll: async () => Array.from(entries.keys(), record),
+    upsert: async ({ id, rules }: { id: string; rules: DocumentAccessRule[] }) => entries.set(id, rules),
+  };
+  const adapter = new NocoBaseDocumentSectionRules({
+    db: {
+      getCollection: () => ({ model }),
+      sequelize: { query: vi.fn() },
+    },
+  } as unknown as Plugin);
+  await expect(adapter.saveSection('allFiles', null, denied, [], {})).rejects.toMatchObject({
+    code: 'DOCUMENT_ACCESS_CONFLICT',
+  });
+  await adapter.saveSection('allFiles', null, [], original, {});
+  expect(await adapter.read('allFiles', null)).toEqual([]);
+  expect(await adapter.readLegacyAllFiles(null)).toEqual(original);
+  await adapter.saveVed('legacy:10', [], denied, {});
+  expect(await adapter.read('allFiles', '10')).toEqual(denied);
+  expect(await adapter.readLegacyAllFiles('10')).toEqual([]);
+  expect(entries.get('allFiles:all')).toEqual(original);
+  expect(entries.get('allFiles:10')).toEqual(denied);
+  const policies = await adapter.sectionPolicies('10');
+  expect(policies.get('ved')?.allFiles).toEqual({ common: original, local: [] });
+  expect(policies.get('contracts')?.allFiles).toEqual({ common: [], local: denied });
+  expect(policies.get('contractsInactive')?.allFiles).toBeUndefined();
+  await expect(adapter.saveVed('legacy:11', original, [], {})).rejects.toMatchObject({
+    code: 'DOCUMENT_ACCESS_CONFLICT',
+  });
+  await adapter.saveVed('runs', denied, [], {});
+  expect(await adapter.readJournal([])).toMatchObject({
+    sections: [{ section: 'allFiles', companyId: '10', rules: denied }],
+    ved: { legacyAllFiles: [{ companyId: null, rules: original }], rules: [{ target: 'runs', rules: denied }] },
+  });
+  await expect(adapter.saveVed('runs', [], [], {})).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
+});
+
 it('отклоняет сохранение устаревшего набора прав после первого изменения', async () => {
   const transaction = {};
   let stored: DocumentAccessRule[] = [];

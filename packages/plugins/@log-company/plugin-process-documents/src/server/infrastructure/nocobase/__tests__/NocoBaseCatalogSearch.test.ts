@@ -132,6 +132,7 @@ describe('Поиск вложений разрешительных докуме�
     companyId = '10' as string | null,
     mixed = false,
     workspaceSection = undefined as string | undefined,
+    blockedArchive = false,
   } = {}) {
     const permit = { ...document, company_id: companyId, workspace_section: workspaceSection };
     const find = vi.fn().mockResolvedValue([asModel(permit)]);
@@ -149,8 +150,10 @@ describe('Поиск вложений разрешительных докуме�
     const permissionFilter = vi.fn(async (resource: string) => (resource === 'permit_documents' && card ? {} : null));
     const access = {
       permissionFilter,
-      catalogDownload: vi.fn(async () => false),
-      sectionPermissions: vi.fn(async () => ({ sections: { permits: company && section, company } })),
+      catalogDownload: vi.fn(async (key: string) => key === 'permitsRenewed'),
+      sectionPermissions: vi.fn(async () => ({
+        sections: { permits: company && section, company, permitsArchive: !blockedArchive },
+      })),
       assertAttachmentSection: vi.fn(),
     } as unknown as NocoBaseProcessDocumentAccess;
     const database = {
@@ -215,6 +218,12 @@ describe('Поиск вложений разрешительных докуме�
     expect((await search([])).rows).toHaveLength(1);
   });
 
+  it('исключает закрытый архив из общего и локального поиска, даже если статус документа действующий', async () => {
+    const { search } = fixture({ workspaceSection: 'archived', blockedArchive: true, card: true });
+    expect((await search([])).rows).toEqual([]);
+    expect((await search(['company:10', 'permits:10', 'permitGroup:archived'])).rows).toEqual([]);
+  });
+
   it('показывает номер документа в пути поиска и находит файл внутри этой подпапки', async () => {
     const { search } = fixture({ mixed: true });
     const { rows } = await search([
@@ -244,6 +253,7 @@ describe('Поиск вложений разрешительных докуме�
     const { rows } = await search(path);
 
     expect(rows).toHaveLength(1);
+    expect(rows[0].canDownload).toBe(true);
     expect(rows[0].nodes.slice(2).map((node) => (node.type === 'permitGroup' ? node.folder.title : node.type))).toEqual(
       ['Возобновлённые', 'Действителен', '5', 'ДС — Д-32/2026'],
     );
@@ -256,7 +266,7 @@ describe('Файловые права в общем поиске', () => {
   const contractFile = { ...file, source: 'attachment' as const };
   const model = (row: Record<string, unknown>) => ({ toJSON: () => row });
 
-  function fixture({ section = true, folder = true } = {}) {
+  function fixture({ section = true, folder = true, contractsActive = true } = {}) {
     const importers = ['10', '20'].map((id) => ({ id }));
     const companies = vi.fn(async ({ filter }: { filter: { $and: Array<{ id?: string }> } }) =>
       model({ id: filter.$and[0].id, name: 'Компания' }),
@@ -292,7 +302,7 @@ describe('Файловые права в общем поиске', () => {
       permissionFilter,
       catalogDownload: vi.fn(async () => false),
       sectionPermissions: vi.fn(async (id: string) => ({
-        sections: { company: true, contracts: id === '10' && section, ved: id === '10' && section },
+        sections: { company: true, contracts: id === '10' && section, contractsActive, ved: id === '10' && section },
       })),
     } as unknown as NocoBaseProcessDocumentAccess;
     const scopes = {
@@ -309,6 +319,7 @@ describe('Файловые права в общем поиске', () => {
       reader: (path: string[] = []) =>
         new NocoBaseCatalogSearch(database, scopes, access, actor, { path, query: 'Документ' }),
       contracts,
+      catalogDownload: access.catalogDownload,
       permissionFilter,
     };
   }
@@ -327,7 +338,7 @@ describe('Файловые права в общем поиске', () => {
   });
 
   it('основное вложение контракта доступно только по связи с компанией и праву на её раздел', async () => {
-    const { reader, contracts, permissionFilter } = fixture();
+    const { reader, contracts, permissionFilter, catalogDownload } = fixture();
     const places = await reader().locations(contractFile);
     expect(places).toHaveLength(1);
     expect(places[0].nodes).toMatchObject([
@@ -337,6 +348,7 @@ describe('Файловые права в общем поиске', () => {
       { type: 'contract', contract: { id: '30' } },
     ]);
     expect(places[0].target).toEqual({ kind: 'attachment', collection: 'contracts', ownerId: '30' });
+    expect(catalogDownload).toHaveBeenCalledWith('contractsActive', '10', actor);
     expect(contracts.find).toHaveBeenCalledWith(
       expect.objectContaining({ filter: { $and: [{}, { 'documents.id': '90' }] } }),
     );
@@ -345,6 +357,14 @@ describe('Файловые права в общем поиске', () => {
     );
     expect(permissionFilter).not.toHaveBeenCalled();
     expect(await fixture({ section: false }).reader().locations(contractFile)).toEqual([]);
+  });
+
+  it('исключает основные файлы и допсоглашения из поиска при запрете на статус', async () => {
+    const { reader, catalogDownload } = fixture({ contractsActive: false });
+    const search = reader();
+    expect(await search.locations(contractFile)).toEqual([]);
+    expect(await search.locations({ ...file, companyId: '10', companyArea: 'contract:30' })).toEqual([]);
+    expect(catalogDownload).not.toHaveBeenCalled();
   });
 
   it('показывает файлы машины и поставки в одном процессе ВЭД и скрывает закрытые подпапки', async () => {

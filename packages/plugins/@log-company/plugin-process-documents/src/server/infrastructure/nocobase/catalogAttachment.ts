@@ -19,34 +19,49 @@ function fileTitle(file: Model): string {
   return /^\.[a-z0-9]+$/i.test(ext) && !name.toLowerCase().endsWith(ext.toLowerCase()) ? name + ext : name;
 }
 
-export function catalogMetadata(record: Model): Pick<CatalogItem, 'author' | 'createdAt'> {
-  const creator = record.get('createdBy') as Model | null;
-  const author: unknown = creator?.get('nickname') || creator?.get('username');
-  const date: unknown = record.get('createdAt');
+export function catalogAuthorFields(database: Database, collection: string): string[] {
+  const source = database.getCollection(collection);
+  return ['createdBy', 'updatedBy'].flatMap((field) =>
+    source.getField(field) ? [`${field}.nickname`, `${field}.username`] : [],
+  );
+}
+
+function actorName(record: Model, field: 'createdBy' | 'updatedBy') {
+  const actor = record.get(field) as Model | null;
+  const name: unknown = actor?.get('nickname') || actor?.get('username');
+  return typeof name === 'string' ? name : undefined;
+}
+
+function timestamp(value: unknown) {
+  if (value instanceof Date) return value.toISOString();
+  return typeof value === 'string' ? value : undefined;
+}
+
+export function catalogMetadata(
+  record: Model,
+): Pick<CatalogItem, 'author' | 'createdAt' | 'updatedByName' | 'updatedAt'> {
   return {
-    ...(typeof author === 'string' && { author }),
-    ...(date instanceof Date ? { createdAt: date.toISOString() } : typeof date === 'string' && { createdAt: date }),
+    author: actorName(record, 'createdBy'),
+    createdAt: timestamp(record.get('createdAt')),
+    updatedByName: actorName(record, 'updatedBy'),
+    updatedAt: timestamp(record.get('updatedAt')),
   };
 }
 
 export function catalogAttachment(file: Model, ownerId: string): CatalogItem {
   const size: unknown = file.get('size');
-  const updated: unknown = file.get('updatedAt');
   return {
     id: String(file.get('id')),
     title: fileTitle(file),
     attachmentOwnerId: ownerId,
     ...catalogMetadata(file),
-    ...(updated instanceof Date
-      ? { updatedAt: updated.toISOString() }
-      : typeof updated === 'string' && { updatedAt: updated }),
     ...(typeof size === 'number' && { file_size: size }),
   };
 }
 
 export async function readRecordFile(
   database: Database,
-  storage: Pick<PluginFileManager, 'getFileStream'>,
+  storage: Pick<PluginFileManager, 'getFileStream'> | 'metadata',
   collection: 'our_companies' | 'contracts' | 'permit_documents',
   recordId: string,
   attachmentId: string,
@@ -59,8 +74,27 @@ export async function readRecordFile(
   return openCatalogAttachment(storage, file);
 }
 
-export async function openCatalogAttachment(storage: Pick<PluginFileManager, 'getFileStream'>, file: Model) {
+export async function openCatalogAttachment(
+  storage: Pick<PluginFileManager, 'getFileStream'> | 'metadata',
+  file: Model,
+) {
   try {
+    if (storage === 'metadata') {
+      const meta = catalogAttachment(file, '');
+      const identity = JSON.stringify([
+        file.get('id'),
+        file.get('storageId'),
+        file.get('path'),
+        file.get('filename'),
+        meta.createdAt,
+      ]);
+      return {
+        filename: meta.title,
+        content: { identity, size: meta.file_size },
+        size: meta.file_size,
+        modified: meta.updatedAt ?? meta.createdAt,
+      };
+    }
     const record = file.get({ plain: true }) as AttachmentModel;
     const { stream } = await storage.getFileStream(record);
     const meta = catalogAttachment(file, '');

@@ -267,7 +267,7 @@ describe('document storage lifecycle', () => {
     expect(deps.storedKeys.size).toBe(2);
     const reviewed = await deps.summary.execute(input);
     expect(reviewed.files).toBe(2);
-    await deps.repository.renameEntry('file', files[0].id, 'Изменён.txt', form.transaction);
+    await deps.repository.renameEntry('file', files[0].id, 'Изменён.txt', actor.userId, form.transaction);
     await expect(remove(reviewed.deletionVersion)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
     expect(deps.storedKeys.size).toBe(2);
     const latest = await deps.summary.execute(input);
@@ -289,7 +289,7 @@ describe('document storage lifecycle', () => {
     const target = { documentId: files[0].id, draftToken: null, actor };
     const deletionVersion = deps.versions.file(files[0]);
     const form = { collection: 'shipments' as const, recordId: '42', transaction: {}, recordChange: vi.fn() };
-    await deps.repository.renameEntry('file', target.documentId, 'Другой.txt', form.transaction);
+    await deps.repository.renameEntry('file', target.documentId, 'Другой.txt', actor.userId, form.transaction);
     await expect(deps.deleteFile.execute({ ...target, deletionVersion }, form)).rejects.toMatchObject({
       code: 'DOCUMENT_ACCESS_CONFLICT',
     });
@@ -830,7 +830,14 @@ describe('document storage lifecycle', () => {
       actorId: actor.userId,
     });
     const request = { shipmentId: '42', draftToken: null, folderId: null, actor };
-    await deps.list.execute(request);
+    const listing = await deps.list.execute(request);
+    expect(listing.files[0].updatedByName).toBe('');
+    expect(deps.repository.updateDocumentMetadata).toHaveBeenCalledWith(
+      'existing-id',
+      expect.anything(),
+      expect.anything(),
+      null,
+    );
     expect(await deps.repository.findDocumentById('existing-id')).toMatchObject({
       fileSize: entry.size,
       mimeType: entry.mimeType,

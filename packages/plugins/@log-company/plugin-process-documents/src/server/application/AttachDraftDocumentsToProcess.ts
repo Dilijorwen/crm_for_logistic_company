@@ -63,7 +63,13 @@ export class AttachDraftDocumentsToProcess {
         for (const candidate of actorsByRole(actor)) {
           if (
             !this.sectionAccess ||
-            (await this.sectionAccess.allows('ved', input.companyId ?? null, 'write', candidate))
+            (await this.sectionAccess.allowsVed(
+              { shipmentId },
+              input.companyId ?? null,
+              'write',
+              candidate,
+              transaction,
+            ))
           ) {
             writers.push(candidate);
           }
@@ -102,7 +108,7 @@ export class AttachDraftDocumentsToProcess {
           }
         }
       }
-      await this.repository.attachDraftToShipment(draftToken, shipmentId, transaction);
+      await this.repository.attachDraftToShipment(draftToken, shipmentId, transaction, input.actorId);
     };
     if (input.transaction) await attach(input.transaction);
     else await this.repository.withTransaction(attach);

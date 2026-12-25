@@ -15,12 +15,75 @@ import { describe, expect, it, vi } from 'vitest';
 import { DocumentsList, FormDocumentListContext } from '../DocumentsList';
 import type { UploadPicker } from '../DocumentUploadPicker';
 
-vi.mock('@nocobase/client', () => ({ css: () => '' }));
+vi.mock('@nocobase/client', () => ({ Plugin: class {}, css: () => '' }));
 
 const file = { id: 32, title: 'Опись', original_filename: 'Опись.xlsx', file_size: 2048 };
 const folder = { id: 31, title: 'Счета', file_size: 4096 };
 
 describe('Дерево документов', () => {
+  it('меняет дату и автора независимо сразу во всех раскрытых папках', async () => {
+    const audit = {
+      createdAt: '2026-03-01T10:20:00',
+      updatedAt: '2026-03-05T14:30:00',
+      author: 'Создатель',
+      updatedByName: 'Иванова А. В.',
+    };
+    render(
+      <DocumentsList
+        files={[]}
+        folderNavigation={{
+          folderId: null,
+          folders: [{ ...folder, ...audit }],
+          breadcrumbs: [],
+          renderChildren: () => <DocumentsList files={[{ ...file, ...audit }]} />,
+        }}
+      />,
+    );
+    const open = screen.getByRole('button', { name: folder.title });
+    fireEvent.click(open);
+    expect(screen.getAllByRole('group', { name: 'Столбцы документов' })).toHaveLength(1);
+    expect(screen.getAllByText('05.03.2026 14:30')).toHaveLength(2);
+    expect(screen.getAllByText('Создатель')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Дата изменения' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Дата создания' }));
+    expect(screen.getAllByText('01.03.2026 10:20')).toHaveLength(2);
+    expect(screen.getAllByText('Создатель')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Кто создал' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Кто изменил' }));
+    expect(open).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getAllByText(audit.updatedByName)).toHaveLength(2);
+    fireEvent.click(open);
+    fireEvent.click(open);
+    expect(screen.getAllByText(audit.updatedByName)).toHaveLength(2);
+    expect(screen.getAllByText('01.03.2026 10:20')).toHaveLength(2);
+  });
+
+  it('сортирует отдельно файлы и папки и сохраняет цель перетаскивания', async () => {
+    const drop = vi.fn();
+    const picker = { current: { drop, choose: vi.fn() } } as React.RefObject<UploadPicker>;
+    const target = { upload: vi.fn() };
+    const second = { id: 8, title: 'Акты', updatedAt: '2026-10-25' };
+    const { container } = render(
+      <DocumentsList
+        files={[file, { id: 5, title: 'Акт.pdf', file_size: 10 }]}
+        uploadPicker={picker}
+        uploadTo={(entry) => (entry?.id === second.id ? target : undefined)}
+        folderNavigation={{ folderId: null, breadcrumbs: [], folders: [folder, second] }}
+      />,
+    );
+    const names = () => Array.from(container.querySelectorAll('.process-documents-name-text'), (el) => el.textContent);
+    fireEvent.click(screen.getByRole('button', { name: 'Имя' }));
+    expect(names()).toEqual(['Акт.pdf', 'Опись.xlsx', 'Акты', 'Счета']);
+    const dataTransfer = { types: ['Files'], files: [new File(['test'], 'Акт.pdf')] };
+    fireEvent.drop(screen.getByText('Акты'), { dataTransfer });
+    expect(drop).toHaveBeenCalledWith(target, dataTransfer);
+    fireEvent.click(screen.getByRole('button', { name: 'Размер' }));
+    expect(names()).toEqual(['Акт.pdf', 'Опись.xlsx', 'Счета', 'Акты']);
+    fireEvent.click(screen.getByRole('button', { name: 'Дата изменения' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Сначала новые' }));
+    expect(names()).toEqual(['Опись.xlsx', 'Акт.pdf', 'Акты', 'Счета']);
+  });
+
   it('показывает файлы перед папками и сворачивает только ветку под указателем', () => {
     const previewFile = vi.fn();
     render(
@@ -95,7 +158,8 @@ describe('Дерево документов', () => {
     expect(drop).not.toHaveBeenCalled();
     fireEvent.drop(screen.getByText('Счета'), { dataTransfer });
     expect(drop).toHaveBeenCalledWith(target, dataTransfer);
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить в папку «Счета»' }));
+    expect(screen.queryByRole('button', { name: /Добавить в папку/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Действия: Счета' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Загрузить папку' }));
     expect(choose).toHaveBeenCalledWith(target, 'folder');
   });

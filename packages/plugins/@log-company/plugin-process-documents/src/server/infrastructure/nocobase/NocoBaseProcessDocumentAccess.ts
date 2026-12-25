@@ -11,15 +11,18 @@ import { createUserProvider, parseJsonTemplate } from '@nocobase/acl';
 import { RelationField } from '@nocobase/database';
 import type { Context } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
-import type { BelongsToManyRepository, Filter, Model, Transaction } from '@nocobase/database';
+import type { Filter, Model, Transaction } from '@nocobase/database';
 import {
   contractAreaId,
+  contractStatusSection,
   defaultDocumentSectionRights,
   documentRecordId,
-  documentFileSections,
+  documentSubsections,
 } from '../../../contracts/processDocuments';
 import type { SectionPermissions } from '../../../contracts/processDocuments';
 import type { DocumentSectionAccess } from '../../application/DocumentSectionAccess';
+import { permitSection } from '../../application/ReadPermitCatalog';
+import { permitWorkspaceFields } from './NocoBasePermitCatalog';
 import { actorsByRole, allowedActors } from '../../application/documentRoleAccess';
 import type { CompanyDocumentScope, DocumentScope } from '../../domain/documents/DocumentScope';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
@@ -67,7 +70,7 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     ) {
       throw new ProcessDocumentsError('SHIPMENT_ACCESS_DENIED', 'Нет доступа к поставке без компании.');
     }
-    await this.sectionAccess.assert('ved', companyId, operation, actor);
+    await this.sectionAccess.assertVed({ shipmentId }, companyId, operation, actor, transaction);
   }
 
   async documentCompanies(scope: Extract<DocumentScope, { mode: 'shipment' | 'run' }>): Promise<Array<string | null>> {
@@ -146,11 +149,11 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     await this.assertCompanyExists(scope.companyId, transaction);
     const contract = contractAreaId(scope.companyArea);
     if (contract) {
-      const companies = await this.contractCompanies(contract, transaction);
+      const { companies, section } = await this.contractPolicy(contract, transaction);
       if (!companies.includes(scope.companyId)) {
         throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам этого контракта.');
       }
-      await this.sectionAccess.assert('contracts', scope.companyId, operation, actor);
+      await this.sectionAccess.assert(section, scope.companyId, operation, actor);
       return;
     }
     const section =
@@ -158,18 +161,17 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     await this.sectionAccess.assert(section, scope.companyId, operation, actor);
   }
 
-  async catalogDownload(section: 'contracts' | 'permits', companyId: string, actor: DocumentActor) {
+  async catalogDownload(
+    section: 'contracts' | 'permits' | (typeof documentSubsections)[number],
+    companyId: string,
+    actor: DocumentActor,
+  ) {
     return this.sectionAccess.allows(section, companyId, 'download', actor);
   }
 
   async sectionPermissions(companyId: string | null, actor: DocumentActor): Promise<SectionPermissions> {
     if (companyId) await this.assertCompanyExists(companyId);
-    const sections = await Promise.all(
-      documentFileSections.map(
-        async (section) => [section, await this.sectionAccess.allows(section, companyId, 'read', actor)] as const,
-      ),
-    );
-    return { sections: Object.fromEntries(sections) as SectionPermissions['sections'], canManageAccess: actor.isRoot };
+    return { sections: await this.sectionAccess.visibleSections(companyId, actor), canManageAccess: actor.isRoot };
   }
 
   async allowsCompanyFolderSection(
@@ -220,24 +222,25 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     }
     if (actor.isRoot) return;
     if (operation === 'read' && companyId) {
-      await this.sectionAccess.assert('ved', companyId, operation, actor);
+      await this.sectionAccess.assertVed({ runId }, companyId, operation, actor, transaction);
       return;
     }
     if (!companies.size) {
       if (!(await this.canAccess('transport_runs', runId, this.actionFor(operation), actor, transaction))) {
         throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к ТС без компании.');
       }
-      await this.sectionAccess.assert('ved', null, operation, actor);
+      await this.sectionAccess.assertVed({ runId }, null, operation, actor, transaction);
       return;
     }
     if (operation === 'read') {
       for (const company of companies) {
-        if (await this.sectionAccess.allows('ved', company, operation, actor)) return;
+        if (await this.sectionAccess.allowsVed({ runId }, company, operation, actor, transaction)) return;
       }
       throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Нет доступа к документам ТС.');
     }
     await allowedActors(actorsByRole(actor), async (candidate) => {
-      for (const company of companies) await this.sectionAccess.assert('ved', company, operation, candidate);
+      for (const company of companies)
+        await this.sectionAccess.assertVed({ runId }, company, operation, candidate, transaction);
     });
   }
 
@@ -250,15 +253,19 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
   ) {
     if (actor.isRoot) return;
     if (section === 'contracts') {
-      const companies = await this.contractCompanies(id, transaction);
+      const contract = await this.contractPolicy(id, transaction);
       await allowedActors(actorsByRole(actor), async (candidate) => {
-        for (const company of companies.length ? companies : [null]) {
-          await this.sectionAccess.assert(section, company, operation, candidate);
+        for (const company of contract.companies.length ? contract.companies : [null]) {
+          await this.sectionAccess.assert(contract.section, company, operation, candidate);
         }
       });
       return;
     }
-    await this.sectionAccess.assert(section, await this.attachmentCompany(section, id, transaction), operation, actor);
+    if (section === 'permits') {
+      const permit = await this.permitPolicy(id, transaction);
+      return this.sectionAccess.assert(permit.section, permit.companyId, operation, actor);
+    }
+    await this.sectionAccess.assert('corporate', id, operation, actor);
   }
 
   async assertPermitUpload(id: string, actor: DocumentActor, transaction: TransactionContext) {
@@ -287,13 +294,14 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     if (!(await this.permissionFilter(resource, 'get', actor, 'documents'))) {
       return { canRead: false, canWrite: false, canDownload: false, canDelete: false };
     }
-    const companies =
-      section === 'contracts' ? await this.contractCompanies(id) : [await this.attachmentCompany(section, id)];
+    const contract = section === 'contracts' ? await this.contractPolicy(id) : null;
+    const permit = section === 'permits' ? await this.permitPolicy(id) : null;
+    const companies = contract?.companies ?? [permit?.companyId ?? (section === 'corporate' ? id : null)];
     const can = async (operation: ProcessDocumentOperation) => {
       for (const candidate of actorsByRole(actor)) {
         const granted = await Promise.all(
           (companies.length ? companies : [null]).map((company) =>
-            this.sectionAccess.allows(section, company, operation, candidate),
+            this.sectionAccess.allows(contract?.section ?? permit?.section ?? section, company, operation, candidate),
           ),
         );
         if (granted.every(Boolean)) return true;
@@ -328,27 +336,42 @@ export class NocoBaseProcessDocumentAccess implements ProcessDocumentAccess {
     }
   }
 
-  private async contractCompanies(id: string, transaction?: TransactionContext): Promise<string[]> {
-    const relation = this.plugin.db.getRepository<BelongsToManyRepository>('contracts.importers', id);
-    const companies: Model[] = await relation.find({
-      fields: ['id'],
+  async contractPolicy(id: string, transaction?: TransactionContext) {
+    const contract = await this.plugin.db.getRepository('contracts').findOne({
+      filterByTk: id,
+      fields: ['id', 'is_active'],
+      appends: ['importers.id'],
       transaction: transaction as Transaction | undefined,
     });
-    return companies.flatMap((company) => {
-      const companyId = documentRecordId(company.get('id'));
+    if (!contract) throw new ProcessDocumentsError('OWNER_NOT_FOUND', 'Контракт не найден.');
+    const { importers, is_active } = contract.get({ plain: true });
+    const companies: string[] = (importers ?? []).flatMap((company: { id: unknown }) => {
+      const companyId = documentRecordId(company.id);
       return companyId ? [companyId] : [];
     });
+    return { companies, section: contractStatusSection(is_active === true) };
   }
 
-  private async attachmentCompany(section: 'corporate' | 'permits', id: string, transaction?: TransactionContext) {
-    if (section === 'corporate') return id;
+  async permitCatalogSection(companyId: string, permitId: string, actor: DocumentActor) {
+    await this.assertCompanyAccess({ mode: 'company', companyId, companyArea: 'permits' }, 'read', actor);
+    const permit = await this.permitPolicy(permitId);
+    if (permit.companyId !== companyId)
+      throw new ProcessDocumentsError('OWNER_NOT_FOUND', 'Разрешительный документ не найден в компании.');
+    await this.sectionAccess.assert(permit.section, companyId, 'read', actor);
+    return permit.section;
+  }
+
+  private async permitPolicy(id: string, transaction?: TransactionContext) {
     const record = await this.plugin.db.getRepository('permit_documents').findOne({
       filterByTk: id,
-      fields: ['company_id'],
+      fields: ['company_id', ...permitWorkspaceFields(this.plugin.db)],
       transaction: transaction as Transaction | undefined,
     });
     if (!record) throw new ProcessDocumentsError('OWNER_NOT_FOUND', 'Разрешительный документ не найден.');
-    return this.companyKey(record.get('company_id'));
+    return {
+      companyId: this.companyKey(record.get('company_id')),
+      section: permitSection(record.get('workspace_section'), record.get('status')),
+    };
   }
 
   private runCompanies(shipments: unknown) {

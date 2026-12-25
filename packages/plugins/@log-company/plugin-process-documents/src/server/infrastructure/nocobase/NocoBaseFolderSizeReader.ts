@@ -10,6 +10,8 @@
 import type { Database, Model } from '@nocobase/database';
 import { QueryTypes } from 'sequelize';
 import type { FolderBytes, FolderSizeReader, SizeGroup } from '../../application/ports/FolderSizeReader';
+import { permitSection } from '../../application/ReadPermitCatalog';
+import { permitWorkspaceFields } from './NocoBasePermitCatalog';
 
 function selection(group: SizeGroup) {
   if (group.mode === 'company') {
@@ -69,7 +71,7 @@ export class NocoBaseFolderSizeReader implements FolderSizeReader {
     if (!this.db.getCollection(collection)?.getField('documents')) return [];
     const contracts = collection === 'contracts';
     const rows: Model[] = await this.db.getRepository(collection).find({
-      fields: contracts ? ['id', 'is_active'] : ['id'],
+      fields: contracts ? ['id', 'is_active'] : ['id', ...permitWorkspaceFields(this.db)],
       appends: ['documents.id', 'documents.size'],
       filter: contracts ? { 'importers.id': companyId } : { company_id: companyId },
     });
@@ -80,6 +82,7 @@ export class NocoBaseFolderSizeReader implements FolderSizeReader {
       return {
         id: String(row.get('id')),
         active: row.get('is_active') === true,
+        ...(!contracts && { permitSection: permitSection(row.get('workspace_section'), row.get('status')) }),
         bytes: [...sizes.values()].reduce((sum, size) => sum + size, 0),
       };
     });

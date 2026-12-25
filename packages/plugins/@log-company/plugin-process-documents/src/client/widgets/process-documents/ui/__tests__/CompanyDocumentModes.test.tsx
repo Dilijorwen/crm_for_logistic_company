@@ -19,7 +19,7 @@ import type { DocumentFormBinding, ShipmentDocumentDraftBinding } from '../FormF
 
 const { request, get } = vi.hoisted(() => ({ request: vi.fn(), get: vi.fn() }));
 const client = { request, resource: () => ({ get }), app: { eventBus: new EventTarget() } };
-vi.mock('@nocobase/client', () => ({ useAPIClient: () => client, css: () => '' }));
+vi.mock('@nocobase/client', () => ({ Plugin: class {}, useAPIClient: () => client, css: () => '' }));
 vi.mock(
   '@log-company/plugin-process-governance/client',
   async () =>
@@ -100,7 +100,8 @@ describe('Режимы документов в компании', () => {
     expect(screen.queryByRole('button', { name: 'Новая папка' })).not.toBeInTheDocument();
     fireEvent.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.click(await screen.findByRole('button', { name: 'Добавить в папку «' + folder.title + '»' }));
+    expect(screen.queryByRole('button', { name: /Добавить в папку/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Действия: ' + folder.title }));
     const menu = await screen.findByRole('menu');
     await waitFor(() => expect(within(menu).getByRole('menuitem', { name: 'Создать папку' })).toBeVisible());
     expect(screen.queryByRole('button', { name: 'Переименовать папку' })).not.toBeInTheDocument();
@@ -359,7 +360,10 @@ describe('Режимы документов в компании', () => {
 
     fireEvent.click(folderButton);
     expect(folderButton).toHaveAttribute('aria-expanded', 'true');
-    expect(await screen.findByRole('button', { name: 'Добавить в папку «' + folder.title + '»' })).toBeVisible();
+    fireEvent.contextMenu(folderButton);
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: 'Загрузить файлы' })).toBeVisible());
+    expect(screen.getByRole('menuitem', { name: 'Загрузить папку' })).toBeVisible();
+    expect(screen.getByRole('menuitem', { name: 'Создать папку' })).toBeVisible();
     expect(await screen.findByRole('button', { name: /Загрузить/ })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Новая папка' })).toBeVisible();
   });

@@ -13,6 +13,7 @@ import { ProcessDocumentsModule } from './composition/ProcessDocumentsModule';
 import sectionRules, { documentSectionRulesCollection } from './collections/processDocumentSectionRules';
 
 export class PluginProcessDocumentsServer extends Plugin {
+  documentLinks?: Awaited<ReturnType<ProcessDocumentsModule['initialize']>>;
   async load(): Promise<void> {
     const collectionsRepository = this.db.getRepository('collections');
     const [foldersCollection, documentsCollection] = await Promise.all([
@@ -31,7 +32,7 @@ export class PluginProcessDocumentsServer extends Plugin {
       context: { plugin: this },
     });
 
-    await new ProcessDocumentsModule(this).initialize();
+    this.documentLinks = await new ProcessDocumentsModule(this).initialize();
   }
 }
 

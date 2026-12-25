@@ -14,16 +14,20 @@ import {
   FileOutlined,
   FolderOutlined,
   DownloadOutlined,
-  EllipsisOutlined,
   FolderAddOutlined,
   FolderOpenOutlined,
   LockOutlined,
+  ShareAltOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
-import { Button, Dropdown } from 'antd';
+import { Button } from 'antd';
 import type { MenuProps } from 'antd';
 import type { DocumentUploadTarget } from '../model/uploadSelection';
 import type { UploadPicker } from './DocumentUploadPicker';
+
+export function shareAction(onClick: () => void) {
+  return { key: 'share', label: 'Переслать', icon: <ShareAltOutlined aria-hidden="true" />, onClick };
+}
 
 export function downloadAction(onClick: () => void) {
   return { key: 'download', label: 'Скачать', icon: <DownloadOutlined aria-hidden="true" />, onClick };
@@ -52,7 +56,7 @@ type EntryActions = {
   remove?: () => void;
   deleteDisabled?: boolean;
 } & (
-  | { kind: 'file'; preview?: () => void; location?: () => void }
+  | { kind: 'file'; share?: () => void; preview?: () => void; location?: () => void }
   | { kind: 'folder'; expanded?: boolean; open: () => void; upload?: MenuProps['items']; editAccess?: () => void }
 );
 
@@ -73,6 +77,7 @@ export function documentEntryMenu(actions: EntryActions): NonNullable<MenuProps[
         icon: <FileOutlined aria-hidden="true" />,
         onClick: actions.preview,
       });
+    if (actions.share) items.push(shareAction(actions.share));
     if (actions.location)
       items.push({
         key: 'location',
@@ -142,10 +147,4 @@ export function uploadMenu(
   return items;
 }
 
-export function DocumentActionsButton({ menu, label }: { menu: MenuProps; label: string }) {
-  return (
-    <Dropdown menu={menu} trigger={['click']}>
-      <Button size="small" type="text" aria-label={label} aria-haspopup="menu" icon={<EllipsisOutlined />} />
-    </Dropdown>
-  );
-}
+export { FileActionsButton as DocumentActionsButton } from '@log-company/plugin-communication-ui/client';

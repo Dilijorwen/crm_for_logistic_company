@@ -365,6 +365,7 @@ export function CompanyFileWindows({
         <DocumentSectionAccessDialog
           api={documents}
           company={editing.company}
+          initialArea={inVed && !editing.company ? 'ved' : 'companies'}
           onClose={() => setEditing(undefined)}
           onSaved={onAccessChanged}
         />

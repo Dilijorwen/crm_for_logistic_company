@@ -8,173 +8,227 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Segmented, Select, Space, theme, Typography } from 'antd';
-import { DownOutlined, FolderOpenOutlined, FolderOutlined, RightOutlined } from '@ant-design/icons';
-import { documentPatternSections } from '../../../../contracts/processDocuments';
+import { Button, Popover, theme, Typography } from 'antd';
+import { BankOutlined, DownOutlined, ExclamationCircleFilled, FolderOutlined, RightOutlined } from '@ant-design/icons';
 import {
-  branchKey,
   journalTree,
-  sectionId,
   type Journal,
+  type JournalArea,
   type JournalBranch,
   type JournalPlace,
 } from '../model/permissionJournal';
-import { type RuleSelection } from '../model/usePermissionJournal';
+import type { RuleSelection } from '../model/usePermissionJournal';
 
 type Props = {
   journal: Journal;
+  area: JournalArea;
   active: JournalPlace;
+  configured: ReadonlySet<string>;
   selection: RuleSelection;
   onSelect: (selection: RuleSelection) => void;
   disabled: boolean;
 };
 
-export function AccessRuleTree({ journal, active, selection, onSelect, disabled }: Props) {
-  const { token } = theme.useToken();
-  const { companyId } = selection;
-  const [lastCompany, setLastCompany] = useState(companyId);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const nodes = useMemo(() => journalTree(journal, companyId), [journal, companyId]);
-  useEffect(() => {
-    if (companyId) setLastCompany(companyId);
-    setExpanded((old) => {
-      const open = { ...old };
-      open[sectionId('allFiles', companyId)] = true;
-      active.path.slice(0, -1).forEach((_, index) => {
-        open[branchKey(active.path.slice(0, index + 1))] = true;
-      });
-      return open;
-    });
-  }, [active, companyId]);
+function activeAncestors(nodes: JournalBranch[], placeId: string): string[] | undefined {
+  for (const { key, place, children } of nodes) {
+    if (place?.id === placeId) return [];
+    const nested = activeAncestors(children, placeId);
+    if (nested) return [key, ...nested];
+  }
+}
 
-  function changeScope(next?: string) {
-    const section = active.kind === 'section' ? active.section : undefined;
-    let placeId = sectionId(section === 'company' ? 'allFiles' : section ?? 'allFiles', next);
-    if (active.kind === 'folder' && !next && !journal.singleFolders.has(active.pattern.key))
-      placeId = 'pattern:' + active.pattern.key;
-    if (active.kind !== 'section' && next) {
-      const pattern = active.pattern;
-      const matching = Array.from(journal.places.values()).filter(
-        (place) => place.kind === 'folder' && place.companyIds.includes(next) && place.pattern.key === pattern.key,
-      );
-      if (matching.length === 1) placeId = matching[0].id;
-      else {
-        const sections = documentPatternSections(pattern.owner, pattern.path);
-        const parent = sections[sections.length - 1];
-        onSelect({
-          ...selection,
-          companyId: next,
-          placeId: sectionId(parent === 'company' ? 'allFiles' : parent ?? 'allFiles', next),
-        });
-        return;
-      }
+function MissingCompanies({ name, companies }: { name: string; companies: string[] }) {
+  const { token } = theme.useToken();
+  return (
+    <div style={{ maxWidth: 'min(265px, 72vw)', overflowWrap: 'anywhere' }}>
+      <Typography.Text strong>Папка «{name}» есть не во всех компаниях</Typography.Text>
+      <div style={{ marginTop: 6, color: token.colorTextSecondary }}>Где её нет</div>
+      <ul style={{ margin: '4px 0 0', padding: 0, listStyle: 'none', maxHeight: '30vh', overflow: 'auto' }}>
+        {companies.map((company, index) => (
+          <li key={index} style={{ display: 'flex', gap: 8, paddingBlock: 2 }}>
+            <BankOutlined aria-hidden style={{ color: token.colorTextSecondary }} />
+            {company}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function AccessRuleTree({ journal, area, active, configured, selection, onSelect, disabled }: Props) {
+  const { token } = theme.useToken();
+  const { companyId, processId } = selection;
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [notice, setNotice] = useState<{ key: string; pinned: boolean }>();
+  const nodes = useMemo(() => journalTree(journal, companyId, area, processId), [journal, companyId, area, processId]);
+  const ancestors = useMemo(() => activeAncestors(nodes, active.id) ?? [], [nodes, active.id]);
+  useEffect(() => {
+    setNotice(undefined);
+    setExpanded((old) => (ancestors.every((key) => old.has(key)) ? old : new Set([...old, ...ancestors])));
+  }, [ancestors]);
+
+  // Escape closes the folder hint before the surrounding permissions dialog.
+  const showingNotice = !!notice;
+  useEffect(() => {
+    if (!showingNotice) return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      setNotice(undefined);
     }
-    onSelect({ ...selection, companyId: next, placeId });
+    document.addEventListener('keydown', dismiss, true);
+    return () => document.removeEventListener('keydown', dismiss, true);
+  }, [showingNotice]);
+
+  function warning({ name, key, missingCompanies }: JournalBranch) {
+    if (area !== 'companies' || companyId || !missingCompanies?.length) return null;
+    const visible = notice?.key === key;
+    return (
+      <Popover
+        placement="right"
+        trigger={['hover', 'focus']}
+        open={visible}
+        onOpenChange={(open) =>
+          setNotice((old) => {
+            if (old?.pinned) return old;
+            if (open) return { key, pinned: false };
+            return old?.key === key ? undefined : old;
+          })
+        }
+        content={<MissingCompanies name={name} companies={missingCompanies} />}
+      >
+        <Button
+          type="text"
+          aria-label={'Где нет папки «' + name + '»'}
+          aria-expanded={visible}
+          style={{ flex: 'none', background: visible ? token.colorWarningBg : undefined }}
+          icon={<ExclamationCircleFilled aria-hidden style={{ color: token.colorWarning }} />}
+          onBlur={() => setNotice((old) => (old?.key === key ? undefined : old))}
+          onClick={(event) => {
+            event.currentTarget.focus();
+            setNotice((old) => (old?.key === key && old.pinned ? undefined : { key, pinned: true }));
+          }}
+        />
+      </Popover>
+    );
   }
 
-  function branch(rows: JournalBranch[]): React.ReactNode {
-    return rows.map(({ name, key, place, children }) => {
-      const isOpen = expanded[key] ?? key === sectionId('allFiles', companyId);
-      const local = place?.kind === 'pattern' ? journal.singleFolders.get(place.pattern.key) : undefined;
+  function branch(rows: JournalBranch[], depth = 0): React.ReactNode {
+    return rows.map((row) => {
+      const { name, key, place, children } = row;
+      const isRoot = key === nodes[0]?.key;
+      const isOpen = isRoot || expanded.has(key);
+      const hasRule = !!place && configured.has(place.id);
+      const local =
+        area === 'companies' && place?.kind === 'pattern' && !place.rules.length && !hasRule
+          ? journal.singleFolders.get(place.pattern.key)
+          : undefined;
       const isSelected = active.id === place?.id;
-      const toggle = () => setExpanded((old) => ({ ...old, [key]: !isOpen }));
+      function choose() {
+        if (place) onSelect({ ...selection, placeId: place.id, ...local });
+        else toggle();
+      }
+      function toggle() {
+        setNotice(undefined);
+        if (isOpen && place && ancestors.includes(key)) choose();
+        setExpanded((old) => {
+          const next = new Set(old);
+          if (isOpen) next.delete(key);
+          else next.add(key);
+          return next;
+        });
+      }
       return (
-        <div key={key}>
+        <React.Fragment key={key}>
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
-              background: isSelected ? token.controlItemBgActive : undefined,
-              borderRadius: token.borderRadius,
+              paddingInlineStart: 'min(' + Math.max(0, depth - 1) * 16 + 'px, 30%)',
+              marginBlock: 2,
             }}
           >
-            {children.length ? (
-              <Button
-                type="text"
-                size="small"
-                icon={isOpen ? <DownOutlined /> : <RightOutlined />}
-                aria-label={(isOpen ? 'Свернуть ' : 'Раскрыть ') + name}
-                aria-expanded={!!isOpen}
-                onClick={toggle}
-              />
-            ) : (
-              <span style={{ width: token.controlHeightSM }} />
-            )}
+            {!isRoot &&
+              (children.length ? (
+                <Button
+                  type="text"
+                  size="small"
+                  disabled={disabled}
+                  icon={isOpen ? <DownOutlined /> : <RightOutlined />}
+                  aria-label={(isOpen ? 'Свернуть ' : 'Раскрыть ') + name}
+                  aria-expanded={isOpen}
+                  onClick={toggle}
+                />
+              ) : (
+                <span style={{ flex: '0 0 ' + token.controlHeightSM + 'px' }} />
+              ))}
             <Button
               type="text"
               disabled={disabled}
               aria-pressed={place ? isSelected : undefined}
+              aria-expanded={place ? undefined : isOpen}
               aria-label={name}
               style={{
                 textAlign: 'left',
                 justifyContent: 'start',
-                color: isSelected ? token.colorPrimary : undefined,
+                color: isSelected ? token.colorPrimaryText : undefined,
+                background: isSelected ? token.controlItemBgActive : undefined,
+                fontWeight: isSelected ? 600 : undefined,
                 flex: 1,
                 whiteSpace: 'normal',
                 height: 'auto',
-                padding: '6px 4px',
+                minHeight: 36,
+                padding: '7px 6px',
                 minWidth: 0,
               }}
-              icon={isOpen ? <FolderOpenOutlined /> : <FolderOutlined />}
-              onClick={() => (place ? onSelect({ ...selection, placeId: place.id, ...local }) : toggle())}
+              icon={<FolderOutlined aria-hidden style={{ color: isSelected ? undefined : token.colorTextSecondary }} />}
+              onClick={choose}
             >
-              <span style={{ overflowWrap: 'anywhere' }}>
-                {name}
-                {local && (
-                  <Typography.Text type="secondary" style={{ display: 'block', fontSize: token.fontSizeSM }}>
-                    {journal.companies.get(local.companyId)}
-                  </Typography.Text>
-                )}
-              </span>
+              <span style={{ overflowWrap: 'anywhere' }}>{name}</span>
+              {hasRule && (
+                <i
+                  role="img"
+                  aria-label="Есть отдельное правило"
+                  title="Для выбранного получателя задано отдельное правило"
+                  style={{
+                    flex: '0 0 6px',
+                    height: 6,
+                    borderRadius: '50%',
+                    marginInlineStart: 'auto',
+                    background: token.colorPrimary,
+                  }}
+                />
+              )}
             </Button>
+            {warning(row)}
           </div>
-          {isOpen && <div style={{ paddingInlineStart: 16 }}>{branch(children)}</div>}
-        </div>
+          {isOpen && !!children.length && branch(children, depth + 1)}
+        </React.Fragment>
       );
     });
   }
   return (
-    <Space direction="vertical" style={{ width: '100%' }}>
-      <Typography.Text strong>Где действует правило</Typography.Text>
-      <Segmented
-        block
-        style={{ width: '100%' }}
-        aria-label="Где действует правило"
-        disabled={disabled}
-        value={companyId ? 'company' : 'all'}
-        onChange={(value) =>
-          changeScope(value === 'all' ? undefined : lastCompany ?? Array.from(journal.companies.keys())[0])
-        }
-        options={[
-          { value: 'all', label: 'Все компании' },
-          { value: 'company', label: 'Конкретная компания', disabled: journal.companies.size === 0 },
-        ]}
-      />
-      {companyId && (
-        <Select
-          showSearch
-          optionFilterProp="label"
-          aria-label="Компания"
-          disabled={disabled}
-          style={{ width: '100%' }}
-          value={companyId}
-          onChange={changeScope}
-          options={Array.from(journal.companies, ([value, label]) => ({ value, label }))}
-        />
-      )}
+    <div
+      role="group"
+      aria-label="Папки"
+      style={{
+        border: '1px solid ' + token.colorBorder,
+        borderRadius: token.borderRadiusLG,
+        background: token.colorBgContainer,
+        overflow: 'hidden',
+      }}
+    >
       <div
-        role="group"
-        aria-label="Папки"
         style={{
-          border: '1px solid ' + token.colorBorderSecondary,
-          borderRadius: token.borderRadius,
-          maxHeight: '40vh',
-          overflow: 'auto',
-          padding: 4,
+          background: token.colorFillSecondary,
+          padding: '10px 13px',
+          fontWeight: 600,
+          fontSize: token.fontSizeSM,
         }}
       >
-        {branch(nodes)}
+        Папки
       </div>
-    </Space>
+      <div style={{ maxHeight: 'min(52vh, 550px)', overflow: 'auto', padding: 5 }}>{branch(nodes)}</div>
+    </div>
   );
 }

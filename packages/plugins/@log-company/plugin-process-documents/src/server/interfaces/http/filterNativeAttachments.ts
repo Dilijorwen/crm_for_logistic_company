@@ -29,8 +29,17 @@ export function attachmentMetadata(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(attachmentMetadata);
   const item = record(value instanceof Model ? value.dataValues : value);
   if (!item) return null;
-  const allowed = ['id', 'title', 'extname', 'size', 'createdAt', 'createdBy'];
+  const allowed = ['id', 'title', 'extname', 'size', 'createdAt', 'updatedAt'];
   const metadata = Object.fromEntries(allowed.filter((key) => key in item).map((key) => [key, item[key]]));
+  for (const field of ['createdBy', 'updatedBy']) {
+    const user = item[field];
+    const names = record(user instanceof Model ? user.dataValues : user);
+    if (names) {
+      metadata[field] = Object.fromEntries(
+        ['nickname', 'username'].filter((key) => typeof names[key] === 'string').map((key) => [key, names[key]]),
+      );
+    }
+  }
   const folders = record(item.meta)?.logCompanyDocumentFolders;
   if (Array.isArray(folders)) metadata.meta = { logCompanyDocumentFolders: folders };
   return metadata;

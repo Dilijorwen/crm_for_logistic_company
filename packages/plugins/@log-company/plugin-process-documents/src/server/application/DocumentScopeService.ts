@@ -351,12 +351,13 @@ export class DocumentScopeService {
     folderId: string | null,
     scope: DocumentScope,
     transaction?: TransactionContext,
+    withAuthors = false,
   ): Promise<DocumentFolderRecord | null> {
     if (!folderId) {
       return null;
     }
 
-    const folder = await this.repository.findFolderById(folderId, transaction);
+    const folder = await this.repository.findFolderById(folderId, transaction, withAuthors);
     if (!folder) {
       throw new ProcessDocumentsError('FOLDER_NOT_FOUND', 'Папка документов не найдена.');
     }

@@ -41,6 +41,7 @@ export interface DocumentFolderRecord extends CompanyDocumentTarget {
   createdAt?: Date | string | null;
   updatedAt?: Date | string | null;
   author?: string;
+  updatedByName?: string;
 }
 
 export interface DocumentFileProperties {
@@ -67,6 +68,7 @@ export interface ProcessDocumentRecord extends CompanyDocumentTarget {
   createdAt?: Date | string | null;
   updatedAt?: Date | string | null;
   author?: string;
+  updatedByName?: string;
 }
 
 export interface CreateFolderRecordInput {
@@ -101,7 +103,11 @@ export interface ProcessDocumentsRepository {
   shipmentExists(shipmentId: string, transaction?: TransactionContext): Promise<boolean>;
   draftHasRecordsOwnedByOther(draftToken: string, actorId: string, transaction?: TransactionContext): Promise<boolean>;
   listDraftFolders(draftToken: string, transaction: TransactionContext): Promise<DocumentFolderRecord[]>;
-  findFolderById(id: string, transaction?: TransactionContext): Promise<DocumentFolderRecord | null>;
+  findFolderById(
+    id: string,
+    transaction?: TransactionContext,
+    withAuthors?: boolean,
+  ): Promise<DocumentFolderRecord | null>;
   findDocumentById(id: string, transaction?: TransactionContext): Promise<ProcessDocumentRecord | null>;
   listFolders(
     scope: DocumentScope,
@@ -148,12 +154,24 @@ export interface ProcessDocumentsRepository {
   setFolderGrants?(
     id: string,
     grants: FolderAccess | null,
+    actorId: string | null,
     expectedGrants?: FolderAccess | null,
     transaction?: TransactionContext,
   ): Promise<void>;
-  renameEntry(kind: 'folder' | 'file', id: string, title: string, transaction: TransactionContext): Promise<void>;
+  renameEntry(
+    kind: 'folder' | 'file',
+    id: string,
+    title: string,
+    actorId: string | null,
+    transaction: TransactionContext,
+  ): Promise<void>;
   replaceDocumentStorageKey(id: string, key: string, transaction: TransactionContext): Promise<void>;
-  updateDocumentMetadata(id: string, metadata: SharedDocumentMetadata, transaction: TransactionContext): Promise<void>;
+  updateDocumentMetadata(
+    id: string,
+    metadata: SharedDocumentMetadata,
+    transaction: TransactionContext,
+    actorId?: string | null,
+  ): Promise<void>;
   updateFileProperties(
     id: string,
     properties: NonNullable<ProcessDocumentRecord['fileProperties']>,
@@ -170,5 +188,10 @@ export interface ProcessDocumentsRepository {
     owner: Extract<DocumentScope, { mode: 'shipment' | 'run' | 'cargo' }>,
     transaction?: TransactionContext,
   ): Promise<void>;
-  attachDraftToShipment(draftToken: string, shipmentId: string, transaction?: TransactionContext): Promise<void>;
+  attachDraftToShipment(
+    draftToken: string,
+    shipmentId: string,
+    transaction?: TransactionContext,
+    actorId?: string | null,
+  ): Promise<void>;
 }

@@ -95,10 +95,20 @@ describe('Файловый доступ при объединении ролей
     const { parent, child, sections, list } = fixture();
     parent.title = 'По запросу';
     parent.author = 'Менеджер';
+    parent.createdAt = '2026-01-01T10:00:00Z';
+    parent.updatedAt = parent.createdAt;
+    parent.updatedByName = 'Менеджер';
     child.author = 'Юрист';
     sections.set('requests', [grant('manager')]);
     sections.set('corporate', [grant('manager')]);
-    expect((await list(null)).folders[0]).toMatchObject({ author: 'Система', createdById: '1' });
+    expect((await list(null)).folders[0]).toMatchObject({
+      author: 'Система',
+      createdById: '1',
+      updatedByName: 'Система',
+    });
+    parent.updatedAt = '2026-02-01T10:00:00Z';
+    parent.updatedByName = 'Администратор';
+    expect((await list(parent.id)).currentFolder).toMatchObject({ author: 'Система', updatedByName: 'Администратор' });
     expect((await list(parent.id)).folders[0].author).toBe('Юрист');
     child.title = 'Учредительные документы';
     expect((await list(parent.id)).folders[0].author).toBe('Система');

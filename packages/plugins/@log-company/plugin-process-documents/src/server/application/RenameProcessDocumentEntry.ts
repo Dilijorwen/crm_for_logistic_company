@@ -127,7 +127,7 @@ export class RenameProcessDocumentEntry {
           transaction,
         );
       }
-      await this.repository.renameEntry(input.kind, input.id, nextTitle, transaction);
+      await this.repository.renameEntry(input.kind, input.id, nextTitle, input.actor.userId, transaction);
     };
     if (this.shared) await this.shared.edit(execute);
     else await this.repository.withTransaction(execute);

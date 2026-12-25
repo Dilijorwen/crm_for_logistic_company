@@ -97,6 +97,11 @@ export function processPeriod(date: Date | string | null) {
 
 type CatalogPermit = { id: CatalogId; type: string; number: string };
 
+export function permitWorkspaceSection(workspace: unknown, status: unknown) {
+  if (workspace === 'active' || workspace === 'archived' || workspace === 'resumed') return workspace;
+  return status === 'suspended' || status === 'terminated' ? 'archived' : 'active';
+}
+
 export function permitCatalogFolders(
   rows: Record<string, unknown>[],
   includeWorkspaceSections = false,
@@ -105,9 +110,7 @@ export function permitCatalogFolders(
 
   const bySection = new Map<string, Record<string, unknown>[]>();
   for (const row of rows) {
-    const section = String(row.workspace_section);
-    const defaultSection = row.status === 'suspended' || row.status === 'terminated' ? 'archived' : 'active';
-    const sectionKey = Object.prototype.hasOwnProperty.call(permitSections, section) ? section : defaultSection;
+    const sectionKey = permitWorkspaceSection(row.workspace_section, row.status);
     const documents = bySection.get(sectionKey) ?? [];
     documents.push(row);
     bySection.set(sectionKey, documents);

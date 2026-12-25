@@ -27,6 +27,8 @@ export interface RecordAttachment {
   canDownload?: boolean;
   author?: string;
   createdAt?: string;
+  updatedByName?: string;
+  updatedAt?: string;
   folders?: string[];
 }
 
@@ -69,7 +71,12 @@ export class RecordAttachmentsApi {
         filterByTk: this.recordId,
         appends: [
           this.fieldName,
-          ...(includeAuthor ? [`${this.fieldName}.createdBy.nickname`, `${this.fieldName}.createdBy.username`] : []),
+          ...(includeAuthor
+            ? ['createdBy', 'updatedBy'].flatMap((actor) => [
+                `${this.fieldName}.${actor}.nickname`,
+                `${this.fieldName}.${actor}.username`,
+              ])
+            : []),
         ],
       });
     const result = object(data);
@@ -89,6 +96,8 @@ export class RecordAttachmentsApi {
       const folders = object(item.meta)[PERMIT_DOCUMENT_FOLDERS_META];
       const creator = object(item.createdBy);
       const author = creator.nickname || creator.username;
+      const editor = object(item.updatedBy);
+      const updatedByName = editor.nickname || editor.username;
       const hasFolders =
         this.collection === 'permit_documents' &&
         this.fieldName === 'documents' &&
@@ -108,6 +117,8 @@ export class RecordAttachmentsApi {
           ...(typeof item.size === 'number' && { file_size: item.size }),
           ...(typeof item.createdAt === 'string' && { createdAt: item.createdAt }),
           ...(typeof author === 'string' && { author }),
+          ...(typeof item.updatedAt === 'string' && { updatedAt: item.updatedAt }),
+          ...(typeof updatedByName === 'string' && { updatedByName }),
           ...(hasFolders && { folders }),
         },
       ];

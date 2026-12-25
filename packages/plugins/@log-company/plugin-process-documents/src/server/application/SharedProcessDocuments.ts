@@ -433,7 +433,20 @@ export class SharedProcessDocuments {
             !document.updatedAt ||
             new Date(document.updatedAt).getTime() !== entry.updatedAt.getTime()
           ) {
-            await this.repository.updateDocumentMetadata(document.id, metadata, transaction);
+            // SMB не передаёт автора. Не записываем читателя как редактора и не стираем
+            // редактора при первой сверке времени после загрузки или переименования в CRM.
+            const externalChange =
+              !imported.has(entry.title.toLowerCase()) &&
+              (document.title !== entry.title ||
+                document.fileSize !== entry.size ||
+                (document.updatedAt && new Date(document.updatedAt).getTime() < entry.updatedAt.getTime()));
+            await this.repository.updateDocumentMetadata(
+              document.id,
+              metadata,
+              transaction,
+              externalChange ? null : undefined,
+            );
+            if (externalChange) document = { ...document, updatedByName: '' };
           }
           result.push({ ...document, ...metadata });
         }

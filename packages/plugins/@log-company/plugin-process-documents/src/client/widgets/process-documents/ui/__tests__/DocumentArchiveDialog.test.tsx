@@ -18,7 +18,7 @@ import type { APIClient } from '@nocobase/client';
 import { afterEach } from 'vitest';
 
 const client = vi.hoisted(() => ({ request: vi.fn(), axios: { getUri: ({ url }: { url: string }) => '/api/' + url } }));
-vi.mock('@nocobase/client', () => ({ css: () => '', useAPIClient: () => client }));
+vi.mock('@nocobase/client', () => ({ Plugin: class {}, css: () => '', useAPIClient: () => client }));
 const native = vi.fn();
 const ticket = 'x'.repeat(43);
 const exchange = { data: { data: { ticket } } };
