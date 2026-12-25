@@ -14,6 +14,7 @@ import { listChatMessages, type ChatMessage, type ChatListItem } from '../../../
 import { useChatSelection } from '../model/useChatSelection';
 import { SelectionBar } from './SelectionBar';
 import { ForwardMessageModal } from './ForwardMessageModal';
+import { ChatFileLinks } from './ChatFileLinks';
 import { AttachmentItem } from './AttachmentItem';
 
 interface Props {
@@ -28,10 +29,16 @@ interface Props {
 export function ChatFilesModal({ chatId, history, onClose, currentUserId, chats, onForwarded }: Props) {
   const api = useAPIClient();
   const [pages, setPages] = useState<ChatMessage[]>([]);
+  const [initial] = useState(() => new Map(history.map((message) => [message.id, message])));
   const current = new Map(history.map((message) => [message.id, message]));
   const messages = pages
-    .map((item) => current.get(item.id) ?? item)
-    .filter((item) => !item.deletedAt && item.attachments.length);
+    .map((item) => {
+      const updated = current.get(item.id);
+      if (!updated || updated.deletedAt) return updated ?? item;
+      // The file list can contain a newer permissions check than the initial chat history.
+      return item.links?.length && updated === initial.get(item.id) ? item : updated;
+    })
+    .filter((item) => !item.deletedAt && (item.attachments.length || item.links?.length));
   const selection = useChatSelection(messages);
   const [cursor, setCursor] = useState<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
@@ -77,10 +84,22 @@ export function ChatFilesModal({ chatId, history, onClose, currentUserId, chats,
           chats={chats}
           currentUserId={currentUserId}
           onForwarded={onForwarded}
+          onSentToProcess={selection.clear}
           onClose={selection.closeForward}
         />
       ) : null}
       <Flex vertical gap={12} style={{ maxHeight: '60dvh', overflowY: 'auto' }}>
+        {messages.some((item) => item.links?.length) && (
+          <>
+            <Typography.Text strong>Файлы из обсуждений и документов</Typography.Text>
+            {[...messages].reverse().map((source) => (
+              <ChatFileLinks key={source.id} message={source} />
+            ))}
+            {messages.some((item) => item.attachments.length > 0) && (
+              <Typography.Text strong>Вложения чата</Typography.Text>
+            )}
+          </>
+        )}
         {[...messages]
           .reverse()
           .flatMap((source) =>

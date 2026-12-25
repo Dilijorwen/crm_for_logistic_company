@@ -7,48 +7,4 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { TeamOutlined, UserOutlined } from '@ant-design/icons';
-import { Avatar, theme } from 'antd';
-import React from 'react';
-
-const colors = ['blue', 'purple', 'cyan', 'volcano', 'magenta', 'green', 'geekblue', 'gold'] as const;
-
-export function authorColor(token: ReturnType<typeof theme.useToken>['token'], key: string) {
-  let hash = 0;
-  for (const char of key) hash = (hash * 31 + char.charCodeAt(0)) | 0;
-  const color = colors[Math.abs(hash) % colors.length];
-  return { color: token[`${color}-9`], background: token[`${color}-2`] };
-}
-
-interface ChatAvatarProps {
-  name: string;
-  identity?: string | null;
-  group?: boolean;
-  size?: number;
-}
-
-export function ChatAvatar({ name, identity, group = false, size = 44 }: ChatAvatarProps) {
-  const { token } = theme.useToken();
-  const initials = name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => Array.from(part)[0])
-    .join('')
-    .toLocaleUpperCase();
-  return (
-    <Avatar
-      aria-hidden
-      size={size}
-      style={{
-        ...authorColor(token, identity || name),
-        flexShrink: 0,
-        fontWeight: 600,
-        fontSize: group ? size / 2 : Math.round(size * 0.36),
-      }}
-      icon={group ? <TeamOutlined /> : !initials ? <UserOutlined /> : undefined}
-    >
-      {group ? null : initials}
-    </Avatar>
-  );
-}
+export { MessageAvatar as ChatAvatar, authorColor } from '@log-company/plugin-communication-ui/client';

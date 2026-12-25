@@ -8,18 +8,25 @@
  */
 
 import { render, screen } from '@testing-library/react';
+import { useMessageDraft } from '@log-company/plugin-communication-ui/client';
 import { App } from 'antd';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { ChatView } from '../ChatView';
+import { ChatView as View } from '../ChatView';
 
 const getPlugin = vi.hoisted(() => vi.fn());
 
 vi.mock('@nocobase/client', () => ({
-  useApp: () => ({ pm: { get: getPlugin } }),
+  Plugin: class {},
+  useApp: () => ({ getComponent: vi.fn(), pm: { get: getPlugin } }),
   useAPIClient: () => ({}),
   useCurrentUserContext: () => ({ data: { data: { id: 'current-user' } } }),
 }));
+
+function ChatView(props: Omit<React.ComponentProps<typeof View>, 'draft'>) {
+  const draft = useMessageDraft<File>('chat-1');
+  return <View {...props} draft={draft} />;
+}
 
 vi.mock('../../../../shared/lib', () => ({
   useChatTranslation: () => ({ t: (key: string) => key }),

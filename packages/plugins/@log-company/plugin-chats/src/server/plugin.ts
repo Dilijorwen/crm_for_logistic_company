@@ -12,7 +12,10 @@ import { Plugin } from '@nocobase/server';
 import type { SendChatMessage } from './application/SendChatMessage';
 import { ChatModule, type ChatFiles } from './composition/ChatModule';
 
+import type { DiscussionForwards } from './application/DiscussionForwards';
+
 export class PluginChatsServer extends Plugin {
+  discussionForwards?: DiscussionForwards;
   sendMessage?: SendChatMessage;
   chatFiles?: ChatFiles;
 
@@ -24,6 +27,7 @@ export class PluginChatsServer extends Plugin {
       context: { plugin: this },
     });
     const actions = await new ChatModule(this).initialize();
+    this.discussionForwards = actions.discussionForwards;
     this.sendMessage = actions.sendMessage;
     this.chatFiles = actions.files;
   }

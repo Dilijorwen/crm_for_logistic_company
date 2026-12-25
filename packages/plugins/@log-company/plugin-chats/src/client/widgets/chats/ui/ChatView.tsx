@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { MessageDraft } from '@log-company/plugin-communication-ui/client';
 import { useAPIClient, useApp, useCurrentUserContext } from '@nocobase/client';
 import { App, Empty, Grid, Input, Modal, Result, Spin, theme } from 'antd';
 import React, { useState } from 'react';
@@ -31,6 +32,7 @@ import { SelectionBar } from './SelectionBar';
 import { useChatSelection } from '../model/useChatSelection';
 
 interface ChatViewProps {
+  draft: MessageDraft<File>;
   chatId: string | null;
   showBack: boolean;
   onBack: () => void;
@@ -39,7 +41,7 @@ interface ChatViewProps {
   onForwarded: (id: string) => void;
 }
 
-export function ChatView({ chatId, showBack, onBack, onLeft, chats, onForwarded }: ChatViewProps) {
+export function ChatView({ draft, chatId, showBack, onBack, onLeft, chats, onForwarded }: ChatViewProps) {
   const { t } = useChatTranslation();
   const screens = Grid.useBreakpoint();
   const app = useApp();
@@ -56,9 +58,8 @@ export function ChatView({ chatId, showBack, onBack, onLeft, chats, onForwarded 
   const [savingTitle, setSavingTitle] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
-  const [replyId, setReplyId] = useState<string>();
   const selection = useChatSelection(messages);
-  const reply = messages.find((item) => item.id === replyId && !item.deletedAt);
+  const reply = messages.find((item) => item.id === draft.replyId && !item.deletedAt);
 
   if (!chatId) {
     return <Empty description={t('chat.select')} style={{ margin: 'auto' }} />;
@@ -139,7 +140,7 @@ export function ChatView({ chatId, showBack, onBack, onLeft, chats, onForwarded 
       {error ? <Result status="error" title={t('errors.loadMessages')} /> : null}
       <MessageList
         isGroup={details.type === 'group'}
-        onReply={details.unavailable ? undefined : setReplyId}
+        onReply={details.unavailable ? undefined : draft.setReply}
         selection={selection}
         messages={messages}
         currentUserId={currentUserId}
@@ -167,7 +168,7 @@ export function ChatView({ chatId, showBack, onBack, onLeft, chats, onForwarded 
           narrow={!screens.lg}
           currentUserId={currentUserId}
           reply={reply}
-          onCancelReply={(id) => setReplyId((current) => (current === id ? undefined : current))}
+          draft={draft}
         />
       </div>
       {selection.forward.length ? (
@@ -175,6 +176,7 @@ export function ChatView({ chatId, showBack, onBack, onLeft, chats, onForwarded 
           currentUserId={currentUserId}
           chats={chats}
           source={selection.forward}
+          onSentToProcess={selection.clear}
           onClose={selection.closeForward}
           onForwarded={onForwarded}
         />

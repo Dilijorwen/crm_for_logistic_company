@@ -8,3 +8,4 @@
  */
 
 export { default } from './plugin';
+export { inspectChatAttachment } from './infrastructure/files/NodeFileTypeDetector';

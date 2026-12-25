@@ -8,3 +8,4 @@
  */
 
 export { default } from './app/plugin';
+export { ForwardToChatModal } from './widgets/chats';

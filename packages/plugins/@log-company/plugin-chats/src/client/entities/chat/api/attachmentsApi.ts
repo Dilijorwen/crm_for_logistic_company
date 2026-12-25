@@ -28,12 +28,18 @@ export async function uploadChatAttachments(
   return unwrapResponse<ChatMessage>(await api.request({ url: 'chatAttachments:upload', method: 'post', data }));
 }
 
-export async function loadChatAttachment(api: APIClient, attachmentId: string, preview = false): Promise<Blob> {
+export async function loadChatAttachment(
+  api: APIClient,
+  attachmentId: string,
+  preview = false,
+  signal?: AbortSignal,
+): Promise<Blob> {
   const response = await api.request({
     url: preview ? 'chatAttachments:preview' : 'chatAttachments:download',
     method: 'get',
     params: { attachmentId },
     responseType: 'blob',
+    signal,
   });
   if (!(response.data instanceof Blob)) {
     throw new Error('Attachment response is not a binary object.');
@@ -41,7 +47,7 @@ export async function loadChatAttachment(api: APIClient, attachmentId: string, p
   return response.data;
 }
 
-function saveBlob(blob: Blob, fileName: string) {
+export function saveBlob(blob: Blob, fileName: string) {
   const objectUrl = window.URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = objectUrl;

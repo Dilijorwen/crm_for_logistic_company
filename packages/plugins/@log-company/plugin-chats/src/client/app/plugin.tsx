@@ -13,7 +13,7 @@ import enUS from '../../locale/en-US.json';
 import ruRU from '../../locale/ru-RU.json';
 import models from '../widgets/chats';
 import { useChatsVariableContext } from '../entities/chat';
-import { ChatsPage } from '../widgets/chats';
+import { ChatsPage, ChatFileLinks } from '../widgets/chats';
 import { NAMESPACE, useChatTranslation } from '../shared/lib';
 
 export class PluginChatsClient extends Plugin {
@@ -21,6 +21,7 @@ export class PluginChatsClient extends Plugin {
     this.app.i18n.addResources('en-US', NAMESPACE, enUS);
     this.app.i18n.addResources('ru-RU', NAMESPACE, ruRU);
     this.flowEngine.registerModels(models);
+    this.app.addComponents({ ProcessFileLinks: ChatFileLinks });
     this.app.router.add('admin.chats', {
       path: '/admin/chats',
       Component: ChatsPage,

@@ -25,6 +25,8 @@ interface MessageRow {
   author_id: string | number | bigint | null;
   author_name: string;
   forwarded_from: string | null;
+  discussion?: boolean;
+  link_count?: number;
   quoted_id?: string | null;
   quoted_name?: string;
   quoted_text?: string | null;
@@ -36,6 +38,9 @@ interface MessageRow {
   deleted_at: Date | string | null;
   deleted_by_id: string | number | bigint | null;
 }
+
+const origins = `exists(select 1 from chat_message_sources s where s.message_id=m.id and s.source_kind <> 'file') as discussion,
+ (select count(*)::int from chat_message_links l where l.message_id=m.id) as link_count`;
 
 export class NocoBaseChatMessageRepository implements ChatMessageRepository {
   constructor(private readonly plugin: Plugin) {}
@@ -54,6 +59,25 @@ export class NocoBaseChatMessageRepository implements ChatMessageRepository {
         transaction: NocoBaseTransactionManager.asTransaction(transaction),
       },
     )) as unknown as [MessageRow[], unknown];
+    if (input.copyOriginFrom) {
+      await this.plugin.db.sequelize.query(
+        'INSERT INTO chat_message_sources (message_id,source_kind,source_id) SELECT :id,source_kind,source_id FROM chat_message_sources WHERE message_id=:original',
+        {
+          replacements: { id: input.id, original: input.copyOriginFrom },
+          transaction: NocoBaseTransactionManager.asTransaction(transaction),
+        },
+      );
+    }
+    if (input.copyLinksFrom) {
+      await this.plugin.db.sequelize.query(
+        `INSERT INTO chat_message_links (message_id,position,kind,owner_id,file_id,company_id,fingerprint)
+        SELECT :id,position,kind,owner_id,file_id,company_id,fingerprint FROM chat_message_links WHERE message_id=:original`,
+        {
+          replacements: { id: input.id, original: input.copyLinksFrom },
+          transaction: NocoBaseTransactionManager.asTransaction(transaction),
+        },
+      );
+    }
     if (input.messageType !== 'system') {
       NocoBaseTransactionManager.asTransaction(transaction)?.afterCommit(() => {
         this.plugin.app.emit('log-company:chatMessageCreated', input.id);
@@ -64,7 +88,7 @@ export class NocoBaseChatMessageRepository implements ChatMessageRepository {
 
   async findById(messageId: string, transaction?: TransactionContext): Promise<ChatMessageDto | null> {
     const [rows] = (await this.plugin.db.sequelize.query(
-      `select * from chat_messages where id = :messageId limit 1 ${transaction ? 'for update' : ''}`,
+      `select m.*, ${origins} from chat_messages m where m.id = :messageId limit 1 ${transaction ? 'for update' : ''}`,
       {
         replacements: { messageId },
         transaction: NocoBaseTransactionManager.asTransaction(transaction),
@@ -95,7 +119,7 @@ export class NocoBaseChatMessageRepository implements ChatMessageRepository {
   ): Promise<ChatMessageDto[]> {
     const [rows] = (await this.plugin.db.sequelize.query(
       `
-        select m.*, q.author_id::text as quoted_id, q.author_name as quoted_name,
+        select m.*, ${origins}, q.author_id::text as quoted_id, q.author_name as quoted_name,
           q.deleted_at is not null as quoted_deleted,
           case when q.deleted_at is null then coalesce(left(q.text, 200),
             (select file_name from chat_message_attachments where message_id = q.id order by id limit 1))
@@ -104,8 +128,9 @@ export class NocoBaseChatMessageRepository implements ChatMessageRepository {
         left join chat_messages q on q.id = m.reply_to_message_id and q.chat_id = m.chat_id
           and q.message_type <> 'system' and m.deleted_at is null
         where m.chat_id = :chatId
-          and (not :attachmentsOnly or (m.deleted_at is null and exists
-            (select 1 from chat_message_attachments a where a.message_id = m.id)))
+          and (not :attachmentsOnly or (m.deleted_at is null and (exists
+            (select 1 from chat_message_attachments a where a.message_id = m.id)
+            or exists(select 1 from chat_message_links l where l.message_id=m.id))))
           and (
             :cursorCreatedAt::timestamptz is null
             or (m.created_at, m.id) < (:cursorCreatedAt::timestamptz, :cursorId::bigint)
@@ -170,6 +195,8 @@ export class NocoBaseChatMessageRepository implements ChatMessageRepository {
       authorId,
       authorName: row.author_name,
       forwardedFrom: deleted ? null : row.forwarded_from,
+      ...(!deleted && row.link_count && { links: Array.from({ length: row.link_count }, () => ({})) }),
+      ...(!deleted && row.discussion && { discussion: {} }),
       reply:
         row.quoted_name && !deleted
           ? {

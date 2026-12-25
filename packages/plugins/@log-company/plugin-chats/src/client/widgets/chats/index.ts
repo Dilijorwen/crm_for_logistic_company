@@ -8,4 +8,6 @@
  */
 
 export { default } from './model';
+export { ChatFileLinks } from './ui/ChatFileLinks';
 export { ChatsPage } from './ui/ChatsPage';
+export { ForwardToChatModal } from './ui/ForwardToChatModal';

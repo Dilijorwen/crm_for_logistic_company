@@ -8,12 +8,15 @@
  */
 
 import { useAPIClient } from '@nocobase/client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadChatAttachment } from '../api/attachmentsApi';
 
 export function useAttachmentPreview(attachmentId: string, automatic: boolean) {
   const api = useAPIClient();
-  const [requested, setRequested] = useState(automatic);
+  const load = useCallback(
+    (signal: AbortSignal) => loadChatAttachment(api, attachmentId, true, signal),
+    [api, attachmentId],
+  );
   const [attempt, setAttempt] = useState(0);
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -38,38 +41,38 @@ export function useAttachmentPreview(attachmentId: string, automatic: boolean) {
   }, [attachmentId]);
 
   useEffect(() => {
-    if (!requested || !visible) return;
-    let active = true;
+    if (!automatic || !visible) return;
+    const controller = new AbortController();
     let objectUrl: string | null = null;
     setLoading(true);
     setError(false);
     setUrl(null);
-    const load = async (): Promise<void> => {
+    const loadInline = async (): Promise<void> => {
       try {
-        const blob = await loadChatAttachment(api, attachmentId, true);
-        if (!active) return;
+        const blob = await load(controller.signal);
+        if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
       } catch {
-        if (active) setError(true);
+        if (!controller.signal.aborted) setError(true);
       } finally {
-        if (active) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
-    load();
+    loadInline();
     return () => {
-      active = false;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [api, attachmentId, requested, visible, attempt]);
+  }, [load, automatic, visible, attempt]);
 
   return {
+    load,
     url,
     loading,
     error,
     containerRef,
     request: () => {
-      setRequested(true);
       setAttempt((value) => value + 1);
     },
   };

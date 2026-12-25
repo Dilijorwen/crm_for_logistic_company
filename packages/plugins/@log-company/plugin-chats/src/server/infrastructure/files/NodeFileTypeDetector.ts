@@ -10,6 +10,7 @@
 import fs from 'fs/promises';
 import type { FileHandle } from 'fs/promises';
 import { TextDecoder } from 'util';
+import { validateAttachment } from '../../domain/attachments/AttachmentPolicy';
 import type { FileTypeDetector } from '../../application/ports/FileTypeDetector';
 
 const PROBE_SIZE_BYTES = 64 * 1024;
@@ -62,6 +63,17 @@ async function isUtf8Text(handle: FileHandle, size: number): Promise<boolean> {
     }
     throw error;
   }
+}
+
+// Recheck a stored chat attachment using the same formats and signatures as the upload path.
+export async function inspectChatAttachment(
+  filePath: string,
+  originalName: string,
+  size: number,
+  declaredMimeType: string,
+) {
+  const detectedMimeType = await new NodeFileTypeDetector().detect(filePath, originalName);
+  return validateAttachment({ originalName, size, declaredMimeType, detectedMimeType }).mimeType;
 }
 
 export class NodeFileTypeDetector implements FileTypeDetector {

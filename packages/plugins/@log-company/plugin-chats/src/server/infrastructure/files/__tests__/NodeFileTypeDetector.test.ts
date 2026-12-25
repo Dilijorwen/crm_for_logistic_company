@@ -11,7 +11,7 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeFileTypeDetector } from '../NodeFileTypeDetector';
+import { NodeFileTypeDetector, inspectChatAttachment } from '../NodeFileTypeDetector';
 
 describe('NodeFileTypeDetector', () => {
   let directory: string;
@@ -47,6 +47,7 @@ describe('NodeFileTypeDetector', () => {
   });
 
   it.each([
+    ['photo.webp', Buffer.from('RIFF0000WEBP'), 'image/webp'],
     ['video.mp4', Buffer.from('000000186674797069736f6d0000000069736f6d6d703432', 'hex'), 'video/mp4'],
     ['photo.avif', Buffer.from('00000018667479706176696600000000617669666d696631', 'hex'), 'image/avif'],
     ['sound.wav', Buffer.from('RIFF0000WAVEfmt '), 'audio/wav'],
@@ -57,6 +58,8 @@ describe('NodeFileTypeDetector', () => {
     const filePath = path.join(directory, filename);
     await fs.writeFile(filePath, contents);
     await expect(detector.detect(filePath, filename)).resolves.toBe(mimeType);
+    await expect(inspectChatAttachment(filePath, filename, contents.length, mimeType)).resolves.toBe(mimeType);
+    await expect(inspectChatAttachment(filePath, 'file.pdf', contents.length, 'application/pdf')).rejects.toThrow();
   });
 
   it('does not trust a video extension without its signature', async () => {

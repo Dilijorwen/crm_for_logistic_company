@@ -26,7 +26,7 @@ export {
   type ChatAttachment,
   type ChatMessage,
 } from './model/types';
-export { downloadChatAttachments } from './api/attachmentsApi';
+export { downloadChatAttachments, saveBlob } from './api/attachmentsApi';
 export { forwardChatMessages, listChatMessages } from './api/messagesApi';
 export { ChatAvatar, authorColor } from './ui/ChatAvatar';
 export { useAttachmentPreview } from './model/useAttachmentPreview';
@@ -35,5 +35,4 @@ export { useChatMessages } from './model/useChatMessages';
 export { useChatList } from './model/useChatList';
 export { CHAT_REFRESH_EVENT, dispatchChatRefresh } from './lib/chatEvents';
 export { attachmentPreviewKind } from './lib/attachmentPreview';
-export { formatFileSize } from './lib/formatFileSize';
 export { formatSystemMessage } from './lib/formatSystemMessage';

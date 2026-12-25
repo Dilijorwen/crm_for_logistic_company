@@ -55,6 +55,10 @@ export class ChatMessagesController {
     return value.map((entry: unknown) => {
       if (!entry || typeof entry !== 'object' || !('messageId' in entry)) throw new ChatValidationError();
       const messageId = this.http.requiredId(entry.messageId);
+      if ('textOnly' in entry) {
+        if (entry.textOnly !== true || 'attachmentIds' in entry) throw new ChatValidationError();
+        return { messageId, textOnly: true };
+      }
       if (!('attachmentIds' in entry)) return { messageId };
       return { messageId, attachmentIds: this.http.identifierArray(entry.attachmentIds) };
     });
@@ -67,6 +71,7 @@ export class ChatMessagesController {
       await this.chatActions.forwardMessage.execute({
         actorId: this.http.actorId(context),
         sourceChatId: this.http.requiredId(values.sourceChatId),
+        ...(context.state?.canForwardChatLinks && { canForwardLinks: context.state.canForwardChatLinks }),
         chatId: this.http.requiredId(values.chatId),
         items:
           values.items !== undefined

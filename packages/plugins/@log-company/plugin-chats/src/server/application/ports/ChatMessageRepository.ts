@@ -21,6 +21,8 @@ export interface CreateChatMessageInput {
   replyToMessageId: string | null;
   forwardedFrom?: string;
   forwardKey?: string;
+  copyLinksFrom?: string;
+  copyOriginFrom?: string;
   createdAt: Date;
 }
 

@@ -37,11 +37,12 @@ interface ForwardInput {
   actorId: string;
   items: ChatForwardItem[];
   requestId: string;
+  canForwardLinks?: (chatId: string, messageId: string, count: number) => Promise<boolean>;
 }
 
 function forwardKeys(prefix: string, items: ChatForwardItem[]) {
-  return items.map(({ messageId, attachmentIds }, index) => {
-    let files = '-';
+  return items.map(({ messageId, attachmentIds, textOnly }, index) => {
+    let files = textOnly ? 'text' : '-';
     if (attachmentIds) {
       validateAttachmentCount(attachmentIds.length);
       if (
@@ -73,7 +74,7 @@ export class ForwardChatMessage {
     private readonly ids: IdGenerator,
   ) {}
 
-  async execute({ sourceChatId, chatId, actorId, items, requestId }: ForwardInput): Promise<void> {
+  async execute({ sourceChatId, chatId, actorId, items, requestId, canForwardLinks }: ForwardInput): Promise<void> {
     if (sourceChatId === chatId || !/^[a-f0-9]{32}$/.test(requestId)) throw new ChatValidationError();
     if (
       !items.length ||
@@ -100,13 +101,14 @@ export class ForwardChatMessage {
         if (alreadyForwarded) {
           const matches = (expected: string[]) =>
             previous.length === expected.length && expected.every((key) => previous.includes(key));
-          const legacy = items.every((item) => !item.attachmentIds) && matches(legacyKeys);
+          const legacy = items.every((item) => !item.attachmentIds && !item.textOnly) && matches(legacyKeys);
           if (!legacy && !matches(keys)) throw new ChatValidationError();
         }
         const now = this.clock.now();
         let size = 0;
+        let links = 0;
         let lastCreatedId: string | undefined;
-        for (const [index, { messageId, attachmentIds }] of items.entries()) {
+        for (const [index, { messageId, attachmentIds, textOnly }] of items.entries()) {
           const original = await this.messages.findById(messageId, transaction);
           if (
             !original ||
@@ -115,6 +117,18 @@ export class ForwardChatMessage {
             original.messageType === 'system'
           ) {
             throw new MessageNotFoundError();
+          }
+          if (textOnly && (!original.links?.length || !original.discussion || attachmentIds || !original.text))
+            throw new ChatValidationError();
+          const copyLinks = !!original.links?.length && !textOnly;
+          if (copyLinks) {
+            const count = original.links?.length ?? 0;
+            links += count;
+            if (
+              links + copies.length > CHAT_LIMITS.maximumSelection ||
+              !(await canForwardLinks?.(sourceChatId, messageId, count))
+            )
+              throw new MessageNotFoundError();
           }
           if (alreadyForwarded) continue;
           let files: ChatAttachmentRecord[] = [];
@@ -126,7 +140,10 @@ export class ForwardChatMessage {
             }
             validateAttachmentCount(files.length);
             size += files.reduce((total, file) => total + file.size, 0);
-            if (size > CHAT_LIMITS.maximumSelectionBytes || copies.length + files.length > CHAT_LIMITS.maximumSelection)
+            if (
+              size > CHAT_LIMITS.maximumSelectionBytes ||
+              links + copies.length + files.length > CHAT_LIMITS.maximumSelection
+            )
               throw new ChatValidationError();
           } else if (attachmentIds) throw new ChatValidationError();
 
@@ -139,7 +156,10 @@ export class ForwardChatMessage {
               authorName: actor.name,
               text: attachmentIds ? null : original.text,
               messageType: original.messageType,
-              forwardedFrom: original.forwardedFrom || original.authorName,
+              forwardedFrom:
+                original.discussion || copyLinks ? undefined : original.forwardedFrom || original.authorName,
+              ...(copyLinks && { copyLinksFrom: messageId }),
+              ...(original.discussion && { copyOriginFrom: messageId }),
               forwardKey: keys[index],
               replyToMessageId: null,
               createdAt: now,

@@ -7,6 +7,8 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { useMessageDraft } from '@log-company/plugin-communication-ui/client';
+import { useCurrentUserContext } from '@nocobase/client';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { App, Button, Flex, Grid, Result, Spin, Typography, theme, ConfigProvider } from 'antd';
 import React, { useState } from 'react';
@@ -26,6 +28,8 @@ export function ChatsPage() {
   const isNarrow = !screens.md;
   const { items, loading, error, refresh } = useChatList();
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const currentUserId = useCurrentUserContext()?.data?.data?.id;
+  const draft = useMessageDraft<File>(JSON.stringify([currentUserId, selectedChatId]));
   const [createType, setCreateType] = useState<ChatType | null>(null);
 
   const created = (chat: ChatListItem) => {
@@ -101,12 +105,14 @@ export function ChatsPage() {
               <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex' }}>
                 <ChatView
                   key={selectedChatId}
+                  draft={draft}
                   chatId={selectedChatId}
                   chats={items}
                   onForwarded={(id) => setSelectedChatId((current) => (current === selectedChatId ? id : current))}
                   showBack={isNarrow}
                   onBack={() => setSelectedChatId(null)}
                   onLeft={() => {
+                    draft.clear();
                     setSelectedChatId((current) => (current === selectedChatId ? null : current));
                     dispatchChatRefresh();
                   }}

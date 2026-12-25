@@ -43,6 +43,9 @@ import { MinioChatStorage } from '../infrastructure/storage/minio/MinioChatStora
 import { ChatUserHooks } from '../interfaces/hooks/ChatUserHooks';
 import { ChatController } from '../interfaces/http/ChatController';
 
+import { DiscussionForwards } from '../application/DiscussionForwards';
+import { NocoBaseSourceRepository } from '../infrastructure/persistence/nocobase/NocoBaseSourceRepository';
+
 export interface ChatFiles {
   upload: UploadChatAttachments;
   download: DownloadChatAttachment;
@@ -52,7 +55,11 @@ export interface ChatFiles {
 export class ChatModule {
   constructor(private readonly plugin: Plugin) {}
 
-  async initialize(): Promise<{ sendMessage: SendChatMessage; files: ChatFiles }> {
+  async initialize(): Promise<{
+    sendMessage: SendChatMessage;
+    files: ChatFiles;
+    discussionForwards: DiscussionForwards;
+  }> {
     const chats = new NocoBaseChatRepository(this.plugin);
     const members = new NocoBaseChatMemberRepository(this.plugin);
     const messages = new NocoBaseChatMessageRepository(this.plugin);
@@ -116,6 +123,11 @@ export class ChatModule {
     new ChatController(this.plugin, actions, types, logger).register();
     new ChatUserHooks(this.plugin, actions.handleDeletedUser).register();
     return {
+      discussionForwards: new DiscussionForwards(
+        access,
+        actions.sendMessage,
+        new NocoBaseSourceRepository(this.plugin),
+      ),
       sendMessage: actions.sendMessage,
       files: { upload: actions.uploadAttachments, download: actions.downloadAttachment, types },
     };

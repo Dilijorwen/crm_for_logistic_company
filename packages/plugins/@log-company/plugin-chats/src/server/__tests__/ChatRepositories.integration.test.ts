@@ -12,6 +12,9 @@ import type { Plugin } from '@nocobase/server';
 import { createMockServer, type MockServer } from '@nocobase/test';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DiscussionForwards } from '../application/DiscussionForwards';
+import { SendChatMessage } from '../application/SendChatMessage';
+import { NocoBaseSourceRepository } from '../infrastructure/persistence/nocobase/NocoBaseSourceRepository';
 import { ChatAccessService } from '../application/ChatAccessService';
 import { DeleteChatMessage } from '../application/DeleteChatMessage';
 import { ForwardChatMessage } from '../application/ForwardChatMessage';
@@ -34,6 +37,8 @@ import { NocoBaseChatMemberRepository } from '../infrastructure/persistence/noco
 import { NocoBaseChatMessageRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatMessageRepository';
 import { NocoBaseChatRepository } from '../infrastructure/persistence/nocobase/NocoBaseChatRepository';
 import { ChatUserHooks } from '../interfaces/hooks/ChatUserHooks';
+import DiscussionSourcesMigration from '../migrations/20261225020000-discussion-sources';
+import LinksMigration from '../migrations/20261225030000-message-links';
 import CreateChatSchemaMigration from '../migrations/20260717130000-create-chat-schema';
 import EnforceChatSchemaMigration from '../migrations/20260717132000-enforce-chat-schema';
 
@@ -79,6 +84,9 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
     await migration.up();
     enforcementMigration = new EnforceChatSchemaMigration(context);
     await enforcementMigration.up();
+    await new DiscussionSourcesMigration(context).up();
+    await new LinksMigration(context).up();
+    await new LinksMigration(context).up();
     migrationApplied = true;
     plugin = { app, db: app.db } as unknown as Plugin;
 
@@ -98,6 +106,8 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
 
   afterAll(async () => {
     if (migration && migrationApplied) {
+      await app.db.sequelize.getQueryInterface().dropTable('chat_message_links');
+      await app.db.sequelize.getQueryInterface().dropTable('chat_message_sources');
       await enforcementMigration.down();
       await migration.down();
     }
@@ -198,7 +208,7 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
     await expect(chats.findById('920001')).resolves.toBeNull();
   });
 
-  async function attachmentFixture() {
+  async function attachmentFixture(type: 'direct' | 'group' = 'group') {
     const chats = new NocoBaseChatRepository(plugin);
     const members = new NocoBaseChatMemberRepository(plugin);
     const messages = new NocoBaseChatMessageRepository(plugin);
@@ -219,8 +229,18 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
     ] as const;
     const now = fixedClock().now();
     await transactions.execute(async (tx) => {
-      for (const id of ['960001', '960002']) {
-        await chats.create({ id, type: 'group', title: 'Группа', directKey: null, createdById: firstUserId, now }, tx);
+      for (const id of ['960001', '960002', '960003']) {
+        if (type === 'direct' && id === '960001') {
+          await chats.createDirectIfAbsent(
+            { id, type: 'direct', title: null, directKey: 'discussion-source', createdById: firstUserId, now },
+            tx,
+          );
+        } else {
+          await chats.create(
+            { id, type: 'group', title: 'Группа', directKey: null, createdById: firstUserId, now },
+            tx,
+          );
+        }
         await members.create(
           {
             id,
@@ -245,8 +265,200 @@ describe.runIf(runPostgresIntegration)('chat PostgreSQL repositories', () => {
       size: 125,
     };
     const input = { chatId: '960001', actorId: firstUserId, text: 'Текст', files: [file] };
-    return { storage, transactions, upload, forward, input };
+    const send = new SendChatMessage(services[0], chats, messages, services[4], transactions, services[8], services[9]);
+    const links = new DiscussionForwards(services[0], send, new NocoBaseSourceRepository(plugin));
+    return { storage, transactions, upload, forward, input, links, messages };
   }
+
+  it.each(['direct', 'group'] as const)(
+    'reads only accessible %s chat texts in feed order without quotes or private metadata',
+    async (type) => {
+      const { links, messages, input, transactions } = await attachmentFixture(type);
+      const { chatId, actorId } = input;
+      const ids = ['771', '772'];
+      await transactions.execute(async (tx) => {
+        for (const [index, id] of ids.entries())
+          await messages.create(
+            {
+              id,
+              chatId,
+              authorId: index ? secondUserId : actorId,
+              authorName: 'Имя из чата',
+              forwardedFrom: index ? 'Мария' : undefined,
+              text: index ? 'Ответ' : 'Вопрос',
+              messageType: 'text',
+              replyToMessageId: index ? ids[0] : null,
+              createdAt: fixedClock().now(),
+            },
+            tx,
+          );
+        expect(await links.parts(actorId, chatId, [{ messageId: '772' }, { messageId: '771' }], tx)).toEqual([
+          { id: '771', text: 'Вопрос', forwardedFrom: 'Имя из чата', files: [], links: [] },
+          { id: '772', text: 'Ответ', forwardedFrom: 'Мария', files: [], links: [] },
+        ]);
+        expect(await links.texts(actorId, chatId, [...ids].reverse(), tx)).toEqual([
+          { id: '771', text: 'Вопрос' },
+          { id: '772', text: 'Ответ' },
+        ]);
+      });
+      expect(await links.texts(secondUserId, chatId, ids)).toBeUndefined();
+      expect(await links.texts(actorId, '960002', ids)).toBeUndefined();
+      await transactions.execute((tx) => messages.softDelete('772', actorId, new Date(), tx));
+      expect(await links.texts(actorId, chatId, ids)).toBeUndefined();
+      expect(await links.texts(actorId, chatId, ['771'])).toEqual([{ id: '771', text: 'Вопрос' }]);
+    },
+  );
+
+  it('передаёт в процесс всё сообщение или только отмеченные файлы без ключей хранилища', async () => {
+    const { input, upload, links, transactions } = await attachmentFixture('direct');
+    const now = fixedClock().now();
+    const members = new NocoBaseChatMemberRepository(plugin);
+    await transactions.execute((tx) =>
+      members.create(
+        {
+          id: '960099',
+          chatId: input.chatId,
+          userId: secondUserId,
+          memberName: 'Second',
+          role: 'member',
+          joinedAt: now,
+          lastReadAt: now,
+        },
+        tx,
+      ),
+    );
+    const original = await upload.execute({
+      ...input,
+      files: [input.files[0], { ...input.files[0], originalName: 'two.pdf' }],
+    });
+    const messageId = original.id;
+    const [a, b] = original.attachments;
+    const read = (attachmentIds?: string[]) =>
+      transactions.execute((tx) => links.parts(input.actorId, input.chatId, [{ messageId, attachmentIds }], tx));
+    expect((await read())?.[0]).toMatchObject({ text: input.text, files: [{ id: a.id }, { id: b.id }] });
+    expect((await read([b.id]))?.[0].files).toEqual([{ id: b.id, fileName: 'two.pdf', size: 125 }]);
+    expect((await read([b.id]))?.[0].text).toBe('');
+    expect(await read([a.id, '999999'])).toBeUndefined();
+    expect(await links.parts(secondUserId, input.chatId, [{ messageId }])).toHaveLength(1);
+    await transactions.execute((tx) => members.markLeft('960099', now, tx));
+    expect(await links.parts(secondUserId, input.chatId, [{ messageId }])).toBeUndefined();
+  });
+
+  it('preserves links across three chats, checks rights on retries and supports forwarding just the text', async () => {
+    const { forward, input, transactions, links, messages, storage } = await attachmentFixture();
+    const ref = { kind: 'run' as const, ownerId: '73', fileId: '77', fingerprint: 'a'.repeat(64) };
+    const values = {
+      actorId: firstUserId,
+      chatId: input.chatId,
+      requestId: 'a'.repeat(32),
+      source: { kind: 'run' as const, id: '73' },
+      version: 'c'.repeat(64),
+      text: 'Акт',
+      files: [ref],
+    };
+    for (let i = 0; i < 2; i++) expect(await transactions.execute((tx) => links.write(values, tx))).toBe('ok');
+    expect(await transactions.execute((tx) => links.write({ ...values, version: 'b'.repeat(64) }, tx))).toBe(
+      'conflict',
+    );
+    const list = (id: string) => messages.list(id, null, 10, firstUserId, true);
+    const source = await list(input.chatId);
+    expect(source).toHaveLength(1);
+    expect(source[0]).toMatchObject({ text: 'Акт', links: [{}], discussion: {}, attachments: [] });
+    const messageId = source[0].id;
+    expect((await links.parts(firstUserId, input.chatId, [{ messageId }]))?.[0]).toMatchObject({
+      text: 'Акт',
+      links: [ref],
+      files: [],
+    });
+    expect((await links.parts(firstUserId, input.chatId, [{ messageId, textOnly: true }]))?.[0]).toMatchObject({
+      text: 'Акт',
+      links: [],
+      files: [],
+    });
+    expect(await links.texts(firstUserId, input.chatId, [messageId])).toEqual([{ id: messageId, text: 'Акт' }]);
+    const batch = {
+      actorId: firstUserId,
+      sourceChatId: input.chatId,
+      chatId: '960002',
+      items: [{ messageId }],
+      requestId: 'f'.repeat(32),
+    };
+    expect(await links.links(secondUserId, input.chatId, [messageId])).toEqual([]);
+    expect(await links.links(firstUserId, batch.chatId, [messageId])).toEqual([]);
+    await expect(forward.execute(batch)).rejects.toThrow();
+    const canForwardLinks = vi.fn().mockResolvedValue(true);
+    await forward.execute({ ...batch, canForwardLinks });
+    expect(canForwardLinks).toHaveBeenCalledWith(input.chatId, messageId, 1);
+    const [second] = await list(batch.chatId);
+    await forward.execute({
+      ...batch,
+      canForwardLinks,
+      sourceChatId: batch.chatId,
+      chatId: '960003',
+      items: [{ messageId: second.id }],
+    });
+    const [third] = await list('960003');
+    expect(await links.links(firstUserId, '960003', [third.id])).toEqual([
+      { ...ref, messageId: third.id, position: 0 },
+    ]);
+    canForwardLinks.mockResolvedValue(false);
+    await expect(forward.execute({ ...batch, canForwardLinks })).rejects.toThrow();
+    await forward.execute({ ...batch, requestId: 'e'.repeat(32), items: [{ messageId, textOnly: true }] });
+    expect(await list(batch.chatId)).toHaveLength(1);
+    expect(await messages.list(batch.chatId, null, 10, firstUserId)).toHaveLength(2);
+    expect(storage.promote).not.toHaveBeenCalled();
+    await app.db.sequelize.query('UPDATE chat_messages SET deleted_at=now() WHERE id=:messageId', {
+      replacements: { messageId },
+    });
+    expect(await links.links(firstUserId, input.chatId, [messageId])).toEqual([]);
+    expect(await list(input.chatId)).toHaveLength(0);
+    expect(await list('960003')).toHaveLength(1);
+  });
+
+  it('keeps only the private source when a chat copy is forwarded again, including after a migration retry', async () => {
+    const { forward, input, transactions } = await attachmentFixture();
+    const messages = new NocoBaseChatMessageRepository(plugin);
+    await transactions.execute(async (tx) => {
+      await messages.create(
+        {
+          id: '912345',
+          chatId: input.chatId,
+          authorId: firstUserId,
+          authorName: 'Отправитель',
+          text: 'Текст из обсуждения',
+          messageType: 'text',
+          replyToMessageId: null,
+          createdAt: new Date(),
+        },
+        tx,
+      );
+      await app.db.sequelize.query(
+        "INSERT INTO chat_message_sources(message_id,source_kind,source_id) VALUES(912345,'shipment',55)",
+        { transaction: tx as Transaction },
+      );
+    });
+    const db = app.db;
+    await new DiscussionSourcesMigration({
+      db,
+      sequelize: db.sequelize,
+      queryInterface: db.sequelize.getQueryInterface(),
+    }).up();
+    await forward.execute({
+      actorId: firstUserId,
+      sourceChatId: input.chatId,
+      chatId: '960002',
+      items: [{ messageId: '912345' }],
+      requestId: '1'.repeat(32),
+    });
+    const [item] = await messages.list('960002', null, 10, firstUserId);
+    expect(item).toMatchObject({ text: 'Текст из обсуждения', discussion: {}, forwardedFrom: null });
+    expect(item).not.toHaveProperty('source_id');
+    const [rows] = await db.sequelize.query(
+      'SELECT source_id::text,source_kind FROM chat_message_sources WHERE message_id=:id',
+      { replacements: { id: item.id } },
+    );
+    expect(rows).toEqual([{ source_id: '55', source_kind: 'shipment' }]);
+  });
 
   it('only accepts a repeated request ID for the same ordered batch and the same files', async () => {
     const { storage, upload, forward, input } = await attachmentFixture();

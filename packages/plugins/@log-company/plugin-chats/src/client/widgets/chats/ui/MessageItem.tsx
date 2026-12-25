@@ -9,21 +9,23 @@
 
 import {
   DeleteOutlined,
-  EllipsisOutlined,
   RollbackOutlined,
   ShareAltOutlined,
-  CheckOutlined,
   CheckSquareOutlined,
   DownloadOutlined,
+  ExportOutlined,
 } from '@ant-design/icons';
-import { App, Button, Checkbox, Dropdown, Flex, Typography, theme, type MenuProps } from 'antd';
-import dayjs from 'dayjs';
+import { App, Checkbox, Typography, type MenuProps } from 'antd';
+import { MessageBubble, SystemMessage } from '@log-company/plugin-communication-ui/client';
 import React from 'react';
 import { useChatTranslation } from '../../../shared/lib';
 import { AttachmentItem } from './AttachmentItem';
-import { formatSystemMessage, ChatAvatar, authorColor, errorMessage, type ChatMessage } from '../../../entities/chat';
+import { formatSystemMessage, errorMessage, type ChatMessage } from '../../../entities/chat';
 import { MessageQuote, messageQuote } from './MessageQuote';
 import type { ChatSelection } from '../model/useChatSelection';
+
+import { ChatFileLinks, useLinkedFile } from './ChatFileLinks';
+import { DiscussionOrigin } from './DiscussionOrigin';
 
 interface MessageItemProps {
   message: ChatMessage;
@@ -45,17 +47,18 @@ export function MessageItem({
   onDelete,
 }: MessageItemProps) {
   const { t } = useChatTranslation();
-  const { token } = theme.useToken();
   const { modal, message: notice } = App.useApp();
+  const openRef = React.useRef<() => void>(null);
+  const singleLink = message.links?.length === 1;
+  const link = useLinkedFile(message, 0, false, selection.count ? () => selection.toggle(message) : undefined);
   if (message.messageType === 'system') {
     return (
-      <Typography.Text type="secondary" style={{ alignSelf: 'center', fontSize: token.fontSizeSM }}>
+      <SystemMessage>
         {message.deletedAt ? t('messages.deleted') : formatSystemMessage(message.systemEvent, t)}
-      </Typography.Text>
+      </SystemMessage>
     );
   }
   const own = message.authorId === currentUserId;
-  const color = authorColor(token, message.authorId || message.authorName).color;
   const quote =
     original?.deletedAt || message.reply?.deleted ? null : original ? messageQuote(original) : message.reply;
   const items: MenuProps['items'] = [];
@@ -70,6 +73,14 @@ export function MessageItem({
     label: 'Переслать',
     onClick: () => openForward([{ message, whole: true, files: message.attachments }]),
   });
+  if (singleLink && link.actions) items.push(...link.actions);
+  if (message.attachments.length === 1)
+    items.push({
+      key: 'open',
+      icon: <ExportOutlined />,
+      label: 'Открыть в новой вкладке',
+      onClick: () => openRef.current?.(),
+    });
   if (message.attachments.length)
     items.push({
       key: 'download',
@@ -113,135 +124,60 @@ export function MessageItem({
       },
     );
   }
-  const menu = { items };
-  const bubble = (
-    <div
-      onClick={
-        selecting
-          ? (event) => {
-              if (!(event.target as Element).closest('button,a,input,label,video,audio,.ant-image')) toggle(message);
-            }
-          : undefined
-      }
-      style={{
-        cursor: selecting ? 'pointer' : undefined,
-        outline: chosen?.whole ? '2px solid ' + token.colorPrimary : undefined,
-        maxWidth: 'min(720px, 100%)',
-        minWidth: 0,
-        padding: '10px 15px',
-        borderRadius: own ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
-        background: own
-          ? 'color-mix(in srgb, ' + token.colorPrimaryBg + ' 84%, ' + token.colorPrimary + ' 16%)'
-          : token.colorBgContainer,
-        color: token.colorText,
-        boxShadow: token.boxShadowTertiary,
-        overflowWrap: 'anywhere',
-        fontSize: 16,
-        lineHeight: 1.5,
-      }}
-    >
-      {isGroup ? (
-        <div style={{ fontWeight: 650, fontSize: 14, color, marginBottom: 3 }}>{own ? 'Вы' : message.authorName}</div>
-      ) : null}
-      {message.deletedAt ? (
-        <Typography.Text italic type="secondary">
-          {t('messages.deleted')}
-        </Typography.Text>
-      ) : (
-        <>
-          {message.forwardedFrom ? (
-            <Flex align="center" gap={6} style={{ color: token.colorTextSecondary, fontSize: 14, marginBottom: 4 }}>
-              <ShareAltOutlined />
-              Переслано · {message.forwardedFrom}
-            </Flex>
-          ) : null}
-          {message.replyToMessageId ? (
-            <div style={{ marginBottom: 6 }}>
-              {quote ? (
-                <MessageQuote quote={quote} currentUserId={currentUserId} />
-              ) : (
-                <Typography.Text type="secondary" italic>
-                  Исходное сообщение недоступно
-                </Typography.Text>
-              )}
-            </div>
-          ) : null}
-          {message.text ? <span style={{ whiteSpace: 'pre-wrap' }}>{message.text}</span> : null}
-          {message.attachments.map((attachment) => (
-            <AttachmentItem
-              key={attachment.id}
-              attachment={attachment}
-              source={message}
-              selection={selection}
-              fileMenu={message.attachments.length > 1}
-            />
-          ))}
-        </>
-      )}
-      <time
-        dateTime={message.createdAt}
-        style={{
-          display: 'inline-flex',
-          gap: 4,
-          alignItems: 'center',
-          float: 'right',
-          margin: '5px 0 -2px 14px',
-          fontSize: 13,
-          color: token.colorTextSecondary,
-        }}
-      >
-        {dayjs(message.createdAt).format('HH:mm')}
-        {own && !message.deletedAt ? (
-          <CheckOutlined aria-label="Отправлено" style={{ color: token.colorPrimaryText }} />
-        ) : null}
-      </time>
-    </div>
-  );
   return (
-    <Flex
-      align="center"
-      gap={6}
-      style={{
-        flexDirection: own ? 'row-reverse' : 'row',
-        alignSelf: own ? 'flex-end' : 'flex-start',
-        maxWidth: '100%',
-        minWidth: 0,
-      }}
-    >
-      {isGroup && !own ? (
-        <div style={{ alignSelf: 'flex-end', flexShrink: 0 }}>
-          <ChatAvatar name={message.authorName} identity={message.authorId} size={34} />
-        </div>
-      ) : null}
-      {selecting ? (
-        <>
-          {bubble}
+    <MessageBubble
+      own={own}
+      authorName={isGroup ? message.authorName : undefined}
+      authorId={message.authorId}
+      text={message.links?.length && !message.discussion ? null : message.text}
+      createdAt={message.createdAt}
+      forwardedFrom={message.discussion ? undefined : message.forwardedFrom}
+      deletedLabel={message.deletedAt ? t('messages.deleted') : undefined}
+      menu={{ items }}
+      selected={chosen?.whole}
+      onSelect={selecting ? () => toggle(message) : undefined}
+      actions={
+        selecting && (
           <Checkbox
             checked={Boolean(chosen?.whole)}
             indeterminate={Boolean(chosen && !chosen.whole)}
-            aria-label={`Выбрать сообщение: ${message.text?.slice(0, 40) || message.attachments[0]?.fileName}`}
+            aria-label={'Выбрать сообщение: ' + (message.text?.slice(0, 40) || message.attachments[0]?.fileName)}
             disabled={downloading}
             onChange={() => toggle(message)}
             style={{ padding: 10, flexShrink: 0 }}
           />
-        </>
-      ) : message.deletedAt ? (
-        bubble
+        )
+      }
+      quote={
+        message.discussion && !message.deletedAt ? (
+          <DiscussionOrigin message={message} />
+        ) : (
+          message.replyToMessageId &&
+          (quote ? (
+            <MessageQuote quote={quote} currentUserId={currentUserId} />
+          ) : (
+            <Typography.Text type="secondary" italic>
+              Исходное сообщение недоступно
+            </Typography.Text>
+          ))
+        )
+      }
+    >
+      {singleLink ? (
+        link.content
       ) : (
-        <>
-          <Dropdown menu={menu} trigger={['contextMenu']}>
-            {bubble}
-          </Dropdown>
-          <Dropdown menu={menu} trigger={['click', 'contextMenu']} placement={own ? 'bottomRight' : 'bottomLeft'}>
-            <Button
-              type="text"
-              aria-label="Действия с сообщением"
-              icon={<EllipsisOutlined style={{ fontSize: 20 }} />}
-              style={{ color: token.colorTextSecondary, flexShrink: 0 }}
-            />
-          </Dropdown>
-        </>
+        <ChatFileLinks message={message} onSelect={selecting ? () => toggle(message) : undefined} />
       )}
-    </Flex>
+      {message.attachments.map((attachment) => (
+        <AttachmentItem
+          key={attachment.id}
+          openRef={message.attachments.length === 1 ? openRef : undefined}
+          attachment={attachment}
+          source={message}
+          selection={selection}
+          fileMenu={message.attachments.length > 1}
+        />
+      ))}
+    </MessageBubble>
   );
 }
