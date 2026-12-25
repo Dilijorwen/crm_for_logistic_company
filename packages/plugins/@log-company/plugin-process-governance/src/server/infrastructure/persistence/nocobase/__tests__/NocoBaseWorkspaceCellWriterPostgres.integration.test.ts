@@ -102,10 +102,10 @@ describe.runIf(enabled)('Быстрое редактирование общей 
       await editing;
     }
     expect(await editing).toBe('row-unavailable');
-    expect((await db.getRepository('shipments').findById(100)).get('invoice_number')).toBe('INV-1');
+    expect((await db.getRepository('shipments').findById(100))?.get('invoice_number')).toBe('INV-1');
     expect(await writer.update({ rowId: '11:100', source, value: 'INV-3', rowScope: { run_id: 11 } }, context)).toBe(
       'updated',
     );
-    expect((await db.getRepository('shipments').findById(100)).get('invoice_number')).toBe('INV-3');
+    expect((await db.getRepository('shipments').findById(100))?.get('invoice_number')).toBe('INV-3');
   });
 });

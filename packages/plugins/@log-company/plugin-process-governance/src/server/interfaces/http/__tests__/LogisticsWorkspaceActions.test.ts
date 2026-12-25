@@ -358,9 +358,9 @@ describe('logistics workspace authorization and live search', () => {
     const values = { ntm_export_declaration_required: true };
     await expect(edit({ filterByTk: '10:100', values })).rejects.toMatchObject({ status: 404 });
     const shipments = db.getRepository('shipments');
-    expect((await shipments.findById(100)).get('ntm_export_declaration_required')).toBe(false);
+    expect((await shipments.findById(100))?.get('ntm_export_declaration_required')).toBe(false);
     await edit({ filterByTk: '11:100', values });
-    expect((await shipments.findById(100)).get('ntm_export_declaration_required')).toBe(true);
+    expect((await shipments.findById(100))?.get('ntm_export_declaration_required')).toBe(true);
   });
 
   it('requires permission on the visible row, source record and field', async () => {
