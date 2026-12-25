@@ -111,25 +111,40 @@
   padding: 0 var(--lc-inset) var(--lc-inset);
   min-width: 0;
 }
-/* The native vehicle grid places documents alongside the fields, outside their frame. */
+/* A saved vehicle column can contain both fields and nested grid rows. Frame only
+   its top-level entries so that nested rows share the same edges and inset. */
 .lc-process-forms
-  [data-grid-column-row-id]
-  > div:has(> [data-grid-item-uid$='gridsection0'] .lc-vehicle-divider)
-  > [data-grid-item-uid]:not([data-grid-item-uid$='griddocuments']) {
+  form
+  [data-grid-root]
+  > [data-grid-row-id]
+  > [data-grid-column-row-id]:has(.lc-vehicle-divider)
+  > div
+  > :not([data-grid-item-uid$='griddocuments'], :has([data-grid-item-uid$='griddocuments'])) {
   min-width: 0;
   padding-inline: var(--lc-inset);
   background: var(--lc-panel);
   border-inline: 1px solid var(--lc-stroke);
 }
-.lc-process-forms [data-grid-item-uid$='gridsection0']:has(.lc-vehicle-divider) {
+.lc-process-forms
+  form
+  [data-grid-root]
+  > [data-grid-row-id]
+  > [data-grid-column-row-id]:has(.lc-vehicle-divider)
+  > div
+  > :first-child {
   border-top: 1px solid var(--lc-stroke);
   border-radius: var(--lc-radius) var(--lc-radius) 0 0;
 }
-.lc-process-forms [data-grid-item-uid]:has(+ [data-grid-item-uid$='griddocuments']),
 .lc-process-forms
-  [data-grid-column-row-id]
-  > div:has(> [data-grid-item-uid$='gridsection0'] .lc-vehicle-divider)
-  > [data-grid-item-uid]:last-child:not([data-grid-item-uid$='griddocuments']) {
+  form
+  [data-grid-root]
+  > [data-grid-row-id]
+  > [data-grid-column-row-id]:has(.lc-vehicle-divider)
+  > div
+  > :is(
+    :has(+ [data-grid-item-uid$='griddocuments'], + [data-grid-row-id] [data-grid-item-uid$='griddocuments']),
+    :last-child:not([data-grid-item-uid$='griddocuments'], :has([data-grid-item-uid$='griddocuments']))
+  ) {
   border-bottom: 1px solid var(--lc-stroke);
   border-bottom-left-radius: var(--lc-radius);
   border-bottom-right-radius: var(--lc-radius);
