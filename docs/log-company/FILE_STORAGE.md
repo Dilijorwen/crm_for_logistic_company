@@ -46,6 +46,7 @@ log-company-files/
 - Изменение структуры ключей сопровождается новой миграцией с копированием, проверкой и совместимым чтением.
 - Удаление документов и постановка их ключей в очередь выполняются в одной транзакции PostgreSQL. Воркер удаляет объекты после commit, а при сбое повторяет попытку. Очередь хранится в `log_company_file_deletions`. При удалении владельца она обрабатывает и префикс его объектов, а оставшиеся штатные вложения на локальном диске удаляются через ту же очередь.
 - Компенсация загрузки ставит в очередь только успешно записанные этой попыткой ключи в общем бакете. Новые загрузки и перенос временных объектов чатов используют условную запись, которая защищает существующий объект от перезаписи.
+- При потере ответа на `COMMIT` после пересылки вложения CRM проверяет исход транзакции на основном сервере PostgreSQL. Если исход неизвестен, копии остаются в хранилище, а журнал содержит номер транзакции для сверки.
 
 Доступ к общим вложениям NocoBase выдаётся короткоживущей подписанной ссылкой на сервер приложения (5 минут).
 До выдачи ссылки применяется штатный ACL file-manager. Изменение ID или срока делает подпись недействительной.
@@ -79,7 +80,7 @@ HTML и SVG не открываются inline; разрешённые изоб�
 ```bash
 corepack yarn build @log-company/plugin-file-storage --no-dts
 corepack yarn tar @log-company/plugin-file-storage
-docker compose exec -T app yarn pm add /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.63.tgz
+docker compose exec -T app yarn pm add /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.64.tgz
 docker compose exec -T app yarn pm enable @log-company/plugin-file-storage
 docker compose exec -T app yarn nocobase upgrade
 ```

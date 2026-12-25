@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { watchStorageTransaction } from '@log-company/plugin-file-storage';
 import type { Database, Transaction } from '@nocobase/database';
 import type {
   FormDocumentReceipt,
@@ -26,24 +27,7 @@ export class NocoBaseFormDocumentReceipts implements FormDocumentReceipts {
     if ('parent' in transaction && transaction.parent) {
       throw new ProcessDocumentsError('FORM_DRAFT_BUSY', 'Сохраните документы в основной форме одной записи.');
     }
-    // Sequelize 6 runs afterCommit even if COMMIT failed. Only the primary knows the outcome.
-    const [rows] = await this.database.sequelize.query('SELECT pg_current_xact_id()::text AS xid', {
-      transaction: transaction as Transaction,
-    });
-    const xid = (rows[0] as { xid?: string })?.xid;
-    if (!xid) throw new ProcessDocumentsError('FORM_DRAFT_BUSY', 'Не удалось начать сохранение документов.');
-    return {
-      transactionId: xid,
-      readStatus: async () => {
-        const [result] = await this.database.sequelize.query('SELECT pg_xact_status(CAST($1 AS xid8)) AS status', {
-          bind: [xid],
-          transaction: null,
-          useMaster: true,
-        });
-        const status = (result[0] as { status?: string })?.status;
-        return status === 'committed' || status === 'aborted' ? status : 'unknown';
-      },
-    };
+    return watchStorageTransaction(this.database, transaction as Transaction);
   }
 
   async claim(receipts: readonly FormDocumentReceipt[], transaction: TransactionContext): Promise<void> {

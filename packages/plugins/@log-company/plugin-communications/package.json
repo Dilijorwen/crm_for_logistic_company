@@ -2,11 +2,11 @@
   "name": "@log-company/plugin-communications",
   "displayName": "Пересылка сообщений",
   "description": "Пересылка сообщений и файлов между чатами и обсуждениями процессов.",
-  "version": "2.0.65",
+  "version": "2.0.66",
   "main": "dist/server/index.js",
   "peerDependencies": {
     "@log-company/plugin-chats": "^2.0.77",
-    "@log-company/plugin-file-storage": "2.0.63",
+    "@log-company/plugin-file-storage": "2.0.64",
     "@log-company/plugin-process-documents": "^2.0.165",
     "@log-company/plugin-process-discussion": "^2.0.88",
     "@nocobase/client": "2.x",

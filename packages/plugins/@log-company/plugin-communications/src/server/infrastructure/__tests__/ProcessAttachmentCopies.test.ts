@@ -14,13 +14,13 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import type { Plugin } from '@nocobase/server';
-import { FileStorageService } from '@log-company/plugin-file-storage';
+import { FileStorageError, FileStorageService } from '@log-company/plugin-file-storage';
 import { it, vi, expect } from 'vitest';
 import { ProcessAttachmentCopies } from '../ProcessAttachmentCopies';
 
 const bytes = Buffer.from('%PDF-1.6 test');
 const file = { id: '123', fileName: 'Документ.pdf', mimeType: 'application/pdf', size: bytes.length };
-function setup() {
+function setup(commitStatus?: 'committed' | 'aborted' | 'in progress') {
   const download = vi.fn().mockImplementation(async () => ({ ...file, content: Readable.from(bytes) }));
   const pending = new Map<string, Buffer>();
   const store = vi.fn(async ({ key, filePath }: { key: string; filePath: string }) => {
@@ -32,10 +32,19 @@ function setup() {
   const storages = { findOne: async () => ({ get: (name: string) => (name === 'path' ? '/docs/' : 19) }) };
   const plugin = {
     db: {
+      logger: { error: vi.fn() },
       getRepository: (name: string) => (name === 'storages' ? storages : attachments),
-      sequelize: { transaction: (work: (tx: object) => Promise<unknown>) => work({}) },
+      sequelize: {
+        getDialect: () => 'postgres',
+        query: async (sql: string) => [[sql.includes('pg_current_xact_id') ? { xid: '11' } : { status: commitStatus }]],
+        transaction: async (work: (tx: object) => Promise<unknown>) => {
+          const result = await work({});
+          if (commitStatus) throw new Error('Потерян ответ БД');
+          return result;
+        },
+      },
     },
-    app: { pm: { get: () => ({ storage, deletionQueue: { enqueue } }) } },
+    app: { pm: { get: () => ({ storage, deletionQueue: { enqueue } }) }, logger: { error: vi.fn() } },
   } as unknown as Plugin;
   const copies = new ProcessAttachmentCopies(plugin, '3', download);
   return { copies, download, store, pending, attachments, enqueue, storage };
@@ -61,16 +70,50 @@ it('сохраняет независимую копию в хранилище �
   expect(enqueue).not.toHaveBeenCalled();
 });
 it('после ошибки очищает только неподтверждённые копии, не трогает исходные файлы', async () => {
-  const { copies, store, attachments, enqueue } = setup();
-  attachments.findOne.mockResolvedValueOnce({ id: '42' }).mockResolvedValueOnce(null);
+  const { copies, store, enqueue } = setup();
+  await copies.transaction((tx) => copies.copy(file, tx));
   await expect(
     copies.transaction(async (tx) => {
-      await copies.copy(file, tx);
       await copies.copy(file, tx);
       throw new Error('Сбой');
     }),
   ).rejects.toThrow('Сбой');
   expect(enqueue.mock.calls).toEqual([['attachments', [store.mock.calls[1][0].key], { currentOnly: true }]]);
+});
+it.each(['committed', 'aborted', 'in progress'] as const)(
+  'при потере ответа COMMIT сохраняет копию до подтверждения отката (%s)',
+  async (status) => {
+    const { copies, store, enqueue } = setup(status);
+    const result = copies.transaction((tx) => copies.copy(file, tx));
+    if (status === 'committed') await expect(result).resolves.toBe('42');
+    else await expect(result).rejects.toThrow('Потерян ответ БД');
+    if (status === 'aborted')
+      expect(enqueue.mock.calls).toEqual([['attachments', [store.mock.calls[0][0].key], { currentOnly: true }]]);
+    else expect(enqueue).not.toHaveBeenCalled();
+  },
+);
+it('планирует очистку записанной копии при потере ответа хранилища', async () => {
+  const { copies, store, pending, enqueue, attachments } = setup();
+  store.mockImplementationOnce(async ({ key, filePath }) => {
+    pending.set(key, await readFile(filePath));
+    throw new FileStorageError('unavailable');
+  });
+  await expect(copies.transaction((tx) => copies.copy(file, tx))).rejects.toMatchObject({ code: 'unavailable' });
+  const { key } = store.mock.calls[0][0];
+  expect(pending.get(key)).toEqual(bytes);
+  expect(attachments.create).not.toHaveBeenCalled();
+  expect(enqueue.mock.calls).toEqual([['attachments', [key], { currentOnly: true }]]);
+});
+it('при конфликте ключа откатывает свои копии, сохраняя чужой объект', async () => {
+  const { copies, store, enqueue } = setup();
+  await expect(
+    copies.transaction(async (tx) => {
+      await copies.copy(file, tx);
+      store.mockRejectedValueOnce(new FileStorageError('conflict'));
+      await copies.copy(file, tx);
+    }),
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect(enqueue.mock.calls).toEqual([['attachments', [store.mock.calls[0][0].key], { currentOnly: true }]]);
 });
 it('останавливает пакет при неверном размере, сигнатуре или недопустимом имени', async () => {
   const { copies, download, store } = setup();

@@ -16,11 +16,15 @@ import { pipeline } from 'node:stream/promises';
 import type { Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { inspectChatAttachment } from '@log-company/plugin-chats';
-import { generateFileKey, type default as FileStorage } from '@log-company/plugin-file-storage';
+import {
+  FileStorageError,
+  generateFileKey,
+  withStorageTransaction,
+  type default as FileStorage,
+} from '@log-company/plugin-file-storage';
 import type { ChatFile } from '../application/ForwardToProcess';
 
 const maxBytes = 25 * 1024 * 1024;
-type Pending = { storageId: string; filename: string; key: string };
 type Download = (
   id: string,
   actor: string,
@@ -28,7 +32,7 @@ type Download = (
 
 // One instance per forwarding request. Only native uploads reach this adapter.
 export class ProcessAttachmentCopies {
-  private readonly pending: Pending[] = [];
+  private readonly pending = new Set<string>();
   constructor(
     private readonly plugin: Plugin,
     private readonly actor: string,
@@ -40,20 +44,16 @@ export class ProcessAttachmentCopies {
 
   async transaction<R>(work: (tx: Transaction) => Promise<R>) {
     try {
-      return await this.plugin.db.sequelize.transaction(work);
-    } catch (error) {
-      // A connection error can occur after COMMIT. Preserve objects referenced by committed rows.
-      for (const { storageId, filename, key } of this.pending) {
+      return await withStorageTransaction(this.plugin.db, work, async () => {
+        if (!this.pending.size) return;
         try {
-          const saved = await this.plugin.db.getRepository('attachments').findOne({ filter: { storageId, filename } });
-          if (!saved) await this.storage.deletionQueue.enqueue('attachments', [key], { currentOnly: true });
+          await this.storage.deletionQueue.enqueue('attachments', [...this.pending], { currentOnly: true });
         } catch {
           this.plugin.app.logger.error('Не удалось запланировать очистку копии вложения процесса.');
         }
-      }
-      throw error;
+      });
     } finally {
-      this.pending.length = 0;
+      this.pending.clear();
     }
   }
 
@@ -89,8 +89,14 @@ export class ProcessAttachmentCopies {
       await pipeline(source.content, limit, createWriteStream(filePath, { flags: 'wx', mode: 0o600 }));
       if (received !== size) throw new Error('Размер файла изменился.');
       const mimetype = await inspectChatAttachment(filePath, fileName, size, source.mimeType);
-      await this.storage.storage.area('attachments').store({ key, filePath, size, contentType: mimetype });
-      this.pending.push({ storageId, filename, key });
+      // The upload can succeed before the reply is lost. A create-only conflict belongs to another object.
+      this.pending.add(key);
+      try {
+        await this.storage.storage.area('attachments').store({ key, filePath, size, contentType: mimetype });
+      } catch (error) {
+        if (error instanceof FileStorageError && error.code === 'conflict') this.pending.delete(key);
+        throw error;
+      }
       const ext = extname(fileName);
       const attachment = await db.getRepository('attachments').create({
         values: {

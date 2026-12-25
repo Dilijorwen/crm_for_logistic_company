@@ -57,11 +57,12 @@
 
 ## Установка
 
-1. Обновите `@log-company/plugin-communication-ui` до 2.0.65 и `@log-company/plugin-chats` до 2.0.77. Нужны миграции
+1. Установите `@log-company/plugin-file-storage` 2.0.64 и `@log-company/plugin-communication-ui` 2.0.65.
+   Затем обновите `@log-company/plugin-chats` до 2.0.77. Нужны миграции
    `20261225020000-discussion-sources` и `20261225030000-message-links`.
 2. Обновите `@log-company/plugin-process-discussion` до 2.0.88 и
-   `@log-company/plugin-process-documents` до 2.0.165. Используется `@log-company/plugin-file-storage` 2.0.63.
-3. Через менеджер плагинов NocoBase обновите и включите `@log-company/plugin-communications` 2.0.65.
+   `@log-company/plugin-process-documents` до 2.0.166.
+3. Через менеджер плагинов NocoBase обновите и включите `@log-company/plugin-communications` 2.0.66.
    Перезапустите приложение и обновите страницу.
 
 Для отключения пересылки достаточно выключить модуль интеграции. Сохраните обе таблицы связей.

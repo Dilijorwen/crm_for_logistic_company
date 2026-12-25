@@ -14,6 +14,7 @@ export type { MinioConfig, FileStorageConfig } from './infrastructure/minio/File
 export { canPreviewInline } from './domain/PreviewPolicy';
 export { FileStorageError } from './domain/FileStorageError';
 export { FileStorageArea, FileStorageService, generateFileKey } from './infrastructure/FileStorageService';
+export { watchStorageTransaction, withStorageTransaction } from './infrastructure/nocobase/StorageTransaction';
 export { fileResponseHeaders } from './interfaces/fileResponseHeaders';
 export { inspectUpload } from './infrastructure/InspectUpload';
 export { InvalidUploadError, processDocumentUpload, validateUploadBatch } from './domain/UploadPolicy';

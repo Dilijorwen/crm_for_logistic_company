@@ -4,6 +4,7 @@
 доступно в меню сохранённого файла, в том числе в каталоге, поиске, процессе, карточке ДТ и заказе Карго.
 Получателю нужны собственные права на файл. Просмотр и скачивание проверяются раздельно.
 Для папок, временных загрузок и черновиков пересылка недоступна.
+Для файла на сетевом диске ссылка привязана к версии на диске. При замене или удалении файла старая ссылка перестаёт открываться.
 
 Версия `2.0.148` разделяет «Компании» и «ВЭД» в CRM и WebDAV. Перед включением обновите плагин процессов до `2.0.175` и примените миграцию `20261221020000-process-dates`. Переносить файлы на SMB или в MinIO не требуется.
 
@@ -318,12 +319,13 @@ shipments/drafts/{draft_token}/{uuid}.{extension}
 ```bash
 yarn eslint --fix packages/plugins/@log-company/plugin-process-documents/src
 export PLUGIN_PACKAGE_PREFIX=@nocobase/plugin-,@nocobase/preset-,@nocobase/plugin-pro-,@log-company/plugin-
-yarn build @log-company/plugin-file-storage @log-company/plugin-process-governance @log-company/plugin-process-documents
-yarn tar @log-company/plugin-file-storage @log-company/plugin-process-governance @log-company/plugin-process-documents
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.63.tgz
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-governance-2.0.184.tgz
+yarn build @log-company/plugin-file-storage @log-company/plugin-communication-ui @log-company/plugin-process-governance @log-company/plugin-process-documents
+yarn tar @log-company/plugin-file-storage @log-company/plugin-communication-ui @log-company/plugin-process-governance @log-company/plugin-process-documents
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.64.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-communication-ui-2.0.65.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-governance-2.0.192.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.165.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.166.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```
