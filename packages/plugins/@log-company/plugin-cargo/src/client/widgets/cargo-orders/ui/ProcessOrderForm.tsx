@@ -115,7 +115,14 @@ export function ProcessOrderForm({
             {show('status') && status && <Tag color={statusColor[status]}>{CARGO_STATUS_LABELS[status]}</Tag>}
           </Flex>
         }
-        extra={createAction}
+        extra={
+          (createAction || saveButton) && (
+            <Flex align="center" justify="end" gap="small" wrap>
+              {createAction}
+              {saveButton}
+            </Flex>
+          )
+        }
       >
         {identity}
         {goods && (
@@ -141,7 +148,6 @@ export function ProcessOrderForm({
         </Card>
       )}
       {documents}
-      {saveButton && <Flex justify="end">{saveButton}</Flex>}
     </Flex>
   );
 }

@@ -56,6 +56,7 @@ function useOrdersChanged(refresh?: () => void, includeProcess = false) {
 }
 
 export function CargoWorkspace({ shipmentIds = [], cardNumbers, inline, cards, render }: Partial<CargoWorkspaceProps>) {
+  const { token } = theme.useToken();
   const api = useAPIClient();
   const { message } = App.useApp();
   const access = useCargoAccess();
@@ -203,10 +204,11 @@ export function CargoWorkspace({ shipmentIds = [], cardNumbers, inline, cards, r
         dirty: inline && (drafts.size > 0 || creating.size > 0),
         creation: fromOrder && (
           <Card
+            className="lc-editor-surface lc-process-order-create"
             size="small"
             title="Новый заказ карго"
             extra={cards?.get(fromOrder)?.label}
-            style={{ marginBottom: 12 }}
+            style={{ marginBottom: token.margin }}
           >
             {creation(fromOrder)}
           </Card>

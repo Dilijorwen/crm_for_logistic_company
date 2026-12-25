@@ -147,7 +147,7 @@ export function OrderEditor({
       form={form}
       component="div"
       layout="vertical"
-      className={inline ? 'cargo-order-editor lc-process-order-editor' : 'cargo-order-editor lc-cargo-page'}
+      className={`lc-editor-surface cargo-order-editor ${inline ? 'lc-process-order-editor' : 'lc-cargo-page'}`}
       style={{ width: '100%' }}
       disabled={saving}
       initialValues={initialValues}

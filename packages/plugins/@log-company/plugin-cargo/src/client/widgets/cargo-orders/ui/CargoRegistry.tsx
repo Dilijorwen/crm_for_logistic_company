@@ -135,7 +135,7 @@ export const CargoRegistry = observer(({ table, native, access }: Props) => {
     />
   );
   return (
-    <div className="lc-cargo-registry" style={{ minWidth: 0 }}>
+    <div className={linking ? 'lc-cargo-registry' : 'lc-cargo-registry lc-registry-content'} style={{ minWidth: 0 }}>
       <style>{`
         .lc-cargo-registry .lc-cargo-tools>div{flex-wrap:wrap}
         .lc-cargo-list .ant-table-tbody>tr>td{cursor:pointer;overflow-wrap:anywhere;white-space:normal}
@@ -144,6 +144,10 @@ export const CargoRegistry = observer(({ table, native, access }: Props) => {
         .lc-cargo-list .ant-table-tbody>tr:has([data-cargo-active])>td.ant-table-cell{background:${token.colorPrimaryBg}}
         .lc-cargo-list .ant-table-tbody>tr:has([data-cargo-active])>td:first-child{box-shadow:inset 3px 0 ${token.colorPrimary}}
         .lc-cargo-list table{font-variant-numeric:tabular-nums}
+        .lc-cargo-list .ant-table-thead th:not(.ant-table-selection-column) div{white-space:normal;max-width:100%}
+        .lc-cargo-list .ant-table tr>.lc-cargo-spacer{padding:0!important;cursor:default}
+        .lc-cargo-list :is(.ant-table-body,.ant-table-content) col.ant-table-selection-col{width:54px!important}
+        .lc-cargo-list th.ant-table-selection-column{padding-inline:5px!important;white-space:nowrap}
         .lc-cargo-list.is-bound tr:not(:hover):not(:focus-within) .ant-table-selection-column .ant-checkbox-wrapper:not(.ant-checkbox-wrapper-checked):not(:has(.ant-checkbox-indeterminate)){opacity:0}
       `}</style>
       {linking && (

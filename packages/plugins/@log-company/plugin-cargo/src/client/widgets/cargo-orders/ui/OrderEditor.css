@@ -21,9 +21,6 @@
 .nb-block-grid:has(.lc-cargo-page) {
   padding: 0 !important;
 }
-.lc-cargo-page {
-  --lc-inset: clamp(12px, 1.15vw, 20px);
-}
 .lc-cargo-page > .ant-flex {
   padding: 0 var(--lc-inset) var(--lc-inset);
 }
@@ -40,11 +37,13 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.lc-cargo-page .ant-card-head {
+.lc-process-order-create > .ant-card-head,
+.cargo-order-editor .ant-card-head {
   min-height: 52px;
   padding-inline: var(--lc-inset);
 }
-.lc-cargo-page .ant-card-body {
+.lc-process-order-create > .ant-card-body,
+.cargo-order-editor .ant-card-body {
   padding: var(--lc-inset);
 }
 .cargo-order-editor-field-grid {
@@ -74,6 +73,44 @@
 }
 .lc-process-order-editor .ant-card-head-title {
   flex-basis: 180px;
+}
+.lc-process-order-editor .ant-card-extra {
+  max-width: 100%;
+}
+.lc-process-orders {
+  container: process-orders / inline-size;
+}
+.lc-process-orders .ant-card-head-title {
+  flex-basis: 152px;
+}
+.lc-process-orders > .ant-card-body > * + * {
+  margin-block-start: var(--lc-inset, 12px);
+}
+.lc-process-orders .ant-table.ant-table-small .ant-table-container table td.ant-table-cell:not(:has(.ant-tag)) {
+  overflow-wrap: anywhere;
+}
+.lc-process-orders .ant-table-tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+@container process-orders (max-width: 470px) {
+  .lc-process-orders .ant-table.ant-table-small .ant-table-container table .ant-table-cell {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  .lc-process-orders .ant-table .ant-btn-link {
+    font-size: inherit;
+  }
+  .lc-process-orders .ant-table .ant-tag {
+    white-space: normal;
+    margin-right: 0;
+    padding-inline: 4px;
+  }
+}
+@container process-orders (max-width: 360px) {
+  .lc-process-orders .ant-table.ant-table-small .ant-table-container table .ant-table-cell,
+  .lc-process-orders .ant-table .ant-tag {
+    padding-inline: 2px;
+  }
 }
 
 .cargo-order-editor-columns {

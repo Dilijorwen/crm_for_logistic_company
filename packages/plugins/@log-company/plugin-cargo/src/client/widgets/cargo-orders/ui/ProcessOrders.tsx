@@ -71,7 +71,7 @@ export function ProcessOrderList({
   columns.push({
     key: 'open',
     width: 28,
-    render: () => <RightOutlined aria-hidden style={{ color: token.colorTextSecondary }} />,
+    render: () => <RightOutlined aria-hidden style={{ color: token.colorTextSecondary, fontSize: token.fontSize }} />,
   });
   return (
     <Card
@@ -84,10 +84,10 @@ export function ProcessOrderList({
         </Flex>
       }
       extra={action}
-      style={{ marginBottom: token.marginSM, minWidth: 0 }}
-      styles={{ body: { padding: 0 } }}
+      style={{ marginBottom: `var(--lc-section-gap, ${token.marginSM}px)`, minWidth: 0 }}
+      styles={{ body: { padding: `var(--lc-inset, ${token.paddingSM}px)` } }}
     >
-      {creation && <div style={{ padding: token.paddingSM }}>{creation}</div>}
+      {creation}
       {shipmentId && data.retry ? (
         <Alert
           type="warning"
@@ -103,7 +103,6 @@ export function ProcessOrderList({
             dataSource={orders}
             columns={columns}
             pagination={false}
-            scroll={{ x: 440 }}
             onRow={(o) => ({
               onClick: () => data.open(o.id),
               style: { cursor: 'pointer', fontVariantNumeric: 'tabular-nums' },
@@ -138,11 +137,12 @@ export function InlineOrder(props: InlineOrderProps) {
     <Flex vertical gap="small">
       <div ref={context}>
         <Flex
+          className="lc-editor-surface"
           align="center"
           wrap
           gap="middle"
           style={{
-            padding: token.paddingXS,
+            padding: `${token.paddingXS}px var(--lc-inset)`,
             background: token.colorBgContainer,
             borderRadius: token.borderRadiusLG,
             border: '1px solid ' + token.colorBorderSecondary,

@@ -86,8 +86,9 @@ export function CargoRegistryTable({ table, registry, children, canRead, onOpen 
         ? React.cloneElement(node, undefined, React.Children.map(node.props.children, project))
         : node;
     const columns = node.props.columns.flatMap((column): TableColumnsType<Order> => {
-      // Let the data columns share the available width instead of stretching the designer spacer.
-      if (column.hidden || column.key === 'empty') return [];
+      if (column.hidden) return [];
+      // NocoBase sizes header text from the saved width. Only the spacer should grow with the viewport.
+      if (column.key === 'empty') return [{ ...column, className: 'lc-cargo-spacer' }];
       const source = 'dataIndex' in column ? String(column.dataIndex) : '';
       if (source === 'goods' && !canRead('goods')) return [];
       const field = source === 'goods' && column.key === table.uid + 'colquantity' ? 'quantity' : source;

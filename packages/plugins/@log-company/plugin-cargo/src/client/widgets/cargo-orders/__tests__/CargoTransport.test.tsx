@@ -63,14 +63,15 @@ function fixture() {
   return { host, order, transport, navigateTo, loadModel };
 }
 
+function Content({ columns, dataSource }: TableProps<Order> & { model: TableBlockModel }) {
+  return <Table rowKey="id" columns={columns} dataSource={dataSource} pagination={false} />;
+}
+
 it('показывает названия и количество отдельно, по номеру открывает заказ, по строке — краткую информацию', async () => {
   const { order } = fixture();
   const table = { uid: 'registry' } as TableBlockModel;
   const toggle = vi.fn();
   const onOpen = vi.fn();
-  function Content({ columns, dataSource }: TableProps<Order> & { model: TableBlockModel }) {
-    return <Table rowKey="id" columns={columns} dataSource={dataSource} pagination={false} />;
-  }
   const view = (goods: boolean) => (
     <CargoRegistryTable
       table={table}
@@ -106,6 +107,41 @@ it('показывает названия и количество отдельн
   rerender(view(false));
   expect(screen.queryByText('67')).toBeNull();
   expect(screen.queryByText(/Текстиль/)).toBeNull();
+});
+
+it('оставляет свободное место между колонками заданной ширины и закреплённой справа колонкой', () => {
+  const { order } = fixture();
+  const table = { uid: 'registry' } as TableBlockModel;
+  const toggle = vi.fn();
+  const view = (width: number) => (
+    <CargoRegistryTable
+      table={table}
+      registry={{ toggle, isFree: true, transportLoading: false, current: undefined, transport: undefined }}
+      canRead={() => true}
+      onOpen={vi.fn()}
+    >
+      <Content
+        model={table}
+        dataSource={[order]}
+        columns={[
+          { key: 'id', dataIndex: 'id', title: 'Номер заказа', width },
+          { key: 'shipment', dataIndex: 'shipment', title: 'Перевозка', width: 232 },
+          { key: 'empty' },
+          { key: 'client', dataIndex: 'client', title: 'Клиент', width: 120, fixed: 'right' },
+        ]}
+      />
+    </CargoRegistryTable>
+  );
+  const { container, rerender } = render(view(148));
+  const widths = () => Array.from(container.querySelectorAll('col'), (item) => item.style.width);
+  expect(widths()).toEqual(['148px', '', '120px']);
+  rerender(view(100));
+  expect(widths()).toEqual(['100px', '', '120px']);
+  const cells = screen.getAllByRole('cell');
+  fireEvent.click(cells[1]);
+  expect(toggle).not.toHaveBeenCalled();
+  fireEvent.click(cells[2]);
+  expect(toggle).toHaveBeenCalledWith(order);
 });
 
 it('переходит из ячейки к процессу, общей ДТ и каждому её ТС без выбора строки', async () => {

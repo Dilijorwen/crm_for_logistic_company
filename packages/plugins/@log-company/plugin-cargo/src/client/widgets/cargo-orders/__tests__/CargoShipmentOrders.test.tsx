@@ -357,7 +357,7 @@ describe('заказы карго в карточке поставки', () => {
     fireEvent.change(search, { target: { value: 'КГ-32' } });
     fireEvent.keyDown(search, { key: 'Enter', keyCode: 13 });
     fireEvent.click(await screen.findByRole('checkbox', { name: 'КГ-32' }));
-    expect(screen.getByText('Выбрано заказов: 2 из 200')).toBeVisible();
+    await waitFor(() => expect(screen.getByText('Выбрано заказов: 2 из 200')).toBeVisible());
     expect(list).toHaveBeenLastCalledWith(
       expect.objectContaining({
         filter: { shipment_id: { $empty: true }, $or: [{ id: '32' }] },
@@ -440,6 +440,8 @@ describe('заказы карго в карточке поставки', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
     const goods = await screen.findByRole('textbox', { name: 'Товар' });
     expect(goods).toBeEnabled();
+    const save = screen.getByRole('button', { name: 'Сохранить изменения' });
+    expect(save.compareDocumentPosition(goods) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.change(goods, { target: { value: 'Стол складной' } });
     expect(goods).toHaveValue('Стол складной');
     fireEvent.click(screen.getByRole('button', { name: /Вернуться к ДТ и ТС/ }));
