@@ -48,6 +48,15 @@ export function ownerId(value: unknown): string | null {
   return String(value);
 }
 
+function shipmentIdentifier(value: unknown): string | null {
+  if (value == null || value === '') return null;
+  while (value && typeof value === 'object') {
+    const reference = asRecord(value);
+    value = reference.id ?? reference.value ?? reference.filterByTk;
+  }
+  return catalogIdentifier(value);
+}
+
 export function documentOwner(values: Record<string, unknown>) {
   const companyId = ownerId(values.companyId);
   const runId = ownerId(values.runId);
@@ -59,6 +68,7 @@ export function documentOwner(values: Record<string, unknown>) {
   return {
     companyId,
     runId,
+    shipmentId: shipmentIdentifier(values.shipmentId),
     ...(cargoOrderId && { cargoOrderId }),
     ...(isCompanyDocumentArea(companyArea) && { companyArea }),
   };

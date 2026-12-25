@@ -26,7 +26,7 @@ import type {
 } from '../../application/ports/ProcessDocumentsRepository';
 import { documentSectionRulesCollection } from '../../collections/processDocumentSectionRules';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
-import { normalizeNullableIdentifier, parseIdentifier } from '../../domain/documents/DocumentScope';
+import { normalizeNullableIdentifier } from '../../domain/documents/DocumentScope';
 import { documentTransfer, temporarySpace } from '../../infrastructure/storage/documentTransfer';
 import { documentUploadFieldBytes, parseUploadedEmptyFolders } from './UploadedDocumentName';
 import { inspectDocumentUploads, verifyProcessUpload, type UploadedFile } from './documentUploads';
@@ -194,7 +194,6 @@ export class ProcessDocumentsController {
     const result = await this.actions.list.execute(
       {
         ...documentOwner(values),
-        shipmentId: parseIdentifier(values.shipmentId),
         draftToken: draftToken(values),
         folderId: normalizeNullableIdentifier(values.folderId),
         actor,
@@ -229,7 +228,6 @@ export class ProcessDocumentsController {
     const values = actionValues(context);
     const folder = await this.actions.createFolder.execute({
       ...documentOwner(values),
-      shipmentId: parseIdentifier(values.shipmentId),
       draftToken: draftToken(values),
       parentFolderId: normalizeNullableIdentifier(values.parentFolderId ?? values.parent_folder_id),
       title: String(values.title || ''),
@@ -324,7 +322,6 @@ export class ProcessDocumentsController {
         const upload = await verifyProcessUpload(files, values);
         const result = await this.actions.uploadFiles.execute({
           ...documentOwner(values),
-          shipmentId: parseIdentifier(values.shipmentId),
           draftToken: upload.draftToken,
           folderId: normalizeNullableIdentifier(values.folderId),
           files: upload.files,

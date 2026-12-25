@@ -170,7 +170,8 @@ export class NocoBaseDocumentSectionRules implements DocumentSectionRulesReposit
     if (!exists) return;
     const rows = await readProcessRows(db, owner, tx);
     const relevant = new Set<VedRuleTarget>();
-    if (owner.shipmentId) relevant.add('shipments').add(`shipment:${owner.shipmentId}`);
+    const shipmentId = owner.shipmentId ? rows[0]?.shipmentId ?? null : null;
+    if (shipmentId) relevant.add('shipments').add(`shipment:${shipmentId}`);
     const links: VedLink[] = [];
     const runs = new Set<string | null>();
     for (const { processNumber, runId } of rows) {
@@ -178,7 +179,7 @@ export class NocoBaseDocumentSectionRules implements DocumentSectionRulesReposit
       runs.add(runId);
       if (processNumber) relevant.add(`process:${processNumber}`);
       if (runId) relevant.add('runs').add(`run:${runId}`);
-      links.push({ processNumber, runId, shipmentId: owner.shipmentId ?? null });
+      links.push({ processNumber, runId, shipmentId });
     }
     const targets = await readVedTargets(db, tx, relevant);
     return { targets, links };

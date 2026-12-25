@@ -12,6 +12,26 @@ import { expect, it, vi } from 'vitest';
 import type { DocumentAccessRule } from '../../../../contracts/processDocuments';
 import { NocoBaseDocumentSectionRules } from '../NocoBaseDocumentSectionRules';
 
+it('выбирает ограничение ДТ по идентификатору найденной записи', async () => {
+  const rules = [{ kind: 'role', subject: 'manager', rights: { read: false } }];
+  const model = {
+    findOne: async () => ({ id: 'vedTarget:shipment:7' }),
+    findAll: async ({ where }: { where: { id: string[] } }) =>
+      where.id.includes('vedTarget:shipment:7')
+        ? [{ get: (name: string) => (name === 'id' ? 'vedTarget:shipment:7' : rules) }]
+        : [],
+  };
+  const adapter = new NocoBaseDocumentSectionRules({
+    db: {
+      getCollection: () => ({ model }),
+      sequelize: { query: async () => [{ processNumber: null, runId: null, shipmentId: '7' }] },
+    },
+  } as unknown as Plugin);
+  const result = await adapter.vedRules({ shipmentId: '07' });
+  expect(result?.links).toEqual([{ processNumber: null, runId: null, shipmentId: '7' }]);
+  expect(result?.targets.get('shipment:7')).toEqual(rules);
+});
+
 it('независимо изменяет прежние правила для компаний и ВЭД без изменения исходных записей', async () => {
   const original: DocumentAccessRule[] = [{ kind: 'role', subject: 'manager', rights: { read: true } }];
   const denied: DocumentAccessRule[] = [{ kind: 'role', subject: 'manager', rights: { read: false } }];

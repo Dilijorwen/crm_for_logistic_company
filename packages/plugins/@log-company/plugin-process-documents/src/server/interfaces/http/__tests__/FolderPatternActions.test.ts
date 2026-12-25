@@ -19,6 +19,8 @@ function fixture() {
     actions = registered;
   };
   const editor = { get: vi.fn(), companyRoots: vi.fn(), save: vi.fn(), journal: vi.fn() };
+  const list = vi.fn().mockResolvedValue({ files: [], folders: [] });
+  const createFolder = vi.fn().mockResolvedValue({ id: '7', title: 'Отчёты' });
   const plugin = { app: { resourceManager: { define: register, use: vi.fn() }, acl: { allow: vi.fn() } } };
   const integrity = {
     assertAdmin: DocumentIntegrity.prototype.assertAdmin,
@@ -30,6 +32,8 @@ function fixture() {
     plugin,
     {
       integrity,
+      list: { execute: list },
+      createFolder: { execute: createFolder },
       folderPatterns: editor,
       saveAccessChanges: { execute: editor.save },
       accessJournal: { execute: editor.journal },
@@ -50,8 +54,24 @@ function fixture() {
     } as unknown as Context;
     return actions[action](context, vi.fn());
   };
-  return { call, editor, integrity, actions, allow: plugin.app.acl.allow };
+  return { call, editor, integrity, actions, list, createFolder, allow: plugin.app.acl.allow };
 }
+
+it('проверяет идентификатор ДТ до чтения и записи папки, включая ссылки на запись', async () => {
+  const { call, list, createFolder } = fixture();
+  for (const shipmentId of ['01', '+1', ' 1', '9223372036854775808', {}, { value: Number.MAX_SAFE_INTEGER + 1 }]) {
+    await expect(call('list', { shipmentId })).rejects.toMatchObject({ status: 400 });
+    await expect(call('createFolder', { shipmentId, title: 'Отчёты' })).rejects.toMatchObject({ status: 400 });
+  }
+  expect(list).not.toHaveBeenCalled();
+  expect(createFolder).not.toHaveBeenCalled();
+  await call('list', { shipmentId: '' });
+  expect(list.mock.calls.at(-1)?.[0].shipmentId).toBeNull();
+  for (const shipmentId of ['1', 1, { id: 1 }, { value: '1' }, { filterByTk: { id: '1' } }]) {
+    await call('list', { shipmentId });
+    expect(list.mock.calls.at(-1)?.[0].shipmentId).toBe('1');
+  }
+});
 
 it('сохраняет набор действий без WebDAV и требует вход для каждого из них', async () => {
   const { call, actions, allow } = fixture();
