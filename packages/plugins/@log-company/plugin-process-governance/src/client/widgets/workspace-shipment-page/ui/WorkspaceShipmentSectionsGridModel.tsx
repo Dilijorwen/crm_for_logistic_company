@@ -9,8 +9,20 @@
 
 import { FormGridModel, type DefaultFormGridStructure } from '@nocobase/client';
 import { FlowModelRenderer, type FlowModel } from '@nocobase/flow-engine';
-import { Tabs } from 'antd';
-import React from 'react';
+import { Tabs, type TabsProps } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { discussionCommentId } from '../../../shared/lib';
+
+function ShipmentTabs({ items, discussionKey }: Pick<TabsProps, 'items'> & { discussionKey?: string }) {
+  const comment = discussionCommentId(useLocation().search);
+  const [active, setActive] = useState(comment ? discussionKey : undefined);
+  useEffect(() => {
+    if (comment && discussionKey) setActive(discussionKey);
+  }, [comment, discussionKey]);
+
+  return <Tabs items={items} activeKey={active ?? items?.[0]?.key} onChange={setActive} />;
+}
 
 /** Native section grids share one form, so tab changes retain values and one submit validates them all. */
 type ShipmentGridStructure = DefaultFormGridStructure & {
@@ -21,7 +33,8 @@ export class LogisticsWorkspaceShipmentSectionsGridModel extends FormGridModel<S
   render() {
     const sections = (this.subModels.sections || []) as FlowModel[];
     return (
-      <Tabs
+      <ShipmentTabs
+        discussionKey={sections.find((section) => section.props.workspaceDiscussion === 'shipment')?.uid}
         items={sections.map((section, index) => ({
           key: section.uid,
           label:

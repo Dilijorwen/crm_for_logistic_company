@@ -22,6 +22,11 @@ export function workspaceRecordIds(value: unknown): WorkspaceRecordIds | null {
   return match ? { runId: match[1], shipmentId: match[2] === '0' ? null : match[2] } : null;
 }
 
+export function discussionCommentId(search: string): string | undefined {
+  const id = new URLSearchParams(search).get('discussionComment');
+  return id && /^[1-9]\d{0,18}$/.test(id) ? id : undefined;
+}
+
 export function recordId(record: unknown): unknown {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return undefined;
   const value = record as { id?: unknown; get?: (name: string) => unknown };

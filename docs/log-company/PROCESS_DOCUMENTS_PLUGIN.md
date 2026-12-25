@@ -328,7 +328,7 @@ yarn build @log-company/plugin-file-storage @log-company/plugin-communication-ui
 yarn tar @log-company/plugin-file-storage @log-company/plugin-communication-ui @log-company/plugin-process-governance @log-company/plugin-process-documents
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.64.tgz
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-communication-ui-2.0.66.tgz
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-governance-2.0.193.tgz
+docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-governance-2.0.194.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.166.tgz
 docker compose exec -T app yarn nocobase upgrade --skip-code-update

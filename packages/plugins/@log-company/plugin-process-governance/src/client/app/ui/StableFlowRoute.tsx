@@ -13,6 +13,7 @@ import { Skeleton } from 'antd';
 import React, { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { WORKSPACE_ROUTE_UID } from '../../../shared/workspace';
+import { discussionCommentId } from '../../shared/lib';
 
 function WorkspaceFlowRoute() {
   const location = useLocation();
@@ -26,8 +27,8 @@ function WorkspaceFlowRoute() {
     if (!link || link.key === location.key) return;
     initial.current = null;
     if (location.search || location.pathname !== link.pathname) return;
-    const comment = new URLSearchParams(link.search).get('discussionComment');
-    if (comment && /^[1-9]\d{0,18}$/.test(comment)) {
+    const comment = discussionCommentId(link.search);
+    if (comment) {
       navigate({ pathname: link.pathname, search: '?discussionComment=' + comment }, { replace: true });
     }
   }, [location, navigate]);
