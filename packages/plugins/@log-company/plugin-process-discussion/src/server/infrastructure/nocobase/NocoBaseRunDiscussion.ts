@@ -178,6 +178,8 @@ export class NocoBaseRunDiscussion {
   async create(input: RunDiscussionCommentInput, transaction: DiscussionAttachmentTransaction): Promise<void> {
     const number = await this.processNumber(input.runId, transaction as unknown as Transaction);
     await this.db.getRepository(RUN_COMMENTS_COLLECTION).create({
+      // plugin-users берёт автора из контекста и перезаписывает createdById при создании.
+      context: { state: { currentUser: { id: input.actorId } } },
       values: {
         ...(number ? { process_number: number } : { transport_run_id: input.runId }),
         createdById: input.actorId,

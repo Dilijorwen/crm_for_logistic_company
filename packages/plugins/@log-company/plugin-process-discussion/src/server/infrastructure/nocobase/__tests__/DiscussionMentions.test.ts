@@ -115,6 +115,12 @@ beforeEach(async () => {
   nativeChannel = false;
   emit.mockReset();
   db.collection(runComments).setField('createdBy', { type: 'belongsTo', target: 'users', foreignKey: 'createdById' });
+  db.getCollection('transport_run_comments').setField('createdById', {
+    type: 'context',
+    dataType: 'bigInt',
+    dataIndex: 'state.currentUser.id',
+    createOnly: true,
+  });
   await db.sync();
   for (const [name, rows] of Object.entries(fixtures)) await db.getRepository(name).create({ values: rows });
   send.mockReset().mockResolvedValue({ status: 'success' });
@@ -198,6 +204,7 @@ describe('Упоминания в обсуждении процесса', () => 
     await write.execute(input, delivery);
     const { data } = await discussion.list('1', {}, 50, true);
     const id = String(data[0].id);
+    expect(String(data[0].createdBy?.id)).toBe(input.actorId);
     expect(data[0].text).toBe(text);
     expect(await delivery.directory.open('1', id, 2)).toContain('lcwsruntab/filterbytk/1%3A0');
     expect(await delivery.directory.open('1', id, 4)).toContain('filterbytk/1/sourceid/1');
