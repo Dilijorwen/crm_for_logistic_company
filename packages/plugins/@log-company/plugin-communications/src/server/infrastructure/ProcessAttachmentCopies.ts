@@ -100,6 +100,7 @@ export class ProcessAttachmentCopies {
       }
       const ext = extname(fileName);
       const attachment = await db.getRepository('attachments').create({
+        context: { state: { currentUser: { id: this.actor } } },
         values: {
           storageId,
           title: basename(fileName, ext),

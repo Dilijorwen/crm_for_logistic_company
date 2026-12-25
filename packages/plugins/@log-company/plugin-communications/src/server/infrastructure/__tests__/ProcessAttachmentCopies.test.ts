@@ -13,6 +13,7 @@ import { readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { Database } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { FileStorageError, FileStorageService } from '@log-company/plugin-file-storage';
 import { it, vi, expect } from 'vitest';
@@ -69,6 +70,45 @@ it('сохраняет независимую копию в хранилище �
   await expect(readFile(filePath)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(enqueue).not.toHaveBeenCalled();
 });
+it('передаёт авторство копии полям вложения NocoBase', async () => {
+  const db = new Database({ dialect: 'sqlite', storage: ':memory:', logging: false });
+  try {
+    db.collection({
+      name: 'storages',
+      fields: [
+        { name: 'name', type: 'string' },
+        { name: 'type', type: 'string' },
+      ],
+    });
+    db.collection({
+      name: 'attachments',
+      fields: [
+        {
+          name: 'createdById',
+          type: 'context',
+          dataType: 'bigInt',
+          dataIndex: 'state.currentUser.id',
+          createOnly: true,
+        },
+        { name: 'updatedById', type: 'context', dataType: 'bigInt', dataIndex: 'state.currentUser.id' },
+      ],
+    });
+    await db.sync();
+    await db
+      .getRepository('storages')
+      .create({ values: { name: 'log-company-files', type: 'log-company-private-minio' } });
+    const { storage, download } = setup();
+    const plugin = { db, app: { pm: { get: () => ({ storage }) } } } as unknown as Plugin;
+    const copies = new ProcessAttachmentCopies(plugin, '3', download);
+    const id = await db.sequelize.transaction((transaction) => copies.copy(file, transaction));
+    const attachment = await db.getRepository('attachments').findOne({ filterByTk: id });
+    expect(String(attachment.get('createdById'))).toBe('3');
+    expect(String(attachment.get('updatedById'))).toBe('3');
+  } finally {
+    await db.close();
+  }
+});
+
 it('после ошибки очищает только неподтверждённые копии, не трогает исходные файлы', async () => {
   const { copies, store, enqueue } = setup();
   await copies.transaction((tx) => copies.copy(file, tx));
