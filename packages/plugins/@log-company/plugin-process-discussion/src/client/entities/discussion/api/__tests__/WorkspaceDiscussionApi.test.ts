@@ -183,3 +183,18 @@ it('добавляет обсуждение реэкспорта с отдель
   const page = await discussion.list('run', '11', 1, 50);
   expect(page.data.filter((item) => item.source === 'ТС А103ВС')).toHaveLength(1);
 });
+
+it('загружает старое сообщение ДТ по ключу именно этой поставки, даже при совпадении ID с комментарием ТС', async () => {
+  const list = vi.fn().mockResolvedValue({ data: { data: [{ id: '7', text: 'Оригинал' }] } });
+  const api = {
+    resource: (name: string) => ({
+      get: async () => ({ data: { data: { id: '4' } } }),
+      list: name === 'shipments.comments' ? list : async () => ({ data: { data: [] } }),
+    }),
+    request: vi.fn(),
+  };
+  list.mockResolvedValueOnce({ data: { data: [{ id: '99', text: 'Новое' }], meta: { count: 80 } } });
+  const result = await new WorkspaceDiscussionApi(api as unknown as APIClient).list('shipment', '4', 1, 1, '7');
+  expect(result.data.map((row) => row.messageKey)).toEqual(['shipment:99', 'shipment:7']);
+  expect(list.mock.calls[1][0].filter).toEqual({ id: '7' });
+});

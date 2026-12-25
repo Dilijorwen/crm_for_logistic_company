@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { DiscussionSources } from '../DiscussionSources';
 import ProcessDiscussionMigration from '../../../migrations/20261216021000-process-discussion';
 import { createMockDatabase, type Transaction } from '@nocobase/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -58,6 +59,34 @@ function withPermissions(runPermission: object | null, discussionPermission: obj
 }
 
 describe('Хранение обсуждения машины', () => {
+  it('открывает только связанный файл при текущем доступе к машине и полю вложений', async () => {
+    const run = await db.getRepository('transport_runs').create({ values: { status: 'open' } });
+    const file = await db.getRepository('attachments').create({ values: { title: 'Акт' } });
+    const comments = db.getRepository('transport_run_comments');
+    const item = await comments.create({ values: { transport_run_id: run.id, text: 'Текст', attachment: [file.id] } });
+    const storage = { getFileStream: vi.fn().mockResolvedValue({ stream: 'bytes' }) };
+    const service = new DiscussionSources(db, storage);
+    const selection = { kind: 'run' as const, id: String(item.id), ownerId: String(run.id) };
+    const ctx = withPermissions({ params: { fields: ['id'] } }, { params: { fields: ['attachment'] } });
+    const [found] = await db.sequelize.transaction((tx) => service.files(ctx, [selection], selection, tx));
+    expect(found).toMatchObject({ name: 'Акт', fileId: String(file.id), ownerId: String(item.id) });
+    expect(await service.read(ctx, selection)).toBeUndefined();
+    expect(await service.files(ctx, [selection], { ...selection, ownerId: '999' })).toEqual([]);
+    const read = (context = ctx, id = found.fileId, version = found.fingerprint) =>
+      service.download(context, selection, id, version);
+    expect(await read()).toEqual({ filename: 'Акт', content: 'bytes' });
+    expect(await read(ctx, '999')).toBeUndefined();
+    expect(await read(ctx, found.fileId, 'stale')).toBeUndefined();
+    expect(await read(withPermissions(null, {}))).toBeUndefined();
+    expect(await read(withPermissions({}, { params: { blacklist: ['attachment'] } }))).toBeUndefined();
+    await comments.update({ filterByTk: item.id, values: { attachment: [] } });
+    expect(await read()).toBeUndefined();
+    expect(storage.getFileStream).toHaveBeenCalledOnce();
+    await comments.destroy({ filterByTk: item.id });
+    await db.getRepository('attachments').destroy({ filterByTk: file.id });
+    await db.getRepository('transport_runs').destroy({ filterByTk: run.id });
+  });
+
   it('удаляет только комментарий указанной машины и сохраняет само вложение', async () => {
     const discussion = new NocoBaseRunDiscussion(db);
     const run = await db.getRepository('transport_runs').create({ values: { status: 'open' } });

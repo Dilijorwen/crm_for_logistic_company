@@ -2,10 +2,11 @@
   "name": "@log-company/plugin-process-discussion",
   "displayName": "Обсуждения поставок",
   "description": "Блок обсуждений и вложений для поставок.",
-  "version": "2.0.78",
+  "version": "2.0.88",
   "main": "dist/server/index.js",
   "dependencies": {},
   "peerDependencies": {
+    "@log-company/plugin-communication-ui": "^2.0.64",
     "@ant-design/icons": "*",
     "@formily/react": "*",
     "@nocobase/acl": "2.x",
@@ -14,11 +15,14 @@
     "@nocobase/database": "2.x",
     "@nocobase/flow-engine": "2.x",
     "@log-company/plugin-process-governance": "2.x",
+    "@nocobase/plugin-file-manager": "2.x",
+    "@nocobase/plugin-notification-manager": "2.x",
     "@nocobase/server": "2.x",
     "@nocobase/test": "2.x",
     "antd": "*",
     "dayjs": "*",
     "react": "*",
+    "react-router-dom": "*",
     "react-i18next": "^11.15.1"
   }
 }

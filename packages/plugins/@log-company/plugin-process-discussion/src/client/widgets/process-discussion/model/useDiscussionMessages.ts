@@ -20,6 +20,10 @@ import {
 const PAGE_SIZE = 50;
 const POLL_INTERVAL = 15000;
 
+export function discussionMessageKey(item: DiscussionMessage) {
+  return item.messageKey ?? 'shipment:' + item.id;
+}
+
 function sortMessages(data: DiscussionMessage[]) {
   return [...data].sort((a, b) => {
     const timeDiff = dayjs(a.createdAt).valueOf() - dayjs(b.createdAt).valueOf();
@@ -70,12 +74,11 @@ export function useDiscussionMessages(
   api: WorkspaceDiscussionApi,
   processKey: string | number | undefined,
   workspaceEntity?: 'run' | 'shipment',
+  focusId?: string,
 ) {
   const activeRequest = useRef<symbol>();
   const loadedLimit = useRef(PAGE_SIZE);
-  const scrollTimer = useRef<number>();
   const containerRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
   const visible = useElementVisibility(containerRef);
   const [items, setItems] = useState<DiscussionMessage[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -83,18 +86,45 @@ export function useDiscussionMessages(
   const [loadingPrevious, setLoadingPrevious] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function scrollToBottom() {
-    window.clearTimeout(scrollTimer.current);
-    scrollTimer.current = window.setTimeout(() => {
-      const element = listRef.current;
-      if (element) element.scrollTo({ top: element.scrollHeight, behavior: 'auto' });
-    }, 0);
-  }
+  const marked = useRef(new Set<string>());
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!visible || !container || typeof IntersectionObserver === 'undefined') return;
+    const unread = new Map<string, string>();
+    for (const item of items) {
+      if (item.runId != null && item.notificationId) unread.set(discussionMessageKey(item), item.notificationId);
+    }
+    const current = new Set(unread.values());
+    for (const id of marked.current) if (!current.has(id)) marked.current.delete(id);
+    if (!unread.size) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (document.visibilityState !== 'visible') return;
+      const ids: string[] = [];
+      for (const entry of entries) {
+        const key = entry.target.getAttribute('data-message');
+        if (!entry.isIntersecting || !key || !container.contains(entry.target)) continue;
+        const id = unread.get(key);
+        if (!id || marked.current.has(id)) continue;
+        marked.current.add(id);
+        observer.unobserve(entry.target);
+        ids.push(id);
+      }
+      // A failed update stays unread on the server and is retried on the next visible poll.
+      if (ids.length)
+        api.markNotificationsRead(ids).catch(() => {
+          for (const id of ids) marked.current.delete(id);
+        });
+    });
+    container.querySelectorAll<HTMLElement>('[data-message]').forEach((element) => {
+      if (unread.has(element.dataset.message ?? '')) observer.observe(element);
+    });
+    return () => observer.disconnect();
+  }, [api, items, visible]);
 
   const loadLatest = useCallback(
     async (reason: 'initial' | 'previous' | 'poll' | 'send' | 'delete') => {
       if (isEmptyResourceKey(processKey) || (reason === 'poll' && activeRequest.current)) {
-        return;
+        return false;
       }
       const request = Symbol();
       activeRequest.current = request;
@@ -103,24 +133,27 @@ export function useDiscussionMessages(
       setLoadingPrevious(reason === 'previous');
       try {
         const result = workspaceEntity
-          ? await api.list(workspaceEntity, processKey, 1, limit)
+          ? await api.list(workspaceEntity, processKey, 1, limit, focusId)
           : await api.shipmentComments([processKey], limit);
-        if (activeRequest.current !== request) return;
+        if (activeRequest.current !== request) return false;
         loadedLimit.current = limit;
         setItems(sortMessages(result.data));
         setTotalCount(result.meta?.count ?? result.data.length);
-        setError(null);
-        if (reason === 'initial' || reason === 'send') {
-          scrollToBottom();
-        }
+        setError(
+          focusId && !result.data.some((item) => item.messageKey === workspaceEntity + ':' + focusId)
+            ? 'Исходное сообщение недоступно.'
+            : null,
+        );
+        return true;
       } catch (err) {
-        if (activeRequest.current !== request) return;
+        if (activeRequest.current !== request) return false;
         if (workspaceEntity && reason !== 'previous') {
           loadedLimit.current = PAGE_SIZE;
           setItems([]);
           setTotalCount(0);
         }
         setError(getErrorText(err, 'Не удалось загрузить обсуждение.'));
+        return false;
       } finally {
         if (activeRequest.current === request) {
           activeRequest.current = undefined;
@@ -129,7 +162,7 @@ export function useDiscussionMessages(
         }
       }
     },
-    [api, processKey, workspaceEntity],
+    [api, processKey, workspaceEntity, focusId],
   );
 
   useEffect(() => {
@@ -142,7 +175,6 @@ export function useDiscussionMessages(
     loadLatest('initial');
     return () => {
       activeRequest.current = undefined;
-      window.clearTimeout(scrollTimer.current);
     };
   }, [loadLatest]);
 
@@ -155,13 +187,12 @@ export function useDiscussionMessages(
   }, [loadLatest, processKey, visible]);
 
   function removeFromList(comment: DiscussionMessage) {
-    const key = comment.messageKey ?? String(comment.id);
-    setItems((previous) => previous.filter((item) => (item.messageKey ?? String(item.id)) !== key));
+    const key = discussionMessageKey(comment);
+    setItems((previous) => previous.filter((item) => discussionMessageKey(item) !== key));
   }
 
   return {
     containerRef,
-    listRef,
     items,
     hasMore: totalCount > items.length,
     loading,

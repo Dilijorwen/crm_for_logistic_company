@@ -9,11 +9,18 @@
 
 import type { APIClient } from '@nocobase/client';
 
+import type { MentionOption, MentionSubmission, VisibleMention } from '../../../../shared/discussionMentions';
+
 type Entity = 'run' | 'shipment';
 type Id = string | number;
 
 export interface WorkspaceDiscussionMessage {
   id: Id;
+  mentions?: VisibleMention[];
+  notificationId?: string;
+  fromChat?: boolean;
+  forwardedFrom?: string;
+  links?: Array<{ name?: string; size?: number; canDownload?: boolean }>;
   messageKey?: string;
   runId?: Id;
   shipment_id?: Id;
@@ -45,12 +52,15 @@ interface MessagePage {
 export class WorkspaceDiscussionApi {
   constructor(private readonly api: Pick<APIClient, 'resource' | 'request'>) {}
 
-  async list(origin: Entity, id: Id, page: number, pageSize: number) {
+  async list(origin: Entity, id: Id, page: number, pageSize: number, focusId?: string) {
     const { runs, shipments } = await this.findScope(origin, id);
     const scopeKey = JSON.stringify([[...runs.keys()].sort(), [...shipments.keys()].sort()]);
     const limit = page * pageSize;
     const pages = (
-      await Promise.all([this.messages('run', runs, limit), this.messages('shipment', shipments, limit)])
+      await Promise.all([
+        this.messages('run', runs, limit, origin === 'run' ? focusId : undefined),
+        this.messages('shipment', shipments, limit),
+      ])
     ).flat();
     const result = pages
       .flatMap(({ data }) => data)
@@ -60,25 +70,66 @@ export class WorkspaceDiscussionApi {
           compareMessageIds(b.id, a.id) ||
           (b.messageKey ?? '').localeCompare(a.messageKey ?? ''),
       );
+    const data = result.slice(limit - pageSize, limit);
+    const focus = focusId ? result.find((row) => row.messageKey === origin + ':' + focusId) : undefined;
+    if (origin === 'shipment' && focusId && !focus && shipments.has(String(id))) {
+      const page = await available(() => this.shipmentComments([id], 1, focusId));
+      const row = page?.data.find((item) => String(item.id) === focusId);
+      if (row) {
+        const current = [row];
+        if (row.createdAt) {
+          for (const direction of ['before', 'after'] as const) {
+            const nearby = await available(() =>
+              this.shipmentComments([id], 3, focusId, { direction, createdAt: row.createdAt as string }),
+            );
+            if (nearby) current.push(...nearby.data);
+          }
+        }
+        for (const entry of current) {
+          const messageKey = 'shipment:' + entry.id;
+          if (!data.some((item) => item.messageKey === messageKey))
+            data.push({ ...entry, shipment_id: id, messageKey, source: shipments.get(String(id))?.label });
+        }
+      }
+    }
+    if (focus && !data.includes(focus)) {
+      const index = result.indexOf(focus);
+      for (const entry of result.slice(Math.max(0, index - 3), index + 4)) if (!data.includes(entry)) data.push(entry);
+    }
     return {
-      data: result.slice(limit - pageSize, limit),
+      data,
       meta: { count: pages.reduce((count, item) => count + (item.meta?.count ?? item.data.length), 0) },
       scopeKey: JSON.stringify([scopeKey, pages.flatMap(({ readable }) => readable).sort()]),
     };
   }
 
-  async shipmentComments(keys: Id[], limit: number): Promise<MessagePage> {
+  async shipmentComments(
+    keys: Id[],
+    limit: number,
+    focusId?: string,
+    neighbor?: { direction: 'before' | 'after'; createdAt: string },
+  ): Promise<MessagePage> {
     if (!keys.length) return { data: [], meta: { count: 0 } };
     const multiple = keys.length > 1;
     const resource = multiple
       ? this.api.resource('shipment_comments')
       : this.api.resource('shipments.comments', keys[0]);
+    const comparison = neighbor?.direction === 'after' ? '$gt' : '$lt';
+    const windowFilter = neighbor
+      ? {
+          $or: [
+            { createdAt: { [comparison]: neighbor.createdAt } },
+            { createdAt: neighbor.createdAt, id: { [comparison]: focusId } },
+          ],
+        }
+      : { id: focusId };
     const { data: page } = await resource.list(
       {
         page: 1,
         pageSize: limit,
-        sort: ['-createdAt', '-id'],
+        sort: neighbor?.direction === 'after' ? ['createdAt', 'id'] : ['-createdAt', '-id'],
         appends: ['createdBy', 'attachment'],
+        ...(focusId && { filter: windowFilter }),
         ...(multiple && { filter: { shipment_id: { $in: keys } } }),
       },
       { skipNotify: true },
@@ -107,11 +158,47 @@ export class WorkspaceDiscussionApi {
     await this.api.resource('shipment_comments').destroy({ filterByTk: comment.id });
   }
 
-  async send(runId: Id, text: string, attachmentIds: Id[]): Promise<void> {
-    await this.api.resource('workspaceRunDiscussion').create({ values: { runId, text, attachmentIds } });
+  async mentionOptions(runId: Id, query: string): Promise<MentionOption[]> {
+    const { data } = await this.api.request<{ data: { options: MentionOption[] } }>({
+      url: 'workspaceRunDiscussion:mentionOptions',
+      method: 'get',
+      params: { runId, query },
+      skipNotify: true,
+    });
+    return data.data.options;
   }
 
-  private async messages(type: Entity, records: Map<string, EntityRef>, limit: number) {
+  async openMention(runId: Id, commentId: Id, offset: number) {
+    const { data } = await this.api.request<{ data: { url: string } }>({
+      url: 'workspaceRunDiscussion:openMention',
+      method: 'get',
+      params: { runId, commentId, offset },
+      skipNotify: true,
+    });
+    return data.data.url;
+  }
+
+  async markNotificationsRead(ids: string[]) {
+    if (!ids.length) return;
+    await this.api.request({
+      resource: 'notificationInAppMessages',
+      action: 'updateMyOwn',
+      method: 'post',
+      params: { filter: { id: { $in: ids }, status: 'unread' }, values: { status: 'read' } },
+      skipNotify: true,
+    });
+  }
+
+  async send(
+    runId: Id,
+    text: string,
+    attachmentIds: Id[],
+    submission?: MentionSubmission | Pick<MentionSubmission, 'requestId'>,
+  ): Promise<void> {
+    await this.api.resource('workspaceRunDiscussion').create({ values: { runId, text, attachmentIds, ...submission } });
+  }
+
+  private async messages(type: Entity, records: Map<string, EntityRef>, limit: number, focusId?: string) {
     const ids = [...records.keys()].sort(compareMessageIds);
     const pages: Array<MessagePage & { readable: string[] }> = [];
     // Bound the query string even for 64-bit keys. Only the first readable batch includes the process thread.
@@ -125,6 +212,7 @@ export class WorkspaceDiscussionApi {
             method: 'get',
             params: {
               runId: first,
+              ...(focusId && { focusId }),
               limit,
               ...(keys.length > 1 && { runIds: keys.join(',') }),
               ...(pages.length === 0 && { includeProcess: true }),
@@ -152,6 +240,7 @@ export class WorkspaceDiscussionApi {
             const label = records.get(id)?.label;
             return {
               ...message,
+              ...(type === 'shipment' && { shipment_id: message.shipment_id ?? id }),
               runId: type === 'run' ? id : undefined,
               canDestroy: type === 'run' ? message.canDestroy === true : message.canDestroy,
               messageKey: type + ':' + message.id,

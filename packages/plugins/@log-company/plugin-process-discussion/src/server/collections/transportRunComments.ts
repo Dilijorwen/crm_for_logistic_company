@@ -20,10 +20,13 @@ export default defineCollection({
   filterTargetKey: ['id'],
   migrationRules: ['overwrite', 'schema-only'],
   indexes: [
+    { name: 'transport_run_comments_mention_request_idx', unique: true, fields: ['mention_request'] },
     { name: 'transport_run_comments_process_created_idx', fields: ['process_number', 'createdAt'] },
     { name: 'transport_run_comments_run_created_idx', fields: ['transport_run_id', 'createdAt'] },
   ],
   fields: [
+    { type: 'json', name: 'mention_data', allowNull: true },
+    { type: 'string', name: 'mention_request', length: 36, allowNull: true },
     { type: 'bigInt', name: 'transport_run_id', isForeignKey: true, allowNull: true },
     { type: 'integer', name: 'process_number', allowNull: true },
     {

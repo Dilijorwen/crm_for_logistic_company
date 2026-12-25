@@ -15,6 +15,7 @@ import type {
   NocoBaseRunDiscussion,
   RunDiscussionContext,
 } from '../../../infrastructure/nocobase/NocoBaseRunDiscussion';
+import { DiscussionMentionDelivery } from '../../../infrastructure/nocobase/DiscussionMentionDelivery';
 import { RunDiscussionController } from '../RunDiscussionController';
 
 type Action = (ctx: RunDiscussionContext, next: Next) => Promise<void>;
@@ -31,22 +32,24 @@ function setup(params: Partial<Record<'fields' | 'whitelist' | 'blacklist', stri
     plugin as unknown as Plugin,
     discussion as unknown as NocoBaseRunDiscussion,
     write as unknown as WriteRunDiscussionComment,
+    (ctx) =>
+      new DiscussionMentionDelivery(plugin as unknown as Plugin, ctx, discussion as unknown as NocoBaseRunDiscussion),
   ).register();
   const { create, list } = define.mock.calls[0][0].actions;
-  const read = (runIds: unknown) =>
+  const read = (runIds: unknown, focusId?: string) =>
     list(
       {
-        action: { params: { runId: '4', runIds, includeProcess: true } },
+        action: { params: { runId: '4', runIds, includeProcess: true, focusId } },
         throw(status: number) {
           throw Object.assign(new Error(), { status });
         },
       } as unknown as RunDiscussionContext,
       vi.fn(async () => undefined),
     );
-  const submit = (text: string, attachmentIds: string[]) =>
+  const submit = (text: string, attachmentIds: string[], extra: Record<string, unknown> = {}) =>
     create(
       {
-        action: { params: { values: { runId: '4', text, attachmentIds } } },
+        action: { params: { values: { runId: '4', text, attachmentIds, ...extra } } },
         state: { currentUser: { id: '1' } },
         throw(status: number) {
           throw Object.assign(new Error(), { status });
@@ -63,7 +66,10 @@ describe('RunDiscussionController', () => {
     await read('4,7');
     expect(discussion.permissions).toHaveBeenCalledWith(expect.anything(), ['4', '7'], 'list');
     expect(discussion.list).toHaveBeenCalledOnce();
-    expect(discussion.list).toHaveBeenCalledWith(['4', '7'], expect.anything(), 50, true);
+    expect(discussion.list).toHaveBeenCalledWith(['4', '7'], expect.anything(), 50, true, undefined);
+    await read('4,7', '77');
+    expect(discussion.list).toHaveBeenLastCalledWith(['4', '7'], expect.anything(), 50, true, '77');
+    await expect(read('4,7', '-1')).rejects.toMatchObject({ status: 400 });
   });
 
   it('отклоняет повторы, неверный первый номер, неверные и слишком длинные списки ТС', async () => {
@@ -73,6 +79,29 @@ describe('RunDiscussionController', () => {
     }
     expect(discussion.permissions).not.toHaveBeenCalled();
     expect(discussion.list).not.toHaveBeenCalled();
+  });
+
+  it('отклоняет подмену положения, пустые ссылки и лишние поля от клиента', async () => {
+    const { submit, write } = setup({});
+    const requestId = 'c388831f-a97d-4c86-bf6b-9212ff183dc3';
+    const target = { type: 'user', id: '8', offset: 0 };
+    await expect(submit('Текст', [], { mentions: [target], requestId })).rejects.toMatchObject({ status: 400 });
+    await expect(submit('@', [], { mentions: [], requestId })).rejects.toMatchObject({ status: 400 });
+    expect(write.execute).not.toHaveBeenCalled();
+    await submit('@', [], { mentions: [{ ...target, label: 'Подмена' }], requestId });
+    expect(write.execute.mock.calls[0][0].submission).toEqual({ mentions: [target], requestId });
+  });
+
+  it('создаёт ключ обычного сообщения для старых клиентов, принимает ключ повтора и игнорирует адресатов клиента', async () => {
+    const { submit, write } = setup({});
+    await submit('Сообщение', [], { recipients: ['5'] });
+    const [input, delivery] = write.execute.mock.calls[0];
+    expect(delivery).toBeInstanceOf(DiscussionMentionDelivery);
+    expect(input).not.toHaveProperty('recipients');
+    expect(input.submission).toEqual({ requestId: expect.any(String), mentions: [] });
+    await submit('Сообщение', [], { requestId: input.submission.requestId });
+    expect(write.execute.mock.calls[1][0]).toEqual(input);
+    await expect(submit('Сообщение', [], { requestId: 'bad' })).rejects.toMatchObject({ status: 400 });
   });
 
   it('проверяет независимые права на текст и вложения после нормализации ACL', async () => {

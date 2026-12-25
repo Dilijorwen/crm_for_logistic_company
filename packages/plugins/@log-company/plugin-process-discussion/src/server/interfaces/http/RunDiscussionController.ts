@@ -7,7 +7,16 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import { randomUUID } from 'node:crypto';
 import type { Next } from '@nocobase/actions';
+import {
+  MentionDenied,
+  MentionConflict,
+  NotificationUnavailable,
+  parseMentions,
+} from '../../application/DiscussionMentions';
+import type { DiscussionMentionDelivery } from '../../infrastructure/nocobase/DiscussionMentionDelivery';
+import { canRead } from '../../infrastructure/nocobase/DiscussionAccess';
 import type { Plugin } from '@nocobase/server';
 import { RunDiscussionAttachmentDenied, WriteRunDiscussionComment } from '../../application/WriteRunDiscussionComment';
 import {
@@ -27,6 +36,7 @@ export class RunDiscussionController {
     private readonly plugin: Plugin,
     private readonly discussion: NocoBaseRunDiscussion,
     private readonly write: WriteRunDiscussionComment,
+    private readonly mentions: (ctx: RunDiscussionContext) => DiscussionMentionDelivery,
   ) {}
 
   register(): void {
@@ -37,15 +47,53 @@ export class RunDiscussionController {
           ctx.throw(403, 'Сообщения доступны в общем обсуждении.');
         }
         await next();
+        if (ctx.action?.resourceName === 'myInAppMessages' && ctx.action.actionName === 'list') {
+          const messages = ctx.body?.messages ?? ctx.body?.data?.messages;
+          if (Array.isArray(messages) && messages.length) {
+            await this.mentions(ctx as RunDiscussionContext).decorateInbox(messages);
+          }
+        }
       },
       { tag: 'workspace-run-discussion-storage', after: 'acl' },
     );
     this.plugin.app.resourceManager.define({
       name: RESOURCE,
-      actions: { list: this.list, create: this.create, destroy: this.destroy },
+      actions: {
+        mentionOptions: this.mentionOptions,
+        openMention: this.openMention,
+        list: this.list,
+        create: this.create,
+        destroy: this.destroy,
+      },
     });
-    this.plugin.app.acl.allow(RESOURCE, ['list', 'create', 'destroy'], 'loggedIn');
+    this.plugin.app.acl.allow(RESOURCE, ['list', 'create', 'destroy', 'mentionOptions', 'openMention'], 'loggedIn');
   }
+
+  private readonly mentionOptions = async (ctx: RunDiscussionContext, next: Next) => {
+    const { runId, query = '' } = ctx.action.params;
+    if (!isId(runId) || typeof query !== 'string' || query.length > 100)
+      return ctx.throw(400, 'Проверьте параметры поиска.');
+    const anchor = String(runId);
+    if (
+      !canRead(await this.discussion.permissions(ctx, anchor, 'list'), 'text') ||
+      !canRead(await this.discussion.permissions(ctx, anchor, 'create'), 'text')
+    )
+      return ctx.throw(403, 'Нет доступа к упоминаниям.');
+    const { directory } = this.mentions(ctx);
+    ctx.body = { options: await directory.search(anchor, query.trim()) };
+    await next();
+  };
+
+  private readonly openMention = async (ctx: RunDiscussionContext, next: Next) => {
+    const { runId, commentId, offset } = ctx.action.params;
+    if (!isId(runId) || !isId(commentId) || !/^\d{1,5}$/.test(String(offset)))
+      return ctx.throw(400, 'Проверьте параметры ссылки.');
+    const { directory } = this.mentions(ctx);
+    const url = await directory.open(String(runId), String(commentId), Number(offset));
+    if (!url) return ctx.throw(404, 'Запись недоступна');
+    ctx.body = { url };
+    await next();
+  };
 
   private readonly list = async (ctx: RunDiscussionContext, next: Next): Promise<void> => {
     const { runId, runIds, limit: rawLimit } = ctx.action.params;
@@ -65,15 +113,25 @@ export class RunDiscussionController {
       ctx.throw(403, 'Нет доступа к обсуждению процесса.');
       return;
     }
-    const { includeProcess } = ctx.action.params;
+    const { includeProcess, focusId } = ctx.action.params;
+    if (focusId !== undefined && !isId(focusId)) return ctx.throw(400, 'Неверный номер сообщения.');
     const result = await this.discussion.list(
       source,
       permission,
       limit,
       includeProcess === true || includeProcess === 'true',
+      focusId ? String(focusId) : undefined,
     );
     const canDestroy = Boolean(await this.discussion.permissions(ctx, source, 'destroy'));
-    ctx.body = { rows: result.data.map((row) => ({ ...row, canDestroy })), ...result.meta };
+    const delivery = this.mentions(ctx);
+    const rows = await delivery.directory.present(result.data, String(runId));
+    const unread = await delivery.unread(
+      rows.filter((row) => row.text || row.attachment?.length || row.links?.length).map((row) => String(row.id)),
+    );
+    ctx.body = {
+      rows: rows.map((row) => ({ ...row, canDestroy, notificationId: unread.get(String(row.id)) })),
+      ...result.meta,
+    };
     await next();
   };
 
@@ -104,7 +162,7 @@ export class RunDiscussionController {
 
   private readonly create = async (ctx: RunDiscussionContext, next: Next): Promise<void> => {
     const actorId = ctx.state?.currentUser?.id;
-    const { runId, text, attachmentIds = [] } = ctx.action.params.values ?? {};
+    const { runId, text, attachmentIds = [], mentions, requestId } = ctx.action.params.values ?? {};
     if (!isId(actorId)) {
       ctx.throw(401, 'Требуется авторизация.');
       return;
@@ -129,14 +187,28 @@ export class RunDiscussionController {
       ctx.throw(403, 'Нет прав отправлять сообщения в обсуждение процесса.');
       return;
     }
+    // Older clients send neither mentions nor a retry key for plain messages.
+    const key = mentions === undefined && requestId === undefined ? randomUUID() : requestId;
+    const submission = parseMentions(text.trim(), mentions, key);
+    if (!submission) return ctx.throw(400, 'Проверьте упоминания в сообщении.');
+    if (submission.mentions.length && !canRead(await this.discussion.permissions(ctx, String(runId), 'list'), 'text'))
+      return ctx.throw(403, 'Нет доступа к упоминаниям.');
     try {
-      await this.write.execute({
-        runId: String(runId),
-        actorId: String(actorId),
-        text: text.trim(),
-        attachmentIds: [...new Set<string>(attachmentIds.map(String))],
-      });
+      await this.write.execute(
+        {
+          submission,
+          runId: String(runId),
+          actorId: String(actorId),
+          text: text.trim(),
+          attachmentIds: [...new Set<string>(attachmentIds.map(String))],
+        },
+        this.mentions(ctx),
+      );
     } catch (error) {
+      if (error instanceof MentionDenied) return ctx.throw(403, 'Упоминание недоступно. Выберите запись заново.');
+      if (error instanceof MentionConflict) return ctx.throw(409, 'Этот запрос уже использован для другого сообщения.');
+      if (error instanceof NotificationUnavailable)
+        return ctx.throw(503, 'Уведомления временно недоступны. Повторите отправку.');
       if (!(error instanceof RunDiscussionAttachmentDenied)) throw error;
       ctx.throw(403, 'Выберите доступное вложение и повторите отправку.');
       return;

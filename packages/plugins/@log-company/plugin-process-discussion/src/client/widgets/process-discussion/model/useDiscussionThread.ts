@@ -9,9 +9,9 @@
 
 import { isEmptyResourceKey } from '@log-company/plugin-process-governance/client';
 import { useAPIClient } from '@nocobase/client';
-import { message, type UploadProps } from 'antd';
-import type { UploadFile } from 'antd/es/upload/interface';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { message } from 'antd';
+import type { MessageDraft } from '@log-company/plugin-communication-ui/client';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   createDiscussionComment,
   WorkspaceDiscussionApi,
@@ -23,6 +23,8 @@ import {
   PROCESS_DISCUSSION_ATTACHMENT_PURPOSE,
   PROCESS_DISCUSSION_ATTACHMENT_PURPOSE_FIELD,
 } from '../../../../shared/processDiscussionAttachments';
+
+import { discussionRequestId, prepareMentions, type MentionDraft } from './discussionMentions';
 
 export const ATTACHMENT_FIELD = 'attachment';
 export type ProcessResourceKey = string | number;
@@ -50,39 +52,33 @@ function getProcessForeignKeyValue(processKey: ProcessResourceKey, association: 
   return values.length === 1 ? values[0] : processKey;
 }
 
-function getUploadedAttachments(fileList: UploadFile[]) {
-  return fileList
-    .filter((file) => file.status === 'done')
-    .map((file) => getUploadedAttachment(file))
-    .filter((file): file is AttachmentRecord => !!file?.id);
+export interface PendingAttachment {
+  file: File;
+  percent?: number;
+  status: 'uploading' | 'done' | 'error' | 'removing';
+  id?: AttachmentRecord['id'];
 }
 
-function getUploadedAttachment(file: UploadFile) {
-  const response = asRecord(file.response);
-  const attachment = asRecord(response.data ?? file.response);
-  return Object.keys(attachment).length ? (attachment as AttachmentRecord) : undefined;
-}
-
-export function useDiscussionThread(processKey: ProcessResourceKey | undefined, workspaceEntity?: 'run' | 'shipment') {
+export function useDiscussionThread(
+  processKey: ProcessResourceKey | undefined,
+  workspaceEntity: 'run' | 'shipment' | undefined,
+  draft: MessageDraft<PendingAttachment, MentionDraft>,
+  focusId?: string,
+) {
   const api = useAPIClient();
   const workspaceApi = useMemo(() => new WorkspaceDiscussionApi(api), [api]);
   const { setError, loadLatest, removeFromList, ...feed } = useDiscussionMessages(
     workspaceApi,
     processKey,
     workspaceEntity,
+    focusId,
   );
+  const retry = useRef<{ key: string; requestId: string }>();
   const processKeyRef = useRef<ProcessResourceKey | undefined>(processKey);
-  const [submitting, setSubmitting] = useState(false);
-  const [text, setText] = useState('');
-  const editVersion = useRef(0);
-  const [fileList, setFileList] = useState<UploadFile[]>([]);
-  const [removingFileUid, setRemovingFileUid] = useState<string | null>(null);
+  const { files, setFiles, text, sending } = draft;
 
   useEffect(() => {
     processKeyRef.current = processKey;
-    setText('');
-    setFileList([]);
-    setRemovingFileUid(null);
     return () => {
       processKeyRef.current = undefined;
     };
@@ -99,139 +95,101 @@ export function useDiscussionThread(processKey: ProcessResourceKey | undefined, 
     }
   }
 
-  const uploadRequest = useCallback<NonNullable<UploadProps['customRequest']>>(
-    async (options) => {
-      const { file, onError, onProgress, onSuccess } = options;
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append(PROCESS_DISCUSSION_ATTACHMENT_PURPOSE_FIELD, PROCESS_DISCUSSION_ATTACHMENT_PURPOSE);
-      try {
-        const response = await api.request({
-          url: `attachments:create?attachmentField=shipment_comments.${ATTACHMENT_FIELD}`,
-          method: 'post',
-          data: formData,
-          onUploadProgress: ({ total, loaded }) => {
-            if (total) {
-              onProgress?.({ percent: Math.round((loaded / total) * 100) }, file);
-            }
-          },
-        });
-        onSuccess?.({ data: response?.data?.data }, file);
-      } catch (err) {
-        onError?.(err instanceof Error ? err : new Error('Не удалось загрузить вложение'));
-      }
-    },
-    [api],
-  );
+  function changeFile(file: File, changes: Partial<PendingAttachment>) {
+    setFiles((current) => current.map((item) => (item.file === file ? { ...item, ...changes } : item)));
+  }
 
-  const removeFile = useCallback(
-    async (file: UploadFile) => {
-      const uploadedAttachment = getUploadedAttachment(file);
-      if (!uploadedAttachment?.id) {
-        setFileList((current) => current.filter((item) => item.uid !== file.uid));
-        return;
+  async function upload(file: File) {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append(PROCESS_DISCUSSION_ATTACHMENT_PURPOSE_FIELD, PROCESS_DISCUSSION_ATTACHMENT_PURPOSE);
+    try {
+      const response = await api.request({
+        url: 'attachments:create?attachmentField=shipment_comments.' + ATTACHMENT_FIELD,
+        method: 'post',
+        data: formData,
+        onUploadProgress: ({ total, loaded }) => {
+          if (total) changeFile(file, { percent: Math.round((loaded / total) * 100) });
+        },
+      });
+      const { id } = asRecord(response?.data?.data);
+      if ((typeof id !== 'string' && typeof id !== 'number') || !id) {
+        throw new Error('В ответе нет идентификатора вложения.');
       }
+      changeFile(file, { status: 'done', id });
+    } catch {
+      changeFile(file, { status: 'error' });
+    }
+  }
 
-      setRemovingFileUid(file.uid);
+  async function selectFiles(selected: File[]) {
+    setFiles((current) => [...current, ...selected.map((file): PendingAttachment => ({ file, status: 'uploading' }))]);
+    await Promise.all(selected.map(upload));
+  }
+
+  async function removeFile(item: PendingAttachment) {
+    if (sending || item.status === 'uploading' || item.status === 'removing') return;
+    if (item.id != null) {
+      changeFile(item.file, { status: 'removing' });
       try {
         await api.request({
           url: 'processDiscussionAttachments:discard',
           method: 'post',
-          data: { attachmentId: uploadedAttachment.id },
+          data: { attachmentId: item.id },
         });
-        setFileList((current) => current.filter((item) => item.uid !== file.uid));
       } catch (error) {
-        console.warn('[process-discussion] Failed to remove attachment', error);
+        changeFile(item.file, { status: 'done' });
         message.warning(getErrorText(error, 'Не удалось удалить файл из хранилища. Повторите попытку.'));
-      } finally {
-        setRemovingFileUid(null);
+        return;
       }
-    },
-    [api],
-  );
-
-  const uploading = fileList.some((file) => file.status === 'uploading');
-  const hasUploadError = fileList.some((file) => file.status === 'error');
-  const uploadedAttachments = useMemo(() => getUploadedAttachments(fileList), [fileList]);
-  const canSubmit =
-    (!!text.trim() || uploadedAttachments.length > 0) &&
-    !uploading &&
-    !submitting &&
-    !hasUploadError &&
-    removingFileUid === null;
-
-  const send = useCallback(async () => {
-    if (!canSubmit || isEmptyResourceKey(processKey)) {
-      if (!text.trim() && uploadedAttachments.length === 0) {
-        message.warning('Нельзя отправить пустое сообщение.');
-      }
-      return;
     }
+    setFiles((current) => current.filter((entry) => entry.file !== item.file));
+  }
 
-    setSubmitting(true);
-    const sentVersion = editVersion.current;
-    const sentFiles = new Set(fileList.map((file) => file.uid));
+  const canSubmit =
+    !sending && (!!text.trim() || files.length > 0) && files.every((file) => file.status === 'done' && file.id != null);
+
+  async function submit() {
+    if (!canSubmit || isEmptyResourceKey(processKey)) return;
+    const normalizedText = text.trim();
+    const attachmentIds = files.flatMap(({ id }) => (id == null ? [] : [id]));
     try {
-      const normalizedText = text.trim();
-      const attachmentIds = uploadedAttachments.map((file) => file.id);
-      if (workspaceEntity === 'run') {
-        await workspaceApi.send(processKey, normalizedText, attachmentIds);
-      } else {
-        const processAssociationValue = getProcessAssociationValue(processKey);
-        const processForeignKeyValue = getProcessForeignKeyValue(processKey, processAssociationValue);
+      await draft.send(async () => {
+        if (workspaceEntity === 'run') {
+          const prepared = prepareMentions(text, draft.metadata);
+          const key = JSON.stringify([processKey, prepared.text, attachmentIds, prepared.submission?.mentions]);
+          if (retry.current?.key !== key)
+            retry.current = { key, requestId: prepared.submission?.requestId ?? discussionRequestId() };
+          const attempt = retry.current;
+          await workspaceApi.send(processKey, prepared.text, attachmentIds, {
+            ...prepared.submission,
+            requestId: attempt.requestId,
+          });
+          if (retry.current === attempt) retry.current = undefined;
+          return;
+        }
+        const association = getProcessAssociationValue(processKey);
         await createDiscussionComment(api, {
-          shipment: processAssociationValue,
-          shipment_id: processForeignKeyValue,
-          text: normalizedText || (attachmentIds.length ? ' ' : ''),
+          shipment: association,
+          shipment_id: getProcessForeignKeyValue(processKey, association),
+          text: normalizedText || ' ',
           attachment: attachmentIds,
         });
-      }
-      if (processKeyRef.current !== processKey) {
-        return;
-      }
-      if (editVersion.current === sentVersion) setText('');
-      setFileList((current) => current.filter((file) => !sentFiles.has(file.uid)));
-      await loadLatest('send');
+      });
+      if (processKeyRef.current === processKey) await loadLatest('send');
     } catch (err) {
-      if (processKeyRef.current !== processKey) {
-        return;
-      }
-      setError(getErrorText(err, 'Не удалось отправить сообщение.'));
-    } finally {
-      if (processKeyRef.current === processKey) {
-        setSubmitting(false);
-      }
+      if (processKeyRef.current === processKey) setError(getErrorText(err, 'Не удалось отправить сообщение.'));
     }
-  }, [
-    api,
-    canSubmit,
-    fileList,
-    loadLatest,
-    processKey,
-    setError,
-    text,
-    uploadedAttachments,
-    workspaceApi,
-    workspaceEntity,
-  ]);
-
-  function changeText(value: string) {
-    editVersion.current += 1;
-    setText(value);
   }
 
   return {
     ...feed,
-    text,
-    changeText,
-    submitting,
+    workspaceApi,
+    refresh: () => loadLatest('poll'),
     canSubmit,
-    submit: () => send().catch((error) => setError(getErrorText(error, 'Не удалось отправить сообщение.'))),
-    fileList,
-    setFileList,
-    uploadRequest,
+    submit,
+    selectFiles,
     removeFile,
-    removingFileUid,
     deleteComment,
     loadPrevious: () => loadLatest('previous'),
   };

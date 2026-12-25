@@ -12,6 +12,16 @@ import React from 'react';
 import { getProcessBlockModelContext, workspaceAnchors } from '@log-company/plugin-process-governance/client';
 import { ProcessDiscussionBlock } from '../ui/ProcessDiscussionBlock';
 
+import { useLocation } from 'react-router-dom';
+
+function WorkspaceDiscussion(props: React.ComponentProps<typeof ProcessDiscussionBlock>) {
+  const { search } = useLocation();
+  const focusId = new URLSearchParams(search).get('discussionComment');
+  return (
+    <ProcessDiscussionBlock {...props} focusId={focusId && /^[1-9]\d{0,18}$/.test(focusId) ? focusId : undefined} />
+  );
+}
+
 export class ProcessDiscussionBlockModel extends BlockModel {
   renderComponent() {
     const modelContext = getProcessBlockModelContext(this, this.context);
@@ -23,6 +33,7 @@ export class ProcessDiscussionBlockModel extends BlockModel {
         : shared === 'shipment' && anchors?.shipmentId
           ? { entity: 'shipment' as const, id: anchors.shipmentId }
           : undefined;
+    if (workspace) return <WorkspaceDiscussion modelContext={modelContext} workspace={workspace} />;
     return <ProcessDiscussionBlock modelContext={modelContext} workspace={workspace} />;
   }
 }

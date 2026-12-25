@@ -13,7 +13,12 @@ import type {
   DiscussionAttachmentTransaction,
 } from './ports/DiscussionAttachmentRepository';
 
-export interface RunDiscussionCommentInput {
+import type { MentionSubmission } from '../../shared/discussionMentions';
+import { MentionDenied, type MentionDelivery, type StoredMentions } from './DiscussionMentions';
+
+export interface RunDiscussionCommentInput extends Pick<StoredMentions, 'forwardedFrom' | 'links'> {
+  submission?: MentionSubmission;
+  chatForwardVersion?: string;
   runId: string;
   actorId: string;
   text: string;
@@ -32,8 +37,21 @@ export class WriteRunDiscussionComment {
     private readonly comments: RunDiscussionCommentRepository,
   ) {}
 
-  async execute(input: RunDiscussionCommentInput): Promise<void> {
-    await this.attachments.withTransaction(async (transaction) => {
+  async execute(
+    input: RunDiscussionCommentInput,
+    delivery?: MentionDelivery,
+    existing?: DiscussionAttachmentTransaction,
+    copy?: () => Promise<string[]>,
+  ): Promise<void> {
+    const save = async (transaction: DiscussionAttachmentTransaction) => {
+      const { submission } = input;
+      if (submission) {
+        if (!delivery) throw new MentionDenied();
+        if (await delivery.isReplay({ ...input, ...submission }, transaction)) return;
+        if (submission.mentions.length) await delivery.validate(input.runId, submission.mentions, transaction);
+      }
+      // Copy only after acquiring the retry lock and ruling out an already committed request.
+      if (copy) input = { ...input, attachmentIds: await copy() };
       for (const id of [...input.attachmentIds].sort()) {
         const attachment = await this.attachments.findById(id, transaction);
         if (
@@ -45,6 +63,16 @@ export class WriteRunDiscussionComment {
         }
       }
       await this.comments.create(input, transaction);
-    });
+      if (submission && delivery) {
+        const mentioned = new Set(submission.mentions.filter((ref) => ref.type === 'user').map((ref) => ref.id));
+        mentioned.delete(input.actorId);
+        const assigned = new Set(await delivery.assigned(input.runId, transaction));
+        assigned.delete(input.actorId);
+        for (const id of mentioned) assigned.delete(id);
+        if (mentioned.size) await delivery.notify('mention', submission.requestId, [...mentioned], transaction);
+        if (assigned.size) await delivery.notify('assigned', submission.requestId, [...assigned], transaction);
+      }
+    };
+    return existing ? save(existing) : this.attachments.withTransaction(save);
   }
 }

@@ -7,470 +7,274 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { DeleteOutlined, CloseOutlined, LoadingOutlined, PaperClipOutlined, SendOutlined } from '@ant-design/icons';
-import { css, useACLRoleContext, useCurrentUserContext } from '@nocobase/client';
+import { CheckSquareOutlined, DeleteOutlined, ShareAltOutlined } from '@ant-design/icons';
+import { useApp, useACLRoleContext, useCurrentUserContext } from '@nocobase/client';
 import {
   useShipmentTarget as useProcessTarget,
   type ProcessModelContext as ProcessDiscussionModelContext,
 } from '@log-company/plugin-process-governance/client';
+import {
+  ConversationComposer,
+  MessageBubble,
+  MessageFeed,
+  MessageSelectionBar,
+  PendingFile,
+  useMessageDraft,
+  type MessageDraft,
+} from '@log-company/plugin-communication-ui/client';
 import { observer } from '@formily/react';
-import {
-  Alert,
-  Popconfirm,
-  Avatar,
-  Button,
-  Divider,
-  Empty,
-  Input,
-  Space,
-  Spin,
-  Tooltip,
-  Upload,
-  theme as antdTheme,
-} from 'antd';
-import dayjs from 'dayjs';
-import React, { useMemo } from 'react';
+import { Alert, Checkbox, Flex, Modal, Spin, type MenuProps } from 'antd';
+import React, { useState } from 'react';
 import type { WorkspaceDiscussionMessage as DiscussionMessage } from '../../../entities/discussion';
-import {
-  ATTACHMENT_FIELD,
-  useDiscussionThread,
-  type AttachmentRecord,
-  type ProcessResourceKey,
-} from '../model/useDiscussionThread';
+import { discussionMessageKey } from '../model/useDiscussionMessages';
+import { useDiscussionThread, type ProcessResourceKey, type PendingAttachment } from '../model/useDiscussionThread';
+import { DiscussionAttachment, prepareDiscussionAttachment } from './DiscussionAttachment';
+
+import { MentionText, useMentionPicker } from './DiscussionMentions';
+import type { MentionDraft } from '../model/discussionMentions';
+
+import { useDiscussionSelection, type ForwardSource } from '../model/useDiscussionSelection';
+type ForwardSelection = { sources: ForwardSource[]; fileId?: string };
 
 type ProcessDiscussionBlockProps = {
+  focusId?: string;
   processId?: ProcessResourceKey | null;
   modelContext?: ProcessDiscussionModelContext;
   workspace?: { entity: 'run' | 'shipment'; id: ProcessResourceKey };
 };
 
-const blockClass = css`
-  display: flex;
-  flex-direction: column;
-  min-height: 360px;
-  max-height: 680px;
-  min-width: 0;
-
-  .process-discussion-list {
-    flex: 1 1 auto;
-    min-height: 220px;
-    overflow: auto;
-    padding: 0 4px 12px;
-  }
-
-  .process-discussion-load {
-    display: flex;
-    justify-content: center;
-    padding: 2px 0 12px;
-  }
-
-  .process-discussion-date {
-    margin: 12px 0;
-  }
-
-  .process-discussion-item {
-    display: grid;
-    grid-template-columns: 32px minmax(0, 1fr);
-    gap: 10px;
-    padding: 10px 12px;
-    border: 1px solid var(--process-discussion-border);
-    border-radius: 6px;
-    background: var(--process-discussion-bg);
-  }
-
-  .process-discussion-item + .process-discussion-item {
-    margin-top: 8px;
-  }
-
-  .process-discussion-item-own {
-    border-color: var(--process-discussion-own-border);
-    background: var(--process-discussion-own-bg);
-  }
-
-  .process-discussion-meta {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 4px;
-  }
-
-  .process-discussion-author {
-    min-width: 0;
-    font-weight: 500;
-    color: var(--process-discussion-text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .process-discussion-time {
-    flex: 0 0 auto;
-    font-size: 12px;
-    color: var(--process-discussion-text-tertiary);
-  }
-
-  .process-discussion-text {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    color: var(--process-discussion-text);
-    line-height: 1.55;
-  }
-
-  .process-discussion-files {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 8px;
-  }
-
-  .process-discussion-file {
-    max-width: min(260px, 100%);
-  }
-
-  .process-discussion-file span:last-child {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .process-discussion-composer {
-    container-type: inline-size;
-    flex: 0 0 auto;
-    border-top: 1px solid var(--process-discussion-border-secondary);
-    padding-top: 12px;
-  }
-
-  .process-discussion-composer-row {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 8px;
-    align-items: end;
-  }
-
-  @container (max-width: 520px) {
-    .process-discussion-composer-row {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-    }
-
-    .process-discussion-composer-row textarea {
-      order: -1;
-      flex: 0 0 100%;
-    }
-  }
-
-  @container (max-width: 310px) {
-    .process-discussion-attach-label {
-      display: none;
-    }
-  }
-
-  .process-discussion-upload {
-    display: flex;
-    flex-wrap: wrap;
-    max-width: 100%;
-    gap: 6px;
-    margin-top: 8px;
-  }
-
-  .process-discussion-upload-item {
-    display: inline-flex;
-    align-items: center;
-    max-width: min(360px, 100%);
-  }
-
-  .process-discussion-upload-item > button:first-child {
-    min-width: 0;
-  }
-
-  .process-discussion-upload-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-`;
-
-function normalizeAttachmentUrl(file: AttachmentRecord) {
-  if (!file?.url) {
-    return '';
-  }
-  if (file.url.startsWith('http://') || file.url.startsWith('https://')) {
-    return file.url;
-  }
-  return `${window.location.origin}/${file.url.replace(/^\//, '')}`;
-}
-
-function getAttachmentTitle(file: AttachmentRecord, fallback: string) {
-  return file?.title || file?.filename || fallback;
-}
-
-function getAuthorName(messageItem: DiscussionMessage, fallback: string) {
-  const user = messageItem.createdBy;
-  return user?.nickname || user?.username || fallback;
-}
-
-function getInitials(name: string) {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join('');
-}
-
-function getDateLabel(value: string | undefined, todayLabel: string, yesterdayLabel: string) {
-  const date = dayjs(value);
-  const today = dayjs();
-  if (date.isSame(today, 'day')) {
-    return todayLabel;
-  }
-  if (date.isSame(today.subtract(1, 'day'), 'day')) {
-    return yesterdayLabel;
-  }
-  return date.format('DD.MM.YYYY');
-}
-
-function getRenderableText(value: unknown): string | undefined {
-  if (typeof value !== 'string') {
-    return value == null ? undefined : String(value).trim() || undefined;
-  }
-  return value.trim() || undefined;
-}
-
-function ProcessDiscussionBlockComponent({ processId, modelContext, workspace }: ProcessDiscussionBlockProps) {
+function ProcessDiscussionBlockComponent({ processId, modelContext, workspace, focusId }: ProcessDiscussionBlockProps) {
   const processTarget = useProcessTarget(modelContext, processId);
-  const key = workspace?.id ?? (processTarget.status === 'ready' ? processTarget.key : undefined);
+  const processKey = workspace?.id ?? (processTarget.status === 'ready' ? processTarget.key : undefined);
+  const userId = useCurrentUserContext()?.data?.data?.id;
+  const key = JSON.stringify([userId, workspace?.entity, processKey]);
+  const draft = useMessageDraft<PendingAttachment, MentionDraft>(key);
+  if (!workspace && processTarget.status === 'loading') {
+    return (
+      <Flex justify="center" style={{ padding: 32 }}>
+        <Spin aria-label="Загрузка обсуждения" />
+      </Flex>
+    );
+  }
+  if (processKey == null) {
+    return <Alert type="info" showIcon message="Сначала сохраните поставку, чтобы открыть обсуждение." />;
+  }
   return (
     <DiscussionThread
-      key={JSON.stringify([workspace?.entity, key])}
-      workspace={workspace}
-      processTarget={processTarget}
+      key={key}
+      userId={userId}
+      processKey={processKey}
+      entity={workspace?.entity}
+      draft={draft}
+      focusId={workspace ? focusId : undefined}
     />
   );
 }
 
 function DiscussionThread({
-  workspace,
-  processTarget,
-}: Pick<ProcessDiscussionBlockProps, 'workspace'> & { processTarget: ReturnType<typeof useProcessTarget> }) {
-  const { token } = antdTheme.useToken();
+  processKey,
+  entity,
+  userId,
+  draft,
+  focusId,
+}: {
+  focusId?: string;
+  processKey: ProcessResourceKey;
+  entity?: 'run' | 'shipment';
+  userId?: string | number;
+  draft: MessageDraft<PendingAttachment, MentionDraft>;
+}) {
   const { allowAll } = useACLRoleContext();
-  const currentUser = useCurrentUserContext()?.data?.data;
-  const workspaceEntity = workspace?.entity;
-  const processKey = workspace?.id ?? processTarget.key;
-  const {
-    containerRef,
-    listRef,
-    items,
-    hasMore,
-    loading,
-    loadingPrevious,
-    error,
-    loadPrevious,
-    deleteComment,
-    text,
-    changeText,
-    submitting,
-    canSubmit,
-    submit,
-    fileList,
-    setFileList,
-    uploadRequest,
-    removeFile,
-    removingFileUid,
-  } = useDiscussionThread(processKey, workspaceEntity);
-  const themeStyle = useMemo(
-    () =>
-      ({
-        '--process-discussion-border': token.colorBorder,
-        '--process-discussion-border-secondary': token.colorBorderSecondary,
-        '--process-discussion-bg': token.colorBgContainer,
-        '--process-discussion-own-bg': token.colorFillTertiary,
-        '--process-discussion-own-border': token.colorPrimaryBorder,
-        '--process-discussion-text': token.colorText,
-        '--process-discussion-text-tertiary': token.colorTextTertiary,
-      }) as React.CSSProperties,
-    [token],
+  const thread = useDiscussionThread(processKey, entity, draft, focusId);
+  const picker = useMentionPicker(thread.workspaceApi, entity === 'run' ? processKey : undefined, draft);
+  const focusKey = focusId && entity + ':' + focusId;
+  const [modal, modalHolder] = Modal.useModal();
+  const [forwardSource, setForwardSource] = useState<ForwardSource>();
+  const ForwardDialog = useApp().getComponent<{ source: ForwardSource; onClose(): void }>(
+    'DiscussionForwardDialog',
+    false,
   );
+  const ProcessFileLinks = useApp().getComponent<{
+    message: { kind: 'process'; id: string; links: DiscussionMessage['links'] };
+    onSelect?(): void;
+  }>('ProcessFileLinks', false);
+  const [pending, setPending] = useState<ForwardSelection>();
+  const LinkDialog = useApp().getComponent<ForwardSelection & { onClose(): void; onSent(): void }>(
+    'SendFileLinksDialog',
+    false,
+  );
+  const selection = useDiscussionSelection(thread.items, entity ? undefined : processKey);
+  const selecting = !!LinkDialog && selection.selected.length > 0;
+  const isOwn = (item: DiscussionMessage) =>
+    userId != null && item.createdBy?.id != null && String(userId) === String(item.createdBy.id);
 
-  const groupedItems = useMemo(() => {
-    const groups: { label: string; items: DiscussionMessage[] }[] = [];
-    items.forEach((item) => {
-      const label = getDateLabel(item.createdAt, 'Сегодня', 'Вчера');
-      let group = groups[groups.length - 1];
-      if (!group || group.label !== label) {
-        group = { label, items: [] };
-        groups.push(group);
-      }
-      group.items.push(item);
-    });
-    return groups;
-  }, [items]);
-
-  if (!workspaceEntity && processTarget.status === 'loading') {
+  function renderMessage(item: DiscussionMessage) {
+    const authorName = item.createdBy?.nickname || item.createdBy?.username || 'Пользователь';
+    const attachments = Array.isArray(item.attachment) ? item.attachment.map(prepareDiscussionAttachment) : [];
+    const key = discussionMessageKey(item);
+    const source = selection.sources.get(key);
+    const toggle = () => selection.toggle(key);
+    const onSelect = selecting && source ? toggle : undefined;
+    const items: MenuProps['items'] = [];
+    if (source && LinkDialog) {
+      items.push({
+        key: 'forward',
+        icon: <ShareAltOutlined />,
+        label: 'Переслать',
+        onClick: () => setPending({ sources: [source] }),
+      });
+      if (attachments.length > 1)
+        for (const file of attachments) {
+          file.items.push({
+            key: 'forward',
+            icon: <ShareAltOutlined />,
+            label: 'Переслать',
+            onClick: () => setPending({ sources: [source], fileId: String(file.id) }),
+          });
+        }
+    } else if (source && ForwardDialog && item.text?.trim()) {
+      items.push({
+        key: 'forward',
+        icon: <ShareAltOutlined />,
+        label: 'Переслать',
+        onClick: () => setForwardSource(source),
+      });
+    }
+    if (attachments.length === 1) items.push(...attachments[0].items);
+    if (LinkDialog && source)
+      items.push({ key: 'select', icon: <CheckSquareOutlined />, label: 'Выбрать', onClick: toggle });
+    if (item.canDestroy ?? allowAll) {
+      if (items.length) items.push({ type: 'divider' });
+      items.push({
+        key: 'delete',
+        danger: true,
+        icon: <DeleteOutlined />,
+        label: 'Удалить',
+        onClick: () => {
+          modal.confirm({
+            title: 'Удалить комментарий?',
+            content: 'Он исчезнет из общего обсуждения.',
+            okText: 'Удалить',
+            cancelText: 'Отмена',
+            okButtonProps: { danger: true },
+            onOk: () => thread.deleteComment(item),
+          });
+        },
+      });
+    }
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}>
-        <Spin indicator={<LoadingOutlined spin />} />
-      </div>
+      <MessageBubble
+        authorName={authorName}
+        authorId={item.createdBy?.id == null ? undefined : String(item.createdBy.id)}
+        own={isOwn(item)}
+        createdAt={item.createdAt}
+        forwardedFrom={item.forwardedFrom}
+        source={
+          item.fromChat && !item.forwardedFrom
+            ? [item.source, 'Переслано из чата'].filter(Boolean).join(' · ')
+            : item.source
+        }
+        selected={selecting ? selection.has(key) : key === focusKey}
+        onSelect={onSelect}
+        actions={
+          onSelect && (
+            <Checkbox
+              aria-label={
+                'Выбрать сообщение: ' +
+                (item.text?.trim().slice(0, 40) || attachments[0]?.name || item.links?.[0]?.name || 'Файл')
+              }
+              checked={selection.has(key)}
+              onChange={onSelect}
+              style={{ padding: 10, flexShrink: 0 }}
+            />
+          )
+        }
+        text={
+          item.mentions?.length ? (
+            <MentionText item={item} api={thread.workspaceApi} refresh={thread.refresh} />
+          ) : (
+            String(item.text ?? '').trim()
+          )
+        }
+        menu={{ items }}
+      >
+        {item.links?.length && ProcessFileLinks ? (
+          <ProcessFileLinks message={{ kind: 'process', id: String(item.id), links: item.links }} onSelect={onSelect} />
+        ) : null}
+        {attachments.map((file) => (
+          <DiscussionAttachment
+            onSelect={onSelect}
+            key={String(file.id)}
+            file={file}
+            fileMenu={attachments.length > 1}
+          />
+        ))}
+      </MessageBubble>
     );
   }
 
-  if (!workspaceEntity && processTarget.status !== 'ready') {
-    return <Alert type="info" showIcon message="Сначала сохраните поставку, чтобы открыть обсуждение." />;
-  }
-
   return (
-    <div ref={containerRef} className={blockClass} style={themeStyle}>
-      {error ? <Alert type="warning" showIcon message={error} style={{ marginBottom: 12 }} /> : null}
-      <div ref={listRef} className="process-discussion-list">
-        {hasMore ? (
-          <div className="process-discussion-load">
-            <Button size="small" loading={loadingPrevious} onClick={loadPrevious}>
-              Загрузить предыдущие
-            </Button>
-          </div>
-        ) : null}
-        {loading && items.length === 0 ? (
-          <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}>
-            <Spin indicator={<LoadingOutlined spin />} />
-          </div>
-        ) : null}
-        {!loading && items.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Сообщений пока нет" />
-        ) : null}
-        {groupedItems.map((group) => (
-          <React.Fragment key={group.label}>
-            <Divider plain className="process-discussion-date">
-              {group.label}
-            </Divider>
-            {group.items.map((item) => {
-              const authorName = getAuthorName(item, 'Пользователь');
-              const isOwn = currentUser?.id != null && String(currentUser.id) === String(item.createdBy?.id);
-              const attachments = Array.isArray(item[ATTACHMENT_FIELD]) ? item[ATTACHMENT_FIELD] : [];
-              const textContent = getRenderableText(item.text);
-              return (
-                <div
-                  key={item.messageKey ?? String(item.id)}
-                  className={`process-discussion-item ${isOwn ? 'process-discussion-item-own' : ''}`}
-                >
-                  <Avatar size={32}>{getInitials(authorName) || '?'}</Avatar>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="process-discussion-meta">
-                      <span className="process-discussion-author" title={authorName}>
-                        {authorName}
-                        {item.source && ` · ${item.source}`}
-                      </span>
-                      <Tooltip title={dayjs(item.createdAt).format('DD.MM.YYYY HH:mm:ss')}>
-                        <span className="process-discussion-time">{dayjs(item.createdAt).format('HH:mm')}</span>
-                      </Tooltip>
-                      {(item.canDestroy ?? allowAll) && (
-                        <Popconfirm
-                          title="Удалить комментарий?"
-                          description="Он исчезнет из общего обсуждения."
-                          okText="Удалить"
-                          okButtonProps={{ danger: true }}
-                          cancelText="Отмена"
-                          onConfirm={() => deleteComment(item)}
-                        >
-                          <Button
-                            type="text"
-                            danger
-                            size="small"
-                            icon={<DeleteOutlined />}
-                            aria-label="Удалить комментарий"
-                          />
-                        </Popconfirm>
-                      )}
-                    </div>
-                    {textContent ? <div className="process-discussion-text">{textContent}</div> : null}
-                    {attachments.length ? (
-                      <div className="process-discussion-files">
-                        {attachments.map((file) => {
-                          const url = normalizeAttachmentUrl(file);
-                          const title = getAttachmentTitle(file, `Файл ${file?.id || ''}`.trim());
-                          return (
-                            <Button
-                              key={String(file.id)}
-                              className="process-discussion-file"
-                              size="small"
-                              href={url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              icon={<PaperClipOutlined />}
-                            >
-                              {title}
-                            </Button>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              );
-            })}
-          </React.Fragment>
-        ))}
-      </div>
-      <div className="process-discussion-composer">
-        <div className="process-discussion-composer-row">
-          <Upload
-            multiple
-            fileList={fileList}
-            customRequest={uploadRequest}
-            showUploadList={false}
-            onChange={({ fileList: nextFileList }) => setFileList(nextFileList)}
-          >
-            <Button aria-label="Прикрепить файл" icon={<PaperClipOutlined />}>
-              <span className="process-discussion-attach-label">Прикрепить файл</span>
-            </Button>
-          </Upload>
-          <Input.TextArea
-            autoSize={{ minRows: 1, maxRows: 5 }}
-            value={text}
-            aria-label="Сообщение"
-            placeholder="Написать сообщение..."
-            onChange={(event) => changeText(event.target.value)}
-            onPressEnter={(event) => {
-              if (!event.shiftKey) {
-                event.preventDefault();
-                submit();
-              }
-            }}
+    <Flex vertical ref={thread.containerRef} style={{ height: 'clamp(360px, 60dvh, 680px)', minWidth: 0 }}>
+      {thread.error && <Alert type="warning" showIcon message={thread.error} />}
+      <MessageFeed
+        items={thread.items}
+        focusKey={focusKey}
+        label="Обсуждение процесса"
+        getKey={discussionMessageKey}
+        isOwn={isOwn}
+        renderMessage={renderMessage}
+        loading={thread.loading}
+        hasOlder={thread.hasMore}
+        loadingOlder={thread.loadingPrevious}
+        onLoadOlder={thread.loadPrevious}
+      />
+      {modalHolder}
+      {pending && LinkDialog && (
+        <LinkDialog {...pending} onClose={() => setPending(undefined)} onSent={selection.clear} />
+      )}
+      {ForwardDialog && forwardSource && (
+        <ForwardDialog source={forwardSource} onClose={() => setForwardSource(undefined)} />
+      )}
+      {selecting ? (
+        <div style={{ padding: 12 }}>
+          {selection.selected.length > 50 && <Alert type="warning" message="Выберите до 50 сообщений." />}
+          <MessageSelectionBar
+            count={selection.selected.length}
+            clear={selection.clear}
+            disabled={selection.selected.length > 50}
+            forward={() => setPending({ sources: selection.selected })}
           />
-          <Button type="primary" icon={<SendOutlined />} disabled={!canSubmit} loading={submitting} onClick={submit}>
-            Отправить
-          </Button>
         </div>
-        {fileList.length ? (
-          <div className="process-discussion-upload">
-            {fileList.map((file) => (
-              <Tooltip key={file.uid} title={file.name}>
-                <Space.Compact className="process-discussion-upload-item">
-                  <Button
-                    size="small"
-                    icon={file.status === 'uploading' ? <LoadingOutlined /> : <PaperClipOutlined />}
-                    danger={file.status === 'error'}
-                  >
-                    <span className="process-discussion-upload-name">{file.name}</span>
-                  </Button>
-                  <Button
-                    size="small"
-                    icon={removingFileUid === file.uid ? <LoadingOutlined /> : <CloseOutlined />}
-                    aria-label={`Убрать файл ${file.name}`}
-                    disabled={submitting || file.status === 'uploading' || removingFileUid !== null}
-                    onClick={() => removeFile(file)}
-                  />
-                </Space.Compact>
-              </Tooltip>
-            ))}
-          </div>
-        ) : null}
-      </div>
-    </div>
+      ) : (
+        <>
+          {entity === 'run' && picker.menu}
+          <ConversationComposer
+            text={draft.text}
+            {...(entity === 'run' ? picker.props : { onChange: draft.changeText })}
+            onSelect={thread.selectFiles}
+            onSend={thread.submit}
+            sending={draft.sending}
+            canSend={thread.canSubmit}
+            attachments={
+              draft.files.length > 0 &&
+              draft.files.map((entry, index) => (
+                <PendingFile
+                  key={entry.file.name + '-' + index}
+                  name={entry.file.name}
+                  size={entry.file.size}
+                  uploading={entry.status === 'uploading'}
+                  percent={entry.percent}
+                  failed={entry.status === 'error'}
+                  removing={entry.status === 'removing'}
+                  disabled={draft.sending || entry.status === 'removing'}
+                  onRemove={() => thread.removeFile(entry)}
+                />
+              ))
+            }
+          />
+        </>
+      )}
+    </Flex>
   );
 }
 

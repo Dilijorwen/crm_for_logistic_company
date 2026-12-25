@@ -8,12 +8,13 @@
  */
 
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => {
   const resource = vi.fn();
   return {
+    getComponent: vi.fn(),
     context: {} as Record<string, unknown>,
     allowAll: true,
     list: vi.fn(),
@@ -22,8 +23,10 @@ const state = vi.hoisted(() => {
   };
 });
 vi.mock('@nocobase/client', () => ({
+  Plugin: class {},
   css: () => 'discussion-block',
   useACLRoleContext: () => ({ allowAll: state.allowAll, parseAction: () => ({ filter: { createdById: 'reader' } }) }),
+  useApp: () => ({ getComponent: state.getComponent }),
   useAPIClient: () => state.api,
   useCurrentUserContext: () => ({ data: { data: { id: 'reader' } } }),
   useCollection: () => state.context.collection,
@@ -43,9 +46,16 @@ vi.mock(
 import { ProcessDiscussionBlock } from '../ProcessDiscussionBlock';
 
 beforeEach(() => {
+  // Keep the dropdown and preview animation frames independent of mocked polling intervals.
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+    window.setTimeout(() => callback(performance.now()), 16),
+  );
+  vi.stubGlobal('cancelAnimationFrame', window.clearTimeout.bind(window));
+  state.getComponent.mockReset();
   state.context = {};
   state.allowAll = true;
   state.list.mockReset().mockResolvedValue({ data: { data: [], meta: { count: 0 } } });
+  state.api.request.mockReset();
   state.resource.mockReset().mockReturnValue({ list: state.list });
   window.history.replaceState(null, '', '/admin');
   Element.prototype.scrollTo = vi.fn((_optionsOrX?: ScrollToOptions | number, _y?: number) => undefined);
@@ -53,6 +63,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 function discussionPage(count: number, { page, pageSize }: { page: number; pageSize: number }) {
@@ -75,7 +86,9 @@ describe('discussion block shipment context', () => {
     });
     render(<ProcessDiscussionBlock processId="one" />);
     await screen.findByText('Чужой комментарий');
-    expect(screen.queryByRole('button', { name: 'Удалить комментарий' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Действия с сообщением' })).toBeNull();
+    fireEvent.contextMenu(screen.getByText('Чужой комментарий'));
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('не опрашивает сервер в скрытой вкладке и после закрытия обсуждения', async () => {
@@ -130,7 +143,8 @@ describe('discussion block shipment context', () => {
       });
     });
     await act(async () => vi.advanceTimersByTimeAsync(15000));
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить комментарий' }));
+    fireEvent.contextMenu(screen.getByText('Сообщение №52'));
+    fireEvent.click(await screen.findByText('Удалить'));
     fireEvent.click(await screen.findByRole('button', { name: 'Удалить' }));
     await waitFor(() => expect(screen.queryByText('Сообщение №52')).toBeNull());
     await act(async () => complete());
@@ -148,8 +162,10 @@ describe('discussion block shipment context', () => {
       },
     });
     render(<ProcessDiscussionBlock processId="one" />);
-    const remove = await screen.findByRole('button', { name: 'Удалить комментарий' });
-    fireEvent.click(remove);
+    const menu = await screen.findByRole('button', { name: 'Действия с сообщением' });
+    fireEvent.click(menu);
+    fireEvent.click(await screen.findByText('Удалить'));
+    await screen.findByText('Удалить комментарий?');
     expect(destroy).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('button', { name: 'Удалить' }));
     await waitFor(() => expect(destroy).toHaveBeenCalledWith({ filterByTk: '42' }));
@@ -225,4 +241,524 @@ describe('discussion block shipment context', () => {
     expect(state.resource).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('Сначала сохраните');
   });
+});
+
+it('открывает вложение по выданному адресу, позволяет повторить и не предлагает действий без ссылки', async () => {
+  vi.stubGlobal('open', vi.fn().mockReturnValue(null));
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: false })
+    .mockResolvedValueOnce({
+      ok: true,
+      blob: async () => ({ size: 12, slice: () => ({ text: async () => 'Текст документа' }) }),
+    });
+  vi.stubGlobal('fetch', request);
+  try {
+    state.list.mockResolvedValue({
+      data: {
+        data: [
+          {
+            id: '54',
+            createdAt: '2026-12-14',
+            attachment: [
+              { id: 1, title: 'Акт', extname: '.txt', url: '/api/fileStorage:open?id=1', size: 1024 },
+              { id: 2, title: 'Нет доступа.pdf' },
+            ],
+          },
+        ],
+        meta: { count: 1 },
+      },
+    });
+    render(<ProcessDiscussionBlock processId="one" />);
+    const open = await screen.findByRole('button', { name: 'Акт.txt' });
+    expect(screen.getByText('1.0 КБ')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Нет доступа/ })).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    fireEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+    await waitFor(() => expect(screen.getByText('Текст документа')).toBeVisible());
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledWith(
+      window.location.origin + '/api/fileStorage:open?id=1',
+      expect.objectContaining({ mode: 'same-origin' }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('различает ТС и ДТ с одинаковым ID комментария и разрешает удаление только нужной строки', async () => {
+  const shipment = {
+    id: 7,
+    text: 'Сообщение ДТ',
+    createdAt: '2026-12-01T10:00:00',
+    createdBy: { id: 'another', nickname: 'Анна' },
+  };
+  const run = { ...shipment, text: 'Сообщение ТС', canDestroy: false, createdBy: { id: 'reader', nickname: 'Максим' } };
+  const destroy = vi.fn();
+  const group = {
+    runIds: ['11'],
+    vehicles: [{ id: '11', registration_number: 'А101ВС', shipmentIds: ['22'] }],
+    cardNumbers: { 22: 3 },
+  };
+  state.api.request.mockResolvedValue({ data: { data: [run] } });
+  state.resource.mockImplementation((name: string) => ({
+    get: async () => ({ data: { data: { id: '11' } } }),
+    list: async () =>
+      name === 'logistics_work_items'
+        ? { data: { meta: { workspace: { trips: [group] } } } }
+        : { data: { data: destroy.mock.calls.length ? [] : [shipment], meta: { allowedActions: { destroy: [7] } } } },
+    destroy,
+  }));
+  render(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} />);
+  const log = screen.getByRole('log');
+  await within(log).findByText('Сообщение ТС');
+  expect(within(log).getByText(/ТС А101ВС/)).toBeVisible();
+  expect(within(log).getByText(/Карточка ДТ №3/)).toBeVisible();
+  expect(within(log).getByText('Сообщение ДТ')).toBeVisible();
+  expect(within(log).getByText('Вы')).toBeVisible();
+  expect(within(log).getByText('Анна')).toBeVisible();
+  expect(within(log).getAllByRole('button', { name: 'Действия с сообщением' })).toHaveLength(1);
+  fireEvent.contextMenu(within(log).getByText('Сообщение ТС'));
+  expect(screen.queryByRole('menu')).toBeNull();
+  fireEvent.contextMenu(within(log).getByText('Сообщение ДТ'));
+  fireEvent.click(await screen.findByText('Удалить'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Удалить' }));
+  await waitFor(() => expect(within(log).queryByText('Сообщение ДТ')).toBeNull());
+  expect(destroy).toHaveBeenCalledWith({ filterByTk: 7 });
+  expect(within(log).getByText('Сообщение ТС')).toBeVisible();
+  expect(state.api.request.mock.calls.every(([request]) => request.url === 'workspaceRunDiscussion:list')).toBe(true);
+});
+
+it('привязывает завершившуюся загрузку и текст к исходной карточке при возврате', async () => {
+  let finish!: () => void;
+  const create = vi.fn().mockResolvedValue({});
+  state.resource.mockReturnValue({ list: state.list, create });
+  state.api.request.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ data: { data: { id: '77' } } });
+      }),
+  );
+  const { container, rerender } = render(<ProcessDiscussionBlock processId="one" />);
+  const input = container.querySelector<HTMLInputElement>('input[type=file]');
+  if (!input) throw new Error('Нет поля выбора файла');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Черновик 1' } });
+  fireEvent.change(input, { target: { files: [new File(['abc'], 'Акт.pdf')] } });
+  expect(screen.getByRole('button', { name: 'Отправить' })).toBeDisabled();
+  rerender(<ProcessDiscussionBlock processId="two" />);
+  await act(async () => finish());
+  expect(screen.queryByText('Акт.pdf')).toBeNull();
+  expect(screen.getByRole('textbox')).toHaveValue('');
+  rerender(<ProcessDiscussionBlock processId="one" />);
+  expect(screen.getByText('Акт.pdf')).toBeVisible();
+  expect(screen.getByRole('textbox')).toHaveValue('Черновик 1');
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+  await waitFor(() =>
+    expect(create).toHaveBeenCalledWith({
+      values: { shipment_id: 'one', shipment: { id: 'one' }, text: 'Черновик 1', attachment: ['77'] },
+    }),
+  );
+  await waitFor(() => expect(screen.queryByText('Акт.pdf')).toBeNull());
+});
+
+it('не отправляет файл без подтверждённого ID и сохраняет текст при ошибке отправки', async () => {
+  const create = vi.fn().mockRejectedValueOnce(new Error('Ошибка отправки')).mockResolvedValueOnce({});
+  state.resource.mockReturnValue({ list: state.list, create });
+  state.api.request.mockResolvedValueOnce({ data: { data: {} } });
+  const { container } = render(<ProcessDiscussionBlock processId="one" />);
+  const input = container.querySelector<HTMLInputElement>('input[type=file]');
+  if (!input) throw new Error('Нет поля выбора файла');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Для повторной отправки' } });
+  fireEvent.change(input, { target: { files: [new File(['x'], 'Ошибка.pdf')] } });
+  await screen.findByText(/Не удалось загрузить файл/);
+  fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Убрать файл Ошибка.pdf' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+  await screen.findByText('Ошибка отправки');
+  expect(screen.getByRole('textbox')).toHaveValue('Для повторной отправки');
+  fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+  await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(''));
+  expect(create).toHaveBeenCalledTimes(2);
+});
+
+describe('Упоминания процесса', () => {
+  function workspace() {
+    const create = vi.fn().mockResolvedValue({});
+    state.resource.mockImplementation((name: string) => ({
+      get: async ({ filterByTk }: { filterByTk: string }) => ({ data: { data: { id: filterByTk } } }),
+      list: async () =>
+        name === 'logistics_work_items' ? { data: { meta: { workspace: { trips: [] } } } } : { data: { data: [] } },
+      create,
+    }));
+    return create;
+  }
+
+  it('показывает исходного автора в общей карточке и сохраняет отметку для старых пересылок', async () => {
+    workspace();
+    state.api.request.mockResolvedValue({
+      data: {
+        data: [
+          {
+            id: 42,
+            text: 'Пересланное повторно',
+            forwardedFrom: 'Елена',
+            fromChat: true,
+            processNumber: 47,
+            createdBy: { id: 5, nickname: 'Максим' },
+          },
+          {
+            id: 43,
+            text: 'Текст из чата',
+            processNumber: 47,
+            fromChat: true,
+            createdBy: { id: 5, nickname: 'Максим' },
+          },
+        ],
+      },
+    });
+    render(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} />);
+    const feed = within(screen.getByRole('log'));
+    expect(await feed.findByText('Текст из чата')).toBeVisible();
+    expect(feed.getByText('Переслано · Елена')).toBeVisible();
+    expect(feed.getByText(/Процесс №47 · Переслано из чата/)).toBeVisible();
+    expect(feed.queryByRole('link')).toBeNull();
+  });
+
+  it('повторяет обычную отправку с тем же ключом и создаёт новый ключ для следующего сообщения', async () => {
+    const create = workspace();
+    state.api.request.mockResolvedValue({ data: { data: [] } });
+    create.mockRejectedValueOnce(new Error('Ошибка сохранения'));
+    render(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} />);
+    const textbox = screen.getByRole('textbox');
+    const send = () => fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+    fireEvent.change(textbox, { target: { value: 'Готово' } });
+    send();
+    await screen.findByText('Ошибка сохранения');
+    send();
+    await waitFor(() => expect(textbox).toHaveValue(''));
+    expect(create.mock.calls[0][0].values.requestId).toEqual(expect.any(String));
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+    fireEvent.change(textbox, { target: { value: 'Готово' } });
+    send();
+    await waitFor(() => expect(textbox).toHaveValue(''));
+    expect(create.mock.calls[2][0].values.requestId).not.toEqual(create.mock.calls[0][0].values.requestId);
+  });
+
+  it('отмечает только видимые уведомления в активной вкладке и повторяет отметку при сбое', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const watchers = new Map<Element, (visible: boolean) => void>();
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private readonly callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+        observe(target: Element) {
+          watchers.set(target, (isIntersecting) => this.callback([{ target, isIntersecting }]));
+        }
+        unobserve(target: Element) {
+          watchers.delete(target);
+        }
+        disconnect() {}
+      },
+    );
+    workspace();
+    const update = vi.fn().mockRejectedValueOnce(new Error('Сеть')).mockResolvedValue({});
+    const rows = [1, 2].map((id) => ({ id, text: 'Текст ' + id, notificationId: 'notice-' + id, processNumber: 7 }));
+    state.api.request.mockImplementation(async (request) =>
+      request.action === 'updateMyOwn' ? update(request) : { data: { data: rows } },
+    );
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      render(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} />);
+      const element = (await screen.findByText('Текст 1')).closest('[data-message]');
+      if (!element) throw new Error('В ленте нет сообщения');
+      expect(watchers.has(element)).toBe(false);
+      visibility.mockReturnValue('visible');
+      fireEvent(document, new Event('visibilitychange'));
+      await waitFor(() => expect(watchers.has(element)).toBe(true));
+      watchers.get(element)?.(false);
+      expect(update).not.toHaveBeenCalled();
+      watchers.get(element)?.(true);
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resource: 'notificationInAppMessages',
+          action: 'updateMyOwn',
+          params: { filter: { id: { $in: ['notice-1'] }, status: 'unread' }, values: { status: 'read' } },
+        }),
+      );
+      expect(watchers.has(element)).toBe(false);
+      await act(async () => vi.advanceTimersByTimeAsync(15000));
+      watchers.get(element)?.(true);
+      expect(update).toHaveBeenCalledTimes(2);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it('выбирает нужного сотрудника клавиатурой, сохраняет разметку черновика и повторяет запрос без копии', async () => {
+    const create = workspace();
+    const options = [
+      { type: 'user', id: '4', label: 'Анна', detail: 'anna1' },
+      { type: 'user', id: '8', label: 'Анна', detail: 'anna2' },
+    ];
+    state.api.request.mockImplementation(async ({ url, params }) =>
+      url.endsWith('mentionOptions')
+        ? { data: { data: { options: params.query === 'нет' ? [] : options } } }
+        : { data: { data: [] } },
+    );
+    const { rerender } = render(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} />);
+    const textbox = screen.getByRole('textbox');
+    fireEvent.change(textbox, { target: { value: '  Проверить @Ан' } });
+    await screen.findByText(/anna2/);
+    fireEvent.keyDown(textbox, { key: 'ArrowDown' });
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+    expect(textbox).toHaveValue('  Проверить @Анна ');
+    expect(create).not.toHaveBeenCalled();
+    fireEvent.change(textbox, { target: { value: '  Проверить @Анна @нет' } });
+    await screen.findByText('Совпадений нет');
+    fireEvent.keyDown(textbox, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    fireEvent.change(textbox, { target: { value: '  Проверить @Анна @' } });
+    fireEvent.click((await screen.findAllByRole('option'))[0]);
+    rerender(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '12' }} />);
+    expect(screen.getByRole('textbox')).toHaveValue('');
+    rerender(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} />);
+    expect(screen.getByRole('textbox')).toHaveValue('  Проверить @Анна @Анна ');
+    create.mockRejectedValueOnce(new Error('Ошибка сохранения'));
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+    await screen.findByText('Ошибка сохранения');
+    expect(create.mock.calls[0][0].values).toMatchObject({
+      runId: '11',
+      text: 'Проверить @ @',
+      requestId: expect.any(String),
+      mentions: [
+        { type: 'user', id: '8', offset: 10 },
+        { type: 'user', id: '4', offset: 12 },
+      ],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(''));
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+  });
+
+  it('открывает старое сообщение по уведомлению и запрашивает актуальную карточку без передачи ID объекта', async () => {
+    workspace();
+    const rows = Array.from({ length: 50 }, (_, i) => ({ id: 100 - i, text: 'Позже', createdAt: '2026-12-20' }));
+    const old = {
+      id: 3,
+      createdAt: '2026-12-01',
+      text: 'Проверьте @ и @',
+      mentions: [
+        { type: 'shipment', offset: 10, label: 'ДТ №3' },
+        { offset: 14, label: 'Запись недоступна' },
+      ],
+    };
+    state.api.request.mockImplementation(async ({ url, params }) =>
+      url.endsWith('openMention')
+        ? { data: { data: { url: '/admin/lclogworkspace/view/lcwsshippagepopup/filterbytk/6' } } }
+        : { data: { data: params.focusId === '3' ? [...rows, old] : rows, meta: { count: 80 } } },
+    );
+    const replace = vi.fn();
+    const popup = vi.spyOn(window, 'open').mockReturnValue({ location: { replace } } as unknown as Window);
+    try {
+      render(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} focusId="3" />);
+      expect(await screen.findByText('Запись недоступна')).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Запись недоступна' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '@ДТ №3' }));
+      await waitFor(() =>
+        expect(replace).toHaveBeenCalledWith('/admin/lclogworkspace/view/lcwsshippagepopup/filterbytk/6'),
+      );
+      expect(state.api.request).toHaveBeenCalledWith(
+        expect.objectContaining({ params: { runId: '11', commentId: 3, offset: 10 } }),
+      );
+    } finally {
+      popup.mockRestore();
+    }
+  });
+
+  it('оставляет обычный текст в самостоятельной карточке поставки', async () => {
+    render(<ProcessDiscussionBlock processId="one" />);
+    await waitFor(() => expect(screen.getByRole('log')).toHaveAttribute('aria-busy', 'false'));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '@Анна' } });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(state.api.request).not.toHaveBeenCalled();
+  });
+});
+
+it.each(['ПКМ', 'троеточие'])('через %s открывает одно меню и пересылает только сохранённый текст', async (trigger) => {
+  state.getComponent.mockImplementation((name: string) =>
+    name === 'DiscussionForwardDialog'
+      ? ({ source, onClose }: { source: { kind: string; id: string; ownerId: string }; onClose(): void }) => (
+          <button onClick={onClose}>{[source.kind, source.id, source.ownerId].join('-')}</button>
+        )
+      : undefined,
+  );
+  state.list.mockResolvedValue({
+    data: {
+      data: [
+        { id: 15, text: 'Сохранено', createdBy: { id: 'reader' } },
+        { id: 16, text: ' ', attachment: [{ id: 7, title: 'Без ссылки.pdf' }] },
+      ],
+      meta: { allowedActions: { destroy: [15] } },
+    },
+  });
+  render(<ProcessDiscussionBlock processId="20" />);
+  const text = await screen.findByText('Сохранено');
+  const menu = screen.getByRole('button', { name: 'Действия с сообщением' });
+  expect(screen.queryByRole('button', { name: 'Удалить комментарий' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Переслать' })).toBeNull();
+  expect(screen.queryByText('shipment-15-20')).toBeNull();
+  if (trigger === 'ПКМ') fireEvent.contextMenu(text);
+  else fireEvent.click(menu);
+  const forward = await screen.findByText('Переслать');
+  await waitFor(() => expect(screen.getByText('Удалить')).toBeVisible());
+  fireEvent.click(forward);
+  const close = await screen.findByRole('button', { name: 'shipment-15-20' });
+  expect(screen.queryByText('shipment-16-20')).toBeNull();
+  fireEvent.click(close);
+  expect(screen.queryByText('shipment-15-20')).toBeNull();
+});
+
+it('по ПКМ на единственном файле открывает меню сообщения без второго троеточия и без лишних прав', async () => {
+  state.allowAll = false;
+  state.list.mockResolvedValue({
+    data: {
+      data: [
+        {
+          id: 30,
+          text: ' ',
+          attachment: [{ id: 1, title: 'План.pdf', url: '/files/one' }],
+        },
+      ],
+    },
+  });
+  render(<ProcessDiscussionBlock processId="20" />);
+  const file = await screen.findByRole('button', { name: 'План.pdf' });
+  expect(screen.queryByRole('button', { name: /Действия с файлом/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Действия с сообщением' })).toBeVisible();
+  fireEvent.contextMenu(file);
+  await screen.findByText('Скачать');
+  await waitFor(() => expect(screen.getByText('Открыть в новой вкладке')).toBeVisible());
+  expect(screen.queryByText('Переслать')).toBeNull();
+  expect(screen.queryByText('Удалить')).toBeNull();
+});
+
+it('правый клик на одном из нескольких файлов не вызывает одновременно меню сообщения', async () => {
+  state.list.mockResolvedValue({
+    data: {
+      data: [
+        {
+          id: 31,
+          text: 'Документы',
+          attachment: [
+            { id: 1, title: 'Акт.pdf', url: '/files/one' },
+            { id: 2, title: 'Договор.pdf', url: '/files/two' },
+          ],
+        },
+      ],
+    },
+  });
+  render(<ProcessDiscussionBlock processId="20" />);
+  const file = await screen.findByRole('button', { name: 'Договор.pdf' });
+  expect(screen.getAllByRole('button', { name: /Действия с файлом/ })).toHaveLength(2);
+  expect(screen.getByRole('button', { name: 'Действия с сообщением' })).toBeVisible();
+  fireEvent.contextMenu(file);
+  await screen.findByText('Скачать');
+  expect(screen.queryByText('Удалить')).toBeNull();
+  expect(screen.getAllByRole('menu')).toHaveLength(1);
+});
+
+function showSelection() {
+  const dialog = vi.fn(({ onClose, onSent }: { onClose(): void; onSent(): void; sources: unknown[] }) => (
+    <>
+      <button onClick={onClose}>Назад</button>
+      <button
+        onClick={() => {
+          onSent();
+          onClose();
+        }}
+      >
+        Отправить
+      </button>
+    </>
+  ));
+  state.getComponent.mockImplementation((name: string) => (name === 'SendFileLinksDialog' ? dialog : undefined));
+  state.list.mockResolvedValue({
+    data: {
+      data: [
+        { id: 16, createdAt: '2026-12-15', attachment: [{ id: 7, title: 'Акт.pdf', url: '/files/7' }] },
+        { id: 15, createdAt: '2026-12-14', text: 'Сверьте номер' },
+      ],
+      meta: { count: 2 },
+    },
+  });
+  render(<ProcessDiscussionBlock processId="20" />);
+  return dialog;
+}
+
+it('предлагает одну команду пересылки для файла без текста', async () => {
+  const dialog = showSelection();
+  fireEvent.contextMenu(await screen.findByText('Акт.pdf'));
+  const menu = within(await screen.findByRole('menu'));
+  expect(menu.queryByText(/ссылк/i)).toBeNull();
+  fireEvent.click(menu.getByText('Переслать'));
+  await screen.findByText('Назад');
+  expect(dialog.mock.calls[0][0].sources).toEqual([{ kind: 'shipment', ownerId: '20', id: '16' }]);
+});
+
+it('выбирает файлы и текст в порядке ленты, сохраняет выбор при отмене и черновик после отправки', async () => {
+  const open = vi.fn();
+  vi.stubGlobal('open', open);
+  const dialog = showSelection();
+  const file = await screen.findByText('Акт.pdf');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Черновик' } });
+  fireEvent.contextMenu(file);
+  fireEvent.click(await screen.findByText('Выбрать'));
+  await screen.findByText('Выбрано: 1');
+  fireEvent.click(screen.getByText('Сверьте номер'));
+  await screen.findByText('Выбрано: 2');
+  fireEvent.click(screen.getByText('Акт.pdf'));
+  await screen.findByText('Выбрано: 1');
+  fireEvent.click(screen.getByText('Акт.pdf'));
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Переслать' }));
+  fireEvent.click(await screen.findByText('Назад'));
+  expect(dialog.mock.calls[0][0].sources).toEqual(['15', '16'].map((id) => ({ kind: 'shipment', ownerId: '20', id })));
+  expect(screen.getByText('Выбрано: 2')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Переслать' }));
+  fireEvent.click(await screen.findByText('Отправить'));
+  expect(screen.getByRole('textbox')).toHaveValue('Черновик');
+  expect(screen.queryByText('Выбрано: 2')).toBeNull();
+});
+
+it.each(['клик', 'меню'])('открывает файл обсуждения через %s в отдельной вкладке', async (mode) => {
+  const tab = Object.assign(new EventTarget(), {
+    opener: window as Window | null,
+    document: document.implementation.createHTMLDocument(),
+    close: vi.fn(),
+  });
+  const open = vi.fn().mockReturnValue(tab);
+  vi.stubGlobal('open', open);
+  const request = vi.fn().mockImplementation(() => new Promise(() => {}));
+  vi.stubGlobal('fetch', request);
+  showSelection();
+  const file = await screen.findByRole('button', { name: 'Акт.pdf' });
+  if (mode === 'меню') {
+    fireEvent.contextMenu(file);
+    fireEvent.click(await screen.findByText('Открыть в новой вкладке'));
+  } else fireEvent.click(file);
+  expect(open).toHaveBeenCalledWith('about:blank', '_blank');
+  expect(tab.document.title).toBe('Акт.pdf');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      window.location.origin + '/files/7',
+      expect.objectContaining({ mode: 'same-origin' }),
+    ),
+  );
+  act(() => {
+    tab.dispatchEvent(new Event('pagehide'));
+  });
+  expect(request.mock.calls[0][1].signal.aborted).toBe(true);
 });

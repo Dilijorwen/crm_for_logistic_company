@@ -8,11 +8,13 @@
  */
 
 import { QueryTypes } from 'sequelize';
-import { createUserProvider, parseJsonTemplate } from '@nocobase/acl';
-import type { Context } from '@nocobase/actions';
+import { canRead, visibleRows, type Permission, type RunDiscussionContext } from './DiscussionAccess';
+import type { StoredMentions } from '../../application/DiscussionMentions';
 import type { Database, Model, Transaction } from '@nocobase/database';
 import type { RunDiscussionCommentInput } from '../../application/WriteRunDiscussionComment';
 import type { DiscussionAttachmentTransaction } from '../../application/ports/DiscussionAttachmentRepository';
+
+export type { RunDiscussionContext } from './DiscussionAccess';
 
 interface CommentFile {
   id: string | number;
@@ -25,49 +27,28 @@ interface CommentFile {
 
 export const RUN_COMMENTS_COLLECTION = 'transport_run_comments';
 type DiscussionOperation = 'list' | 'create' | 'destroy';
-interface Permission {
-  params?: {
-    filter?: Record<string, unknown>;
-    fields?: string[];
-    appends?: string[];
-    except?: string[];
-    whitelist?: string[];
-    blacklist?: string[];
-  };
-}
-export type RunDiscussionContext = Context & {
-  can?: (request: { resource: string; action: string }) => Permission | null;
-};
-
 export class NocoBaseRunDiscussion {
   constructor(private readonly db: Database) {}
 
-  async permissions(context: RunDiscussionContext, runId: string | string[], operation: DiscussionOperation) {
+  async permissions(
+    context: RunDiscussionContext,
+    runId: string | string[],
+    operation: DiscussionOperation,
+    transaction?: Transaction,
+  ) {
     const runPermission = context.can?.({ resource: 'transport_runs', action: 'list' });
     const discussion = context.can?.({ resource: 'shipment_comments', action: operation });
     // Shipment-specific scopes cannot be evaluated against messages belonging to a run.
     if (!runPermission || !discussion || (discussion.params?.filter && Object.keys(discussion.params.filter).length))
       return;
-    const runFilter = runPermission.params?.filter;
-    const filter = runFilter
-      ? await parseJsonTemplate(runFilter, {
-          state: context.state,
-          timezone: context.get('x-timezone'),
-          userProvider: createUserProvider({ db: this.db, currentUser: context.state.currentUser }),
-        })
-      : undefined;
     const ids = Array.isArray(runId) ? runId : [runId];
     if (!ids.length) return;
-    const rows: Model[] = await this.db.getRepository('transport_runs').find({
-      filter: { $and: [filter ?? {}, { id: { $in: ids } }] },
-      fields: ['id'],
-    });
+    const rows = await visibleRows(this.db, context, 'transport_runs', { id: { $in: ids } }, ['id'], transaction);
     const visible = new Set(rows.map((row) => String(row.get('id'))));
     if (ids.every((id) => visible.has(id))) return discussion;
   }
 
-  // Resolve only through a vehicle already checked against the NocoBase row scope.
-  private async processNumber(runId: string, transaction?: Transaction) {
+  async processNumber(runId: string, transaction?: Transaction) {
     const postgres = this.db.sequelize.getDialect() === 'postgres';
     if (!postgres && !this.db.getCollection('logistics_trip_memberships')) return;
     const [membership] = await this.db.sequelize.query<{ trip_number: number }>(
@@ -109,28 +90,69 @@ export class NocoBaseRunDiscussion {
     });
   }
 
-  async list(runId: string | string[], permission: Permission, limit: number, includeProcess = false) {
+  async list(
+    runId: string | string[],
+    permission: Permission,
+    limit: number,
+    includeProcess = false,
+    focusId?: string,
+  ) {
     const anchor = Array.isArray(runId) ? runId[0] : runId;
     const number = includeProcess ? await this.processNumber(anchor) : undefined;
-    const { fields, appends, except } = permission.params ?? {};
-    const allowed = (field: string) =>
-      !except?.includes(field) && ((!fields && !appends) || fields?.includes(field) || appends?.includes(field));
+    const allowed = (field: string) => canRead(permission, field);
     const repository = this.db.getRepository(RUN_COMMENTS_COLLECTION);
-    const [rows, count]: [Model[], number] = await repository.findAndCount({
+    const options = {
       filter: this.ownerFilter(runId, number),
       sort: ['-createdAt', '-id'],
       limit,
-      fields: ['id', 'createdAt', 'process_number', 'transport_run_id', ...(allowed('text') ? ['text'] : [])],
+      fields: [
+        'id',
+        'createdAt',
+        'process_number',
+        'transport_run_id',
+        ...(allowed('text') ? ['text'] : []),
+        ...(allowed('text') || allowed('attachment') ? ['mention_data'] : []),
+      ],
       appends: [...(allowed('attachment') ? ['attachment'] : []), ...(allowed('createdBy') ? ['createdBy'] : [])],
-    });
+    };
+    const [rows, count]: [Model[], number] = await repository.findAndCount(options);
+    if (focusId && !rows.some((row) => String(row.get('id')) === focusId)) {
+      const focused = await repository.findOne({ ...options, filter: { ...options.filter, id: focusId } });
+      if (focused) {
+        const createdAt = focused.get('createdAt');
+        rows.push(focused);
+        // Keep the surrounding conversation without loading every page back to an old link.
+        for (const comparison of ['$lt', '$gt']) {
+          const neighbors: Model[] = await repository.find({
+            ...options,
+            limit: 3,
+            sort: comparison === '$lt' ? ['-createdAt', '-id'] : ['createdAt', 'id'],
+            filter: {
+              $and: [
+                options.filter,
+                { $or: [{ createdAt: { [comparison]: createdAt } }, { createdAt, id: { [comparison]: focusId } }] },
+              ],
+            },
+          });
+          for (const neighbor of neighbors) {
+            if (!rows.some((row) => String(row.get('id')) === String(neighbor.get('id')))) rows.push(neighbor);
+          }
+        }
+      }
+    }
     return {
       data: rows.map((row) => {
         const record = row.toJSON();
+        const data = record.mention_data as StoredMentions | undefined;
         return {
           id: record.id,
           runId: record.transport_run_id == null ? undefined : String(record.transport_run_id),
           processNumber: record.process_number ?? undefined,
           text: record.text,
+          ...(data?.chatForwardVersion && { fromChat: true }),
+          ...(allowed('createdBy') && data?.forwardedFrom && { forwardedFrom: data.forwardedFrom }),
+          ...(allowed('attachment') && data?.links?.length && { links: data.links.map(() => ({})) }),
+          references: allowed('text') ? data?.refs : undefined,
           createdAt: record.createdAt,
           createdBy: record.createdBy && {
             id: record.createdBy.id,
@@ -160,6 +182,19 @@ export class NocoBaseRunDiscussion {
         ...(number ? { process_number: number } : { transport_run_id: input.runId }),
         createdById: input.actorId,
         text: input.text,
+        ...(input.submission && {
+          mention_request: input.submission.requestId,
+          mention_data: {
+            ...(input.chatForwardVersion && {
+              chatForwardVersion: input.chatForwardVersion,
+              ...(input.forwardedFrom && { forwardedFrom: input.forwardedFrom }),
+              ...(input.links?.length && { links: input.links }),
+            }),
+            refs: input.submission.mentions,
+            runId: input.runId,
+            attachmentIds: input.attachmentIds,
+          } satisfies StoredMentions,
+        }),
         attachment: input.attachmentIds,
       },
       transaction: transaction as unknown as Transaction,
