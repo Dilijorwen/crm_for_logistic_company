@@ -1,0 +1,26 @@
+{
+  "name": "@log-company/plugin-communication-ui",
+  "displayName": "Файлы и общение",
+  "description": "Общие компоненты файлов, сообщений и формы ввода Log Company.",
+  "version": "2.0.65",
+  "main": "dist/server/index.js",
+  "devDependencies": {
+    "fflate": "^0.8.2",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "peerDependencies": {
+    "@ant-design/icons": "*",
+    "@nocobase/client": "2.x",
+    "@nocobase/server": "2.x",
+    "antd": "*",
+    "dayjs": "*",
+    "react": "*",
+    "react-dom": ">=18"
+  },
+  "nocobase": {
+    "supportedVersions": [
+      "2.x"
+    ],
+    "editionLevel": 0
+  }
+}
