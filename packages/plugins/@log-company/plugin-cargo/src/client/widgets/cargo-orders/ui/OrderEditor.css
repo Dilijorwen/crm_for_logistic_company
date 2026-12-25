@@ -24,9 +24,6 @@
 .lc-cargo-page > .ant-flex {
   padding: 0 var(--lc-inset) var(--lc-inset);
 }
-.lc-cargo-page > .ant-flex > nav:has(> button) {
-  margin-inline-start: calc(-1 * var(--lc-inset));
-}
 .lc-cargo-page .ant-form-item {
   margin-bottom: 14px;
 }
