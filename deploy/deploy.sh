@@ -16,10 +16,10 @@ plugins=(
   '@log-company/plugin-organization-structure'
   '@log-company/plugin-permit-documents'
   '@log-company/plugin-process-governance'
+  '@log-company/plugin-telegram'
   '@log-company/plugin-process-discussion'
   '@log-company/plugin-process-documents'
   '@log-company/plugin-table-personalization'
-  '@log-company/plugin-telegram'
   '@log-company/plugin-communications'
   '@log-company/plugin-cargo'
 )
@@ -309,12 +309,14 @@ fi
 # Сначала подготовить зависимости чатов, затем сами чаты до включения оргструктуры.
 deploy_plugins "${plugins[@]:0:3}"
 deploy_plugins "${plugins[3]}"
-deploy_plugins "${plugins[@]:4:${#plugins[@]}-6}"
+# Обновить процессы и фильтр Telegram до включения обсуждений и документов.
+deploy_plugins "${plugins[@]:4:5}"
+deploy_plugins "${plugins[@]:9:3}"
 # Пересылка и карго требуют обновлённых документов и применённых миграций.
 "${compose[@]}" restart app
 wait_for_app
-deploy_plugins "${plugins[${#plugins[@]}-2]}"
-deploy_plugins "${plugins[${#plugins[@]}-1]}"
+deploy_plugins "${plugins[12]}"
+deploy_plugins "${plugins[13]}"
 echo 'Restarting NocoBase to refresh plugin asset hashes...'
 "${compose[@]}" restart app
 wait_for_app

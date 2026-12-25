@@ -243,6 +243,10 @@ describe('VM deployment', () => {
     expect(stage('communication-ui')).toBeLessThan(stage('chats'));
     expect(stage('file-storage')).toBeLessThan(stage('chats'));
     expect(stage('chats')).toBeLessThan(stage('organization-structure'));
+    expect(stage('chats')).toBeLessThan(stage('telegram'));
+    expect(stage('telegram')).toBeLessThan(stage('process-discussion'));
+    expect(stage('process-governance')).toBeLessThan(stage('process-discussion'));
+    expect(stage('process-governance')).toBeLessThan(stage('process-documents'));
     for (const dependency of ['chats', 'process-documents', 'process-discussion']) {
       expect(stage(dependency)).toBeLessThan(stage('communications'));
     }
