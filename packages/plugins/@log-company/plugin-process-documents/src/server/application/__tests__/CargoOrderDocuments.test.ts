@@ -68,16 +68,26 @@ describe('Документы заказа карго', () => {
       new DocumentSectionAccess({ read: async () => [], save: vi.fn() }),
     );
     const permissionFilter = vi.spyOn(access, 'permissionFilter').mockResolvedValue({ russian_client_id: '14' });
-    await expect(access.assertCargoOrderAccess('19', 'read', actor)).rejects.toMatchObject({
+    const transaction = { afterCommit: vi.fn() };
+    await expect(access.assertCargoOrderAccess('19', 'read', actor, transaction)).rejects.toMatchObject({
       code: 'DOCUMENT_ACCESS_DENIED',
     });
+    expect(permissionFilter).toHaveBeenLastCalledWith('cargo_orders', 'get', actor, undefined, undefined, transaction);
+    expect(findOne.mock.calls[0][0].transaction).toBe(transaction);
     expect(findOne.mock.calls[0][0].filter).toEqual({ $and: [{ id: '19' }, { russian_client_id: '14' }] });
     permissionFilter.mockResolvedValue(null);
     for (const action of ['write', 'delete', 'rename'] as const) {
       await expect(access.assertCargoOrderAccess('19', action, actor)).rejects.toMatchObject({
         code: 'DOCUMENT_ACCESS_DENIED',
       });
-      expect(permissionFilter).toHaveBeenLastCalledWith('cargo_orders', 'update', actor);
+      expect(permissionFilter).toHaveBeenLastCalledWith(
+        'cargo_orders',
+        'update',
+        actor,
+        undefined,
+        undefined,
+        undefined,
+      );
     }
     await expect(access.assertCargoOrderAccess('19', 'read', { ...actor, isRoot: true })).rejects.toThrow();
     permissionFilter.mockResolvedValue({});
