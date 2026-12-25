@@ -8,9 +8,11 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { Database } from '@nocobase/database';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Database, type Transaction } from '@nocobase/database';
+import type { Plugin } from '@nocobase/server';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { NocoBaseFormDocumentReceipts } from '../../infrastructure/persistence/nocobase/NocoBaseFormDocumentReceipts';
+import { NocoBaseProcessDocumentsRepository } from '../../infrastructure/persistence/nocobase/NocoBaseProcessDocumentsRepository';
 import CreateDraftReceipts from '../20261129121000-form-document-draft-receipts';
 
 const run = process.env.PROCESS_DOCUMENTS_POSTGRES_INTEGRATION === '1' && process.env.DB_DIALECT === 'postgres';
@@ -73,6 +75,36 @@ describe.runIf(run)('использование токенов черновик�
         database.sequelize.transaction({ transaction: parent }, (nested) => receipts.watch(nested)),
       ).rejects.toMatchObject({ code: 'FORM_DRAFT_BUSY' });
     });
+  });
+
+  it('сохраняет файл при ошибке после фиксации и очищает его при отказе отложенного ограничения', async () => {
+    const repository = new NocoBaseProcessDocumentsRepository({ db: database } as Plugin);
+    const token = randomUUID();
+    const entry = { token, expires: Date.now() + 60_000 };
+    const cleanup = vi.fn().mockResolvedValue(undefined);
+    const saved = await repository.withTransaction(async (tx) => {
+      await receipts.claim([entry], tx);
+      tx.afterCommit?.(() => {
+        throw new Error('Потерян ответ');
+      });
+      return token;
+    }, cleanup);
+    expect(saved).toBe(token);
+    expect(cleanup).not.toHaveBeenCalled();
+    await expect(database.sequelize.transaction((tx) => receipts.claim([entry], tx))).rejects.toMatchObject({
+      code: 'FORM_DRAFT_EXPIRED',
+    });
+
+    await expect(
+      repository.withTransaction(async (tx) => {
+        await database.sequelize.query(
+          'CREATE TEMP TABLE pending_files (id integer UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP',
+          { transaction: tx as Transaction },
+        );
+        await database.sequelize.query('INSERT INTO pending_files VALUES (1), (1)', { transaction: tx as Transaction });
+      }, cleanup),
+    ).rejects.toMatchObject({ original: { code: '23505' } });
+    expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
   it('повторно разрешает только несохранённый черновик после отката', async () => {

@@ -9,6 +9,7 @@
 
 import type { Plugin } from '@nocobase/server';
 import type { Transaction } from '@nocobase/database';
+import { withStorageTransaction } from '@log-company/plugin-file-storage';
 import { createHash } from 'node:crypto';
 import { ProcessDocumentsError } from '../../../domain/documents/DocumentErrors';
 import { documentScopeLockKey, type DocumentScope } from '../../../domain/documents/DocumentScope';
@@ -85,7 +86,11 @@ interface DocumentRow {
 export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepository {
   constructor(private readonly plugin: Plugin) {}
 
-  async withTransaction<T>(work: (transaction: TransactionContext) => Promise<T>): Promise<T> {
+  async withTransaction<T>(
+    work: (transaction: TransactionContext) => Promise<T>,
+    onRollback?: () => Promise<void>,
+  ): Promise<T> {
+    if (onRollback) return withStorageTransaction(this.plugin.db, work, onRollback);
     return this.plugin.db.sequelize.transaction((transaction) => work(transaction));
   }
 

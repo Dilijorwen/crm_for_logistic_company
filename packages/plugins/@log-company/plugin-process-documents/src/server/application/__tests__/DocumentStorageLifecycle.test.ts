@@ -13,6 +13,7 @@ import { mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import type { Plugin } from '@nocobase/server';
 import { describe, expect, it, vi } from 'vitest';
 import { AttachDraftDocumentsToProcess } from '../AttachDraftDocumentsToProcess';
 import { DownloadProcessDocument } from '../DownloadProcessDocument';
@@ -34,6 +35,7 @@ import type { DocumentStorage } from '../ports/DocumentStorage';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import { recordMatchesScope, type DocumentScope } from '../../domain/documents/DocumentScope';
 import { MountedDocumentShare } from '../../infrastructure/storage/MountedDocumentShare';
+import { NocoBaseProcessDocumentsRepository } from '../../infrastructure/persistence/nocobase/NocoBaseProcessDocumentsRepository';
 import type {
   CreateDocumentRecordInput,
   CreateFolderRecordInput,
@@ -55,6 +57,24 @@ function scopeRecord(scope: DocumentScope) {
     companyId: scope.mode === 'company' ? scope.companyId : null,
     companyArea: scope.mode === 'company' ? scope.companyArea : undefined,
   };
+}
+
+function storageTransaction(lostResponse?: 'committed' | 'aborted' | 'in progress') {
+  const repository = new NocoBaseProcessDocumentsRepository({
+    db: {
+      logger: { error: vi.fn() },
+      sequelize: {
+        getDialect: () => 'postgres',
+        query: async (sql: string) => [[sql.includes('pg_current_xact_id') ? { xid: '7' } : { status: lostResponse }]],
+        transaction: async (work: (transaction: TransactionContext) => Promise<unknown>) => {
+          const result = await work({});
+          if (lostResponse) throw new Error('Потерян ответ БД');
+          return result;
+        },
+      },
+    },
+  } as unknown as Plugin);
+  return repository.withTransaction.bind(repository);
 }
 
 function dependencies(
@@ -80,7 +100,7 @@ function dependencies(
     return document;
   });
   const repository = {
-    withTransaction: async <T>(work: (transaction: TransactionContext) => Promise<T>) => work({}),
+    withTransaction: storageTransaction(),
     lockDocumentScope: async () => undefined,
     shipmentExists: async () => true,
     listDocumentTitles: async (scope: DocumentScope, folderId: string | null) =>
@@ -226,6 +246,76 @@ function dependencies(
 }
 
 describe('document storage lifecycle', () => {
+  it.each(['committed', 'aborted', 'in progress'] as const)(
+    'удаляет загруженный объект только при подтверждённом откате (%s)',
+    async (status) => {
+      const deps = dependencies();
+      deps.repository.withTransaction = storageTransaction(status);
+      const save = deps.upload.execute({
+        shipmentId: '42',
+        folderId: null,
+        draftToken: null,
+        actor,
+        files: [{ path: '/tmp/act.pdf', originalName: 'Акт.pdf', mimeType: 'application/pdf', size: 10 }],
+      });
+      if (status === 'committed') await expect(save).resolves.toMatchObject({ files: [{ title: 'Акт.pdf' }] });
+      else await expect(save).rejects.toThrow('Потерян ответ БД');
+      expect(deps.storedKeys.size).toBe(status === 'aborted' ? 0 : 1);
+    },
+  );
+
+  it('сохраняет подтверждённую загрузку и замену через WebDAV при потере ответа БД', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-share-commit-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), 'test');
+      const deps = dependencies(new MountedDocumentShare(root));
+      deps.repository.withTransaction = storageTransaction('committed');
+      const target = { runId: '12', shipmentId: null, folderId: null, draftToken: null, actor };
+      const file = { path: join(root, 'source'), originalName: 'Акт.txt', size: 3, mimeType: 'text/plain' };
+      await writeFile(file.path, 'old');
+      const path = join(root, 'Рейсы', '12', file.originalName);
+      const result = await deps.upload.execute({ ...target, files: [file] }).catch((error: unknown) => error);
+      expect(await readFile(path, 'utf8')).toBe('old');
+      expect(result).toMatchObject({ files: [{ title: file.originalName }] });
+      const current = (await deps.list.execute(target)).files[0];
+      await writeFile(file.path, 'new');
+      await deps.upload.replaceShared(current, file, actor);
+      expect(await readFile(path, 'utf8')).toBe('new');
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it('сохраняет копию на диске после подтверждённого переноса из MinIO без ответа COMMIT', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-import-commit-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), 'test');
+      const share = new MountedDocumentShare(root);
+      const source = join(root, 'source');
+      await writeFile(source, 'old');
+      const deps = dependencies(share, (path) => share.store(path, source, async () => true));
+      deps.repository.withTransaction = storageTransaction('committed');
+      await deps.createDocument({
+        id: '7',
+        scope: { mode: 'run', runId: '12' },
+        storageKey: 'runs/12/original.txt',
+        originalFilename: 'Акт.txt',
+        title: 'Акт.txt',
+        fileSize: 3,
+        mimeType: 'text/plain',
+        folderId: null,
+        actorId: actor.userId,
+      });
+      const result = await deps.list
+        .execute({ runId: '12', shipmentId: null, draftToken: null, folderId: null, actor })
+        .catch((error: unknown) => error);
+      expect(await readFile(join(root, 'Рейсы', '12', 'Акт.txt'), 'utf8')).toBe('old');
+      expect(result).toMatchObject({ files: [{ id: '7', storageKey: 'smb:7' }] });
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it('создаёт отдельную папку при импорте одноимённого каталога, но сохраняет адресную загрузку в исходной', async () => {
     const { upload } = dependencies();
     const save = (originalName: string, folderId: string | null = null) =>

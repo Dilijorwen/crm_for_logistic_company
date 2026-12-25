@@ -303,8 +303,8 @@ export class UploadProcessDocuments {
         }),
       );
     };
+    if (!outer) return this.repository.withTransaction(persist, compensate);
     try {
-      if (!outer) return await this.repository.withTransaction(persist);
       const result = await persist(outer.transaction);
       outer.onRollback(compensate);
       return result;

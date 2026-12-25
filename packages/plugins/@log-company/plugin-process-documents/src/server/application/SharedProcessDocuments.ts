@@ -150,12 +150,10 @@ export class SharedProcessDocuments {
     work: (transaction: TransactionContext, record: (change: SharedEntryChange | null) => void) => Promise<void>,
   ): Promise<void> {
     let change: SharedEntryChange | null = null;
-    try {
-      await this.repository.withTransaction((transaction) => work(transaction, (entry) => (change = entry)));
-    } catch (error) {
-      await this.finishChange(change, 'rollback');
-      throw error;
-    }
+    await this.repository.withTransaction(
+      (transaction) => work(transaction, (entry) => (change = entry)),
+      () => this.finishChange(change, 'rollback'),
+    );
     await this.finishChange(change, 'commit');
   }
 
@@ -276,8 +274,8 @@ export class SharedProcessDocuments {
     partial = false,
   ): Promise<SharedListing> {
     const rollback: Array<() => Promise<void>> = [];
-    try {
-      return await this.repository.withTransaction(async (transaction) => {
+    return this.repository.withTransaction(
+      async (transaction) => {
         await this.repository.lockDocumentScope(scope, transaction);
         await this.scopes.resolve(
           {
@@ -457,17 +455,17 @@ export class SharedProcessDocuments {
           result.push({ ...document, ...metadata });
         }
         return { files: result, blockedFolderIds, ...(unavailableFiles.length && { unavailableFiles }) };
-      });
-    } catch (error) {
-      for (const cleanup of rollback.reverse()) {
-        try {
-          await cleanup();
-        } catch (cleanupError) {
-          this.logger.error('Не удалось отменить копирование документа в сетевую папку.', cleanupError);
+      },
+      async () => {
+        for (const cleanup of rollback.reverse()) {
+          try {
+            await cleanup();
+          } catch (cleanupError) {
+            this.logger.error('Не удалось отменить копирование документа в сетевую папку.', cleanupError);
+          }
         }
-      }
-      throw error;
-    }
+      },
+    );
   }
 
   private async path(scope: DocumentScope, folderId: string | null, tx?: TransactionContext): Promise<string[]> {

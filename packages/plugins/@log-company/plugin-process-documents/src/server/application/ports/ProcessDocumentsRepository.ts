@@ -99,7 +99,10 @@ export interface SharedDocumentMetadata {
 }
 
 export interface ProcessDocumentsRepository {
-  withTransaction<T>(work: (transaction: TransactionContext) => Promise<T>): Promise<T>;
+  withTransaction<T>(
+    work: (transaction: TransactionContext) => Promise<T>,
+    onRollback?: () => Promise<void>,
+  ): Promise<T>;
   shipmentExists(shipmentId: string, transaction?: TransactionContext): Promise<boolean>;
   draftHasRecordsOwnedByOther(draftToken: string, actorId: string, transaction?: TransactionContext): Promise<boolean>;
   listDraftFolders(draftToken: string, transaction: TransactionContext): Promise<DocumentFolderRecord[]>;
