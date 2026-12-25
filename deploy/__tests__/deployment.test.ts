@@ -227,7 +227,7 @@ describe('VM deployment', () => {
     expect(listed.toSorted()).toEqual(available.map((entry) => `@log-company/${entry}`).sort());
   });
 
-  it('updates chats before enabling a new organization plugin on a mixed deployment', () => {
+  it('updates dependencies before enabling their consumers on a mixed deployment', () => {
     const script = readFileSync(join(deploy, 'deploy.sh'), 'utf8');
     const plugins = script.match(/^plugins=\([\s\S]*?^\)/m)?.[0];
     const stages = script.match(/^deploy_plugins .*$/gm);
@@ -239,8 +239,13 @@ describe('VM deployment', () => {
       .split('\n')
       .map((line) => line.split(' '));
     const stage = (plugin: string) => plan.findIndex((group) => group.includes('@log-company/plugin-' + plugin));
-    expect(stage('chats')).toBeGreaterThanOrEqual(0);
+    expect(stage('communication-ui')).toBeGreaterThanOrEqual(0);
+    expect(stage('communication-ui')).toBeLessThan(stage('chats'));
+    expect(stage('file-storage')).toBeLessThan(stage('chats'));
     expect(stage('chats')).toBeLessThan(stage('organization-structure'));
+    for (const dependency of ['chats', 'process-documents', 'process-discussion']) {
+      expect(stage(dependency)).toBeLessThan(stage('communications'));
+    }
     expect(plan.at(-1)).toEqual(['@log-company/plugin-cargo']);
     expect(plan.flat()).toEqual(plugins.match(/@(?:nocobase|log-company)\/plugin-[\w-]+/g));
   });

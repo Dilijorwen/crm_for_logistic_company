@@ -90,7 +90,9 @@ PYENV
 ```
 
 Скрипт собирает клиент, сервер и все плагины, обновляет их через Plugin Manager, запускает обновление
-NocoBase и перезапускает приложение. Хранилище и чаты устанавливаются до оргструктуры, документы до карго.
+NocoBase и перезапускает приложение. Хранилище и общий интерфейс переписки устанавливаются до чатов,
+чаты до оргструктуры. Пересылка между чатами и процессами включается после обновления чатов,
+обсуждений и документов. Карго устанавливается последним.
 Дождитесь `Deployment completed`. Обычного перезапуска Docker для доставки новых исходников недостаточно.
 
 ## 3. Проверить установку и файлы
@@ -121,7 +123,7 @@ crm_compose() {
 Для замены истёкшего ключа выполните `bash deploy/check-webdav.sh --set-key` и введите его в скрытом приглашении.
 
 Номера версий части плагинов не менялись. Сверьте содержимое установленных модулей с архивами текущей сборки.
-Ожидаются 11 строк с `OK`. При расхождении проверьте журнал сборки и установку архивов через Plugin Manager.
+Ожидаются 13 строк с `OK`. При расхождении проверьте журнал сборки и установку архивов через Plugin Manager.
 Не редактируйте `storage/plugins/` вручную.
 
 ```bash
@@ -131,7 +133,7 @@ import tarfile
 from pathlib import Path
 
 plugins = sorted(Path('packages/plugins/@log-company').glob('plugin-*/package.json'))
-if len(plugins) != 11:
+if len(plugins) != 13:
     raise SystemExit('Проверьте состав релиза')
 for manifest in plugins:
     package = json.loads(manifest.read_text())
@@ -154,30 +156,38 @@ for manifest in plugins:
 PY
 ```
 
-Проверьте, что NocoBase зарегистрировал миграцию меню чатов. Для этой установки без префикса таблиц
-запрос должен вывести `1`.
+Проверьте миграции меню, упоминаний и пересылки. Для этой установки без префикса таблиц
+запрос должен вывести `4`.
 
 ```bash
 crm_compose exec -T postgres sh -ec 'psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
-SELECT count(*) FROM migrations
-WHERE name = '20261220010000-fix-chats-menu-title/@log-company/plugin-chats';
+SELECT count(DISTINCT name) FROM migrations WHERE name IN (
+  '20261220010000-fix-chats-menu-title/@log-company/plugin-chats',
+  '20261225010000-discussion-mentions/@log-company/plugin-process-discussion',
+  '20261225020000-discussion-sources/@log-company/plugin-chats',
+  '20261225030000-message-links/@log-company/plugin-chats'
+);
 SQL
 ```
 
-При результате `1` переходите к проверке Windows. **Только если запрос вернул `0`**, убедитесь, что чаты включены,
-и выполните следующий блок. Первая команда проверяет наличие миграции перед запуском штатного обновления.
+При результате `4` переходите к проверке Windows. **Только если запрос вернул меньше четырёх**, убедитесь,
+что плагины чатов и обсуждений включены, и выполните следующий блок. Он проверит наличие файлов
+миграций перед запуском штатного обновления.
 
 ```bash
 (
   set -euo pipefail
   sudo test -s storage/plugins/@log-company/plugin-chats/dist/server/migrations/20261220010000-fix-chats-menu-title.js
+  sudo test -s storage/plugins/@log-company/plugin-process-discussion/dist/server/migrations/20261225010000-discussion-mentions.js
+  sudo test -s storage/plugins/@log-company/plugin-chats/dist/server/migrations/20261225020000-discussion-sources.js
+  sudo test -s storage/plugins/@log-company/plugin-chats/dist/server/migrations/20261225030000-message-links.js
   crm_compose exec -T app yarn nocobase upgrade --skip-code-update
   crm_compose restart app
 )
 ```
 
 Дождитесь `healthy` у `app` в `crm_compose ps` и повторите запрос и проверку WebDAV.
-При повторном нуле прекратите установку и изучите журнал приложения.
+Если зарегистрированы не все четыре миграции, прекратите установку и изучите журнал приложения.
 
 На Windows откройте обычный PowerShell в той же сессии, где запущен Проводник.
 

@@ -10,6 +10,7 @@ check_only=false
 plugins=(
   '@nocobase/plugin-file-manager'
   '@log-company/plugin-file-storage'
+  '@log-company/plugin-communication-ui'
   '@log-company/plugin-chats'
   '@log-company/plugin-collection-search'
   '@log-company/plugin-organization-structure'
@@ -19,6 +20,7 @@ plugins=(
   '@log-company/plugin-process-documents'
   '@log-company/plugin-table-personalization'
   '@log-company/plugin-telegram'
+  '@log-company/plugin-communications'
   '@log-company/plugin-cargo'
 )
 
@@ -303,12 +305,15 @@ wait_for_app
 if [[ ${smb_enabled} == true ]]; then
   "${compose[@]}" exec -T app yarn nocobase pm enable @nocobase/plugin-api-keys
 fi
-# Обновить чаты и их зависимости до включения увольнения в оргструктуре.
+# При смешанной установке deploy_plugins включает новые плагины до обновления старых.
+# Сначала подготовить зависимости чатов, затем сами чаты до включения оргструктуры.
 deploy_plugins "${plugins[@]:0:3}"
-deploy_plugins "${plugins[@]:3:${#plugins[@]}-4}"
-# Карго требует уже обновлённые документы и их миграции.
+deploy_plugins "${plugins[3]}"
+deploy_plugins "${plugins[@]:4:${#plugins[@]}-6}"
+# Пересылка и карго требуют обновлённых документов и применённых миграций.
 "${compose[@]}" restart app
 wait_for_app
+deploy_plugins "${plugins[${#plugins[@]}-2]}"
 deploy_plugins "${plugins[${#plugins[@]}-1]}"
 echo 'Restarting NocoBase to refresh plugin asset hashes...'
 "${compose[@]}" restart app
