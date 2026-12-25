@@ -799,6 +799,41 @@ it('предлагает одну команду пересылки для фа�
   expect(dialog.mock.calls[0][0].sources).toEqual([{ kind: 'shipment', ownerId: '20', id: '16' }]);
 });
 
+it('закрывает пересылку после удаления одного из сообщений и сохраняет остальной выбор', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  showSelection();
+  fireEvent.contextMenu(await screen.findByText('Акт.pdf'));
+  fireEvent.click(await screen.findByText('Выбрать'));
+  fireEvent.click(screen.getByText('Сверьте номер'));
+  fireEvent.click(screen.getByRole('button', { name: 'Переслать' }));
+  await screen.findByText('Назад');
+  await act(async () => vi.advanceTimersByTimeAsync(15000));
+  expect(screen.getByText('Назад')).toBeVisible();
+  state.list.mockResolvedValue({
+    data: { data: [{ id: 15, createdAt: '2026-12-14', text: 'Сверьте номер' }], meta: { count: 1 } },
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(15000));
+  expect(screen.queryByText('Назад')).toBeNull();
+  expect(screen.getByText('Выбрано: 1')).toBeVisible();
+});
+
+it('закрывает пересылку отдельного файла, если после обновления осталась только другая часть сообщения', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  showSelection();
+  const first = { id: 7, title: 'Акт.pdf', url: '/files/7' };
+  const second = { id: 8, title: 'План.pdf', url: '/files/8' };
+  const message = { id: 16, text: 'Документы', attachment: [first, second] };
+  state.list.mockResolvedValue({ data: { data: [message], meta: { count: 1 } } });
+  await act(async () => vi.advanceTimersByTimeAsync(15000));
+  fireEvent.contextMenu(await screen.findByText('План.pdf'));
+  fireEvent.click(await screen.findByText('Переслать'));
+  await screen.findByText('Назад');
+  state.list.mockResolvedValue({ data: { data: [{ ...message, attachment: [first] }], meta: { count: 1 } } });
+  await act(async () => vi.advanceTimersByTimeAsync(15000));
+  expect(screen.queryByText('Назад')).toBeNull();
+  expect(screen.getByText('Акт.pdf')).toBeVisible();
+});
+
 it('выбирает файлы и текст в порядке ленты, сохраняет выбор при отмене и черновик после отправки', async () => {
   const open = vi.fn();
   vi.stubGlobal('open', open);

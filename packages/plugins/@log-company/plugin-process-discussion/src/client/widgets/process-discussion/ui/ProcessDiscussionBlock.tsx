@@ -24,7 +24,7 @@ import {
 } from '@log-company/plugin-communication-ui/client';
 import { observer } from '@formily/react';
 import { Alert, Checkbox, Flex, Modal, Spin, type MenuProps } from 'antd';
-import React, { useState } from 'react';
+import React from 'react';
 import type { WorkspaceDiscussionMessage as DiscussionMessage } from '../../../entities/discussion';
 import { discussionMessageKey } from '../model/useDiscussionMessages';
 import { useDiscussionThread, type ProcessResourceKey, type PendingAttachment } from '../model/useDiscussionThread';
@@ -33,8 +33,7 @@ import { DiscussionAttachment, prepareDiscussionAttachment } from './DiscussionA
 import { MentionText, useMentionPicker } from './DiscussionMentions';
 import type { MentionDraft } from '../model/discussionMentions';
 
-import { useDiscussionSelection, type ForwardSource } from '../model/useDiscussionSelection';
-type ForwardSelection = { sources: ForwardSource[]; fileId?: string };
+import { useDiscussionSelection, type ForwardSelection, type ForwardSource } from '../model/useDiscussionSelection';
 
 type ProcessDiscussionBlockProps = {
   focusId?: string;
@@ -89,7 +88,6 @@ function DiscussionThread({
   const picker = useMentionPicker(thread.workspaceApi, entity === 'run' ? processKey : undefined, draft);
   const focusKey = focusId && entity + ':' + focusId;
   const [modal, modalHolder] = Modal.useModal();
-  const [forwardSource, setForwardSource] = useState<ForwardSource>();
   const ForwardDialog = useApp().getComponent<{ source: ForwardSource; onClose(): void }>(
     'DiscussionForwardDialog',
     false,
@@ -98,12 +96,12 @@ function DiscussionThread({
     message: { kind: 'process'; id: string; links: DiscussionMessage['links'] };
     onSelect?(): void;
   }>('ProcessFileLinks', false);
-  const [pending, setPending] = useState<ForwardSelection>();
   const LinkDialog = useApp().getComponent<ForwardSelection & { onClose(): void; onSent(): void }>(
     'SendFileLinksDialog',
     false,
   );
   const selection = useDiscussionSelection(thread.items, entity ? undefined : processKey);
+  const { pending, setPending } = selection;
   const selecting = !!LinkDialog && selection.selected.length > 0;
   const isOwn = (item: DiscussionMessage) =>
     userId != null && item.createdBy?.id != null && String(userId) === String(item.createdBy.id);
@@ -116,14 +114,14 @@ function DiscussionThread({
     const toggle = () => selection.toggle(key);
     const onSelect = selecting && source ? toggle : undefined;
     const items: MenuProps['items'] = [];
-    if (source && LinkDialog) {
+    if (source && (LinkDialog || (ForwardDialog && item.text?.trim()))) {
       items.push({
         key: 'forward',
         icon: <ShareAltOutlined />,
         label: 'Переслать',
         onClick: () => setPending({ sources: [source] }),
       });
-      if (attachments.length > 1)
+      if (LinkDialog && attachments.length > 1)
         for (const file of attachments) {
           file.items.push({
             key: 'forward',
@@ -132,13 +130,6 @@ function DiscussionThread({
             onClick: () => setPending({ sources: [source], fileId: String(file.id) }),
           });
         }
-    } else if (source && ForwardDialog && item.text?.trim()) {
-      items.push({
-        key: 'forward',
-        icon: <ShareAltOutlined />,
-        label: 'Переслать',
-        onClick: () => setForwardSource(source),
-      });
     }
     if (attachments.length === 1) items.push(...attachments[0].items);
     if (LinkDialog && source)
@@ -235,8 +226,8 @@ function DiscussionThread({
       {pending && LinkDialog && (
         <LinkDialog {...pending} onClose={() => setPending(undefined)} onSent={selection.clear} />
       )}
-      {ForwardDialog && forwardSource && (
-        <ForwardDialog source={forwardSource} onClose={() => setForwardSource(undefined)} />
+      {pending && !LinkDialog && ForwardDialog && (
+        <ForwardDialog source={pending.sources[0]} onClose={() => setPending(undefined)} />
       )}
       {selecting ? (
         <div style={{ padding: 12 }}>
