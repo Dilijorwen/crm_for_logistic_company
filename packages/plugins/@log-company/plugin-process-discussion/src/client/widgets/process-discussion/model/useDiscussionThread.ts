@@ -11,7 +11,7 @@ import { isEmptyResourceKey } from '@log-company/plugin-process-governance/clien
 import { useAPIClient } from '@nocobase/client';
 import { message } from 'antd';
 import type { MessageDraft } from '@log-company/plugin-communication-ui/client';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createDiscussionComment,
   WorkspaceDiscussionApi,
@@ -67,7 +67,8 @@ export function useDiscussionThread(
 ) {
   const api = useAPIClient();
   const workspaceApi = useMemo(() => new WorkspaceDiscussionApi(api), [api]);
-  const { setError, loadLatest, removeFromList, ...feed } = useDiscussionMessages(
+  const [sendError, setSendError] = useState<string>();
+  const { loadLatest, removeFromList, ...feed } = useDiscussionMessages(
     workspaceApi,
     processKey,
     workspaceEntity,
@@ -150,6 +151,7 @@ export function useDiscussionThread(
 
   async function submit() {
     if (!canSubmit || isEmptyResourceKey(processKey)) return;
+    setSendError(undefined);
     const normalizedText = text.trim();
     const attachmentIds = files.flatMap(({ id }) => (id == null ? [] : [id]));
     try {
@@ -173,12 +175,14 @@ export function useDiscussionThread(
       }, attempt);
       if (processKeyRef.current === processKey) await loadLatest('send');
     } catch (err) {
-      if (processKeyRef.current === processKey) setError(getErrorText(err, 'Не удалось отправить сообщение.'));
+      if (processKeyRef.current === processKey) setSendError(getErrorText(err, 'Не удалось отправить сообщение.'));
     }
   }
 
   return {
     ...feed,
+    sendError,
+    dismissSendError: () => setSendError(undefined),
     workspaceApi,
     refresh: () => loadLatest('poll'),
     canSubmit,

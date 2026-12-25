@@ -216,6 +216,9 @@ function DiscussionThread({
   return (
     <Flex vertical ref={thread.containerRef} style={{ height: 'clamp(360px, 60dvh, 680px)', minWidth: 0 }}>
       {thread.error && <Alert type="warning" showIcon message={thread.error} />}
+      {thread.sendError && (
+        <Alert type="warning" showIcon closable message={thread.sendError} onClose={thread.dismissSendError} />
+      )}
       <MessageFeed
         items={thread.items}
         focusKey={focusKey}

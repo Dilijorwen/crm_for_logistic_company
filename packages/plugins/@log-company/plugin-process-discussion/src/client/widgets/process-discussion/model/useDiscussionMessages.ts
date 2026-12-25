@@ -198,7 +198,6 @@ export function useDiscussionMessages(
     loading,
     loadingPrevious,
     error,
-    setError,
     loadLatest,
     removeFromList,
   };

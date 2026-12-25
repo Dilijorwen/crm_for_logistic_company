@@ -488,6 +488,28 @@ describe('Упоминания процесса', () => {
     expect(create.mock.calls[1][0].values.requestId).not.toEqual(create.mock.calls[0][0].values.requestId);
   });
 
+  it('обновление ленты не скрывает ошибку отправки, успешный повтор убирает предупреждение', async () => {
+    const create = workspace();
+    create.mockRejectedValueOnce(new Error('Не удалось отправить'));
+    let finish!: (value: unknown) => void;
+    state.api.request
+      .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)))
+      .mockResolvedValue({ data: { data: [] } });
+    render(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} />);
+    const textbox = screen.getByRole('textbox');
+    const send = () => fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+    fireEvent.change(textbox, { target: { value: 'Сверено' } });
+    send();
+    await screen.findByText('Не удалось отправить');
+    await act(async () => finish({ data: { data: [{ id: 8, runId: '11', text: 'Новый комментарий' }] } }));
+    await screen.findByText('Новый комментарий');
+    expect(screen.getByText('Не удалось отправить')).toBeVisible();
+    expect(textbox).toHaveValue('Сверено');
+    send();
+    await waitFor(() => expect(textbox).toHaveValue(''));
+    expect(screen.queryByText('Не удалось отправить')).toBeNull();
+  });
+
   it('смена вложений после ошибки обновляет ключ сообщения с упоминанием', async () => {
     const create = workspace();
     state.api.request.mockImplementation(async ({ url }) => {
