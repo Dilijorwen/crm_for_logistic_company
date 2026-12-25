@@ -37,6 +37,9 @@ React-элементы внутри текста. Форма ввода подд
 
 С версии 2.0.65 меню сообщений и файлов сохраняет ширину у края экрана.
 
+С версии 2.0.66 необязательный второй аргумент `send` задаёт метаданные для повтора. При ошибке
+они сохраняются в исходном черновике, если пользователь ещё не изменил текст.
+
 ## Установка в локальной CRM
 
 Из корня проекта соберите пакет и при первой установке включите его до обновления зависимых плагинов.
@@ -45,7 +48,7 @@ React-элементы внутри текста. Форма ввода подд
 export PLUGIN_PACKAGE_PREFIX=@nocobase/plugin-,@nocobase/preset-,@nocobase/plugin-pro-,@log-company/plugin-
 yarn build @log-company/plugin-communication-ui
 yarn tar @log-company/plugin-communication-ui
-docker compose exec -T app yarn pm add /app/nocobase/storage/tar/@log-company/plugin-communication-ui-2.0.65.tgz
+docker compose exec -T app yarn pm add /app/nocobase/storage/tar/@log-company/plugin-communication-ui-2.0.66.tgz
 docker compose exec -T app yarn pm enable @log-company/plugin-communication-ui
 ```
 

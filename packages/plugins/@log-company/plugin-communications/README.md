@@ -57,7 +57,7 @@
 
 ## Установка
 
-1. Установите `@log-company/plugin-file-storage` 2.0.64 и `@log-company/plugin-communication-ui` 2.0.65.
+1. Установите `@log-company/plugin-file-storage` 2.0.64 и `@log-company/plugin-communication-ui` 2.0.66.
    Затем обновите `@log-company/plugin-chats` до 2.0.78. Нужны миграции
    `20261225020000-discussion-sources` и `20261225030000-message-links`.
 2. Обновите `@log-company/plugin-process-discussion` до 2.0.89 и

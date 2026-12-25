@@ -49,7 +49,7 @@ export function useMessageDraft<T, Metadata = undefined>(key: string) {
     [update],
   );
 
-  async function send(action: () => Promise<void>) {
+  async function send(action: () => Promise<void>, retryMetadata?: Metadata) {
     if (pending.current.has(key) || draft.sending) return;
     pending.current.add(key);
     update((current) => ({ ...current, sending: true }));
@@ -65,7 +65,11 @@ export function useMessageDraft<T, Metadata = undefined>(key: string) {
         sending: false,
       }));
     } catch (error) {
-      update((current) => ({ ...current, sending: false }));
+      update((current) => ({
+        ...current,
+        metadata: current.revision === draft.revision && retryMetadata !== undefined ? retryMetadata : current.metadata,
+        sending: false,
+      }));
       throw error;
     } finally {
       pending.current.delete(key);

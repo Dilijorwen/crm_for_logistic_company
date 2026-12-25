@@ -446,6 +446,76 @@ describe('Упоминания процесса', () => {
     expect(create.mock.calls[2][0].values.requestId).not.toEqual(create.mock.calls[0][0].values.requestId);
   });
 
+  it('после потери ответа и смены процесса повторяет запрос исходного черновика без дубля', async () => {
+    const create = workspace();
+    state.api.request.mockResolvedValue({ data: { data: [] } });
+    create.mockRejectedValueOnce(new Error('Потерян ответ'));
+    const block = (id: string) => <ProcessDiscussionBlock workspace={{ entity: 'run', id }} />;
+    const { rerender } = render(block('11'));
+    const send = () => fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Сверено' } });
+    send();
+    await screen.findByText('Потерян ответ');
+    rerender(block('12'));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Сверено' } });
+    send();
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(''));
+    rerender(block('11'));
+    expect(screen.getByRole('textbox')).toHaveValue('Сверено');
+    send();
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(''));
+    expect(create.mock.calls[1][0].values.requestId).not.toEqual(create.mock.calls[0][0].values.requestId);
+    expect(create.mock.calls[2]).toEqual(create.mock.calls[0]);
+  });
+
+  it('не переносит ключ отклонённого запроса на текст, набранный до получения ошибки', async () => {
+    let fail!: (error: Error) => void;
+    const create = workspace();
+    create.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)));
+    state.api.request.mockResolvedValue({ data: { data: [{ id: 8, runId: '11', text: 'Начало обсуждения' }] } });
+    render(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} />);
+    await screen.findByText('Начало обсуждения');
+    const textbox = screen.getByRole('textbox');
+    const send = () => fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+    fireEvent.change(textbox, { target: { value: 'Сверено' } });
+    send();
+    fireEvent.change(textbox, { target: { value: 'Сверено повторно' } });
+    await act(async () => fail(new Error('Ошибка сохранения')));
+    expect(screen.getByText('Ошибка сохранения')).toBeVisible();
+    expect(textbox).toHaveValue('Сверено повторно');
+    send();
+    await waitFor(() => expect(textbox).toHaveValue(''));
+    expect(create.mock.calls[1][0].values.requestId).not.toEqual(create.mock.calls[0][0].values.requestId);
+  });
+
+  it('смена вложений после ошибки обновляет ключ сообщения с упоминанием', async () => {
+    const create = workspace();
+    state.api.request.mockImplementation(async ({ url }) => {
+      if (url.endsWith('mentionOptions'))
+        return { data: { data: { options: [{ type: 'user', id: '4', label: 'Анна' }] } } };
+      if (url.startsWith('attachments:create')) return { data: { data: { id: '77' } } };
+      return { data: { data: [] } };
+    });
+    create.mockRejectedValueOnce(new Error('Потерян ответ'));
+    const { container } = render(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} />);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Проверить @Ан' } });
+    fireEvent.click(await screen.findByRole('option'));
+    const send = screen.getByRole('button', { name: 'Отправить' });
+    fireEvent.click(send);
+    await screen.findByText('Потерян ответ');
+    const input = container.querySelector<HTMLInputElement>('input[type=file]');
+    if (!input) throw new Error('Нет поля выбора файла');
+    fireEvent.change(input, { target: { files: [new File(['abc'], 'Акт.pdf')] } });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    const first = create.mock.calls[0][0].values;
+    const second = create.mock.calls[1][0].values;
+    expect(second.attachmentIds).toEqual(['77']);
+    expect(second.mentions).toEqual(first.mentions);
+    expect(second.requestId).not.toEqual(first.requestId);
+  });
+
   it('отмечает только видимые уведомления в активной вкладке и повторяет отметку при сбое', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const watchers = new Map<Element, (visible: boolean) => void>();

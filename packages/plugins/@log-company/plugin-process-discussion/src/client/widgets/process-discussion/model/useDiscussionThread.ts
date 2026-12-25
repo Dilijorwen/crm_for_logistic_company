@@ -24,7 +24,7 @@ import {
   PROCESS_DISCUSSION_ATTACHMENT_PURPOSE_FIELD,
 } from '../../../../shared/processDiscussionAttachments';
 
-import { discussionRequestId, prepareMentions, type MentionDraft } from './discussionMentions';
+import { prepareMentions, submissionDraft, type MentionDraft } from './discussionMentions';
 
 export const ATTACHMENT_FIELD = 'attachment';
 export type ProcessResourceKey = string | number;
@@ -73,7 +73,6 @@ export function useDiscussionThread(
     workspaceEntity,
     focusId,
   );
-  const retry = useRef<{ key: string; requestId: string }>();
   const processKeyRef = useRef<ProcessResourceKey | undefined>(processKey);
   const { files, setFiles, text, sending } = draft;
 
@@ -154,18 +153,14 @@ export function useDiscussionThread(
     const normalizedText = text.trim();
     const attachmentIds = files.flatMap(({ id }) => (id == null ? [] : [id]));
     try {
+      const attempt = workspaceEntity === 'run' ? submissionDraft(draft.metadata, attachmentIds) : undefined;
       await draft.send(async () => {
-        if (workspaceEntity === 'run') {
-          const prepared = prepareMentions(text, draft.metadata);
-          const key = JSON.stringify([processKey, prepared.text, attachmentIds, prepared.submission?.mentions]);
-          if (retry.current?.key !== key)
-            retry.current = { key, requestId: prepared.submission?.requestId ?? discussionRequestId() };
-          const attempt = retry.current;
+        if (attempt) {
+          const prepared = prepareMentions(text, attempt);
           await workspaceApi.send(processKey, prepared.text, attachmentIds, {
             ...prepared.submission,
             requestId: attempt.requestId,
           });
-          if (retry.current === attempt) retry.current = undefined;
           return;
         }
         const association = getProcessAssociationValue(processKey);
@@ -175,7 +170,7 @@ export function useDiscussionThread(
           text: normalizedText || ' ',
           attachment: attachmentIds,
         });
-      });
+      }, attempt);
       if (processKeyRef.current === processKey) await loadLatest('send');
     } catch (err) {
       if (processKeyRef.current === processKey) setError(getErrorText(err, 'Не удалось отправить сообщение.'));

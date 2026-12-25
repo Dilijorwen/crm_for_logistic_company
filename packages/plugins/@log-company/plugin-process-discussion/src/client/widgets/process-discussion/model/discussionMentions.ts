@@ -13,6 +13,18 @@ export type DraftTag = MentionOption & { offset: number };
 export interface MentionDraft {
   tags: DraftTag[];
   requestId: string;
+  attachmentKey?: string;
+}
+
+export function submissionDraft(
+  draft: MentionDraft | undefined,
+  attachmentIds: readonly (string | number)[],
+): MentionDraft {
+  const attachmentKey = JSON.stringify(attachmentIds);
+  if (draft && (draft.attachmentKey === undefined || draft.attachmentKey === attachmentKey)) {
+    return { ...draft, attachmentKey };
+  }
+  return { tags: draft?.tags ?? [], requestId: discussionRequestId(), attachmentKey };
 }
 
 export function taggedDraft(tags: DraftTag[]): MentionDraft | undefined {

@@ -6,7 +6,7 @@
   "main": "dist/server/index.js",
   "dependencies": {},
   "peerDependencies": {
-    "@log-company/plugin-communication-ui": "^2.0.64",
+    "@log-company/plugin-communication-ui": "^2.0.66",
     "@ant-design/icons": "*",
     "@formily/react": "*",
     "@nocobase/acl": "2.x",
