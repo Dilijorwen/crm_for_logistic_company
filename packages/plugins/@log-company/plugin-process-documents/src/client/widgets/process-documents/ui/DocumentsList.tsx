@@ -243,6 +243,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
     folderNavigation ?? {};
   const draft = useContext(FormDocumentListContext);
   const nested = !!useContext(DocumentTreeContext);
+  const catalog = useContext(DocumentCatalogContext);
   const inherited = useContext(DocumentColumnContext);
   const [settings, setSettings] = useState(defaultDocumentColumns);
   const columns = nested ? inherited : settings;
@@ -255,6 +256,8 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
   const extras = [...extraFolders.map((folder) => ({ author: 'Система', ...folder })), ...(draft?.draftFolders ?? [])];
   const hasEntries = !!(folders.length || extras.length || files.length || draftFiles.length);
   const localPicker = useRef<UploadPicker>(null);
+  if (nested && !loading && !hasEntries) return null;
+
   const picker = uploadPicker ?? localPicker;
   const draftUpload = allowDraftDrop ? draft?.uploadTo : undefined;
   const current = allowDropAtCurrentFolder
@@ -373,7 +376,7 @@ function DocumentsListContents<FileItem extends ProcessDocumentDto>({
                 <Spin indicator={<LoadingOutlined spin />} />
               </div>
             ) : null}
-            {!loading && !hasEntries && !hasOtherEntries ? (
+            {!catalog && !loading && !hasEntries && !hasOtherEntries ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyDescription} />
             ) : null}
             {sorted(files).map((file) =>

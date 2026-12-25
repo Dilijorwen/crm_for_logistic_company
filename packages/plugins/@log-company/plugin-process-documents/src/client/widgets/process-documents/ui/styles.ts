@@ -148,16 +148,6 @@ export const blockClass = css`
     flex: none;
     overflow: visible;
   }
-  .process-documents-branch .ant-empty {
-    margin: 0;
-    padding: 12px 30px;
-    text-align: start;
-    color: var(--process-documents-text-secondary);
-    border-bottom: 1px solid var(--process-documents-border-secondary);
-  }
-  .process-documents-branch .ant-empty-image {
-    display: none;
-  }
   .process-documents-columns,
   .process-documents-row {
     display: grid;

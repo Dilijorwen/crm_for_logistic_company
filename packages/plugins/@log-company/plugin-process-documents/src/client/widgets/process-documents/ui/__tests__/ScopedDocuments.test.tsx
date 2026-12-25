@@ -50,6 +50,14 @@ vi.mock('@nocobase/client', () => ({
 const scope = { companyId: '10', runId: '87' };
 const folder = { id: '55', title: 'Декларантам', grants: null };
 
+async function expectEmptyBranch(title: string) {
+  const row = await screen.findByRole('button', { name: title, expanded: true });
+  const folder = row.closest<HTMLElement>('.process-documents-folder');
+  if (!folder) throw new Error('Нет строки папки ' + title);
+  await waitFor(() => expect(within(folder).queryByRole('region', { name: 'Список документов' })).toBeNull());
+  expect(folder).not.toHaveTextContent('Папка пуста');
+}
+
 describe('Доступ к открытой папке', () => {
   beforeEach(() => {
     request.mockReset();
@@ -273,7 +281,7 @@ describe('Доступ к открытой папке', () => {
     list.mockResolvedValue({ data: { data: [{ id: '25', shipment_id: null, client_id: 7 }] } });
     render(<CompanyFilesBlock root={{ type: 'shipment', shipment: { id: '10', title: 'Поставка №10' } }} />);
     fireEvent.click(await screen.findByText('Карго'));
-    await screen.findByText('Папка пуста');
+    await expectEmptyBranch('Карго');
     expect(screen.queryByText(/^КГ-/)).toBeNull();
     expect(listClients).not.toHaveBeenCalled();
   });
@@ -443,6 +451,10 @@ describe('Доступ к открытой папке', () => {
       const contents = screen.getByRole('region', { name: 'Список документов' });
       expect(within(contents).getByRole('button', { name: 'Архив' })).toBeVisible();
       expect(within(contents).getByRole('button', { name: 'Возобновлённые' })).toBeVisible();
+      fireEvent.click(within(contents).getByRole('button', { name: 'Архив' }));
+      await expectEmptyBranch('Архив');
+      fireEvent.click(within(contents).getByRole('button', { name: 'Архив' }));
+      expect(within(contents).getByRole('button', { name: 'Архив', expanded: false })).toBeVisible();
       if (files.length) expect(within(contents).getByRole('button', { name: files[0].title })).toBeVisible();
       else expect(screen.queryByText('Папка пуста')).toBeNull();
     },
@@ -497,7 +509,7 @@ describe('Доступ к открытой папке', () => {
     expect(within(actions).getAllByRole('button')).toHaveLength(3);
     expect(actions.parentElement).toContainElement(screen.getByText('Агробизнес'));
     fireEvent.click(screen.getByRole('button', { name: folder.title }));
-    await screen.findByText('Папка пуста');
+    await expectEmptyBranch(folder.title);
     expect(within(actions).getByRole('button', { name: /Права на документы/ })).toBeVisible();
     expect(within(actions).getAllByRole('button')).toHaveLength(3);
   });
@@ -539,7 +551,7 @@ describe('Доступ к открытой папке', () => {
       fireEvent.click(await screen.findByRole('button', { name: requestFolder.title }));
       fireEvent.click(await screen.findByRole('button', { name: companyDocuments.title }));
 
-      await screen.findByText('Папка пуста');
+      await expectEmptyBranch(companyDocuments.title);
       expect(screen.getByRole('button', { name: requestFolder.title })).toHaveAttribute('aria-expanded', 'true');
       expect(screen.getByRole('button', { name: companyDocuments.title })).toHaveAttribute('aria-expanded', 'true');
       expect(screen.getAllByText('Агробизнес')).toHaveLength(1);
@@ -928,7 +940,7 @@ describe('Доступ к открытой папке', () => {
     expect(screen.queryByRole('button', { name: 'Контракт' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Учредительные документы' }));
     expect(screen.getByText('Учредительные документы')).toBeVisible();
-    expect(screen.getByText('Папка пуста')).toBeVisible();
+    await expectEmptyBranch('Учредительные документы');
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -963,7 +975,8 @@ describe('Доступ к открытой папке', () => {
     render(<ScopedDocuments requestScope={{ companyId: '10', companyArea: 'company' }} showRequestFolders />);
     for (const { title } of path) fireEvent.click(await screen.findByRole('button', { name: title }));
     expect(request).toHaveBeenCalledTimes(1);
-    fireEvent.drop(screen.getByText('Папка пуста'), {
+    await expectEmptyBranch('Учредительные документы');
+    fireEvent.drop(screen.getByRole('button', { name: 'Учредительные документы' }), {
       dataTransfer: { types: ['Files'], files: [new File(['test'], 'Устав.pdf')], items: [] },
     });
     expect(await screen.findByText('Устав.pdf')).toBeVisible();
@@ -996,7 +1009,7 @@ describe('Доступ к открытой папке', () => {
     const child = screen.getByRole('button', { name: folder.title });
     expect(root.compareDocumentPosition(child) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(child);
-    await screen.findByText('Папка пуста');
+    await expectEmptyBranch(folder.title);
     fireEvent.drop(child, {
       dataTransfer: { types: ['Files'], files: [new File(['test'], 'Новый.pdf')], items: [] },
     });
@@ -1094,10 +1107,11 @@ describe('Доступ к открытой папке', () => {
     const menu = within(await screen.findByRole('menu'));
     await waitFor(() => expect(menu.getByRole('menuitem', { name: 'Свернуть' })).toBeVisible());
     expect(menu.queryByRole('menuitem', { name: /Загрузить|Создать папку/ })).toBeNull();
-    const empty = screen.getByText('Папка пуста');
-    fireEvent.dragOver(empty, { dataTransfer });
+    await expectEmptyBranch('Учредительные документы');
+    dataTransfer.dropEffect = 'copy';
+    fireEvent.dragOver(folder, { dataTransfer });
     expect(dataTransfer.dropEffect).toBe('none');
-    fireEvent.drop(empty, { dataTransfer });
+    fireEvent.drop(folder, { dataTransfer });
     expect(request).toHaveBeenCalledTimes(1);
   });
 
