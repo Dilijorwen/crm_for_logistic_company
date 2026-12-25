@@ -563,7 +563,7 @@ describe('Доступ к открытой папке', () => {
     },
   );
 
-  it.each(['ПКМ', 'замок'])('открывает настройки конкретной компании с нулевого уровня через %s', async (trigger) => {
+  it.each(['ПКМ', 'общую кнопку'])('открывает нужную область прав через %s без замков у компаний', async (trigger) => {
     request.mockImplementation(async ({ url }) => {
       if (url === 'processDocuments:accessJournal')
         return { data: { companies: [{ id: '10', title: 'Нептун' }], sections: [], patterns: [], folders: [] } };
@@ -579,14 +579,17 @@ describe('Доступ к открытой папке', () => {
     });
     render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
     const row = await screen.findByRole('button', { name: 'Нептун' });
-    expect(screen.getByRole('button', { name: 'Права на документы' })).toBeVisible();
+    const access = screen.getByRole('button', { name: 'Права на документы' });
+    expect(access).toBeVisible();
+    expect(screen.getAllByRole('button', { name: /Права на документы/ })).toHaveLength(1);
     if (trigger === 'ПКМ') {
       fireEvent.contextMenu(row);
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Права папки' }));
-    } else fireEvent.click(screen.getByRole('button', { name: 'Права на документы Нептун' }));
+    } else fireEvent.click(access);
     await screen.findByRole('dialog', { name: 'Права на документы' });
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Компания' })).toBeVisible());
-    expect(screen.getByText('Нептун', { selector: '.ant-select-selection-item' })).toBeVisible();
+    const selected = trigger === 'ПКМ' ? 'Нептун' : 'Все компании';
+    expect(screen.getByText(selected, { selector: '.ant-select-selection-item' })).toBeVisible();
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ url: 'processDocuments:accessJournal', data: {} }));
   });
 

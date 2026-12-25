@@ -149,6 +149,36 @@ describe('Действия с документами из общего файл�
     expect(screen.queryByRole('button', { name: 'Загрузить' })).toBeNull();
   });
 
+  it('открывает список ВЭД без второй шапки и оставляет скачивание всего раздела у поиска', async () => {
+    client.request.mockImplementation(async ({ url }) => {
+      if (url === 'processDocuments:sectionPermissions') return { data: { sections: { ved: true } } };
+      if (url === 'processDocuments:catalogList')
+        return { data: { data: [{ id: '10', title: 'Восток', visibleSections: ['contracts'] }], meta: { total: 1 } } };
+      if (url === 'processDocuments:catalogRunFolders') return { data: { folders: [{ id: '2026', title: '2026' }] } };
+      if (url === 'processDocuments:archiveContents') return archiveResponse;
+      if (url === 'processDocuments:search') return { data: { data: [] } };
+      throw new Error(url);
+    });
+    render(<CompanyFilesBlock root={{ type: 'catalog' }} />);
+    const download = () => screen.queryByRole('button', { name: 'Скачать документы ВЭД' });
+    const ved = await screen.findByRole('button', { name: 'ВЭД' });
+    expect(screen.queryByText('Файлы')).toBeNull();
+    expect(download()).toBeNull();
+    fireEvent.click(ved);
+    const area = screen.getByRole('region', { name: 'ВЭД' });
+    expect(await within(area).findByRole('button', { name: '2026' })).toBeVisible();
+    expect(area).not.toHaveClass('company-window');
+    expect(area).not.toHaveTextContent('Документы ВЭД');
+    expect(within(area).queryByRole('button', { name: 'Скачать документы ВЭД' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Скачать документы ВЭД' }));
+    await checkArchiveDialog(['ved']);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Поиск по файлам' }), { target: { value: 'Скан' } });
+    expect(download()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Компании' }));
+    expect(download()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Восток' })).toBeVisible();
+  });
+
   it('после отзыва ВЭД у одной компании не показывает её открытую ветку при возврате из компаний', async () => {
     let revoked = false;
     client.request.mockImplementation(async ({ url }) => {

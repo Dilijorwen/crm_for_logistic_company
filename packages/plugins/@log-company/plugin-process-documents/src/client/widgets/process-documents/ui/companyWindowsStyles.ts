@@ -35,11 +35,6 @@ export const companyWindowsClass = css`
     border-bottom: 1px solid var(--process-documents-border-secondary);
     column-gap: 12px;
   }
-  .documents-title {
-    font-size: 16px;
-    font-weight: 600;
-    margin-inline-end: 10px;
-  }
   .documents-topbar .companies-filters {
     gap: 14px;
   }
@@ -147,7 +142,7 @@ export const companyWindowsClass = css`
     border-top: 1px solid var(--process-documents-border-secondary);
     height: clamp(280px, 42dvh, 410px);
   }
-  .company-ved .company-body,
+  .company-ved,
   .companies-grid.is-search-location .company-body {
     height: clamp(330px, 67dvh, 880px);
   }

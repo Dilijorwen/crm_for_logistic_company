@@ -91,16 +91,6 @@ function CompanyWindow({
             </Button>
           )}
           <div className="company-tools">
-            {edit && (
-              <Button
-                type="text"
-                size="small"
-                title="Права на документы"
-                aria-label={'Права на документы ' + company.title}
-                icon={<LockOutlined aria-hidden="true" />}
-                onClick={edit}
-              />
-            )}
             <CompanyDownloadButton title={company.title} onClick={download} />
           </div>
           <div hidden={collapsed} className="company-upload-tools" ref={setToolbar} />
@@ -299,7 +289,6 @@ export function CompanyFileWindows({
   return (
     <div className={companyWindowsClass} style={style}>
       <div className="companies-header documents-topbar">
-        <span className="documents-title">Файлы</span>
         <div role="group" aria-label="Разделы файлов" className="companies-filters" style={{ marginInlineEnd: 'auto' }}>
           {!!companies?.length && (
             <Button
@@ -339,6 +328,14 @@ export function CompanyFileWindows({
           width={340}
           onChange={changeQuery}
         />
+        {inVed && !searching && !error && (
+          <Button
+            icon={<DownloadOutlined aria-hidden="true" />}
+            aria-label="Скачать документы ВЭД"
+            title="Скачать документы ВЭД"
+            onClick={() => archive.open(['ved'])}
+          />
+        )}
         {canManage && (
           <Button
             aria-label="Проверка документов"
@@ -382,37 +379,21 @@ export function CompanyFileWindows({
       ) : (
         <>
           {vedAllowed && (inVed || visitedVed) && (
-            <section hidden={searching || !inVed} className="company-window company-ved" aria-label="ВЭД">
-              <div className="company-title">
-                <TruckOutlined aria-hidden="true" />
-                <Typography.Text strong>Документы ВЭД</Typography.Text>
-                <div className="company-tools">
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<DownloadOutlined aria-hidden="true" />}
-                    aria-label="Скачать документы ВЭД"
-                    title="Скачать документы ВЭД"
-                    onClick={() => archive.open(['ved'])}
-                  />
-                </div>
-              </div>
-              <div className="company-body">
-                <CompanyWindowContext.Provider
-                  value={{
-                    canManage,
-                    toolbar: null,
-                    openArchive: archive.open,
-                    onAccessChanged,
-                    onDocumentsChanged,
-                    location: locations.ved,
-                  }}
-                >
-                  <React.Fragment key={JSON.stringify([revision, vedRevision, locations.ved?.revision])}>
-                    {renderVed()}
-                  </React.Fragment>
-                </CompanyWindowContext.Provider>
-              </div>
+            <section hidden={searching || !inVed} className="company-ved" aria-label="ВЭД">
+              <CompanyWindowContext.Provider
+                value={{
+                  canManage,
+                  toolbar: null,
+                  openArchive: archive.open,
+                  onAccessChanged,
+                  onDocumentsChanged,
+                  location: locations.ved,
+                }}
+              >
+                <React.Fragment key={JSON.stringify([revision, vedRevision, locations.ved?.revision])}>
+                  {renderVed()}
+                </React.Fragment>
+              </CompanyWindowContext.Provider>
             </section>
           )}
           <div hidden={searching || inVed}>
