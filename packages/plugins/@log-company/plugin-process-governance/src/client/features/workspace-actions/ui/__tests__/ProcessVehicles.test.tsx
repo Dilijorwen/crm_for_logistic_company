@@ -29,6 +29,7 @@ it.each([
   );
   const header = screen.getByRole('navigation', { name: 'Навигация по процессу' });
   expect(header.style.paddingInline).toBe(inset);
+  expect(header.style.paddingTop).toBe(inset);
   expect(header).toContainElement(screen.getByRole('button', { name: 'К списку процессов' }));
 });
 

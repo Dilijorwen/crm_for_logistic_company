@@ -40,7 +40,8 @@ export function WorkspaceEditorHeader({
         alignItems: 'center',
         flexWrap: 'wrap',
         gap: token.marginSM,
-        paddingBlock: token.paddingXS,
+        paddingTop: paddingInline ?? `var(--lc-inset, ${token.paddingXS}px)`,
+        paddingBottom: token.paddingXS,
         paddingInline,
         background: token.colorBgLayout,
       }}
