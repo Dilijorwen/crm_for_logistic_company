@@ -199,7 +199,31 @@ export class MountedDocumentShare implements DocumentShare {
     });
   }
 
-  async open(segments: readonly string[], expected?: { size: number; modified: number }) {
+  async fileVersion(segments: readonly string[]) {
+    const { file, version } = await this.openFile(segments);
+    await file.close();
+    return version;
+  }
+
+  async open(segments: readonly string[], expected?: { size: number; modified: number; identity?: string }) {
+    const { file, version } = await this.openFile(segments);
+    try {
+      if (
+        expected &&
+        (version.size !== expected.size ||
+          version.modified !== expected.modified ||
+          (expected.identity !== undefined && version.identity !== expected.identity))
+      ) {
+        throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Файл на диске изменился.');
+      }
+      return { content: file.createReadStream({ end: Math.max(version.size - 1, 0) }), size: version.size };
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
+  }
+
+  private async openFile(segments: readonly string[]) {
     this.validate(segments);
     return this.run(async () => {
       const directory = await this.directory(segments.slice(0, -1), 'optional');
@@ -208,11 +232,11 @@ export class MountedDocumentShare implements DocumentShare {
           const path = join(directory, segments[segments.length - 1]);
           const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
           try {
-            const stat = await file.stat();
-            if (!stat.isFile() || !Number.isSafeInteger(stat.size)) throw unavailable();
-            if (expected && (stat.size !== expected.size || stat.mtime.getTime() !== expected.modified))
-              throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Файл на диске изменился.');
-            return { content: file.createReadStream({ end: Math.max(stat.size - 1, 0) }), size: stat.size };
+            const stat = await file.stat({ bigint: true });
+            const size = Number(stat.size);
+            if (!stat.isFile() || !Number.isSafeInteger(size)) throw unavailable();
+            const identity = [stat.ino, stat.birthtimeNs, stat.ctimeNs, stat.mtimeNs].join(':');
+            return { file, version: { size, modified: stat.mtime.getTime(), identity } };
           } catch (error) {
             await file.close();
             throw error;

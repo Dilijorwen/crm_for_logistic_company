@@ -14,6 +14,12 @@ export interface SharedDocumentFile {
   mimeType: string;
 }
 
+export interface SharedFileVersion {
+  size: number;
+  modified: number;
+  identity: string;
+}
+
 export interface SharedEntryChange {
   readonly recoveryId?: string;
   rollback(): Promise<void>;
@@ -31,9 +37,10 @@ export interface DocumentShare {
     onRollback?: RegisterFolderRollback,
   ): Promise<boolean>;
   store(path: readonly string[], source: string, canCreate: CanCreateFolder): Promise<() => Promise<void>>;
+  fileVersion(path: readonly string[]): Promise<SharedFileVersion>;
   open(
     path: readonly string[],
-    expected?: { size: number; modified: number },
+    expected?: { size: number; modified: number; identity?: string },
   ): Promise<{ content: unknown; size: number }>;
   rename(path: readonly string[], title: string, kind: 'file' | 'folder'): Promise<SharedEntryChange | null>;
   folderVersion(path: readonly string[]): Promise<string | null>;

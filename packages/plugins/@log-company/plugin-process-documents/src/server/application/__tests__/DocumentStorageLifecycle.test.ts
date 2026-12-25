@@ -12,9 +12,11 @@ import { DocumentIntegrity } from '../DocumentIntegrity';
 import { mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { AttachDraftDocumentsToProcess } from '../AttachDraftDocumentsToProcess';
 import { DownloadProcessDocument } from '../DownloadProcessDocument';
+import { DocumentLinks } from '../DocumentLinks';
 import { DeleteProcessDocumentsForProcess } from '../DeleteProcessDocumentsForProcess';
 import { DeleteProcessDocument } from '../DeleteProcessDocument';
 import { DeleteProcessDocumentFolder } from '../DeleteProcessDocumentFolder';
@@ -524,6 +526,54 @@ describe('document storage lifecycle', () => {
     });
   });
 
+  it('привязывает ссылку к файлу SMB до первой сверки и замечает подмену при открытии', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-file-link-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), 'test');
+      const share = new MountedDocumentShare(root);
+      const deps = dependencies(share);
+      const metadata = { open: vi.fn() };
+      const links = new DocumentLinks(deps.scopeService, deps.download, metadata, metadata, vi.fn(), (value) =>
+        createHash('sha256').update(value).digest('hex'),
+      );
+      const request = { shipmentId: '42', folderId: null, draftToken: null, actor };
+      const file = { path: join(root, 'source'), originalName: 'Акт.txt', size: 3, mimeType: 'text/plain' };
+      await writeFile(file.path, 'abc');
+      const {
+        files: [uploaded],
+      } = await deps.upload.execute({ ...request, files: [file] });
+      const key = { kind: 'document' as const, fileId: uploaded.id, ownerId: uploaded.id };
+      const path = join(root, 'Поставки', '42', file.originalName);
+      const timestamp = new Date('2025-01-01T10:00:00Z');
+      await utimes(path, timestamp, timestamp);
+      const originalOpen = share.open.bind(share);
+      const open = vi.spyOn(share, 'open');
+      const version = (await links.describe(key, actor))?.fingerprint;
+      if (!version) throw new Error('Нет ссылки на загруженный файл.');
+      expect(open).not.toHaveBeenCalled();
+      const result = await links.download(key, actor, version);
+      if (!(result?.content instanceof Readable)) throw new Error('Нет содержимого документа.');
+      const chunks: Buffer[] = [];
+      for await (const chunk of result.content) chunks.push(chunk);
+      expect(Buffer.concat(chunks).toString()).toBe('abc');
+      await deps.list.execute(request);
+      expect((await links.describe(key, actor))?.fingerprint).toBe(version);
+
+      await writeFile(file.path, 'xyz');
+      await utimes(file.path, timestamp, timestamp);
+      open.mockImplementationOnce(async (...args) => {
+        await rename(file.path, path);
+        return originalOpen(...args);
+      });
+      await expect(links.download(key, actor, version)).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
+      await expect(links.download(key, actor, version)).resolves.toBeUndefined();
+      await rename(path, file.path);
+      await expect(links.describe(key, actor)).rejects.toMatchObject({ code: 'DOCUMENT_NOT_FOUND' });
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it('обновляет свойства диска без изменения байтов и времени версии на SMB, отклоняет устаревшие правки', async () => {
     const root = await mkdtemp(join(tmpdir(), 'crm-file-properties-'));
     try {
@@ -814,6 +864,7 @@ describe('document storage lifecycle', () => {
       store: vi.fn(),
       ensureFolder: vi.fn(),
       open: vi.fn(),
+      fileVersion: vi.fn(),
       rename: vi.fn(),
       folderVersion: vi.fn(),
       remove: vi.fn(),
@@ -863,6 +914,7 @@ describe('document storage lifecycle', () => {
       store,
       ensureFolder,
       open,
+      fileVersion: vi.fn(),
       rename: vi.fn(),
       folderVersion: vi.fn(),
       remove: vi.fn(),
@@ -934,6 +986,7 @@ describe('document storage lifecycle', () => {
         store: vi.fn(),
         ensureFolder: vi.fn(),
         open,
+        fileVersion: vi.fn(),
         rename: vi.fn(),
         folderVersion: vi.fn(),
         remove: vi.fn(),

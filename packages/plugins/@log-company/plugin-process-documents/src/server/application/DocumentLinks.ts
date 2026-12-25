@@ -25,7 +25,7 @@ export interface DocumentLink {
 export class DocumentLinks {
   constructor(
     private readonly scopes: Pick<DocumentScopeService, 'requireDocument' | 'resolveForDocument'>,
-    private readonly files: Pick<DownloadProcessDocument, 'execute'>,
+    private readonly files: Pick<DownloadProcessDocument, 'execute' | 'sharedVersion'>,
     private readonly metadata: Pick<PreviewDocument, 'open'>,
     private readonly preview: Pick<PreviewDocument, 'open'>,
     private readonly render: (file: { filename: string; content: unknown }) => Promise<ProtectedPreview>,
@@ -41,13 +41,17 @@ export class DocumentLinks {
       const scope = await this.scopes.resolveForDocument(file, null, 'read', actor);
       if (scope.mode === 'draft') return;
       const modified = file.updatedAt ?? file.createdAt;
+      const sharedVersion = isSharedDocumentKey(file.storageKey)
+        ? await this.files.sharedVersion(scope, file)
+        : undefined;
+      if (sharedVersion && sharedVersion.size !== file.fileSize) return;
       const fingerprint = this.digest(
         JSON.stringify([
           scope,
           file.id,
           file.storageKey,
           file.createdAt,
-          isSharedDocumentKey(file.storageKey) ? [modified, file.fileSize] : file.fileProperties?.contentModifiedAt,
+          sharedVersion ?? file.fileProperties?.contentModifiedAt,
         ]),
       );
       const archive = {
@@ -57,6 +61,7 @@ export class DocumentLinks {
         modified,
         size: file.fileSize,
         storageKey: file.storageKey,
+        sharedVersion,
       };
       return {
         name: file.title,

@@ -22,7 +22,10 @@ function setup(scope: DocumentScope) {
     requireDocument: vi.fn().mockResolvedValue(file),
     resolveForDocument: vi.fn().mockResolvedValue(scope),
   };
-  const files = { execute: vi.fn().mockResolvedValue({ filename: file.title, content: 'original' }) };
+  const files = {
+    execute: vi.fn().mockResolvedValue({ filename: file.title, content: 'original' }),
+    sharedVersion: vi.fn(),
+  };
   const meta = { open: vi.fn().mockResolvedValue({ filename: 'Счёт.pdf', content: { identity: 'v1', size: 3 } }) };
   const record = { open: vi.fn(), execute: vi.fn() };
   const render = vi.fn().mockResolvedValue({ kind: 'text', text: 'Просмотр' });
@@ -45,6 +48,7 @@ it.each<DocumentScope>([
   const { service, scopes, files } = setup(scope);
   const info = await service.describe(key, actor);
   const version = info?.fingerprint ?? '';
+  expect(files.sharedVersion).not.toHaveBeenCalled();
   expect(info).toMatchObject({ name: 'Акт.pdf', canDownload: true });
   expect(JSON.stringify(info)).not.toContain(file.storageKey);
   expect(await service.download(key, actor, version)).toMatchObject({ content: 'original' });

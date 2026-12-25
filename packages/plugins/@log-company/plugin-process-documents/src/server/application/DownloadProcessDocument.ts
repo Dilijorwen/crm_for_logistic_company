@@ -10,10 +10,10 @@
 import { DocumentScopeService } from './DocumentScopeService';
 import { recordMatchesScope, type DocumentScope } from '../domain/documents/DocumentScope';
 import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
-import { isSharedDocumentKey } from './ports/DocumentShare';
+import { isSharedDocumentKey, type SharedFileVersion } from './ports/DocumentShare';
 import type { SharedProcessDocuments } from './SharedProcessDocuments';
 import type { DocumentStorage } from './ports/DocumentStorage';
-import type { DocumentActor } from './ports/ProcessDocumentsRepository';
+import type { DocumentActor, ProcessDocumentRecord, TransactionContext } from './ports/ProcessDocumentsRepository';
 
 export interface DownloadProcessDocumentInput {
   documentId: string;
@@ -27,6 +27,7 @@ export interface DownloadProcessDocumentInput {
     modified?: Date | string | null;
     size: number;
     storageKey: string;
+    sharedVersion?: SharedFileVersion;
   };
 }
 
@@ -36,6 +37,17 @@ export class DownloadProcessDocument {
     private readonly storage: DocumentStorage,
     private readonly shared?: SharedProcessDocuments,
   ) {}
+
+  private requireShare() {
+    if (!this.shared) {
+      throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Сетевая папка документов недоступна.');
+    }
+    return this.shared;
+  }
+
+  sharedVersion(scope: DocumentScope, file: ProcessDocumentRecord, transaction?: TransactionContext) {
+    return this.requireShare().fileVersion(scope, file, transaction);
+  }
 
   async execute(input: DownloadProcessDocumentInput) {
     let document = await this.scopeService.requireDocument(input.documentId);
@@ -65,10 +77,10 @@ export class DownloadProcessDocument {
       document = current;
     }
     if (isSharedDocumentKey(document.storageKey)) {
-      if (!this.shared) {
-        throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Сетевая папка документов недоступна.');
-      }
-      const file = expected ? await this.shared.openArchive(scope, document) : await this.shared.open(scope, document);
+      const shared = this.requireShare();
+      const file = expected
+        ? await shared.openArchive(scope, document, expected.sharedVersion)
+        : await shared.open(scope, document);
       return { ...file, filename: document.title, mimeType: document.mimeType };
     }
     return {

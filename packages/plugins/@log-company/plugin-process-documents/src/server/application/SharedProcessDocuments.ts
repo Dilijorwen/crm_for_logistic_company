@@ -19,6 +19,7 @@ import {
   type DocumentShare,
   type RegisterFolderRollback,
   type SharedEntryChange,
+  type SharedFileVersion,
 } from './ports/DocumentShare';
 import type { ApplicationLogger, IdentifierGenerator } from './ports/DocumentStorage';
 import type {
@@ -132,12 +133,17 @@ export class SharedProcessDocuments {
     return { files, unavailableFiles };
   }
 
-  async openArchive(scope: DocumentScope, file: ProcessDocumentRecord) {
+  async fileVersion(scope: DocumentScope, file: ProcessDocumentRecord, tx?: TransactionContext) {
+    const folders = await this.path(scope, file.folderId, tx);
+    return this.share.fileVersion([...folders, file.title]);
+  }
+
+  async openArchive(scope: DocumentScope, file: ProcessDocumentRecord, version?: SharedFileVersion) {
     const folders = await this.path(scope, file.folderId);
-    return this.share.open([...folders, file.title], {
-      size: file.fileSize,
-      modified: new Date(file.updatedAt ?? 0).getTime(),
-    });
+    return this.share.open(
+      [...folders, file.title],
+      version ?? { size: file.fileSize, modified: new Date(file.updatedAt ?? 0).getTime() },
+    );
   }
 
   async edit(
