@@ -95,7 +95,7 @@ export class NocoBaseLogisticsRepository implements LogisticsRepository {
       appends: ['roles.title'],
       transaction: this.asTransaction(transaction),
     });
-    const roles: unknown = user?.toJSON().roles;
+    const roles: unknown = user?.get('roles');
     if (!Array.isArray(roles)) return [];
     return roles
       .map((role: { title?: unknown }) => role.title)
