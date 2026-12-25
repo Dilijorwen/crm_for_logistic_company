@@ -38,6 +38,10 @@ import { CHAT_PART_LENGTH } from '../domain/TelegramChat';
 import { CHAT_DELIVERIES, CHAT_REPLIES, NocoBaseChatQueue } from '../infrastructure/NocoBaseChatQueue';
 import { NocoBaseChatReplies } from '../infrastructure/NocoBaseChatReplies';
 import { NocoBaseChatFiles } from '../infrastructure/NocoBaseChatFiles';
+import { DiscussionForwards } from '../../../../plugin-chats/src/server/application/DiscussionForwards';
+import { NocoBaseSourceRepository } from '../../../../plugin-chats/src/server/infrastructure/persistence/nocobase/NocoBaseSourceRepository';
+import DiscussionSourcesMigration from '../../../../plugin-chats/src/server/migrations/20261225020000-discussion-sources';
+import LinksMigration from '../../../../plugin-chats/src/server/migrations/20261225030000-message-links';
 import MediaMigration from '../migrations/20261222020000-chat-attachments';
 import { LINK_COLLECTION } from '../infrastructure/NocoBaseLinkRepository';
 import Migration from '../migrations/20261222010000-forward-chats';
@@ -50,6 +54,7 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
   let db: Database;
   let queue: NocoBaseChatQueue;
   let send: SendChatMessage;
+  let forwards: DiscussionForwards;
   let history: GetChatMessages;
   let receiver: NocoBaseChatReplies;
   let files: NocoBaseChatFiles;
@@ -117,6 +122,12 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     await db.sync();
     const table = db.getCollection(CHAT_DELIVERIES).model.getTableName();
     await db.sequelize.getQueryInterface().removeColumn(table, 'attachment_id');
+    await new DiscussionSourcesMigration({
+      db,
+      sequelize: db.sequelize,
+      queryInterface: db.sequelize.getQueryInterface(),
+    }).up();
+    await new LinksMigration({ db, sequelize: db.sequelize, queryInterface: db.sequelize.getQueryInterface() }).up();
     const mediaMigration = new MediaMigration({
       db,
       sequelize: db.sequelize,
@@ -141,6 +152,7 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     );
     queue = new NocoBaseChatQueue(db);
     const access = new ChatAccessService(chatStore, new NocoBaseChatMemberRepository(plugin));
+    forwards = new DiscussionForwards(access, send, new NocoBaseSourceRepository(plugin));
     const messageStore = new NocoBaseChatMessageRepository(plugin);
     const attachmentStore = new NocoBaseChatAttachmentRepository(plugin);
     history = new GetChatMessages(access, messageStore, attachmentStore);
@@ -199,6 +211,100 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     const page = await history.execute({ chatId, actorId: '1', cursor: null, beforeId: null, limit: 1 });
     return page.items[0];
   }
+
+  it('delivers discussion text, retries and ordinary quotes without source identifiers or attachments', async () => {
+    const values = {
+      actorId: '1',
+      chatId,
+      requestId: '1'.repeat(32),
+      version: 'a'.repeat(64),
+      source: { kind: 'run' as const, id: '7231234' },
+      text: 'Проверьте документы',
+      files: [{ kind: 'run' as const, ownerId: '7231234', fileId: '8881234', fingerprint: 'f'.repeat(64) }],
+    };
+    const write = () => db.sequelize.transaction((tx) => forwards.write(values, tx));
+    expect(await Promise.all([write(), write()])).toEqual(['ok', 'ok']);
+    expect(committed).toHaveBeenCalledOnce();
+    expect(await db.sequelize.transaction((tx) => forwards.write({ ...values, version: 'b'.repeat(64) }, tx))).toBe(
+      'conflict',
+    );
+    const original = await latestInCrm();
+    expect(original).toMatchObject({ text: values.text, discussion: {}, attachments: [], forwardedFrom: null });
+    expect(JSON.stringify(original)).not.toContain('7231234');
+    expect(await forwards.list('2', chatId, [original.id])).toEqual([{ messageId: original.id, ...values.source }]);
+    expect(await forwards.list('3', chatId, [original.id])).toEqual([]);
+    await queue.collect([original.id]);
+    const delivery = await queue.claim();
+    if (!delivery) throw Error('Missing forwarded delivery');
+    expect(delivery.content).toBe(values.text);
+    expect(JSON.stringify(delivery)).not.toContain('7231234');
+    await queue.finish(delivery, new Date(0));
+    const retry = await queue.claim();
+    if (!retry) throw Error('Missing retry');
+    expect(retry.content).toBe(values.text);
+    await queue.finish(retry, null);
+    await send.execute({ chatId, actorId: '1', text: 'Готово', replyToMessageId: original.id });
+    await queue.collect();
+    const reply = await queue.claim();
+    expect(reply).toMatchObject({ content: 'Готово', chat: { reply: { text: values.text } } });
+    expect(JSON.stringify(reply)).not.toContain('7231234');
+    await change('chat_messages', original.id, { deleted_at: new Date() });
+    expect(await forwards.list('2', chatId, [original.id])).toEqual([]);
+    await change('chat_members', '11', { left_at: new Date() });
+    expect(await write()).toBe('denied');
+  });
+
+  it('delivers only a neutral placeholder for a link without text', async () => {
+    const ref = { kind: 'document' as const, ownerId: '7393312', fileId: '7393312', fingerprint: 'e'.repeat(64) };
+    expect(
+      await db.sequelize.transaction((tx) =>
+        forwards.write(
+          {
+            actorId: '1',
+            chatId,
+            requestId: 'd'.repeat(32),
+            version: 'c'.repeat(64),
+            source: { kind: 'file', id: ref.fileId },
+            files: [ref],
+            text: 'Ссылка на файл',
+          },
+          tx,
+        ),
+      ),
+    ).toBe('ok');
+    const original = await latestInCrm();
+    expect(original.links).toEqual([{}]);
+    expect(original.discussion).toBeFalsy();
+    expect(await forwards.list('2', chatId, [original.id])).toEqual([]);
+    await queue.collect([original.id]);
+    const delivery = await queue.claim();
+    expect(delivery?.content).toBe('Ссылка на файл');
+    expect(JSON.stringify(delivery)).not.toContain(ref.fileId);
+    expect(JSON.stringify(delivery)).not.toContain(ref.fingerprint);
+  });
+
+  it('rolls back the source, last message, and event together', async () => {
+    await expect(
+      db.sequelize.transaction(async (tx) => {
+        await forwards.write(
+          {
+            actorId: '1',
+            chatId,
+            requestId: '2'.repeat(32),
+            version: 'a'.repeat(64),
+            source: { kind: 'shipment', id: '17' },
+            text: 'Отмена',
+          },
+          tx,
+        );
+        expect(committed).not.toHaveBeenCalled();
+        throw new Error('Cancel');
+      }),
+    ).rejects.toThrow('Cancel');
+    expect(await db.getModel('chat_messages').count()).toBe(0);
+    expect((await db.getModel('chats').findByPk(chatId))?.get('last_message_at')).toBeNull();
+    expect(committed).not.toHaveBeenCalled();
+  });
 
   it('quotes the recipient’s own CRM message and keeps the next Telegram reply linked to the answer', async () => {
     await change('chats', chatId, { type: 'direct', title: null });

@@ -28,6 +28,7 @@ export class NocoBaseNotificationQueue implements NotificationQueue {
       owner: links.getRealFieldName('userId', true),
       telegram: links.getRealFieldName('telegramId', true),
       since: links.getRealFieldName('notificationsSince', true),
+      channel: messages.getRealFieldName('channelName', true),
       recipient: messages.getRealFieldName('userId', true),
       createdAt: messages.getRealFieldName('createdAt', true),
     };
@@ -43,6 +44,7 @@ export class NocoBaseNotificationQueue implements NotificationQueue {
        FROM ${t.messages} m
        JOIN ${t.links} l ON l.${t.owner} = m.${t.recipient}
        WHERE l.${t.telegram} IS NOT NULL AND m.${t.createdAt} >= l.${t.since}
+         AND m.${t.channel} IS DISTINCT FROM 'log_company_process_messages'
          ${messageIds ? 'AND m.id IN (:messageIds)' : ''}
          AND NOT EXISTS (SELECT 1 FROM ${t.deliveries} d WHERE d.message_id = m.id)
        ON CONFLICT (message_id) DO NOTHING`,
@@ -61,6 +63,7 @@ export class NocoBaseNotificationQueue implements NotificationQueue {
            JOIN ${t.messages} m ON m.id = d.message_id AND m.${t.recipient} = d.user_id
           WHERE d.next_attempt_at <= NOW()
             AND l.${t.telegram} IS NOT NULL AND m.${t.createdAt} >= l.${t.since}
+            AND m.${t.channel} IS DISTINCT FROM 'log_company_process_messages'
           ORDER BY d.next_attempt_at, d.message_id
           LIMIT 1 FOR UPDATE OF d SKIP LOCKED
        )

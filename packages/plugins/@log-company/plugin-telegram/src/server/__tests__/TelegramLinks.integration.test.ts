@@ -53,6 +53,7 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
       fields: [
         { name: 'id', type: 'uuid', primaryKey: true },
         { name: 'userId', type: 'bigInt' },
+        { name: 'channelName', type: 'string' },
         { name: 'title', type: 'text' },
         { name: 'content', type: 'text' },
         { name: 'status', type: 'string' },
@@ -209,6 +210,19 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
     } finally {
       await app.destroy();
     }
+  });
+
+  it('keeps new process messages in NocoBase during event delivery and catch-up', async () => {
+    const queue = new NocoBaseNotificationQueue(db);
+    const id = randomUUID();
+    await db
+      .getModel(INBOX_COLLECTION)
+      .create({ id, userId: 6, channelName: 'log_company_process_messages', status: 'unread' });
+    await queue.collect([id]);
+    await queue.collect();
+    expect(await db.getModel(DELIVERY_COLLECTION).findByPk(id)).toBeNull();
+    await db.getModel(DELIVERY_COLLECTION).create({ message_id: id, user_id: 6, next_attempt_at: new Date(0) });
+    expect(await queue.claim()).toBeNull();
   });
 
   it('only collects committed personal messages, skipping history and duplicates without marking them read', async () => {
