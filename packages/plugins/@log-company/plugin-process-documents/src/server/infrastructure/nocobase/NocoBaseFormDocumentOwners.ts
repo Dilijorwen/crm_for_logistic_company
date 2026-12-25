@@ -98,6 +98,7 @@ export class NocoBaseFormDocumentOwners implements FormDocumentOwners {
       storedKeys.push(key);
       const extension = extname(original);
       const attachment = await this.plugin.db.getRepository('attachments').create({
+        context: { state: { currentUser: { id: actor.userId } } },
         values: {
           filename,
           path,

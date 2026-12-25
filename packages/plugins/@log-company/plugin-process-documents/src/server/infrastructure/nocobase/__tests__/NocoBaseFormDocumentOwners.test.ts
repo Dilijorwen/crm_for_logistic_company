@@ -34,10 +34,18 @@ describe('Штатные связи файлов в NocoBase', () => {
     db.collection({
       name: 'attachments',
       fields: [
-        ...['filename', 'path', 'title', 'extname', 'mimetype', 'storageId', 'size', 'createdById'].map((name) => ({
+        ...['filename', 'path', 'title', 'extname', 'mimetype', 'storageId', 'size'].map((name) => ({
           name,
           type: 'string',
         })),
+        {
+          name: 'createdById',
+          type: 'context',
+          dataType: 'bigInt',
+          dataIndex: 'state.currentUser.id',
+          createOnly: true,
+        },
+        { name: 'updatedById', type: 'context', dataType: 'bigInt', dataIndex: 'state.currentUser.id' },
         { name: 'meta', type: 'json' },
       ],
     });
@@ -98,6 +106,8 @@ describe('Штатные связи файлов в NocoBase', () => {
         .getRepository<MultipleRelationRepository>('permit_documents.documents', 50)
         .find({ transaction });
       expect(related).toHaveLength(1);
+      expect(String(related[0].get('createdById'))).toBe(actor.userId);
+      expect(String(related[0].get('updatedById'))).toBe(actor.userId);
       expect(related[0].toJSON()).toMatchObject({
         title: 'Сертификат',
         extname: '.pdf',
