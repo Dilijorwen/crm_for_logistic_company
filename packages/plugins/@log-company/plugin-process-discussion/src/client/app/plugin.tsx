@@ -9,10 +9,19 @@
 
 import { Plugin } from '@nocobase/client';
 import models from '../widgets/process-discussion';
+import { listenForDiscussionNotices } from './discussionInbox';
 
 export class PluginProcessDiscussionClient extends Plugin {
+  private stopListening?: () => void;
+
   async load() {
     this.flowEngine.registerModels(models);
+    this.stopListening?.();
+    this.stopListening = listenForDiscussionNotices(this.app);
+  }
+
+  async unload() {
+    this.stopListening?.();
   }
 }
 
