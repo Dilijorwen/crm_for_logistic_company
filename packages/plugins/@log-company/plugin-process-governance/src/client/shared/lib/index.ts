@@ -10,7 +10,7 @@
 export * from './process-context/getInnermostRouteFilterByTk';
 export * from './process-context/getFlowModelPopupCollectionMode';
 export * from './workspace-record';
-export { useEmployeeOptions } from './useEmployeeOptions';
+export { employeeRoleFilter, useEmployeeOptions } from './useEmployeeOptions';
 export * from './process-context/recordContext';
 export * from './process-context/useShipmentTarget';
 export { useRecordTarget } from './process-context/useRecordTarget';

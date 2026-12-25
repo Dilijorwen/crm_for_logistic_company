@@ -15,7 +15,7 @@ import { NormalizeShipmentNumericFields } from '../../application/logistics/Norm
 import { RecordLogisticsCreated } from '../../application/logistics/RecordLogisticsCreated';
 import { RecordLogisticsFieldChanges } from '../../application/logistics/RecordLogisticsFieldChanges';
 import { RecordLogisticsRelationChange } from '../../application/logistics/RecordLogisticsRelationChange';
-import { assertDistinctEmployees, type EmployeeRole } from '../../domain/logistics/RunEmployees';
+import { assertDistinctEmployees, assertEmployeeRole, type EmployeeRole } from '../../domain/logistics/RunEmployees';
 import { requireTransportType } from '../../domain/logistics/TransportType';
 import { assertContractLinkRemovable } from '../../domain/logistics/ShipmentContractPolicy';
 import { ResolveRunVehicle } from '../../application/logistics/ResolveRunVehicle';
@@ -156,6 +156,13 @@ export class LogisticsHooks {
   }
 
   private registerEmployeeValidation() {
+    const checkRole = (role: EmployeeRole, user: unknown, options: HookOptions) => {
+      const employee = extractIdentifier(user);
+      if (employee === null) return;
+      return this.mapDomainErrors(async () => {
+        assertEmployeeRole(role, await this.repository.getEmployeeRoleTitles(employee, options.transaction));
+      });
+    };
     const check = async (
       role: EmployeeRole,
       vehicle: unknown,
@@ -173,8 +180,11 @@ export class LogisticsHooks {
         );
       });
     };
-    for (const role of ['manager', 'declarant'] as const) {
-      const collection = role === 'manager' ? LOGISTICS_COLLECTIONS.runManagers : LOGISTICS_COLLECTIONS.runDeclarants;
+    for (const collection of [
+      LOGISTICS_COLLECTIONS.runs,
+      LOGISTICS_COLLECTIONS.runManagers,
+      LOGISTICS_COLLECTIONS.runDeclarants,
+    ]) {
       this.plugin.db.on(
         collection + '.beforeBulkCreate',
         (_rows: NocoBaseModel[], options: { individualHooks?: boolean }) => {
@@ -184,12 +194,29 @@ export class LogisticsHooks {
       this.plugin.db.on(collection + '.beforeBulkUpdate', (options: { individualHooks?: boolean }) => {
         options.individualHooks = true;
       });
-      for (const event of ['beforeCreate', 'beforeUpdate']) {
-        this.plugin.db.on(collection + '.' + event, (link: NocoBaseModel, options: HookOptions) =>
-          check(role, link.get('transport_run_id'), link.get('user_id'), 'primary', options),
-        );
-      }
+    }
+    for (const role of ['manager', 'declarant'] as const) {
       const key = role + '_id';
+      const collection = role === 'manager' ? LOGISTICS_COLLECTIONS.runManagers : LOGISTICS_COLLECTIONS.runDeclarants;
+      for (const event of ['beforeCreate', 'beforeUpdate']) {
+        this.plugin.db.on('transport_runs.' + event, (run: NocoBaseModel, options: HookOptions) => {
+          // A change of role must not block editing unrelated fields on existing vehicles.
+          if (event === 'beforeUpdate' && sameIdentifier(run.previous?.(key), run.get(key))) return;
+          return checkRole(role, run.get(key), options);
+        });
+        this.plugin.db.on(collection + '.' + event, async (link: NocoBaseModel, options: HookOptions) => {
+          const user = link.get('user_id');
+          const run = link.get('transport_run_id');
+          if (
+            event === 'beforeUpdate' &&
+            sameIdentifier(link.previous?.('user_id'), user) &&
+            sameIdentifier(link.previous?.('transport_run_id'), run)
+          )
+            return;
+          await checkRole(role, user, options);
+          await check(role, run, user, 'primary', options);
+        });
+      }
       // A single save may swap the two employees. Check the resulting links after the replacement.
       this.plugin.db.on('transport_runs.afterUpdate', (run: NocoBaseModel, options: HookOptions) => {
         if (sameIdentifier(run.previous?.(key), run.get(key)) || role + 's' in asRecord(options.values)) return;

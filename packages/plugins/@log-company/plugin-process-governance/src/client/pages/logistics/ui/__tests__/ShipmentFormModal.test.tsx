@@ -52,6 +52,7 @@ function setup(canSave = true, initialShipment: typeof shipment | null = shipmen
         customsWarehouses: [{ id: '12', label: 'Склад СВХ' }],
         departureCities: [],
         users: [],
+        declarants: [],
       }}
       onClose={onClose}
       onSaved={onSaved}

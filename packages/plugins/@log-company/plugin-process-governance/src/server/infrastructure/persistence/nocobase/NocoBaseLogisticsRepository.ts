@@ -88,6 +88,20 @@ export class NocoBaseLogisticsRepository implements LogisticsRepository {
     await lockTransactionKey(this.plugin.db, RUN_PARENT_GRAPH_LOCK, this.asTransaction(transaction));
   }
 
+  async getEmployeeRoleTitles(employeeId: EntityId, transaction?: LogisticsTransaction): Promise<string[]> {
+    const user = await this.plugin.db.getRepository('users').findOne({
+      filterByTk: String(employeeId),
+      fields: ['id'],
+      appends: ['roles.title'],
+      transaction: this.asTransaction(transaction),
+    });
+    const roles: unknown = user?.toJSON().roles;
+    if (!Array.isArray(roles)) return [];
+    return roles
+      .map((role: { title?: unknown }) => role.title)
+      .filter((title): title is string => typeof title === 'string');
+  }
+
   async hasRunEmployee(
     runId: EntityId,
     role: EmployeeRole,

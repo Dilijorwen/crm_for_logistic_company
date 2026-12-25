@@ -25,6 +25,7 @@ import {
   NewProcessEditor,
   ProcessEditor,
   ProcessForm,
+  ProcessLayout,
   LogisticsWorkspaceVehicleSectionModel,
 } from '../ProcessVehicles';
 import { ScopedNativeBlock, type CargoWorkspaceProps } from '../../../../shared/ui';
@@ -530,9 +531,11 @@ async function mountUnifiedForm({
               </ProcessForm>
             </ProcessEditor>
           ) : vehicles ? (
-            <NewProcessEditor host={model}>
-              <FlowModelRenderer model={model} />
-            </NewProcessEditor>
+            <ProcessLayout title="Новый процесс">
+              <NewProcessEditor host={model}>
+                <FlowModelRenderer model={model} />
+              </NewProcessEditor>
+            </ProcessLayout>
           ) : inline ? (
             <ScopedNativeBlock
               host={model}
@@ -824,7 +827,9 @@ describe('FlowEngine permissions and shared native detach action', () => {
     expect(graph.getByRole('button', { name: /^Новая привязка · / })).toHaveTextContent('Общая');
     expect(screen.getByRole('textbox')).toHaveValue('Сначала');
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Итог' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    const save = screen.getByRole('button', { name: 'Сохранить ТС' });
+    expect(screen.getByRole('navigation', { name: 'Навигация по процессу' })).toContainElement(save);
+    fireEvent.click(save);
     const create = () => httpRequests(request, 'transport_runs:create')[0];
     await waitFor(() => expect(create()).toBeDefined());
     expect(requestRows(create()?.data).map(submittedShipments)).toEqual([
@@ -1029,7 +1034,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
   it.each(['manager', 'declarant'])(
     'excludes the other %s assignment from the native dropdown and restores cleared choices',
     async (employeeRole) => {
-      const { model } = await mountUnifiedForm({ employeeRole });
+      const { model, request } = await mountUnifiedForm({ employeeRole });
       await waitFor(() => expect(screen.getAllByRole('combobox')).toHaveLength(2));
       const [main, additional] = screen.getAllByRole('combobox');
       const dropdown = () => document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
@@ -1050,6 +1055,12 @@ describe('FlowEngine permissions and shared native detach action', () => {
       await waitFor(() => expect(dropdown()).toHaveTextContent('Первый'));
       expect(dropdown()).not.toHaveTextContent('Второй');
       expect(dropdown()).not.toHaveTextContent('Третий');
+      const titles = employeeRole === 'manager' ? ['Менеджер', 'Декларант'] : ['Декларант'];
+      const lookups = httpRequests(request, 'users:list');
+      expect(lookups).toHaveLength(2);
+      for (const { params } of lookups) {
+        expect(JSON.parse(String(params?.filter)).$and).toContainEqual({ 'roles.title': { $in: titles } });
+      }
     },
   );
 
@@ -1194,10 +1205,13 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await mountUnifiedForm({ vehicles: true, editing: true, beforeVehicleUpdate });
     const field = await screen.findByDisplayValue('INV-10');
     fireEvent.change(field, { target: { value: 'INV-UPDATED' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ТС' }));
+    const save = screen.getByRole('button', { name: 'Сохранить ТС' });
+    expect(screen.getByRole('navigation', { name: 'Навигация по процессу' })).toContainElement(save);
+    fireEvent.click(save);
     try {
       await waitFor(() => expect(beforeVehicleUpdate).toHaveBeenCalledOnce());
       await waitFor(() => expect(field.closest<HTMLElement>('[aria-busy="true"]')?.inert).toBe(true));
+      expect(save.closest<HTMLElement>('[aria-busy="true"]')?.inert).toBe(true);
     } finally {
       resume?.();
     }

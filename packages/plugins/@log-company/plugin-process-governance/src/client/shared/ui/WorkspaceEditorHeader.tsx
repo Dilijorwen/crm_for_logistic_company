@@ -10,6 +10,7 @@
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { Button, Typography, theme } from 'antd';
 import React from 'react';
+import './WorkspaceEditor.css';
 
 interface HeaderProps {
   label: string;
@@ -18,9 +19,18 @@ interface HeaderProps {
   onBack?: () => void;
   disabled?: boolean;
   actions?: React.ReactNode;
+  paddingInline?: number;
 }
 
-export function WorkspaceEditorHeader({ label, title, backLabel, onBack, disabled, actions }: HeaderProps) {
+export function WorkspaceEditorHeader({
+  label,
+  title,
+  backLabel,
+  onBack,
+  disabled,
+  actions,
+  paddingInline,
+}: HeaderProps) {
   const { token } = theme.useToken();
   return (
     <nav
@@ -31,6 +41,7 @@ export function WorkspaceEditorHeader({ label, title, backLabel, onBack, disable
         flexWrap: 'wrap',
         gap: token.marginSM,
         paddingBlock: token.paddingXS,
+        paddingInline,
         background: token.colorBgLayout,
       }}
     >

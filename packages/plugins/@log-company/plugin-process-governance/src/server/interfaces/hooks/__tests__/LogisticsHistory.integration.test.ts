@@ -64,7 +64,15 @@ function reverseShipmentField(collectionName: string) {
 
 function registerCollections(db: Database): void {
   if (!transportRuns.fields) throw new Error('Missing transport run fields');
-  db.collection({ name: 'users', titleField: 'nickname', fields: [{ type: 'string', name: 'nickname' }] });
+  db.collection({ name: 'roles', fields: [{ type: 'string', name: 'title' }] });
+  db.collection({
+    name: 'users',
+    titleField: 'nickname',
+    fields: [
+      { type: 'string', name: 'nickname' },
+      { type: 'belongsToMany', name: 'roles', target: 'roles', through: 'rolesUsers' },
+    ],
+  });
   db.collection({
     name: 'transport_run_shipments',
     timestamps: false,
@@ -221,13 +229,67 @@ describe('Logistics history database integration', () => {
     ).register();
   }
 
+  async function createEmployee(nickname: string, ...titles: string[]) {
+    const roles = [];
+    for (const title of titles) {
+      const repo = db.getRepository('roles');
+      const role = (await repo.findOne({ filter: { title } })) || (await repo.create({ values: { title } }));
+      roles.push(role.get('id'));
+    }
+    return db.getRepository('users').create({ values: { nickname, roles } });
+  }
+
+  it('checks assigned roles for primary and additional employees, including direct writes', async () => {
+    await registerHistoryHooks();
+    const runs = db.getRepository('transport_runs');
+    const manager = (await createEmployee('Первый', 'Менеджер')).get('id');
+    const declarant = (await createEmployee('Второй', 'Другая', 'Декларант')).get('id');
+    const intern = (await createEmployee('Третий', 'Менеджер-стажёр')).get('id');
+    const unassigned = (await createEmployee('Четвёртый')).get('id');
+    const base = { registration_number_input: 'AB124CD', transport_type: 'road' };
+    const managerError = /ролью «Менеджер» или «Декларант»/;
+    const declarantError = /ролью «Декларант»/;
+    await expect(runs.create({ values: { ...base, manager_id: intern } })).rejects.toThrow(managerError);
+    await expect(runs.create({ values: { ...base, declarant: { id: manager } } })).rejects.toThrow(declarantError);
+    await expect(runs.create({ values: { ...base, managers: [manager, unassigned] } })).rejects.toThrow(managerError);
+    await expect(runs.create({ values: { ...base, declarants: [manager] } })).rejects.toThrow(declarantError);
+    expect(await runs.count()).toBe(0);
+    const run = await runs.create({
+      values: { ...base, manager_id: declarant, managers: [manager], declarant_id: declarant },
+    });
+    const id = run.get('id');
+    await expect(runs.update({ filterByTk: id, values: { manager: { id: unassigned } } })).rejects.toThrow(
+      managerError,
+    );
+    await expect(db.getRepository<BelongsToRepository>('transport_runs.declarant', id).set(manager)).rejects.toThrow(
+      declarantError,
+    );
+    await expect(
+      db.getRepository<BelongsToManyRepository>('transport_runs.declarants', id).add(manager),
+    ).rejects.toThrow(declarantError);
+
+    await db.getRepository<BelongsToManyRepository>('users.roles', declarant).set([]);
+    await db.getRepository<BelongsToManyRepository>('users.roles', manager).set([]);
+    await runs.update({
+      filterByTk: id,
+      values: { manager: { id: declarant }, managers: [manager], transport_type: 'rail' },
+    });
+    expect((await runs.findOne({ filterByTk: id, appends: ['managers'] })).toJSON()).toMatchObject({
+      manager_id: declarant,
+      declarant_id: declarant,
+      managers: [{ id: manager }],
+      transport_type: 'rail',
+    });
+    await runs.update({ filterByTk: id, values: { manager: null, managers: [], declarant: null } });
+    await expect(runs.update({ filterByTk: id, values: { manager_id: declarant } })).rejects.toThrow(managerError);
+  });
+
   it('stores one primary per role independently of additional users, including explicit clears', async () => {
     await registerHistoryHooks();
-    const users = db.getRepository('users');
     const runs = db.getRepository('transport_runs');
     const ids = [];
     for (const nickname of ['Первый', 'Второй', 'Третий'])
-      ids.push((await users.create({ values: { nickname } })).get('id'));
+      ids.push((await createEmployee(nickname, 'Декларант')).get('id'));
     const [one, two, three] = ids;
     const run = await runs.create({
       values: {
@@ -260,10 +322,9 @@ describe('Logistics history database integration', () => {
     'rejects duplicate %s assignments through either field and direct links',
     async (role) => {
       await registerHistoryHooks();
-      const users = db.getRepository('users');
       const runs = db.getRepository('transport_runs');
-      const one = (await users.create({ values: { nickname: 'Первый' } })).get('id');
-      const two = (await users.create({ values: { nickname: 'Второй' } })).get('id');
+      const one = (await createEmployee('Первый', 'Декларант')).get('id');
+      const two = (await createEmployee('Второй', 'Декларант')).get('id');
       const base = { registration_number_input: 'AB124CD', transport_type: 'road' };
       const extra = role + 's';
       const message =
@@ -293,8 +354,8 @@ describe('Logistics history database integration', () => {
   it('keeps declarations, surviving assignments and history when an employee leaves', async () => {
     await registerHistoryHooks();
     const users = db.getRepository('users');
-    const first = await users.create({ values: { nickname: 'Первый' } });
-    const second = await users.create({ values: { nickname: 'Второй' } });
+    const first = await createEmployee('Первый', 'Декларант');
+    const second = await createEmployee('Второй', 'Менеджер');
     const run = await db.getRepository('transport_runs').create({
       values: { registration_number_input: 'AB123CD', transport_type: 'road' },
     });

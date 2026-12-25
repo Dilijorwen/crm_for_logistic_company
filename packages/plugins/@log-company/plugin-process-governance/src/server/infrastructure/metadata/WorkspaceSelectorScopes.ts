@@ -8,6 +8,7 @@
  */
 
 import type { WorkspaceFlowTree } from './LogisticsWorkspaceNativeModels';
+import { RUN_EMPLOYEE_ROLE_TITLES } from '../../../shared/logistics';
 
 const active = { path: 'is_active', operator: '$isTruly', value: true, noValue: true };
 const scopedSelectModel = 'LogisticsWorkspaceScopedSelectFieldModel';
@@ -16,7 +17,7 @@ function scopeRules(item: WorkspaceFlowTree) {
   const init = (item.stepParams?.fieldSettings as { init?: { collectionName?: string; fieldPath?: string } })?.init;
   if (!init?.fieldPath) return [];
   if (init.collectionName === 'transport_runs' && ['declarant', 'declarants'].includes(init.fieldPath))
-    return [{ path: 'roles.title', operator: '$eq', value: 'Декларант', noValue: false }];
+    return [{ path: 'roles.title', operator: '$eq', value: RUN_EMPLOYEE_ROLE_TITLES.declarant[0], noValue: false }];
 
   const nested = init.collectionName === 'transport_runs' && init.fieldPath.startsWith('shipments.');
   if (!nested && init.collectionName !== 'shipments') return [];

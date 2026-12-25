@@ -19,6 +19,7 @@ import { LOGISTICS_COLLECTIONS } from '../../../../shared/logistics';
 import { WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD } from '../../../../shared/workspace';
 import { configureUnifiedShipmentSave } from './unifiedShipmentSave';
 import { VehicleSaveResult } from '../ui/VehicleSaveResult';
+import { VehicleForm } from '../../../shared/ui';
 import { LOGISTICS_RECORDS_CHANGED, vehicleDocumentTokens, vehicleFormGroups } from '../../../shared/lib';
 
 interface DirtyFormModel {
@@ -182,7 +183,9 @@ export class ShipmentSynchronizedEditFormModel extends EditFormModel {
     return createElement(
       VehicleSaveResult,
       { reloadRequired: this.props.workspaceReloadRequired, retry: () => this.resource.refresh() },
-      form,
+      this.context.flowSettingsEnabled
+        ? form
+        : createElement(VehicleForm, { form, hidden: this.props.workspaceReloadRequired }),
     );
   }
 

@@ -11,7 +11,7 @@ import { Space, Pagination, type PaginationProps, type TableColumnsType } from '
 import type { TableBlockModel } from '@nocobase/client';
 import { observer } from '@nocobase/flow-engine';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import type { WorkspaceRow } from '../../../../shared/workspace';
+import type { WorkspaceRow, WorkspaceTableMeta } from '../../../../shared/workspace';
 import { workspaceRecordIds } from '../../../shared/lib';
 import { useWorkspaceCargo } from '../../../shared/ui';
 import { CargoCount, CargoHeading } from './WorkspaceCargo';
@@ -61,6 +61,9 @@ export const WorkspaceTableProjection = observer(
     const cargo = useWorkspaceCargo();
     const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
     const { rows, cells } = groupedTableRows(state.groups, folded, stacked);
+    const meta = table?.context.resource?.getMeta('workspace') as WorkspaceTableMeta | undefined;
+    const editableFields = new Set(meta?.editableShipmentFields);
+    const editableRows = meta?.editableShipmentRows && new Set(meta.editableShipmentRows);
     const today = useLocalDay();
     const { events, selection, toggleReexport } = useSharedCardHighlight(rows);
     const card = selection && 'card' in selection ? selection.card : undefined;
@@ -215,7 +218,15 @@ export const WorkspaceTableProjection = observer(
           const number = 'dataIndex' in column && column.dataIndex === 'shipment_number';
           return {
             ...cell,
-            ...('editable' in cell && { editable: false }),
+            ...('editable' in cell && {
+              editable: Boolean(
+                cell.editable &&
+                  'dataIndex' in column &&
+                  typeof column.dataIndex === 'string' &&
+                  editableFields.has(column.dataIndex) &&
+                  (!editableRows || editableRows.has(row.id)),
+              ),
+            }),
             ...(selected && { 'data-lc-trace': trace }),
             ...(number && { tabIndex: 0, 'data-lc-card': ids.shipmentId, 'aria-selected': selected }),
           };

@@ -52,6 +52,9 @@ export interface WorkspaceRunLink {
 }
 
 export interface WorkspaceTableMeta {
+  editableShipmentFields?: string[];
+  /** Omitted when update permissions have no row filter. */
+  editableShipmentRows?: string[];
   shipmentCount: number;
   runTotals: Record<string, number>;
   shipmentRuns: Record<string, WorkspaceRunLink[]>;
@@ -87,5 +90,6 @@ export const WORKSPACE_CARGO_ORDER_IDS = '_workspaceCargoOrderIds';
 export const WORKSPACE_CARGO_ORDERS = '_workspaceCargoOrders';
 
 export const WORKSPACE_DELETION_PATH = '/admin/logistics-delete';
-export const WORKSPACE_PATH = '/admin/lclogworkspace';
+export const WORKSPACE_ROUTE_UID = 'lclogworkspace';
+export const WORKSPACE_PATH = `/admin/${WORKSPACE_ROUTE_UID}`;
 export const WORKSPACE_DELETION_ACTION = 'LogisticsWorkspaceOpenDeletionActionModel';

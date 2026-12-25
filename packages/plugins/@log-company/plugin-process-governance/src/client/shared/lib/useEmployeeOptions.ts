@@ -8,6 +8,11 @@
  */
 
 import { Form, type FormInstance } from 'antd';
+import { RUN_EMPLOYEE_ROLE_TITLES } from '../../../shared/logistics';
+
+export function employeeRoleFilter(role: keyof typeof RUN_EMPLOYEE_ROLE_TITLES) {
+  return { 'roles.title': { $in: [...RUN_EMPLOYEE_ROLE_TITLES[role]] } };
+}
 
 function employeeId(value: unknown) {
   if (value && typeof value === 'object') {

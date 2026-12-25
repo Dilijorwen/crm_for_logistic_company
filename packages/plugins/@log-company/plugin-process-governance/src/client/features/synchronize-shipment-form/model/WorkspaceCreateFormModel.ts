@@ -8,12 +8,21 @@
  */
 
 import { CreateFormModel, type ResourceSettingsInitParams } from '@nocobase/client';
+import { createElement } from 'react';
+import { VehicleForm } from '../../../shared/ui';
 import type { FlowModelContext } from '@nocobase/flow-engine';
 import { refreshShipmentConsumers } from './ShipmentSynchronizedEditFormModel';
 import { configureUnifiedShipmentSave } from './unifiedShipmentSave';
 
 /** Refresh both the open run and its work list after creating a source record. */
 export class LogisticsWorkspaceCreateFormModel extends CreateFormModel {
+  renderComponent() {
+    const form = super.renderComponent();
+    return this.props.workspaceUnified && !this.context.flowSettingsEnabled
+      ? createElement(VehicleForm, { form })
+      : form;
+  }
+
   createResource(context: FlowModelContext, params: ResourceSettingsInitParams) {
     const resource = super.createResource(context, params);
     const save = resource.save.bind(resource);

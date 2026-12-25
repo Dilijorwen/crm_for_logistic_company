@@ -7,6 +7,12 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+// Role keys may be generated independently in each installation.
+export const RUN_EMPLOYEE_ROLE_TITLES = {
+  manager: ['Менеджер', 'Декларант'],
+  declarant: ['Декларант'],
+} as const;
+
 export const SHIPMENT_CUSTOMS_FIELD_LABELS = {
   ktc_amount: 'Сумма обеспечения',
   additional_check_response_deadline: 'Срок ответа на дополнительную проверку (10 дней)',

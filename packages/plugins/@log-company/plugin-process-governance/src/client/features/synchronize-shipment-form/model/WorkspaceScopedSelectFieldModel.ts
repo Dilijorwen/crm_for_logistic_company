@@ -10,7 +10,7 @@
 import { css, RecordSelectFieldModel } from '@nocobase/client';
 import { ConfigProvider, type FormInstance, theme } from 'antd';
 import React from 'react';
-import { useEmployeeOptions } from '../../../shared/lib';
+import { employeeRoleFilter, useEmployeeOptions } from '../../../shared/lib';
 
 // NocoBase 2.0.60 hardcodes the background of the overflow tooltip and its tags inline.
 export function AssociationTooltipTheme({ children }: { children?: React.ReactNode }) {
@@ -68,3 +68,19 @@ export class LogisticsWorkspaceScopedSelectFieldModel extends RecordSelectFieldM
     return options?.length ? options : undefined;
   }
 }
+
+// Keep the role restriction alongside the designer's data scope, including on search and pagination.
+LogisticsWorkspaceScopedSelectFieldModel.registerFlow({
+  key: 'runEmployeeRoles',
+  sort: 850,
+  steps: {
+    applyRoleFilter: {
+      handler(ctx) {
+        const field = ctx.model.collectionField;
+        if (field?.collection?.name !== 'transport_runs' || !oppositeFields[field.name]) return;
+        const role = field.name === 'manager' || field.name === 'managers' ? 'manager' : 'declarant';
+        ctx.model.resource.addFilterGroup('runEmployeeRoles', employeeRoleFilter(role));
+      },
+    },
+  },
+});

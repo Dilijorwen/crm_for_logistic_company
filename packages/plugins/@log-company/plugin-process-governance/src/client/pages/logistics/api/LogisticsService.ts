@@ -8,6 +8,7 @@
  */
 
 import type { APIClient } from '@nocobase/client';
+import { employeeRoleFilter } from '../../../shared/lib';
 import {
   asRecord,
   booleanValue,
@@ -313,15 +314,17 @@ export class LogisticsService {
   }
 
   async getReferenceData(): Promise<LogisticsReferenceData> {
-    const [chineseClients, companies, contracts, customsWarehouses, departureCities, users] = await Promise.all([
-      this.getReferences('chinese_clients', ['name']),
-      this.getReferences('our_companies', ['name']),
-      this.getContractReferences(),
-      this.getReferences('customs_warehouses', ['name']),
-      this.getReferences('departure_cities', ['name']),
-      this.getReferences('users', ['nickname', 'username']),
-    ]);
-    return { chineseClients, companies, contracts, customsWarehouses, departureCities, users };
+    const [chineseClients, companies, contracts, customsWarehouses, departureCities, users, declarants] =
+      await Promise.all([
+        this.getReferences('chinese_clients', ['name']),
+        this.getReferences('our_companies', ['name']),
+        this.getContractReferences(),
+        this.getReferences('customs_warehouses', ['name']),
+        this.getReferences('departure_cities', ['name']),
+        this.getReferences('users', ['nickname', 'username'], employeeRoleFilter('manager')),
+        this.getReferences('users', ['nickname', 'username'], employeeRoleFilter('declarant')),
+      ]);
+    return { chineseClients, companies, contracts, customsWarehouses, departureCities, users, declarants };
   }
 
   private runValues(input: RunMutationInput): Record<string, unknown> {
@@ -360,11 +363,16 @@ export class LogisticsService {
     });
   }
 
-  private async getReferences(resource: string, labelFields: string[]): Promise<ReferenceRecord[]> {
+  private async getReferences(
+    resource: string,
+    labelFields: string[],
+    filter?: Record<string, unknown>,
+  ): Promise<ReferenceRecord[]> {
     const response: unknown = await this.api.resource(resource).list({
       paginate: false,
       sort: [labelFields[0], 'id'],
       fields: ['id', ...labelFields],
+      ...(filter && { filter }),
     });
     return responseRecords(response)
       .map((record) => reference(record, labelFields))

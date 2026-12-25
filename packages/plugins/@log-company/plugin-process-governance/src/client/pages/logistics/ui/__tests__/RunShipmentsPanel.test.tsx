@@ -46,6 +46,7 @@ function setup(canManageLinks = true, canCreateShipment = true) {
           customsWarehouses: [],
           departureCities: [],
           users: [],
+          declarants: [],
         }}
       />
     </App>

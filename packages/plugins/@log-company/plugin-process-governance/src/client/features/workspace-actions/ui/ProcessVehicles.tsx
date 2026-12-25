@@ -8,7 +8,7 @@
  */
 
 import { type CreateFormModel, DividerItemModel } from '@nocobase/client';
-import type { SingleRecordResource } from '@nocobase/flow-engine';
+import { observer, type SingleRecordResource, useFlowViewContext } from '@nocobase/flow-engine';
 import { PlusOutlined } from '@ant-design/icons';
 import { Alert, Button, Popconfirm, Skeleton, Space, Tabs, Typography, theme } from 'antd';
 import React, {
@@ -25,6 +25,7 @@ import type { WorkspaceProcessVehicle } from '../../../../shared/workspace';
 import { ProcessRelations } from './ProcessRelations';
 import {
   WorkspaceEditorHeader,
+  VehicleActionsTarget,
   NativeBlockTemplates,
   ScopedNativeBlock,
   VehiclePanel,
@@ -69,6 +70,35 @@ const EditorContext = createContext<ProcessState | null>(null);
 const firstDraft = 'draft-1';
 const isDraft = (key: string) => key.startsWith('draft-');
 
+interface ProcessLayoutProps {
+  host?: WorkspaceViewHost;
+  title: React.ReactNode;
+  onBack?: () => void;
+}
+
+export const ProcessLayout = observer(
+  ({ host, title, onBack, children }: React.PropsWithChildren<ProcessLayoutProps>) => {
+    const [target, setTarget] = useState<HTMLDivElement | null>(null);
+    const view = useFlowViewContext();
+    const { token } = theme.useToken();
+    const params = host?.context.view?.navigation?.viewParams;
+    const tab = params ? params.tabUid : host?.context.model?.props.tabActiveKey;
+    return (
+      <VehicleActionsTarget.Provider value={target}>
+        <WorkspaceEditorHeader
+          label="Навигация по процессу"
+          paddingInline={view?.isMobileLayout ? token.paddingXS : view?.themeToken?.marginBlock ?? token.paddingLG}
+          backLabel="К списку процессов"
+          onBack={onBack}
+          title={title}
+          actions={<div ref={setTarget} hidden={Boolean(tab && tab !== 'lcwsruntab')} />}
+        />
+        {children}
+      </VehicleActionsTarget.Provider>
+    );
+  },
+);
+
 export function ProcessEditor({
   host,
   runId,
@@ -78,9 +108,8 @@ export function ProcessEditor({
   const { data, error, retry } = useWorkspaceProcess(host, runId);
   return (
     <VehicleEditor host={host} runId={runId} data={data}>
-      <WorkspaceEditorHeader
-        label="Навигация по процессу"
-        backLabel="К списку процессов"
+      <ProcessLayout
+        host={host}
         onBack={onBack}
         title={
           error ? (
@@ -95,8 +124,9 @@ export function ProcessEditor({
             <Skeleton.Input active />
           )
         }
-      />
-      {children}
+      >
+        {children}
+      </ProcessLayout>
     </VehicleEditor>
   );
 }

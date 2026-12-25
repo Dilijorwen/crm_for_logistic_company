@@ -9,10 +9,11 @@
 
 import { ReexportVehicleFieldModel } from './ui/ReexportVehicleFieldModel';
 import { ProcessNumberField, ProcessDisplayNumberField } from './ui/DecimalFields';
-import { Plugin, NumberFieldModel, DisplayNumberFieldModel } from '@nocobase/client';
+import { AdminLayout, Plugin, NumberFieldModel, DisplayNumberFieldModel } from '@nocobase/client';
 import enUS from '../../locale/en-US.json';
 import ruRU from '../../locale/ru-RU.json';
 import { StableFlowRoute } from './ui/StableFlowRoute';
+import { WorkspaceAdminLayout } from './ui/WorkspaceAdminLayout';
 import {
   LogisticsPage,
   LogisticsWorkspaceDeleteRunActionModel,
@@ -101,6 +102,7 @@ export class PluginProcessGovernanceClient extends Plugin {
   }
 
   async unload(): Promise<void> {
+    if (this.app.getComponent('AdminLayout') === WorkspaceAdminLayout) this.app.addComponents({ AdminLayout });
     if (this.flowEngine.getModelClass('NumberFieldModel') === ProcessNumberField)
       this.flowEngine.registerModels({ NumberFieldModel });
     if (this.flowEngine.getModelClass('DisplayNumberFieldModel') === ProcessDisplayNumberField)
@@ -112,7 +114,7 @@ export class PluginProcessGovernanceClient extends Plugin {
       this.flowEngine.registerModels({ NumberFieldModel: ProcessNumberField });
     if (this.flowEngine.getModelClass('DisplayNumberFieldModel') === DisplayNumberFieldModel)
       this.flowEngine.registerModels({ DisplayNumberFieldModel: ProcessDisplayNumberField });
-    this.app.addComponents({ FlowRoute: StableFlowRoute });
+    this.app.addComponents({ FlowRoute: StableFlowRoute, AdminLayout: WorkspaceAdminLayout });
     this.flowEngine.registerModels({ EditFormModel: ShipmentSynchronizedEditFormModel });
     this.app.router.add('admin.logistics-delete', {
       path: WORKSPACE_DELETION_PATH,

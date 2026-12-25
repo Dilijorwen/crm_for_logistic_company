@@ -21,6 +21,7 @@ export interface LogisticsRepository {
   nextNumber(entityKind: LogisticsEntityKind, transaction?: LogisticsTransaction): Promise<number>;
   findOrCreateVehicle(registrationNumber: string, transaction?: LogisticsTransaction): Promise<EntityId>;
   lockRunParentGraph(transaction?: LogisticsTransaction): Promise<void>;
+  getEmployeeRoleTitles(employeeId: EntityId, transaction?: LogisticsTransaction): Promise<string[]>;
   hasRunEmployee(
     runId: EntityId,
     role: EmployeeRole,

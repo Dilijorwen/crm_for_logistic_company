@@ -19,7 +19,15 @@ import { logisticsWorkspaceRecordIds } from './workspaceRecord';
 export type RunActionMode = 'create' | 'run' | 'shipments';
 
 export function emptyReferenceData(): LogisticsReferenceData {
-  return { chineseClients: [], companies: [], contracts: [], customsWarehouses: [], departureCities: [], users: [] };
+  return {
+    chineseClients: [],
+    companies: [],
+    contracts: [],
+    customsWarehouses: [],
+    departureCities: [],
+    users: [],
+    declarants: [],
+  };
 }
 
 interface RefreshableWorkspace {

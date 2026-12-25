@@ -8,8 +8,19 @@
  */
 
 import { LogisticsError } from './LogisticsError';
+import { RUN_EMPLOYEE_ROLE_TITLES } from '../../../shared/logistics';
 
-export type EmployeeRole = 'manager' | 'declarant';
+export type EmployeeRole = keyof typeof RUN_EMPLOYEE_ROLE_TITLES;
+
+export function assertEmployeeRole(role: EmployeeRole, assignedTitles: readonly string[]) {
+  if (RUN_EMPLOYEE_ROLE_TITLES[role].some((title) => assignedTitles.includes(title))) return;
+  throw new LogisticsError(
+    'INVALID_RUN_EMPLOYEE_ROLE',
+    role === 'manager'
+      ? 'Менеджером ТС можно назначить только сотрудника с ролью «Менеджер» или «Декларант».'
+      : 'Декларантом ТС можно назначить только сотрудника с ролью «Декларант».',
+  );
+}
 
 export function assertDistinctEmployees(role: EmployeeRole, duplicate: boolean) {
   if (!duplicate) return;

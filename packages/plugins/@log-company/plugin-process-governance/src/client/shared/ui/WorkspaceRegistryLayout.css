@@ -7,6 +7,15 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+/* Keep the NocoBase block for its title, height and designer. The list and sidebar own their frames. */
+.ant-card:has(> .ant-card-body > .lc-registry-content) {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.ant-card > .ant-card-body:has(> .lc-registry-content) {
+  padding: 0;
+}
 .lc-workspace-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -15,6 +24,11 @@
 }
 .lc-workspace-layout > .lc-workspace-list {
   min-width: 0;
+}
+/* Keep the separator inside the cell when the browser rounds column edges at fractional zoom. */
+.lc-workspace-list .ant-table-thead > tr > th.ant-table-cell::before {
+  margin-right: 1px;
+  border-right: 1px solid var(--lc-registry-border);
 }
 .lc-workspace-layout > .lc-workspace-sidebar {
   min-width: 0;

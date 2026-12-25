@@ -14,7 +14,7 @@ import { apiErrorMessage, isFormValidationError } from '../api/apiResponse';
 import { HistoryTable } from './HistoryTable';
 import type { LogisticsService } from '../api/LogisticsService';
 import { RunShipmentsPanel } from './RunShipmentsPanel';
-import type { LogisticsReferenceData, RunMutationInput, TransportRunRecord } from '../model/types';
+import type { LogisticsReferenceData, ReferenceRecord, RunMutationInput, TransportRunRecord } from '../model/types';
 import type { LogisticsPermissions } from '../model/useLogisticsPermissions';
 import { TRANSPORT_TYPES, TRANSPORT_TYPE_LABELS } from '../../../../shared/transport';
 
@@ -83,6 +83,11 @@ export function RunModal({
     };
   }, [form, initialTab, open, run]);
 
+  // Keep the labels of previous assignments even after a role is revoked.
+  const assigned = [run?.manager, run?.declarant, ...(run?.managers ?? []), ...(run?.declarants ?? [])].filter(
+    (item): item is ReferenceRecord => !!item,
+  );
+  const employees = new Map([...assigned, ...referenceData.users].map((item) => [item.id, item]));
   const canSave = savedRun ? permissions.canUpdateRun(savedRun.id) : permissions.canCreateRun;
   const save = async (): Promise<void> => {
     if (!open || !canSave || pendingSave.current) return;
@@ -111,10 +116,10 @@ export function RunModal({
           ...savedRun,
           registrationNumber: input.registrationNumber,
           departureCity: referenceData.departureCities.find((item) => item.id === input.departureCityId) || null,
-          manager: referenceData.users.find((item) => item.id === input.managerId) || null,
-          declarant: referenceData.users.find((item) => item.id === input.declarantId) || null,
-          managers: referenceData.users.filter((item) => input.managerIds.includes(item.id)),
-          declarants: referenceData.users.filter((item) => input.declarantIds.includes(item.id)),
+          manager: employees.get(input.managerId ?? '') || null,
+          declarant: employees.get(input.declarantId ?? '') || null,
+          managers: [...employees.values()].filter((item) => input.managerIds.includes(item.id)),
+          declarants: [...employees.values()].filter((item) => input.declarantIds.includes(item.id)),
           parentRuns: runs
             .filter((item) => input.parentRunIds.includes(item.id))
             .map((item) => ({ id: item.id, label: String(item.runNumber) })),
@@ -147,10 +152,18 @@ export function RunModal({
   };
 
   const userOptions = referenceData.users.map((item) => ({ value: item.id, label: item.label }));
+  const declarantOptions = referenceData.declarants.map((item) => ({ value: item.id, label: item.label }));
+  const employeeSelect = {
+    allowClear: true,
+    showSearch: true,
+    optionFilterProp: 'label',
+    labelRender: ({ value, label }: { value: string | number; label: React.ReactNode }) =>
+      label ?? employees.get(String(value))?.label ?? value,
+  };
   const managers = useEmployeeOptions(form, 'managerId', userOptions);
   const manager = useEmployeeOptions(form, 'managerIds', userOptions);
-  const declarants = useEmployeeOptions(form, 'declarantId', userOptions);
-  const declarant = useEmployeeOptions(form, 'declarantIds', userOptions);
+  const declarants = useEmployeeOptions(form, 'declarantId', declarantOptions);
+  const declarant = useEmployeeOptions(form, 'declarantIds', declarantOptions);
   const runOptions = useMemo(
     () =>
       runs
@@ -213,16 +226,16 @@ export function RunModal({
                   />
                 </Form.Item>
                 <Form.Item name="managerId" label="Менеджер">
-                  <Select allowClear showSearch optionFilterProp="label" options={manager} />
+                  <Select {...employeeSelect} options={manager} />
                 </Form.Item>
                 <Form.Item name="managerIds" label="Дополнительный менеджер">
-                  <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={managers} />
+                  <Select {...employeeSelect} mode="multiple" options={managers} />
                 </Form.Item>
                 <Form.Item name="declarantId" label="Декларант">
-                  <Select allowClear showSearch optionFilterProp="label" options={declarant} />
+                  <Select {...employeeSelect} options={declarant} />
                 </Form.Item>
                 <Form.Item name="declarantIds" label="Дополнительный декларант">
-                  <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={declarants} />
+                  <Select {...employeeSelect} mode="multiple" options={declarants} />
                 </Form.Item>
                 <Form.Item name="parentRunIds" label="Исходное ТС для реэкспорта">
                   <Select mode="multiple" allowClear showSearch optionFilterProp="label" options={runOptions} />

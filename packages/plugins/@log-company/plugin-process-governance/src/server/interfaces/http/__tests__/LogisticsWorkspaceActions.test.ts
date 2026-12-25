@@ -286,6 +286,29 @@ describe('logistics workspace authorization and live search', () => {
     expect(permitted.every((row) => !Object.prototype.hasOwnProperty.call(row, 'shipment_created_at'))).toBe(true);
   });
 
+  it('only offers shipment edits allowed on both the workspace row and the source card', async () => {
+    const ctx = context(
+      { workspaceGroupByRun: true },
+      {
+        'logistics_work_items:update': { params: { filter: { run_id: 10 }, blacklist: ['status'] } },
+        'shipments:update': {
+          params: { filter: { status: 'queue' }, whitelist: ['status', 'entered_in_1c', 'sent_to_client'] },
+        },
+        'shipments:list': { params: { except: ['sent_to_client'] } },
+      },
+    );
+    await authorize(ctx, () => groupedList(ctx, async () => undefined));
+    expect(ctx.body).toMatchObject({
+      workspace: { editableShipmentFields: ['entered_in_1c'], editableShipmentRows: ['10:100'] },
+    });
+  });
+
+  it.each(['shipments:update', 'logistics_work_items:update'])('hides quick edit without %s', async (action) => {
+    const ctx = context({ workspaceGroupByRun: true }, { [action]: null });
+    await authorize(ctx, () => groupedList(ctx, async () => undefined));
+    expect(ctx.body).toMatchObject({ workspace: { editableShipmentFields: [] } });
+  });
+
   async function edit(params: Record<string, unknown>, permissions?: Record<string, Permission | null>) {
     const ctx = context(params, permissions);
     ctx.state.currentUser = { id: 1 };

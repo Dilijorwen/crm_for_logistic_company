@@ -264,6 +264,11 @@ describe('LogisticsService', () => {
     expect(resources.get('users')?.list).toHaveBeenCalledWith(
       expect.objectContaining({ sort: ['nickname', 'id'], fields: ['id', 'nickname', 'username'] }),
     );
+    for (const titles of [['Менеджер', 'Декларант'], ['Декларант']]) {
+      expect(resources.get('users')?.list).toHaveBeenCalledWith(
+        expect.objectContaining({ filter: { 'roles.title': { $in: titles } } }),
+      );
+    }
   });
 
   it('loads the companies linked to each contract', async () => {

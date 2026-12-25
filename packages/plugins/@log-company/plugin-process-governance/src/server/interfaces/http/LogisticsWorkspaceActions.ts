@@ -303,7 +303,28 @@ export class LogisticsWorkspaceActions {
       context.throw(400, 'Неверный идентификатор ТС процесса.');
       return;
     }
-    context.body = await this.readModel.findPage({
+    const workspaceUpdate = context.can?.({ resource: LOGISTICS_COLLECTIONS.workItems, action: 'update' });
+    const shipmentUpdate = context.can?.({ resource: LOGISTICS_COLLECTIONS.shipments, action: 'update' });
+    const editableShipmentFields = LOGISTICS_WORKSPACE_FIELD_SOURCES.filter(
+      (field) =>
+        field.resource === LOGISTICS_COLLECTIONS.shipments &&
+        field.edit &&
+        context.workspaceReadableFields?.has(field.name) &&
+        workspaceUpdate &&
+        permitsWorkspaceField(workspaceUpdate, field.name, 'update') &&
+        shipmentUpdate &&
+        permitsWorkspaceField(shipmentUpdate, field.sourceField, 'update'),
+    ).map((field) => field.name);
+    const editFilters: Filter[] = [];
+    if (editableShipmentFields.length) {
+      const db = context.db || this.plugin.db;
+      const workspaceFilter = await workspaceScope(db, context, workspaceUpdate);
+      const shipmentFilter = await workspaceScope(db, context, shipmentUpdate);
+      if (workspaceFilter) editFilters.push(workspaceFilter);
+      if (shipmentFilter) editFilters.push({ shipment: shipmentFilter });
+    }
+    const result = await this.readModel.findPage({
+      shipmentEditScope: editFilters.length ? { $and: editFilters } : undefined,
       processRunId: typeof anchor === 'string' ? anchor : undefined,
       readReexport: context.canReadReexport,
       filter: objectFilter(params.filter) || {},
@@ -315,6 +336,8 @@ export class LogisticsWorkspaceActions {
       tripOrder,
       tripFilter,
     });
+    result.workspace.editableShipmentFields = editableShipmentFields;
+    context.body = result;
     context.paginate = true;
     await next();
   };

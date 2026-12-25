@@ -130,4 +130,5 @@ export interface LogisticsReferenceData {
   customsWarehouses: ReferenceRecord[];
   departureCities: ReferenceRecord[];
   users: ReferenceRecord[];
+  declarants: ReferenceRecord[];
 }

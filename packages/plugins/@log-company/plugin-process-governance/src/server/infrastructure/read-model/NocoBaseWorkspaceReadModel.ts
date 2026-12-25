@@ -122,6 +122,14 @@ export class NocoBaseWorkspaceReadModel implements WorkspaceReadModel {
       const rightRun = String(right.id).split(':')[0];
       return (order.get(leftRun) || 0) - (order.get(rightRun) || 0);
     });
+    if (query.shipmentEditScope && output.rows.length) {
+      const editable = await this.groupRows(repository, {
+        filter: { $and: [query.shipmentEditScope, { id: { $in: output.rows.map((row) => row.id) } }] },
+        fields: ['id'],
+        transaction,
+      });
+      output.workspace.editableShipmentRows = editable.map((row) => String(json(row).id));
+    }
     const fields = ['run_id', 'shipment_id', ...LINK_FIELDS.filter((field) => query.fields.includes(field))];
     const scopeRunIds = groups.flatMap((group) => group.runIds);
     const links = await this.groupRows(repository, {

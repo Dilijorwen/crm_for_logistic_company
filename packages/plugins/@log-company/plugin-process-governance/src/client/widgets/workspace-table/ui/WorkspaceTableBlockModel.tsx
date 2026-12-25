@@ -54,7 +54,7 @@ const WorkspaceGroupedTable = observer(
           host={table}
           shipmentIds={rows.flatMap((row) => workspaceRecordIds(row.id)?.shipmentId ?? [])}
         >
-          <div className={scope}>
+          <div className={`lc-registry-content ${scope}`}>
             <style>{`
         .${scope} .lc-workspace-list th.ant-table-selection-column{padding-inline:0!important;}
         .${scope} .lc-workspace-list td.lc-workspace-trip.ant-table-cell-fix-left{left:0!important;}

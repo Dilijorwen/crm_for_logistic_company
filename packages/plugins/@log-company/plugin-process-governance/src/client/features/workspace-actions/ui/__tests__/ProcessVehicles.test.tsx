@@ -9,11 +9,28 @@
 
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { FlowEngine, FlowModel } from '@nocobase/flow-engine';
+import { FlowEngine, FlowModel, FlowViewContextProvider } from '@nocobase/flow-engine';
 import { it, expect, vi } from 'vitest';
 import { Form } from 'antd';
 import { VehicleDocuments } from '../../../../shared/ui';
-import { ProcessEditor, ProcessForm, LogisticsWorkspaceVehicleSectionModel } from '../ProcessVehicles';
+import { ProcessEditor, ProcessForm, ProcessLayout, LogisticsWorkspaceVehicleSectionModel } from '../ProcessVehicles';
+
+it.each([
+  { mobile: false, inset: '28px' },
+  { mobile: true, inset: '8px' },
+])('выравнивает шапку по сетке блоков процесса при isMobileLayout=$mobile', ({ mobile, inset }) => {
+  const { context } = new FlowEngine();
+  context.defineProperty('themeToken', { value: { marginBlock: 28 } });
+  context.defineProperty('isMobileLayout', { value: mobile });
+  render(
+    <FlowViewContextProvider context={context}>
+      <ProcessLayout title="Новый процесс" onBack={vi.fn()} />
+    </FlowViewContextProvider>,
+  );
+  const header = screen.getByRole('navigation', { name: 'Навигация по процессу' });
+  expect(header.style.paddingInline).toBe(inset);
+  expect(header).toContainElement(screen.getByRole('button', { name: 'К списку процессов' }));
+});
 
 function setup(options: { load?: (uid: string) => Promise<void>; allowCreate?: boolean } = {}) {
   const engine = new FlowEngine();

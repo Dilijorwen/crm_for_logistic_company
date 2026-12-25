@@ -56,6 +56,7 @@ function setup(record: typeof stored | null, initialTab: 'run' | 'shipments' = '
             ...stored.managers,
             ...stored.declarants,
           ],
+          declarants: [...(stored.declarant ? [stored.declarant] : []), ...stored.declarants],
           departureCities: [{ id: '4', label: 'Чита' }],
         }}
         service={service}
@@ -95,6 +96,15 @@ function submitNewRun() {
 describe('RunModal', () => {
   afterEach(cleanup);
 
+  it('displays an existing assignment that is no longer eligible without offering it as an option', async () => {
+    setup({ ...stored, manager: { id: '98', label: 'Бывший сотрудник' } });
+    await screen.findByText('Бывший сотрудник');
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Менеджер' }));
+    const dropdown = () => document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+    await waitFor(() => expect(dropdown()).toHaveTextContent('Основной менеджер'));
+    expect(dropdown()).not.toHaveTextContent('Бывший сотрудник');
+  });
+
   it.each([
     ['Менеджер', 'Основной менеджер', 'Дополнительный менеджер'],
     ['Декларант', 'Основной декларант', 'Дополнительный декларант'],
@@ -105,10 +115,14 @@ describe('RunModal', () => {
     fireEvent.mouseDown(additional);
     await waitFor(() => expect(dropdown()).toHaveTextContent(role));
     expect(dropdown()).not.toHaveTextContent(current);
+    if (role === 'Декларант') expect(dropdown()).not.toHaveTextContent('Основной менеджер');
+    else expect(dropdown()).toHaveTextContent('Основной декларант');
     fireEvent.keyDown(additional, { key: 'Escape', code: 'Escape', keyCode: 27 });
     fireEvent.mouseDown(screen.getByRole('combobox', { name: role }));
     await waitFor(() => expect(dropdown()).toHaveTextContent(current));
     expect(dropdown()).not.toHaveTextContent(role);
+    if (role === 'Декларант') expect(dropdown()).not.toHaveTextContent('Основной менеджер');
+    else expect(dropdown()).toHaveTextContent('Основной декларант');
   });
 
   it.each([false, true])('preserves all run fields when saving directly from Shipments (reopen=%s)', async (reopen) => {

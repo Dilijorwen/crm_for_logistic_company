@@ -12,8 +12,7 @@ import { Alert, Button, Skeleton, Space } from 'antd';
 import React, { useEffect, useMemo } from 'react';
 import { WORKSPACE_CREATE_RUN_VIEW_UID, WORKSPACE_RUN_VIEW_UID } from '../../../../shared/workspace';
 import { workspaceAnchors } from '../../../shared/lib';
-import { ProcessEditor } from './ProcessVehicles';
-import { WorkspaceEditorHeader } from '../../../shared/ui';
+import { ProcessEditor, ProcessLayout } from './ProcessVehicles';
 import { useWorkspaceViewModel } from '../model/useWorkspaceViewModel';
 
 const retiredRunTabs = ['lcwsshiptab', 'lcwsruntreetab'];
@@ -85,17 +84,10 @@ export function WorkspaceFlowPage({
         {page}
       </ProcessEditor>
     );
+  if (!isRun && parentId !== WORKSPACE_CREATE_RUN_VIEW_UID) return page;
   return (
-    <>
-      {(isRun || parentId === WORKSPACE_CREATE_RUN_VIEW_UID) && (
-        <WorkspaceEditorHeader
-          label="Навигация по процессу"
-          backLabel="К списку процессов"
-          onBack={onBack}
-          title={isRun ? <Skeleton.Input active /> : 'Новый процесс'}
-        />
-      )}
+    <ProcessLayout onBack={onBack} title={isRun ? <Skeleton.Input active /> : 'Новый процесс'}>
       {page}
-    </>
+    </ProcessLayout>
   );
 }

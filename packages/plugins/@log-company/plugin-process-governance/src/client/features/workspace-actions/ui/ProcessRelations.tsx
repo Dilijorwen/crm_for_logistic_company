@@ -80,7 +80,7 @@ function ProcessContent({
       {cargo?.creation}
       <div
         hidden={Boolean(cargo?.activeOrderId)}
-        className={enabled ? 'lc-process-forms' : undefined}
+        className={enabled ? 'lc-editor-surface lc-process-forms' : undefined}
         style={
           {
             '--lc-panel': token.colorBgContainer,
@@ -239,12 +239,11 @@ function RelationsPanel({ graph, navigation, active, saving }: PanelProps) {
   return (
     <section
       aria-label="Связи процесса"
-      className="lc-process-relations"
+      className="lc-editor-surface lc-process-relations"
       style={{
         marginBottom: token.margin,
         overflow: 'auto',
         maxHeight: 'min(45vh,440px)',
-        padding: token.paddingSM,
         borderRadius: token.borderRadiusLG,
         border: '1px solid ' + token.colorBorderSecondary,
         background: token.colorBgContainer,

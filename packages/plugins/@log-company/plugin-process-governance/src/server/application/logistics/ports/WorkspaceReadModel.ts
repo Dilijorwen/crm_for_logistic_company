@@ -13,6 +13,7 @@ export interface WorkspacePageQuery {
   /** User conditions use the visible card number. Access scopes always retain the original fields. */
   filter: Record<string, unknown>;
   scopeFilter: Record<string, unknown>;
+  shipmentEditScope?: Record<string, unknown>;
   fields: string[];
   sort: string[];
   page: number;

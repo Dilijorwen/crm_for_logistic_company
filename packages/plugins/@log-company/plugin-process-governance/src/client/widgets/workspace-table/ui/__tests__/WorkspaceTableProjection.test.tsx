@@ -61,6 +61,8 @@ describe('native table row projection', () => {
     const table = requireModel(new FlowEngine().createModel({ use: TableBlockModel }), TableBlockModel);
     const rows = [{ id: '10:100' }, { id: '10:101' }, { id: '11:100' }, { id: '12:0' }];
     const meta = {
+      editableShipmentFields: ['status', 'invoice_number'],
+      editableShipmentRows: ['10:100'],
       shipmentCount: 2,
       vehicleCount: 3,
       tripCount: 1,
@@ -129,8 +131,10 @@ describe('native table row projection', () => {
       'data-lc-card': '100',
       tabIndex: 0,
     });
-    expect(columns?.[1].onCell?.(rows[0], 1)).toEqual({ title: 'native cell', editable: false });
+    expect(columns?.[1].onCell?.(rows[0], 1)).toEqual({ title: 'native cell', editable: true });
+    expect(columns?.[1].onCell?.(rows[2], 2)).toMatchObject({ editable: false });
     expect(columns?.[2].onCell?.(rows[0], 1)).toMatchObject({ editable: false });
+    expect(columns?.[0].onCell?.(rows[3], 3)).not.toHaveProperty('editable');
     expect(columns?.[0].onCell?.(rows[3], 3)).toMatchObject({ colSpan: 3 });
     expect(columns?.[1].onCell?.(rows[3], 3)).toMatchObject({ colSpan: 0 });
     const first = columns?.[0];
