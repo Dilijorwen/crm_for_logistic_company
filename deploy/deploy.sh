@@ -199,7 +199,7 @@ build_runtime_image() {
 }
 
 deploy_plugins() {
-  local plugin version archive_on_host archive_in_app state
+  local plugin version archive_on_host archive_in_app state pending
   local new_plugins=() new_archives=() updated_archives=()
 
   for plugin in "$@"; do
@@ -228,7 +228,13 @@ deploy_plugins() {
     "${compose[@]}" exec -T app yarn nocobase pm update "${updated_archives[@]}"
     wait_for_app
   fi
-  verify_plugins "$@"
+  pending="$(pending_plugin_upgrades "$@")"
+  if [[ -n "${pending}" ]]; then
+    echo "Применяем миграции установленных плагинов: ${pending}"
+    "${compose[@]}" exec -T app yarn nocobase upgrade --skip-code-update
+    wait_for_app
+    verify_plugins "$@"
+  fi
 }
 
 plugin_version() {
@@ -251,16 +257,24 @@ FROM "applicationPlugins" WHERE "packageName" = :'plugin';
 SQL
 }
 
-verify_plugins() {
+pending_plugin_upgrades() {
   local plugin expected actual state
   for plugin in "$@"; do
-    expected="$(plugin_version "${plugin}" packages)"
-    actual="$(plugin_version "${plugin}" storage)"
+    expected="$(plugin_version "${plugin}" packages)" || return 1
+    actual="$(plugin_version "${plugin}" storage)" || return 1
     [[ "${actual}" == "${expected}" ]] || fail "${plugin} на диске имеет версию ${actual}, ожидается ${expected}."
-    state="$(plugin_state "${plugin}")"
-    [[ "${state}" == "active:${expected}" ]] ||
-      fail "Плагин ${plugin} версии ${expected} не зарегистрирован, не установлен или не включён в БД."
+    state="$(plugin_state "${plugin}")" || return 1
+    [[ "${state}" == active:* ]] || fail "Плагин ${plugin} не зарегистрирован, не установлен или не включён в БД."
+    if [[ "${state}" != "active:${expected}" ]]; then
+      printf '%s (%s → %s)\n' "${plugin}" "${state#active:}" "${expected}"
+    fi
   done
+}
+
+verify_plugins() {
+  local pending
+  pending="$(pending_plugin_upgrades "$@")"
+  [[ -z "${pending}" ]] || fail "После обновления версии в БД не совпадают с установленными: ${pending}"
 }
 
 verify_builtin_plugins() {

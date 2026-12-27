@@ -61,6 +61,12 @@ describe('plugin deployment', () => {
           cat registry
           return
         fi
+        if [[ "$6" == upgrade ]]; then
+          echo "$6 $7"
+          [[ "$FAULT" != upgrade-error ]] || return 8
+          if [[ "$FAULT" == pending ]]; then echo active:2.1.0 > registry; fi
+          return 0
+        fi
         echo "$7"
         case "$7" in
           add|update)
@@ -68,7 +74,7 @@ describe('plugin deployment', () => {
               cp "packages/plugins/$PLUGIN/package.json" "storage/plugins/$PLUGIN/package.json"
             fi ;;
         esac
-        if [[ "$7" = enable || "$7" = update ]] && [[ "$FAULT" != silent ]]; then
+        if [[ "$7" = enable || "$7" = update ]] && [[ "$FAULT" != silent && "$FAULT" != pending && "$FAULT" != upgrade-error ]]; then
           echo active:2.1.0 > registry
         fi
       }
@@ -109,6 +115,21 @@ describe('plugin deployment', () => {
     expect(script.slice(restart)).toMatch(/wait_for_app\s+verify_plugins "\$\{plugins\[@\]\}"/);
   });
 
+  it('applies pending migrations once when the archive changed but the registry still has the old version', () => {
+    const result = run('active:2.0.0', 'pending');
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim().split('\n')).toEqual([
+      'update',
+      expect.stringContaining('@log-company/plugin-test (2.0.0 → 2.1.0)'),
+      'upgrade --skip-code-update',
+    ]);
+  });
+
+  it('propagates migration failure without claiming that the new package is ready', () => {
+    const result = run('active:2.0.0', 'upgrade-error');
+    expect(result.status).toBe(8);
+  });
+
   it.each([
     ['', 'silent'],
     ['active:2.0.0', 'silent'],
@@ -119,6 +140,7 @@ describe('plugin deployment', () => {
     expect(result.status).not.toBe(0);
     if (fault === 'db') expect(result.stdout).toBe('');
     else expect(result.stderr).toContain('@log-company/plugin-test');
+    if (fault === 'disk' || !state) expect(result.stdout).not.toContain('upgrade');
   });
 });
 
