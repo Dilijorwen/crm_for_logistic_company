@@ -59,6 +59,17 @@ export interface PendingAttachment {
   id?: AttachmentRecord['id'];
 }
 
+function attachmentInUse(error: unknown): boolean {
+  const response = asRecord(asRecord(error).response);
+  const { errors } = asRecord(response.data);
+  return (
+    response.status === 409 &&
+    Array.isArray(errors) &&
+    errors.length === 1 &&
+    asRecord(errors[0]).code === 'ATTACHMENT_IN_USE'
+  );
+}
+
 export function useDiscussionThread(
   processKey: ProcessResourceKey | undefined,
   workspaceEntity: 'run' | 'shipment' | undefined,
@@ -136,11 +147,18 @@ export function useDiscussionThread(
           url: 'processDiscussionAttachments:discard',
           method: 'post',
           data: { attachmentId: item.id },
+          skipNotify: true,
         });
       } catch (error) {
-        changeFile(item.file, { status: 'done' });
-        message.warning(getErrorText(error, 'Не удалось удалить файл из хранилища. Повторите попытку.'));
-        return;
+        if (!attachmentInUse(error)) {
+          changeFile(item.file, { status: 'done' });
+          message.warning(getErrorText(error, 'Не удалось удалить файл из хранилища. Повторите попытку.'));
+          return;
+        }
+        if (processKeyRef.current === processKey) {
+          setSendError(undefined);
+          message.info('Файл убран из черновика. В исходной записи он сохранён.');
+        }
       }
     }
     setFiles((current) => current.filter((entry) => entry.file !== item.file));

@@ -510,6 +510,55 @@ describe('Упоминания процесса', () => {
     expect(screen.queryByText('Не удалось отправить')).toBeNull();
   });
 
+  it('убирает опубликованное вложение только из черновика после явного действия и повторяет отправку без файла', async () => {
+    const create = workspace();
+    const conflict = {
+      response: { status: 409, data: { errors: [{ code: 'ATTACHMENT_IN_USE', message: 'Файл уже прикреплён' }] } },
+    };
+    const discard = vi
+      .fn()
+      .mockRejectedValueOnce({ response: { status: 409, data: { errors: [{ code: 'OTHER' }] } } })
+      .mockRejectedValueOnce({ response: { status: 403, data: conflict.response.data } })
+      .mockRejectedValueOnce(conflict);
+    state.api.request.mockImplementation(async ({ url, data }) => {
+      if (url.startsWith('attachments:create')) return { data: { data: { id: '77' } } };
+      if (url === 'processDiscussionAttachments:discard') return discard(data);
+      return { data: { data: [] } };
+    });
+    create.mockRejectedValueOnce(new Error('Потерян ответ')).mockRejectedValueOnce(conflict);
+    const { container } = render(<ProcessDiscussionBlock workspace={{ entity: 'run', id: '11' }} />);
+    const input = container.querySelector<HTMLInputElement>('input[type=file]');
+    if (!input) throw new Error('Нет поля выбора файла');
+    const text = screen.getByRole('textbox');
+    const button = screen.getByRole('button', { name: 'Отправить' });
+    fireEvent.change(text, { target: { value: 'Сверено' } });
+    fireEvent.change(input, { target: { files: [new File(['abc'], 'Акт.pdf')] } });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await screen.findByText('Потерян ответ');
+    fireEvent.change(text, { target: { value: 'Сверено с бухгалтерией' } });
+    fireEvent.click(button);
+    await screen.findByText('Файл уже прикреплён');
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[0][0].values.requestId).not.toBe(create.mock.calls[1][0].values.requestId);
+    expect(create.mock.calls[1][0].values.attachmentIds).toEqual(['77']);
+    const remove = () => screen.getByRole('button', { name: 'Убрать файл Акт.pdf' });
+    for (const count of [1, 2]) {
+      fireEvent.click(remove());
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(discard).toHaveBeenCalledTimes(count);
+      expect(remove()).toBeEnabled();
+    }
+    fireEvent.click(remove());
+    await waitFor(() => expect(screen.queryByText('Акт.pdf')).toBeNull());
+    expect(discard).toHaveBeenLastCalledWith({ attachmentId: '77' });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(text).toHaveValue('Сверено с бухгалтерией');
+    fireEvent.click(button);
+    await waitFor(() => expect(text).toHaveValue(''));
+    expect(create.mock.calls[2][0].values).toMatchObject({ text: 'Сверено с бухгалтерией', attachmentIds: [] });
+  });
+
   it('смена вложений после ошибки обновляет ключ сообщения с упоминанием', async () => {
     const create = workspace();
     state.api.request.mockImplementation(async ({ url }) => {

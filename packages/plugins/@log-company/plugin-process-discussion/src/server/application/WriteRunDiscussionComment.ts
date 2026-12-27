@@ -30,6 +30,7 @@ interface RunDiscussionCommentRepository {
 }
 
 export class RunDiscussionAttachmentDenied extends Error {}
+export class RunDiscussionAttachmentInUse extends RunDiscussionAttachmentDenied {}
 
 export class WriteRunDiscussionComment {
   constructor(
@@ -54,13 +55,10 @@ export class WriteRunDiscussionComment {
       if (copy) input = { ...input, attachmentIds: await copy() };
       for (const id of [...input.attachmentIds].sort()) {
         const attachment = await this.attachments.findById(id, transaction);
-        if (
-          attachment?.createdById !== input.actorId ||
-          attachment.purpose !== PROCESS_DISCUSSION_ATTACHMENT_PURPOSE ||
-          (await this.attachments.isReferenced(id, transaction))
-        ) {
+        if (attachment?.createdById !== input.actorId || attachment.purpose !== PROCESS_DISCUSSION_ATTACHMENT_PURPOSE) {
           throw new RunDiscussionAttachmentDenied();
         }
+        if (await this.attachments.isReferenced(id, transaction)) throw new RunDiscussionAttachmentInUse();
       }
       await this.comments.create(input, transaction);
       if (submission && delivery) {

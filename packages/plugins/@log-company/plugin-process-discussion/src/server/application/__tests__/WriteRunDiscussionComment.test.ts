@@ -8,7 +8,11 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { RunDiscussionAttachmentDenied, WriteRunDiscussionComment } from '../WriteRunDiscussionComment';
+import {
+  RunDiscussionAttachmentDenied,
+  RunDiscussionAttachmentInUse,
+  WriteRunDiscussionComment,
+} from '../WriteRunDiscussionComment';
 import { PROCESS_DISCUSSION_ATTACHMENT_PURPOSE } from '../../../shared/processDiscussionAttachments';
 
 function fixture(owner = '7', referenced = false) {
@@ -24,7 +28,7 @@ function fixture(owner = '7', referenced = false) {
   };
   const write = new WriteRunDiscussionComment(attachments, comments);
   const input = { runId: '10', actorId: '7', text: 'В пути', attachmentIds: ['3'] };
-  return { write, comments, transaction, input };
+  return { write, comments, transaction, input, attachments };
 }
 
 describe('Запись сообщения машины', () => {
@@ -41,5 +45,15 @@ describe('Запись сообщения машины', () => {
     const { write, input, comments } = fixture(owner, referenced);
     await expect(write.execute(input)).rejects.toBeInstanceOf(RunDiscussionAttachmentDenied);
     expect(comments.create).not.toHaveBeenCalled();
+  });
+
+  it('сообщает о привязанном файле только его владельцу', async () => {
+    const own = fixture('7', true);
+    await expect(own.write.execute(own.input)).rejects.toBeInstanceOf(RunDiscussionAttachmentInUse);
+    const foreign = fixture('2', true);
+    await expect(foreign.write.execute(foreign.input)).rejects.toBeInstanceOf(RunDiscussionAttachmentDenied);
+    expect(foreign.attachments.isReferenced).not.toHaveBeenCalled();
+    expect(own.attachments.deleteById).not.toHaveBeenCalled();
+    expect(own.comments.create).not.toHaveBeenCalled();
   });
 });

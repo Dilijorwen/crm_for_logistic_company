@@ -89,7 +89,7 @@ export class DiscussionAttachmentsController {
       await work();
     } catch (error) {
       if (error instanceof DiscussionAttachmentError) {
-        context.throw(this.statusFor(error.code), this.errorMessage(error.code));
+        context.throw(this.statusFor(error.code), this.errorMessage(error.code), { code: error.code });
       }
       this.logger.error('Failed to discard a pending discussion attachment', error, {
         resource: String(context.action?.resourceName || ''),

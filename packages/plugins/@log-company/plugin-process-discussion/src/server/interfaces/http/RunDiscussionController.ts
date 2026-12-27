@@ -18,7 +18,11 @@ import {
 import type { DiscussionMentionDelivery } from '../../infrastructure/nocobase/DiscussionMentionDelivery';
 import { canRead } from '../../infrastructure/nocobase/DiscussionAccess';
 import type { Plugin } from '@nocobase/server';
-import { RunDiscussionAttachmentDenied, WriteRunDiscussionComment } from '../../application/WriteRunDiscussionComment';
+import {
+  RunDiscussionAttachmentDenied,
+  RunDiscussionAttachmentInUse,
+  WriteRunDiscussionComment,
+} from '../../application/WriteRunDiscussionComment';
 import {
   RUN_COMMENTS_COLLECTION,
   RUN_COMMENT_REQUESTS,
@@ -214,6 +218,10 @@ export class RunDiscussionController {
       if (error instanceof MentionConflict) return ctx.throw(409, 'Этот запрос уже использован. Обновите обсуждение.');
       if (error instanceof NotificationUnavailable)
         return ctx.throw(503, 'Уведомления временно недоступны. Повторите отправку.');
+      if (error instanceof RunDiscussionAttachmentInUse)
+        return ctx.throw(409, 'Файл уже прикреплён к записи. Уберите его из черновика перед отправкой.', {
+          code: 'ATTACHMENT_IN_USE',
+        });
       if (!(error instanceof RunDiscussionAttachmentDenied)) throw error;
       ctx.throw(403, 'Выберите доступное вложение и повторите отправку.');
       return;

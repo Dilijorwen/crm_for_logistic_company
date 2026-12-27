@@ -10,7 +10,10 @@
 import type { Next } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { WriteRunDiscussionComment } from '../../../application/WriteRunDiscussionComment';
+import {
+  RunDiscussionAttachmentInUse,
+  type WriteRunDiscussionComment,
+} from '../../../application/WriteRunDiscussionComment';
 import type {
   NocoBaseRunDiscussion,
   RunDiscussionContext,
@@ -52,8 +55,8 @@ function setup(params: Partial<Record<'fields' | 'whitelist' | 'blacklist', stri
       {
         action: { params: { values: { runId: '4', text, attachmentIds, ...extra } } },
         state: { currentUser: { id: '1' } },
-        throw(status: number) {
-          throw Object.assign(new Error(), { status });
+        throw(status: number, message: string, details?: { code: string }) {
+          throw Object.assign(new Error(message), { status, ...details });
         },
       } as unknown as RunDiscussionContext,
       vi.fn(async () => undefined),
@@ -62,6 +65,12 @@ function setup(params: Partial<Record<'fields' | 'whitelist' | 'blacklist', stri
 }
 
 describe('RunDiscussionController', () => {
+  it('объясняет отказ изменённой отправки со старым вложением', async () => {
+    const { submit, write } = setup({});
+    write.execute.mockRejectedValueOnce(new RunDiscussionAttachmentInUse());
+    await expect(submit('После правки', ['7'])).rejects.toMatchObject({ status: 409, code: 'ATTACHMENT_IN_USE' });
+  });
+
   it('закрывает прямые и вложенные запросы к служебным ключам повторов', async () => {
     const { middleware } = setup({});
     const next = vi.fn(async () => undefined);
