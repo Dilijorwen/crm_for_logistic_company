@@ -24,6 +24,8 @@ services:
         condition: service_healthy
     environment:
       APP_ENV: production
+      # docker compose exec must use the same gateway and PM2 sockets as the entrypoint.
+      NOCOBASE_RUNNING_IN_DOCKER: 'true'
       APP_KEY: ${APP_KEY:?Set APP_KEY in .env.production}
       APP_SERVER_BASE_URL: ${APP_PUBLIC_URL:?Set APP_PUBLIC_URL in .env.production}
       DB_DIALECT: postgres
