@@ -22,9 +22,10 @@ BUCKETS = {
     "CHAT_MINIO_BUCKET": "log-company-chats",
 }
 INTEGRATIONS = ("FSA_USERNAME", "FSA_PASSWORD", "FSA_BASE_URL", "EAEU_BASE_URL", "SWIS_BASE_URL")
+STORAGE_PREFIXES = ("FILE_STORAGE", "PROCESS_DOCUMENTS_MINIO", "CHAT_MINIO")
 STORAGE_SETTINGS = tuple(
     f"{prefix}_{suffix}"
-    for prefix in ("FILE_STORAGE", "PROCESS_DOCUMENTS_MINIO", "CHAT_MINIO")
+    for prefix in STORAGE_PREFIXES
     for suffix in ("REGION", "ACCESS_KEY", "SECRET_KEY")
 )
 REQUIRED_SETTINGS = {"APP_KEY", "DB_DATABASE", "DB_USER", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD", "TZ", *BUCKETS}
@@ -257,14 +258,23 @@ def verify_config(runtime_file):
         raise ValueError("Режим SMB в Compose отличается от исходного.")
     storage = services["minio"]["environment"]
     check_minio_credentials(storage, app)
-    keys = [*BUCKETS, *(key for key in STORAGE_SETTINGS if key in runtime)]
+    root_keys = set()
+    source_user, source_password = runtime["MINIO_ROOT_USER"], runtime["MINIO_ROOT_PASSWORD"]
+    for prefix in STORAGE_PREFIXES:
+        access, secret = f"{prefix}_ACCESS_KEY", f"{prefix}_SECRET_KEY"
+        if access not in runtime and secret not in runtime:
+            continue
+        if runtime.get(access, source_user) == source_user and runtime.get(secret, source_password) == source_password:
+            root_keys.update((access, secret))
+    keys = [*BUCKETS, *(key for key in STORAGE_SETTINGS if key in runtime or key in root_keys)]
     if strong_key(runtime["APP_KEY"]):
         keys.append("APP_KEY")
     for key in keys:
-        expected = runtime[key]
-        if key in STORAGE_CREDENTIALS and local_minio_default(expected):
-            expected = storage[STORAGE_CREDENTIALS[key]]
-        if app.get(key) != expected:
+        if key in root_keys or (key in STORAGE_CREDENTIALS and local_minio_default(runtime[key])):
+            if app.get(key) != storage[STORAGE_CREDENTIALS[key]]:
+                raise ValueError(f"{key} на VM должен соответствовать действующим ключам MinIO.")
+            continue
+        if app.get(key) != runtime[key]:
             raise ValueError(f"{key} на VM должен совпадать с исходным значением.")
 
 

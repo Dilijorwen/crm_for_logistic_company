@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import re
+import secrets
 import subprocess
 import sys
 import tarfile
@@ -104,6 +105,60 @@ class TransferTest(unittest.TestCase):
             verify({**app, "CHAT_MINIO_ACCESS_KEY": "changed"}, root)
         with self.assertRaisesRegex(ValueError, "FILE_STORAGE_SECRET_KEY"):
             verify({**app, "FILE_STORAGE_SECRET_KEY": "different"}, root)
+
+    def test_custom_minio_root_rotation_follows_the_pair_without_changing_service_keys(self):
+        self.capture("false")
+        user, old, new, service = (secrets.token_hex(16) for _ in range(4))
+        runtime = {
+            **json.loads(self.runtime.read_text()),
+            "MINIO_ROOT_USER": user, "MINIO_ROOT_PASSWORD": old,
+            "FILE_STORAGE_ACCESS_KEY": user, "FILE_STORAGE_SECRET_KEY": old,
+            "PROCESS_DOCUMENTS_MINIO_ACCESS_KEY": user, "PROCESS_DOCUMENTS_MINIO_SECRET_KEY": old,
+            "CHAT_MINIO_ACCESS_KEY": service, "CHAT_MINIO_SECRET_KEY": old,
+        }
+        self.runtime.write_text(json.dumps(runtime))
+
+        def verify(app, root):
+            services = {"app": {"environment": app}, "minio": {"environment": root}}
+            with patch("sys.stdin", io.StringIO(json.dumps({"services": services}))):
+                transfer.verify_config(self.runtime)
+
+        verify(runtime, runtime)
+        with self.assertRaisesRegex(ValueError, "FILE_STORAGE_SECRET_KEY"):
+            verify(runtime, {"MINIO_ROOT_USER": user, "MINIO_ROOT_PASSWORD": new})
+        for login in (user, secrets.token_hex(16)):
+            root = {"MINIO_ROOT_USER": login, "MINIO_ROOT_PASSWORD": new}
+            target = {**runtime, "FILE_STORAGE_ACCESS_KEY": login, "FILE_STORAGE_SECRET_KEY": new,
+                      "PROCESS_DOCUMENTS_MINIO_ACCESS_KEY": login, "PROCESS_DOCUMENTS_MINIO_SECRET_KEY": new}
+            with self.subTest(same_login=login == user):
+                with self.assertRaisesRegex(ValueError, "FILE_STORAGE_SECRET_KEY") as failure:
+                    verify({**target, "FILE_STORAGE_SECRET_KEY": old}, root)
+                self.assertNotIn(old, str(failure.exception))
+                self.assertNotIn(new, str(failure.exception))
+                verify(target, root)
+                with self.assertRaisesRegex(ValueError, "PROCESS_DOCUMENTS_MINIO_SECRET_KEY"):
+                    verify({**target, "PROCESS_DOCUMENTS_MINIO_SECRET_KEY": old}, root)
+                with self.assertRaisesRegex(ValueError, "CHAT_MINIO_SECRET_KEY"):
+                    verify({**target, "CHAT_MINIO_SECRET_KEY": new}, root)
+
+    def test_a_partial_source_root_pair_still_checks_both_target_values(self):
+        self.capture("false")
+        runtime = json.loads(self.runtime.read_text())
+        root = {"MINIO_ROOT_USER": secrets.token_hex(16), "MINIO_ROOT_PASSWORD": secrets.token_hex(16)}
+        app = {**runtime, "FILE_STORAGE_ACCESS_KEY": root["MINIO_ROOT_USER"],
+               "FILE_STORAGE_SECRET_KEY": root["MINIO_ROOT_PASSWORD"]}
+        for present, missing in (("FILE_STORAGE_ACCESS_KEY", "FILE_STORAGE_SECRET_KEY"),
+                                 ("FILE_STORAGE_SECRET_KEY", "FILE_STORAGE_ACCESS_KEY")):
+            with self.subTest(present=present):
+                self.runtime.write_text(json.dumps({**runtime, present: runtime[transfer.STORAGE_CREDENTIALS[present]]}))
+                target = {**app, missing: runtime[transfer.STORAGE_CREDENTIALS[missing]]}
+                services = {"app": {"environment": target}, "minio": {"environment": root}}
+                with patch("sys.stdin", io.StringIO(json.dumps({"services": services}))):
+                    with self.assertRaisesRegex(ValueError, missing):
+                        transfer.verify_config(self.runtime)
+                services["app"]["environment"] = app
+                with patch("sys.stdin", io.StringIO(json.dumps({"services": services}))):
+                    transfer.verify_config(self.runtime)
 
     def test_smb_mode_is_preserved_and_checked(self):
         self.capture("true")
