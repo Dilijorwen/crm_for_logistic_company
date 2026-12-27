@@ -27,7 +27,7 @@ export class TelegramController {
   constructor(
     private readonly plugin: Plugin,
     private readonly links: TelegramLinks,
-    private readonly available: () => boolean,
+    private readonly botUsername: () => string | undefined,
   ) {}
 
   register(): void {
@@ -74,11 +74,11 @@ export class TelegramController {
     const userId = String(id);
     try {
       if (action === 'issue') {
-        ctx.body = await this.links.issue(userId, this.available());
+        ctx.body = await this.links.issue(userId, this.botUsername());
       } else {
         if (action === 'cancel') await this.links.cancel(userId);
         if (action === 'disconnect') await this.links.disconnect(userId);
-        ctx.body = await this.links.status(userId, this.available());
+        ctx.body = await this.links.status(userId, this.botUsername());
       }
     } catch (error) {
       if (error instanceof TelegramLinkError) {

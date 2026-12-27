@@ -8,7 +8,7 @@
  */
 
 import type { APIClient } from '@nocobase/client';
-import { BOT_USERNAME, type TelegramInvitation, type TelegramStatus } from '../../../../shared/telegram';
+import { isBotUsername, type TelegramInvitation, type TelegramStatus } from '../../../../shared/telegram';
 
 type Results = {
   status: TelegramStatus;
@@ -18,7 +18,11 @@ type Results = {
 };
 export type TelegramAction = keyof Results;
 
-export async function telegramRequest<T extends keyof Results>(api: APIClient, action: T): Promise<Results[T]> {
+export async function telegramRequest<T extends keyof Results>(
+  api: APIClient,
+  action: T,
+  botUsername?: string,
+): Promise<Results[T]> {
   const { data } = await api.request<Results[T] | { data: Results[T] }>({
     url: 'myTelegram:' + action,
     method: 'post',
@@ -27,16 +31,23 @@ export async function telegramRequest<T extends keyof Results>(api: APIClient, a
   });
   const result = 'data' in data ? data.data : data;
   if (action === 'issue') {
-    const prefix = `https://t.me/${BOT_USERNAME}?start=`;
+    const prefix = `https://t.me/${botUsername}?start=`;
     if (
+      !isBotUsername(botUsername) ||
       !('url' in result) ||
+      typeof result.url !== 'string' ||
       !result.url.startsWith(prefix) ||
       !/^[\w-]{43}$/.test(result.url.slice(prefix.length)) ||
       !Number.isFinite(result.expiresAt)
     ) {
       throw new Error('Некорректная ссылка Telegram');
     }
-  } else if (!('linked' in result) || typeof result.linked !== 'boolean' || typeof result.available !== 'boolean') {
+  } else if (
+    !('linked' in result) ||
+    typeof result.linked !== 'boolean' ||
+    typeof result.available !== 'boolean' ||
+    (result.available ? !isBotUsername(result.botUsername) : result.botUsername !== undefined)
+  ) {
     throw new Error('Некорректный статус Telegram');
   }
   return result;

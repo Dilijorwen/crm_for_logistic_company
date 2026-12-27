@@ -37,7 +37,7 @@ export default class PluginTelegramServer extends Plugin {
     );
     const bot = new TelegramBot(token, links, warn, new NocoBaseChatReplies(this.db, this.chatSender, files), files);
     this.bot = bot;
-    new TelegramController(this, links, () => bot.available).register();
+    new TelegramController(this, links, () => bot.username).register();
     this.app.on('afterStart', bot.start);
     this.app.on('beforeStop', bot.stop);
     if (token) {

@@ -10,7 +10,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AttachmentRef, ChatFileSource } from '../application/ForwardNotifications';
 import { TelegramApi, TelegramRequestError, InvalidMedia, record } from './TelegramApi';
-import { BOT_USERNAME } from '../../shared/telegram';
+import { isBotUsername } from '../../shared/telegram';
 import type { ChatReplies } from '../application/ChatReplies';
 import type { TelegramLinks } from '../application/TelegramLinks';
 import type { LinkResult } from '../domain/TelegramLink';
@@ -31,8 +31,7 @@ export class TelegramBot {
   private readonly api: TelegramApi;
   private controller?: AbortController;
   private running?: Promise<void>;
-  private ready = false;
-  private botId?: number;
+  private identity?: { username: string; id?: number };
 
   constructor(
     private readonly token: string,
@@ -45,7 +44,11 @@ export class TelegramBot {
   }
 
   get available(): boolean {
-    return this.ready;
+    return !!this.identity;
+  }
+
+  get username(): string | undefined {
+    return this.identity?.username;
   }
 
   async sendNotification(
@@ -53,7 +56,7 @@ export class TelegramBot {
     message: TelegramText,
     attachment?: AttachmentRef,
   ): Promise<DeliveryResult> {
-    if (!this.ready || !this.controller || this.controller.signal.aborted) return { status: 'retry' };
+    if (!this.available || !this.controller || this.controller.signal.aborted) return { status: 'retry' };
     if (!/^[1-9]\d{0,15}$/.test(telegramId)) return { status: 'rejected' };
     try {
       const file = attachment ? await this.files?.open(attachment, telegramId) : null;
@@ -91,8 +94,7 @@ export class TelegramBot {
     this.controller?.abort();
     await this.running;
     this.controller = undefined;
-    this.ready = false;
-    this.botId = undefined;
+    this.identity = undefined;
   };
 
   private async poll(signal: AbortSignal): Promise<void> {
@@ -100,14 +102,12 @@ export class TelegramBot {
     let retryMs = 1000;
     while (!signal.aborted) {
       try {
-        if (!this.ready) {
+        if (!this.identity) {
           const bot = record(await this.api.request('getMe', {}, signal));
-          if (bot.username !== BOT_USERNAME || bot.is_bot !== true) {
-            this.warn('Токен не принадлежит боту @' + BOT_USERNAME);
-            return;
+          if (bot.is_bot !== true || !isBotUsername(bot.username)) {
+            throw new Error('Некорректный ответ Telegram на getMe');
           }
-          this.botId = isMessageId(bot.id) ? bot.id : undefined;
-          this.ready = true;
+          this.identity = { username: bot.username, id: isMessageId(bot.id) ? bot.id : undefined };
         }
         const updates = await this.api.request(
           'getUpdates',
@@ -125,7 +125,7 @@ export class TelegramBot {
         retryMs = 1000;
       } catch {
         if (signal.aborted) return;
-        this.ready = false;
+        this.identity = undefined;
         // A transport error may contain the bot token in its URL. Never log the exception.
         this.warn('Не удалось получить или обработать команды Telegram. Повторяем подключение.');
         try {
@@ -184,8 +184,8 @@ export class TelegramBot {
     const original = record(message.reply_to_message);
     const author = record(original.from);
     if (
-      !this.botId ||
-      author.id !== this.botId ||
+      !this.identity?.id ||
+      author.id !== this.identity.id ||
       !author.is_bot ||
       !isMessageId(original.message_id) ||
       record(original.chat).id !== Number(telegramId) ||

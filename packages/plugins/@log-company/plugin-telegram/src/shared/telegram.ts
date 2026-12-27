@@ -7,12 +7,16 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-export const BOT_USERNAME = 'glg_crm_bot';
 export const LINK_MINUTES = 5;
+
+export function isBotUsername(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(value);
+}
 
 export interface TelegramStatus {
   linked: boolean;
   available: boolean;
+  botUsername?: string;
 }
 
 export interface TelegramInvitation {

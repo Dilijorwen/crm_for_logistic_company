@@ -15,7 +15,8 @@ import { type TelegramAction, telegramRequest } from '../api/telegram';
 export function useTelegram() {
   const api = useAPIClient();
   const [status, setStatus] = useState<TelegramStatus>();
-  const [invitation, setInvitation] = useState<TelegramInvitation>();
+  const [invitation, setInvitation] = useState<TelegramInvitation & { botUsername: string }>();
+  const botUsername = status?.botUsername;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const pending = useRef<{ action: TelegramAction }>();
@@ -29,12 +30,18 @@ export function useTelegram() {
       if (!silent) setLoading(true);
       try {
         if (action === 'issue') {
-          setInvitation(await telegramRequest(api, action));
+          if (!botUsername) throw new Error('Бот недоступен');
+          const link = await telegramRequest(api, action, botUsername);
+          setInvitation({ ...link, botUsername });
         } else {
           const current = await telegramRequest(api, action);
           if (pending.current !== request) return;
           setStatus(current);
-          if (current.linked || action !== 'status') setInvitation(undefined);
+          if (current.linked || action !== 'status') {
+            setInvitation(undefined);
+          } else if (current.botUsername) {
+            setInvitation((link) => (link?.botUsername === current.botUsername ? link : undefined));
+          }
         }
         setError('');
       } catch {
@@ -46,12 +53,12 @@ export function useTelegram() {
         }
       }
     },
-    [api],
+    [api, botUsername],
   );
 
   useEffect(() => {
-    run('status');
-  }, [run]);
+    if (!status) run('status');
+  }, [run, status]);
 
   useEffect(() => {
     if (!invitation) return;

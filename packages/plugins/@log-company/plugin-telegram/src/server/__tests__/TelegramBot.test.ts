@@ -78,20 +78,91 @@ describe('Telegram bot', () => {
     expect(bot.available).toBe(false);
   });
 
-  it('stays offline without configuration and refuses credentials from another bot', async () => {
-    const fetch = vi.fn().mockResolvedValue(reply({ ...identity, username: 'other' }));
+  it('stays offline without a token', async () => {
+    const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
-    const warn = vi.fn();
-    const connect = vi.fn();
-    const off = new TelegramBot('', { connect }, warn);
+    const off = new TelegramBot('', { connect: vi.fn() }, vi.fn());
     off.start();
     expect(fetch).not.toHaveBeenCalled();
-    const wrong = new TelegramBot('test', { connect }, warn);
-    wrong.start();
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
-    await wrong.stop();
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(connect).not.toHaveBeenCalled();
+    expect(off.available).toBe(false);
+    expect(off.username).toBeUndefined();
+  });
+
+  it.each(['glg_crm_bot', 'glg_crm_test_bot', 'AnotherCRM_Bot'])(
+    'uses getMe for the invitation to @%s',
+    async (username) => {
+      const fetch = vi.fn(waiting).mockResolvedValueOnce(reply({ username, is_bot: true, id: 999 }));
+      vi.stubGlobal('fetch', fetch);
+      const repository: LinkRepository = {
+        linked: vi.fn().mockResolvedValue(false),
+        issue: vi.fn().mockResolvedValue('issued'),
+        consume: vi.fn(),
+        remove: vi.fn(),
+      };
+      const links = new TelegramLinks(repository, linkCodes);
+      const bot = new TelegramBot('test', links, vi.fn());
+      bot.start();
+      try {
+        await vi.waitFor(() => expect(bot.available).toBe(true));
+        expect(await links.status('1', bot.username)).toEqual({
+          linked: false,
+          available: true,
+          botUsername: username,
+        });
+        const { url } = await links.issue('1', bot.username);
+        expect(url.startsWith(`https://t.me/${username}?start=`)).toBe(true);
+        expect(fetch).toHaveBeenCalledTimes(2);
+      } finally {
+        await bot.stop();
+      }
+      expect(bot.username).toBeUndefined();
+      await expect(links.issue('1', bot.username)).rejects.toMatchObject({ code: 'unavailable' });
+      expect(repository.issue).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    { ...identity, is_bot: false },
+    { is_bot: true },
+    { ...identity, username: 12345 },
+    { ...identity, username: 'invalid/bot' },
+    { ...identity, username: 'other_bot?start=test' },
+    { ...identity, username: 'a'.repeat(33) },
+  ])('does not start polling with an invalid getMe identity %o', async (invalid) => {
+    const fetch = vi.fn(waiting).mockResolvedValueOnce(reply(invalid));
+    vi.stubGlobal('fetch', fetch);
+    const warn = vi.fn();
+    const bot = new TelegramBot('test', { connect: vi.fn() }, warn);
+    bot.start();
+    try {
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+      expect(bot.available).toBe(false);
+      expect(bot.username).toBeUndefined();
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      await bot.stop();
+    }
+  });
+
+  it('clears the username after a polling error and refreshes it on reconnect', async () => {
+    const fetch = vi
+      .fn(waiting)
+      .mockResolvedValueOnce(reply(identity))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(reply({ ...identity, username: 'glg_crm_test_bot' }));
+    vi.stubGlobal('fetch', fetch);
+    const warn = vi.fn();
+    const bot = new TelegramBot('test', { connect: vi.fn() }, warn);
+    bot.start();
+    try {
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+      expect(bot.username).toBeUndefined();
+      expect(bot.available).toBe(false);
+      await vi.waitFor(() => expect(bot.username).toBe('glg_crm_test_bot'), { timeout: 3000 });
+      expect(bot.available).toBe(true);
+    } finally {
+      await bot.stop();
+    }
   });
 
   it('sends formatting separately from literal CRM text and distinguishes throttling from a blocked bot', async () => {
@@ -230,7 +301,8 @@ describe('Telegram links', () => {
   it('refuses malformed codes or identities, never issuing while offline', async () => {
     const repository: LinkRepository = { linked: vi.fn(), issue: vi.fn(), consume: vi.fn(), remove: vi.fn() };
     const links = new TelegramLinks(repository, linkCodes);
-    await expect(links.issue('1', false)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(links.issue('1', undefined)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(links.issue('1', 'bot/path')).rejects.toMatchObject({ code: 'unavailable' });
     expect(repository.issue).not.toHaveBeenCalled();
     expect(await links.connect('abc', '500')).toBe('invalid');
     expect(await links.connect(linkCodes.create(), '-1')).toBe('invalid');

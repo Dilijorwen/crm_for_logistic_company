@@ -10,7 +10,7 @@
 import { DropdownVisibleContext, SchemaSettingsItem, useCurrentUserContext } from '@nocobase/client';
 import { Alert, Button, Flex, Modal, Popconfirm, Spin, Typography } from 'antd';
 import React, { useContext, useState } from 'react';
-import { BOT_USERNAME, LINK_MINUTES } from '../../../../shared/telegram';
+import { LINK_MINUTES } from '../../../../shared/telegram';
 import { useTelegram } from '../model/useTelegram';
 
 export function TelegramMenu() {
@@ -43,7 +43,8 @@ export function TelegramSettings() {
         <>
           <Alert type="success" message="Telegram подключён" showIcon />
           <Typography.Text>
-            Бот @{BOT_USERNAME} пересылает заголовок и текст новых уведомлений CRM в ваш личный чат.
+            Бот{status.botUsername && ` @${status.botUsername}`} пересылает заголовок и текст новых уведомлений CRM в
+            ваш личный чат.
           </Typography.Text>
           <Typography.Text>
             В этот же чат приходят новые сообщения из личных и групповых чатов CRM. Чтобы ответить, выберите «Ответить»
@@ -70,7 +71,7 @@ export function TelegramSettings() {
             другим людям.
           </Typography.Text>
           <Button type="primary" href={invitation.url} target="_blank" rel="noopener noreferrer">
-            Открыть @{BOT_USERNAME}
+            Открыть @{invitation.botUsername}
           </Button>
           <Button loading={loading} onClick={() => run('cancel')}>
             Отменить привязку
@@ -79,8 +80,8 @@ export function TelegramSettings() {
       ) : status?.available ? (
         <>
           <Typography.Text>
-            После подключения бот @{BOT_USERNAME} будет присылать в Telegram новые уведомления и сообщения из личных и
-            групповых чатов CRM вместе с вложениями. В ответ можно отправлять текст, фото и файлы.
+            После подключения бот @{status.botUsername} будет присылать в Telegram новые уведомления и сообщения из
+            личных и групповых чатов CRM вместе с вложениями. В ответ можно отправлять текст, фото и файлы.
           </Typography.Text>
           <Button type="primary" loading={loading} onClick={() => run('issue')}>
             Подключить Telegram

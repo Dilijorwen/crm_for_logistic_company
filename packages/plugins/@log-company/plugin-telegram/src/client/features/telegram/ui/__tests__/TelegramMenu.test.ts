@@ -16,9 +16,10 @@ import { TelegramSettings } from '../TelegramMenu';
 const api = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('@nocobase/client', () => ({ useAPIClient: () => api }));
 
-const available = { data: { data: { linked: false, available: true } } };
-const connected = { data: { data: { linked: true, available: true } } };
-const url = 'https://t.me/glg_crm_bot?start=' + 'A'.repeat(43);
+const botUsername = 'glg_crm_test_bot';
+const available = { data: { data: { linked: false, available: true, botUsername } } };
+const connected = { data: { data: { linked: true, available: true, botUsername } } };
+const url = 'https://t.me/glg_crm_test_bot?start=' + 'A'.repeat(43);
 
 beforeEach(() => {
   api.request.mockReset();
@@ -40,16 +41,18 @@ describe('Telegram in the profile', () => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     render(createElement(TelegramSettings));
     const connect = await screen.findByRole('button', { name: 'Подключить Telegram' });
+    expect(screen.getByText(/После подключения бот @glg_crm_test_bot/)).toBeTruthy();
     vi.useFakeTimers();
     await act(async () => {
       fireEvent.click(connect);
       fireEvent.click(connect);
     });
-    expect(screen.getByRole('link', { name: 'Открыть @glg_crm_bot' }).getAttribute('href')).toBe(url);
+    expect(screen.getByRole('link', { name: 'Открыть @glg_crm_test_bot' }).getAttribute('href')).toBe(url);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
     });
     expect(screen.getByText('Telegram подключён')).toBeTruthy();
+    expect(screen.getByText(/Бот @glg_crm_test_bot пересылает/)).toBeTruthy();
     expect(screen.getByText(/выберите «Ответить»/)).toBeTruthy();
     expect(screen.queryByRole('link')).toBeNull();
     expect(api.request.mock.calls.map(([options]) => options.url)).toEqual([
@@ -105,14 +108,48 @@ describe('Telegram in the profile', () => {
     render(createElement(TelegramSettings));
     expect(await screen.findByText(/Доставка приостановлена/)).toBeTruthy();
     expect(screen.getByText(/заголовок и текст новых уведомлений CRM/)).toBeTruthy();
+    expect(screen.queryByText(/@/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Отключить Telegram' })).toBeTruthy();
     expect(screen.queryByRole('link')).toBeNull();
   });
 
-  it('does not render a link to an unexpected destination', async () => {
+  it('discards the previous invitation when the active bot changes', async () => {
     api.request
       .mockResolvedValueOnce(available)
-      .mockResolvedValueOnce({ data: { url: 'https://example.invalid/', expiresAt: Date.now() + 300000 } });
+      .mockResolvedValueOnce({ data: { url, expiresAt: Date.now() + 300000 } })
+      .mockResolvedValueOnce({ data: { linked: false, available: true, botUsername: 'glg_crm_bot' } });
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    render(createElement(TelegramSettings));
+    const connect = await screen.findByText('Подключить Telegram');
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(connect);
+    });
+    expect(screen.getByRole('link').getAttribute('href')).toBe(url);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByText(/После подключения бот @glg_crm_bot/)).toBeTruthy();
+  });
+
+  it('does not offer linking without a valid username', async () => {
+    api.request.mockResolvedValueOnce({ data: { linked: false, available: true, botUsername: '../invalid' } });
+    render(createElement(TelegramSettings));
+    expect(await screen.findByText(/Не удалось обновить/)).toBeTruthy();
+    expect(screen.queryByText('Подключить Telegram')).toBeNull();
+  });
+
+  it.each([
+    'https://example.invalid/',
+    url.replace('glg_crm_test_bot', 'glg_crm_bot'),
+    url.replace('t.me/', 't.me.example.invalid/'),
+    url.slice(0, -1),
+    url + '&extra=value',
+  ])('does not render an unexpected invitation %s', async (invalidUrl) => {
+    api.request
+      .mockResolvedValueOnce(available)
+      .mockResolvedValueOnce({ data: { url: invalidUrl, expiresAt: Date.now() + 300000 } });
     render(createElement(TelegramSettings));
     fireEvent.click(await screen.findByText('Подключить Telegram'));
     expect(await screen.findByText(/Не удалось обновить/)).toBeTruthy();

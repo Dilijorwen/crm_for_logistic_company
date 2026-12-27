@@ -29,6 +29,7 @@ import TelegramMigration from '../migrations/20261221010000-telegram-user-refere
 import PreserveUniqueness from '../migrations/20261221020000-preserve-telegram-uniqueness';
 
 const run = process.env.TELEGRAM_POSTGRES_INTEGRATION === '1' && process.env.DB_DIALECT === 'postgres';
+const botUsername = 'glg_crm_test_bot';
 const getCode = (url: string) => new URL(url).searchParams.get('start') || '';
 
 describe.runIf(run)('Telegram links in PostgreSQL', () => {
@@ -116,8 +117,8 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
   });
 
   it('stores only the digest, replaces previous links and allows exactly one concurrent consumer', async () => {
-    const first = await links.issue('1', true);
-    const second = await links.issue('1', true);
+    const first = await links.issue('1', botUsername);
+    const second = await links.issue('1', botUsername);
     const code = getCode(second.url);
     const row = await db.getModel(LINK_COLLECTION).findByPk('1');
     expect(row?.get('digest')).toBe(linkCodes.digest(code));
@@ -126,7 +127,7 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
     const results = await Promise.all(['501', '502'].map((id) => links.connect(code, id)));
     expect(results.sort()).toEqual(['invalid', 'linked']);
     expect(await links.connect(code, '503')).toBe('invalid');
-    await expect(links.issue('1', true)).rejects.toMatchObject({ code: 'linked' });
+    await expect(links.issue('1', botUsername)).rejects.toMatchObject({ code: 'linked' });
     await links.cancel('1');
     expect(await repository.linked('1')).toBe(true);
     await links.disconnect('1');
@@ -134,17 +135,17 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
   });
 
   it('prevents one Telegram account from linking to two employees and cascades user deletion', async () => {
-    const invitations = await Promise.all(['2', '3'].map((id) => links.issue(id, true)));
+    const invitations = await Promise.all(['2', '3'].map((id) => links.issue(id, botUsername)));
     const results = await Promise.all(invitations.map(({ url }) => links.connect(getCode(url), '900719925474099')));
     expect(results.slice().sort()).toEqual(['linked', 'taken']);
     const winner = String(results.indexOf('linked') + 2);
     await db.getModel('users').destroy({ where: { id: winner } });
     expect(await db.getModel(LINK_COLLECTION).findByPk(winner)).toBeNull();
-    await expect(links.issue(winner, true)).rejects.toMatchObject({ code: 'missing' });
+    await expect(links.issue(winner, botUsername)).rejects.toMatchObject({ code: 'missing' });
   });
 
   it('rejects expired links including the deadline, and cancelled links', async () => {
-    const invitation = await links.issue('4', true);
+    const invitation = await links.issue('4', botUsername);
     const code = getCode(invitation.url);
     expect(await repository.consume(linkCodes.digest(code), '510', new Date(invitation.expiresAt))).toBe('invalid');
     await links.cancel('4');
@@ -168,7 +169,8 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
           },
         },
       });
-      new TelegramController({ app } as Plugin, links, () => true).register();
+      let activeBot: string | undefined = undefined;
+      new TelegramController({ app } as Plugin, links, () => activeBot).register();
       for (const name of [DELIVERY_COLLECTION, CHAT_DELIVERIES, CHAT_REPLIES])
         app.resourceManager.define({
           name,
@@ -196,17 +198,22 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
       expect((await agent.get('/api/lc_telegram_deliveries:list')).status).toBe(403);
       expect((await agent.get('/api/lc_telegram_chat_deliveries:list')).status).toBe(403);
       expect((await agent.get('/api/lc_telegram_chat_replies:list')).status).toBe(403);
+      expect((await post('status')).body).toEqual({ linked: false, available: false });
+      expect((await post('issue')).status).toBe(503);
+      activeBot = botUsername;
+      expect((await post('issue', { botUsername: 'another_bot' })).status).toBe(400);
       const issued = await post('issue');
       expect(issued.status).toBe(200);
+      expect(issued.body.url).toMatch(/^https:\/\/t\.me\/glg_crm_test_bot\?start=[\w-]{43}$/);
       expect(issued.headers['cache-control']).toBe('no-store');
       expect(await links.connect(getCode(issued.body.url), '514')).toBe('linked');
-      expect((await post('status')).body).toEqual({ linked: true, available: true });
+      expect((await post('status')).body).toEqual({ linked: true, available: true, botUsername });
       expect((await post('issue')).status).toBe(409);
       actor = '4';
-      expect((await post('disconnect')).body).toEqual({ linked: false, available: true });
+      expect((await post('disconnect')).body).toEqual({ linked: false, available: true, botUsername });
       expect(await repository.linked('5')).toBe(true);
       actor = '5';
-      expect((await post('disconnect')).body).toEqual({ linked: false, available: true });
+      expect((await post('disconnect')).body).toEqual({ linked: false, available: true, botUsername });
     } finally {
       await app.destroy();
     }
@@ -264,7 +271,7 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
   it('ignores rollbacks, drops pending retries on disconnect and never forwards them to a new account', async () => {
     const queue = new NocoBaseNotificationQueue(db);
     const inbox = db.getModel(INBOX_COLLECTION);
-    const first = await links.issue('8', true);
+    const first = await links.issue('8', botUsername);
     expect(await links.connect(getCode(first.url), '608')).toBe('linked');
     await expect(
       db.sequelize.transaction(async (transaction) => {
@@ -287,7 +294,7 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
     expect((await db.getModel(DELIVERY_COLLECTION).findByPk(id))?.get('next_attempt_at')).not.toBeNull();
     await links.disconnect('8');
     expect(await db.getModel(DELIVERY_COLLECTION).findByPk(id)).toBeNull();
-    const second = await links.issue('8', true);
+    const second = await links.issue('8', botUsername);
     expect(await links.connect(getCode(second.url), '609')).toBe('linked');
     await queue.collect();
     expect(await queue.claim()).toBeNull();

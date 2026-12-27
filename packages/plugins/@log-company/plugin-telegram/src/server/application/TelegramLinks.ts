@@ -7,7 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { BOT_USERNAME, type TelegramInvitation, type TelegramStatus } from '../../shared/telegram';
+import { isBotUsername, type TelegramInvitation, type TelegramStatus } from '../../shared/telegram';
 import { isLinkCode, LINK_LIFETIME_MS, type LinkResult, TelegramLinkError } from '../domain/TelegramLink';
 
 export interface LinkRepository {
@@ -28,17 +28,17 @@ export class TelegramLinks {
     private readonly codes: LinkCodes,
   ) {}
 
-  async status(userId: string, available: boolean): Promise<TelegramStatus> {
-    return { linked: await this.links.linked(userId), available };
+  async status(userId: string, botUsername: string | undefined): Promise<TelegramStatus> {
+    return { linked: await this.links.linked(userId), available: !!botUsername, botUsername };
   }
 
-  async issue(userId: string, available: boolean): Promise<TelegramInvitation> {
-    if (!available) throw new TelegramLinkError('unavailable');
+  async issue(userId: string, botUsername: string | undefined): Promise<TelegramInvitation> {
+    if (!isBotUsername(botUsername)) throw new TelegramLinkError('unavailable');
     const code = this.codes.create();
     const expiresAt = Date.now() + LINK_LIFETIME_MS;
     const result = await this.links.issue(userId, this.codes.digest(code), new Date(expiresAt));
     if (result !== 'issued') throw new TelegramLinkError(result);
-    return { url: `https://t.me/${BOT_USERNAME}?start=${code}`, expiresAt };
+    return { url: `https://t.me/${botUsername}?start=${code}`, expiresAt };
   }
 
   async connect(code: string, telegramId: string): Promise<LinkResult> {
