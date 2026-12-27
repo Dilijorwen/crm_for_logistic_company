@@ -225,6 +225,62 @@ describe('logistics workspace authorization and live search', () => {
     ).rejects.toMatchObject({ status: 403 });
   });
 
+  it('подбирает ДТ по видимому номеру до пагинации и не расширяет права или заданный фильтр', async () => {
+    db.getCollection('shipments').setField('runs', {
+      type: 'belongsToMany',
+      target: 'transport_runs',
+      through: 'transport_run_shipments',
+      foreignKey: 'shipment_id',
+      otherKey: 'transport_run_id',
+    });
+    await db
+      .getRepository('logistics_work_items')
+      .update({ filter: { shipment_id: 100 }, values: { process_card_number: 7 } });
+    await db.getRepository('shipments').create({ values: { id: 102, invoice_number: 'INV-99999999999' } });
+    const choices = async (
+      term: string,
+      permissions: Record<string, Permission | null> = {},
+      params: Record<string, unknown> = {},
+    ) => {
+      const ctx = context(
+        {
+          resourceName: 'shipments',
+          workspaceCardSearch: term,
+          fields: ['id'],
+          paginate: true,
+          page: 1,
+          pageSize: 1,
+          sort: ['id'],
+          ...params,
+        },
+        permissions,
+      );
+      ctx.action.resourceName = 'shipments';
+      await authorize(ctx, () => actions.list(ctx, async () => undefined));
+      const { count, rows } = ctx.body as { count: number; rows: Model[] };
+      return { count, ids: rows.map((row) => row.get('id')) };
+    };
+    expect(await choices('7')).toEqual({ count: 1, ids: [100] });
+    expect(await choices('100')).toEqual({ count: 0, ids: [] });
+    expect(await choices('7', {}, { filter: { id: 101 } })).toEqual({ count: 0, ids: [] });
+    expect(await choices('AB123')).toEqual({ count: 2, ids: [100] });
+    expect(await choices('AB123', {}, { page: 2 })).toEqual({ count: 2, ids: [101] });
+    expect(await choices('99999999999')).toEqual({ count: 1, ids: [102] });
+    expect(await choices('AB123', { transport_runs: { params: { filter: { run_number: 31 } } } })).toEqual({
+      count: 0,
+      ids: [],
+    });
+    for (const resource of ['shipments', 'logistics_work_items']) {
+      expect(await choices('7', { [resource]: { params: { except: ['shipment_number'] } } })).toEqual({
+        count: 0,
+        ids: [],
+      });
+    }
+    expect(await choices('7', { logistics_work_items: null })).toEqual({ count: 0, ids: [] });
+    expect(await choices('INV', { logistics_work_items: null })).toEqual({ count: 1, ids: [102] });
+    await expect(choices('7', { shipments: null })).rejects.toMatchObject({ status: 403 });
+  });
+
   it('respects source row scopes and retains accessible runs without shipments', async () => {
     const rows = await list(
       context(

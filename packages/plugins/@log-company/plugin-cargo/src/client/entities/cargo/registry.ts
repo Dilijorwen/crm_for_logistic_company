@@ -68,7 +68,7 @@ export async function listCargoCards(
     page,
     pageSize: 15,
     sort: ['-shipment_number'],
-    filter: shipmentFilter(query),
+    ...shipmentFilter(query),
   });
   const ids = relationIds(response.data.data);
   const [transport, orders] = await Promise.all([

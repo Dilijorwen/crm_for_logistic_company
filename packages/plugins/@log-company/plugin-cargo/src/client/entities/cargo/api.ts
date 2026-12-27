@@ -280,18 +280,5 @@ export async function getReference(api: APIClient, resource: Directory, id: Iden
 
 export function shipmentFilter(input: string) {
   const term = input.trim().replace(/^№\s*/, '');
-  if (!term) return undefined;
-  const shipmentNumber = /^\d+$/.test(term) ? Number(term) : NaN;
-  return {
-    $or: [
-      ...(Number.isSafeInteger(shipmentNumber) && shipmentNumber <= 2147483647
-        ? [{ shipment_number: shipmentNumber }]
-        : []),
-      { invoice_number: { $includes: term } },
-      { declaration_number: { $includes: term } },
-      { application_number: { $includes: term } },
-      { 'chinese_client.name': { $includes: term } },
-      { 'runs.vehicle.registration_number': { $includes: term } },
-    ],
-  };
+  return term ? { workspaceCardSearch: term } : undefined;
 }

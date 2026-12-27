@@ -11,7 +11,7 @@ import { APIClient } from '@nocobase/client';
 import { FlowContext, MultiRecordResource } from '@nocobase/flow-engine';
 import { expect, it, vi } from 'vitest';
 import { bindCargoOrders, listUnboundOrders, type Order } from '../api';
-import { applyRegistryTab, otherOrderCount } from '../registry';
+import { applyRegistryTab, listCargoCards, otherOrderCount } from '../registry';
 
 vi.mock(
   '@log-company/plugin-process-governance/client',
@@ -85,4 +85,28 @@ it('не ищет по скрытому клиенту, ищет по КГ то�
       appends: [],
     }),
   );
+});
+
+it('при подборе ДТ передаёт номер с экрана до разбиения списка карточек на страницы', async () => {
+  const shipments = vi.fn().mockResolvedValue({ data: { data: [{ id: 400 }], meta: { count: 16 } } });
+  const workspace = vi.fn().mockResolvedValue({
+    data: {
+      data: [{ id: '9:400', shipment_number: 400 }],
+      meta: { workspace: { trips: [{ number: 12, runIds: ['9'], cardNumbers: { 400: 3 } }] } },
+    },
+  });
+  const orders = vi.fn().mockResolvedValue({ data: { data: [], meta: { count: 0 } } });
+  const api = {
+    resource: (name: string) => ({
+      list: name === 'shipments' ? shipments : name === 'logistics_work_items' ? workspace : orders,
+    }),
+  } as unknown as APIClient;
+  const page = await listCargoCards(api, 2, ' № 3 ', () => true);
+  expect(shipments).toHaveBeenCalledOnce();
+  expect(shipments).toHaveBeenCalledWith(expect.objectContaining({ page: 2, pageSize: 15, workspaceCardSearch: '3' }));
+  expect(shipments.mock.calls[0][0]).not.toHaveProperty('filter');
+  expect(page).toMatchObject({
+    meta: { count: 16 },
+    data: [{ id: '400', processCardNumber: 3, processNumber: 12 }],
+  });
 });

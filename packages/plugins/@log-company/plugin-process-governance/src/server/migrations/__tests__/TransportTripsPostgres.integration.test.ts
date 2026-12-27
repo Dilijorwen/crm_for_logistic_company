@@ -17,6 +17,7 @@ import {
 } from '@nocobase/database';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { migrationContext } from './migrationContext';
+import { workspaceCardSearchFilter } from '../../infrastructure/read-model/workspaceCardSearchFilter';
 import { DeleteWorkspaceShipments } from '../../application/logistics/DeleteWorkspaceShipments';
 import type { planTripNumbers } from '../../domain/logistics/TransportTrips';
 import { NocoBaseWorkspaceDeletion } from '../../infrastructure/persistence/nocobase/NocoBaseWorkspaceDeletion';
@@ -149,6 +150,23 @@ describe.runIf(enabled)('PostgreSQL trip numbering and the grouped workspace', (
       ['103', 2],
     ]);
     expect(await numbers()).toEqual(initial);
+
+    const choices = async (term: string, fields: string[]) => {
+      const permission = { params: { fields } };
+      const filter = await workspaceCardSearchFilter(db, term, permission, {
+        workspace: permission,
+        runs: permission,
+        scope: [],
+      });
+      const rows: Model[] = await db.getRepository('shipments').find({ filter, fields: ['id'], sort: ['id'] });
+      return rows.map((row) => String(row.get('id')));
+    };
+    expect(await choices('1', ['shipment_number'])).toEqual(['20', '30']);
+    expect(await choices('1', ['run_number'])).toEqual(['20']);
+    expect(await choices('2', ['run_number'])).toEqual(['30']);
+    expect(await choices('20', ['shipment_number'])).toEqual([]);
+    expect(await choices('1', [])).toEqual([]);
+
     const links = db.getRepository('transport_run_shipments');
     const attach = (id: number, shipment: number) =>
       links.create({ values: { transport_run_id: id, shipment_id: shipment } });

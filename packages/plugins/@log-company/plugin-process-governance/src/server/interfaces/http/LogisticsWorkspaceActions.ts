@@ -16,6 +16,7 @@ import { WORKSPACE_TRIP_FILTERS } from '../../../shared/workspace';
 import { LOGISTICS_COLLECTIONS, LOGISTICS_STATUS_LABELS, LOGISTICS_STATUS_VALUES } from '../../../shared/logistics';
 import { TRANSPORT_TYPES, TRANSPORT_TYPE_LABELS } from '../../../shared/transport';
 import { LOGISTICS_WORKSPACE_FIELD_SOURCES } from '../../infrastructure/read-model/LogisticsWorkspaceFields';
+import { workspaceCardSearchFilter } from '../../infrastructure/read-model/workspaceCardSearchFilter';
 import { NocoBaseWorkspaceCellWriter } from '../../infrastructure/persistence/nocobase/NocoBaseWorkspaceCellWriter';
 import { normalizeShipmentDecimal } from '../../domain/logistics/ShipmentDecimal';
 import { LogisticsError } from '../../domain/logistics/LogisticsError';
@@ -113,6 +114,13 @@ export class LogisticsWorkspaceActions {
 
   private readonly authorize = async (context: WorkspaceContext, next: Next): Promise<void> => {
     if (context.action.resourceName !== LOGISTICS_COLLECTIONS.workItems) {
+      if (
+        context.action.resourceName === LOGISTICS_COLLECTIONS.shipments &&
+        context.action.actionName === 'list' &&
+        context.action.params.workspaceCardSearch !== undefined
+      ) {
+        await this.filterShipmentChoices(context);
+      }
       await next();
       return;
     }
@@ -202,6 +210,24 @@ export class LogisticsWorkspaceActions {
     params.filter = conditions.length ? { $and: conditions } : {};
     await next();
   };
+
+  private async filterShipmentChoices(context: WorkspaceContext) {
+    const params = context.action.params;
+    const term = params.workspaceCardSearch;
+    if (typeof term !== 'string' || !term.trim()) return context.throw(400, 'Укажите текст для поиска карточки ДТ.');
+    const shipments = context.can?.({ resource: LOGISTICS_COLLECTIONS.shipments, action: 'list' });
+    if (!shipments) return context.throw(403, 'Нет прав на просмотр карточек ДТ.');
+    const runs = context.can?.({ resource: LOGISTICS_COLLECTIONS.runs, action: 'list' });
+    const workspace = context.can?.({ resource: LOGISTICS_COLLECTIONS.workItems, action: 'list' });
+    const available =
+      runs && workspace
+        ? { runs, workspace, scope: await this.readScope(context, runs, shipments, workspace) }
+        : undefined;
+    const search = await workspaceCardSearchFilter(context.db || this.plugin.db, term.trim(), shipments, available);
+    // Keep NocoBase's shipment row scope and the caller's filters outside the search alternatives.
+    const filter = objectFilter(params.filter);
+    params.filter = filter ? { $and: [filter, search] } : search;
+  }
 
   private async readScope(
     context: WorkspaceContext,

@@ -334,14 +334,10 @@ describe('карточка карго', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('searches by shipment number, invoice and declaration without passing an oversized integer to PostgreSQL', () => {
-    expect(shipmentFilter(' № 33 ')?.$or).toContainEqual({ shipment_number: 33 });
-    expect(shipmentFilter('99999999999')?.$or).toEqual([
-      { invoice_number: { $includes: '99999999999' } },
-      { declaration_number: { $includes: '99999999999' } },
-      { application_number: { $includes: '99999999999' } },
-      { 'chinese_client.name': { $includes: '99999999999' } },
-      { 'runs.vehicle.registration_number': { $includes: '99999999999' } },
-    ]);
+  it('передаёт номер карточки, инвойс и длинный номер ДТ для поиска по доступным полям на сервере', () => {
+    expect(shipmentFilter(' № 33 ')).toEqual({ workspaceCardSearch: '33' });
+    expect(shipmentFilter(' INV-16 ')).toEqual({ workspaceCardSearch: 'INV-16' });
+    expect(shipmentFilter('99999999999')).toEqual({ workspaceCardSearch: '99999999999' });
+    expect(shipmentFilter(' № ')).toBeUndefined();
   });
 });

@@ -62,7 +62,7 @@ export function CargoCardPicker({ initial, onSelect, onClose, saving = false }: 
         prefix={<SearchOutlined />}
         style={{ maxWidth: 360, alignSelf: 'end' }}
         aria-label="Поиск карточки ДТ"
-        placeholder="ТС, клиент, инвойс или ДТ"
+        placeholder="№ процесса или карточки, ТС, клиент, инвойс, ДТ"
         disabled={saving}
         allowClear
         value={query}
