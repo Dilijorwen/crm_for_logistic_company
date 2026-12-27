@@ -25,6 +25,7 @@ export type SharedFileRollback = (() => Promise<void>) & { readonly version?: Sh
 
 export interface SharedEntryChange {
   readonly recoveryId?: string;
+  readonly updatedAt?: Date;
   rollback(): Promise<void>;
   commit(): Promise<void>;
 }

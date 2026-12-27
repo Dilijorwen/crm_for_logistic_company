@@ -443,20 +443,25 @@ export class SharedProcessDocuments {
             fileSize: entry.size,
             updatedAt: entry.updatedAt,
           };
+          const previousTime = document.updatedAt ? new Date(document.updatedAt).getTime() : undefined;
+          const diskTime = entry.updatedAt.getTime();
           if (
             document.title !== entry.title ||
             document.mimeType !== entry.mimeType ||
             document.fileSize !== entry.size ||
-            !document.updatedAt ||
-            new Date(document.updatedAt).getTime() !== entry.updatedAt.getTime()
+            previousTime !== diskTime
           ) {
             // SMB не передаёт автора. Не записываем читателя как редактора и не стираем
             // редактора при первой сверке времени после загрузки или переименования в CRM.
+            // У старых записей время в БД могло опережать запись на диск. Для подтверждённой
+            // копии после переименования замена файлом с более ранней датой тоже является изменением.
+            const changedTime =
+              previousTime !== undefined &&
+              previousTime !== diskTime &&
+              (previousTime < diskTime || document.fileProperties?.renamedModifiedAt === previousTime);
             const externalChange =
               !imported.has(entry.title.toLowerCase()) &&
-              (document.title !== entry.title ||
-                document.fileSize !== entry.size ||
-                (document.updatedAt && new Date(document.updatedAt).getTime() < entry.updatedAt.getTime()));
+              (document.title !== entry.title || document.fileSize !== entry.size || changedTime);
             await this.repository.updateDocumentMetadata(
               document.id,
               metadata,

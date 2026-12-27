@@ -101,6 +101,7 @@ export class RenameProcessDocumentEntry {
       ) {
         throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'Такое имя уже используется в этой папке.');
       }
+      let updatedAt: Date | undefined;
       if (shareTarget && this.shared && record) {
         const change = await this.shared.rename(
           shareTarget.scope,
@@ -118,6 +119,7 @@ export class RenameProcessDocumentEntry {
           throw new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Папка с сетевыми документами недоступна.');
         }
         record(change);
+        updatedAt = change?.updatedAt;
         await this.shared.record(
           shareTarget.scope,
           input.actor,
@@ -133,7 +135,7 @@ export class RenameProcessDocumentEntry {
           transaction,
         );
       }
-      await this.repository.renameEntry(input.kind, input.id, nextTitle, input.actor.userId, transaction);
+      await this.repository.renameEntry(input.kind, input.id, nextTitle, input.actor.userId, transaction, updatedAt);
     };
     if (this.shared) await this.shared.edit(execute);
     else await this.repository.withTransaction(execute);

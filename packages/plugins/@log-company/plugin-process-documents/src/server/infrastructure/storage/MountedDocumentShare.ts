@@ -312,6 +312,7 @@ export class MountedDocumentShare implements DocumentShare {
         if (kind === 'file') {
           const undoCopy = await this.store([...segments.slice(0, -1), title], staged.stagedPath);
           return {
+            updatedAt: new Date(undoCopy.version.modified),
             rollback: async () => {
               await undoCopy();
               await staged.rollback();

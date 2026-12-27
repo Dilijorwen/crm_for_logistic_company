@@ -56,7 +56,7 @@ export type DocumentFilePropertyChanges = { [K in keyof DocumentFileProperties]?
 export interface ProcessDocumentRecord extends CompanyDocumentTarget {
   // Only from a live SMB listing or a completed copy. Never exposed as a raw identifier.
   sharedIdentity?: string;
-  fileProperties?: DocumentFileProperties & { contentModifiedAt?: number };
+  fileProperties?: DocumentFileProperties & { contentModifiedAt?: number; renamedModifiedAt?: number };
   id: string;
   title: string;
   originalFilename: string;
@@ -170,6 +170,7 @@ export interface ProcessDocumentsRepository {
     title: string,
     actorId: string | null,
     transaction: TransactionContext,
+    updatedAt?: Date,
   ): Promise<void>;
   replaceDocumentStorageKey(id: string, key: string, transaction: TransactionContext): Promise<void>;
   unreferencedStorageKeys(keys: readonly string[], transaction: TransactionContext): Promise<string[]>;

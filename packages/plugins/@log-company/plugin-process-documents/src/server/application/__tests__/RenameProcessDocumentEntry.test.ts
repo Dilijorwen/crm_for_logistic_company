@@ -66,7 +66,14 @@ describe('Переименование в файловом менеджере', 
       actor,
       transaction,
     );
-    expect(repository.renameEntry).toHaveBeenCalledWith('file', '1', 'Акт подписанный.pdf', actor.userId, transaction);
+    expect(repository.renameEntry).toHaveBeenCalledWith(
+      'file',
+      '1',
+      'Акт подписанный.pdf',
+      actor.userId,
+      transaction,
+      undefined,
+    );
   });
 
   it('переименовывает пользовательскую папку по прежнему ID', async () => {
@@ -80,7 +87,14 @@ describe('Переименование в файловом менеджере', 
       actor,
       transaction,
     );
-    expect(repository.renameEntry).toHaveBeenCalledWith('folder', '4', 'Скан-копии', actor.userId, transaction);
+    expect(repository.renameEntry).toHaveBeenCalledWith(
+      'folder',
+      '4',
+      'Скан-копии',
+      actor.userId,
+      transaction,
+      undefined,
+    );
   });
 
   it('сохраняет название сетевого файла, если пилот отключили', async () => {

@@ -463,11 +463,25 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     title: string,
     actorId: string | null,
     transaction: TransactionContext,
+    updatedAt?: Date,
   ): Promise<void> {
     const collection = kind === 'folder' ? FOLDERS_COLLECTION : DOCUMENTS_COLLECTION;
+    const recordVersion = kind === 'file' && updatedAt;
     const [rows] = await this.plugin.db.sequelize.query(
-      `update ${collection} set title = :title, "updatedAt" = CURRENT_TIMESTAMP, "updatedById" = :actorId where id = :id returning id`,
-      { replacements: { id, title, actorId }, transaction: this.asTransaction(transaction) },
+      `update ${collection} set title = :title, "updatedAt" = coalesce(:updatedAt, CURRENT_TIMESTAMP),
+       "updatedById" = :actorId
+       ${recordVersion ? ", file_properties = coalesce(file_properties, '{}'::jsonb) || cast(:version as jsonb)" : ''}
+       where id = :id returning id`,
+      {
+        replacements: {
+          id,
+          title,
+          actorId,
+          updatedAt: updatedAt ?? null,
+          ...(recordVersion && { version: JSON.stringify({ renamedModifiedAt: updatedAt.getTime() }) }),
+        },
+        transaction: this.asTransaction(transaction),
+      },
     );
     if (!rows.length) {
       throw new ProcessDocumentsError(

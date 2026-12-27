@@ -8,7 +8,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -31,6 +31,7 @@ import { DocumentDeletionVersions } from '../../../application/DocumentDeletionV
 import { GetProcessDocumentFolderDeleteSummary } from '../../../application/GetProcessDocumentFolderDeleteSummary';
 import { DeleteProcessDocument } from '../../../application/DeleteProcessDocument';
 import { DeleteProcessDocumentFolder } from '../../../application/DeleteProcessDocumentFolder';
+import { RenameProcessDocumentEntry } from '../../../application/RenameProcessDocumentEntry';
 import { DeleteProcessDocumentsForProcess } from '../../../application/DeleteProcessDocumentsForProcess';
 import type { DocumentStorage } from '../../../application/ports/DocumentStorage';
 import { sharedDocumentKey, type SharedEntryChange } from '../../../application/ports/DocumentShare';
@@ -115,7 +116,7 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
         id bigint primary key, title text not null, original_filename text not null,
         shipment_id bigint references shipments(id) on delete cascade,
         draft_token text, company_id bigint, company_area text, transport_run_id bigint, cargo_order_id bigint,
-        folder_id bigint, storage_key text not null, mime_type text, file_size bigint,
+        folder_id bigint, storage_key text not null, mime_type text, file_size bigint, file_properties jsonb,
         "createdAt" timestamptz, "updatedAt" timestamptz, "createdById" bigint, "updatedById" bigint
       );
       create table protected_documents (
@@ -350,6 +351,50 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
       scopes.assertFolderAccess('81004', { mode: 'shipment', shipmentId: '72003' }, 'read', actor),
     ).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
     expect((await editor.get('81001', root)).matchCount).toBe(3);
+  });
+
+  it.each([-60, 60])(
+    'сохраняет редактора после переименования на SMB до внешней замены со сдвигом %i с',
+    async (offset) => {
+      const { scope, scopes, folder, directory, addFile } = await createSharedFolder();
+      await addFile('73003', 'original.txt');
+      await database.sequelize.query(
+        `update process_documents set file_properties = '{"accessed":"2025-01-01"}' where id = 73003`,
+      );
+      const rename = new RenameProcessDocumentEntry(repository, scopes, shared);
+      await rename.execute({ kind: 'file', id: '73003', title: 'renamed', draftToken: null, actor: folder.actor });
+      const path = [...directory, 'renamed.txt'];
+      const { modified } = await share.fileVersion(path);
+      const editor = async () => {
+        const [rows] = await database.sequelize.query(
+          'select "updatedById"::text as editor, "updatedAt" as modified from process_documents where id = 73003',
+        );
+        return rows[0];
+      };
+      const renamed = { editor: folder.actor.userId, modified: new Date(modified) };
+      expect((await repository.findDocumentById('73003'))?.fileProperties).toMatchObject({ accessed: '2025-01-01' });
+      expect(await editor()).toEqual(renamed);
+      await shared.refresh(scope, folder.folderId, folder.actor);
+      expect(await editor()).toEqual(renamed);
+      await writeFile(join(mount, ...path), 'OTHER');
+      const edited = new Date((Math.ceil(modified / 1000) + offset) * 1000);
+      await utimes(join(mount, ...path), edited, edited);
+      await shared.refresh(scope, folder.folderId, folder.actor);
+      expect(await editor()).toEqual({ editor: null, modified: edited });
+    },
+  );
+
+  it('сохраняет редактора при первой сверке старой загрузки с более поздним временем в БД', async () => {
+    const { scope, folder, addFile } = await createSharedFolder();
+    await addFile('73003', 'legacy.txt');
+    await database.sequelize.query(
+      `update process_documents set "updatedAt" = now() + interval '1 minute' where id = 73003`,
+    );
+    await shared.refresh(scope, folder.folderId, folder.actor);
+    const [rows] = await database.sequelize.query(
+      'select "updatedById"::text as editor from process_documents where id = 73003',
+    );
+    expect(rows).toEqual([{ editor: '2' }]);
   });
 
   it('очищает оригинал из черновика после переноса на SMB и удаления поставки', async () => {

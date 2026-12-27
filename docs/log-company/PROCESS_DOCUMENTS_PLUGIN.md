@@ -164,6 +164,8 @@
 Откройте сохранённую поставку, чтобы продолжить работу с документами.
 
 При включённом SMB обновление папки сохраняет в CRM актуальные имя, размер, тип и время изменения файла.
+После переименования файла в CRM сохраняются время записи копии на диске и имя редактора.
+При обнаружении внешней правки CRM сбрасывает имя редактора, поскольку SMB не передаёт автора.
 После замены файла под тем же именем в Проводнике обновите папку в CRM и повторите поиск.
 
 ### Проверка сетевых документов
@@ -339,11 +341,13 @@ yarn eslint --fix packages/plugins/@log-company/plugin-process-documents/src
 export PLUGIN_PACKAGE_PREFIX=@nocobase/plugin-,@nocobase/preset-,@nocobase/plugin-pro-,@log-company/plugin-
 yarn build @log-company/plugin-file-storage @log-company/plugin-communication-ui @log-company/plugin-process-governance @log-company/plugin-process-documents
 yarn tar @log-company/plugin-file-storage @log-company/plugin-communication-ui @log-company/plugin-process-governance @log-company/plugin-process-documents
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-file-storage-2.0.64.tgz
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-communication-ui-2.0.66.tgz
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-governance-2.0.195.tgz
+for plugin in plugin-file-storage plugin-communication-ui plugin-process-governance; do
+  version=$(node -p "require('./packages/plugins/@log-company/$plugin/package.json').version")
+  docker compose exec -T app yarn pm update "/app/nocobase/storage/tar/@log-company/$plugin-$version.tgz"
+done
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-process-documents-2.0.167.tgz
+version=$(node -p "require('./packages/plugins/@log-company/plugin-process-documents/package.json').version")
+docker compose exec -T app yarn pm update "/app/nocobase/storage/tar/@log-company/plugin-process-documents-$version.tgz"
 docker compose exec -T app yarn nocobase upgrade --skip-code-update
 docker compose restart app
 ```
