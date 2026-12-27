@@ -92,15 +92,24 @@ export class UserDataSyncService {
         source: source.instance.name,
         sourceType: source.instance.sourceType,
       });
+      let failed = 0;
       for (const item of data) {
-        await this.resourceManager.updateOrCreate(item);
+        const results = await this.resourceManager.updateOrCreate(item);
+        for (const result of results) failed += result.detail.count.failed;
       }
       ctx.log.info('end update data of source', {
         source: source.instance.name,
         sourceType: source.instance.sourceType,
       });
       const costTime = new Date().getTime() - currentTimeMillis;
-      await source.endTask({ taskId: task.id, success: true, cost: costTime });
+      await source.endTask({
+        taskId: task.id,
+        success: failed === 0,
+        cost: costTime,
+        ...(failed > 0 && {
+          message: `Не выполнено операций синхронизации: ${failed}. Проверьте журнал, устраните причины и повторите задание.`,
+        }),
+      });
     } catch (err) {
       ctx.log.error(
         `sync task of source: ${source.instance.name} sourceType: ${source.instance.sourceType} error: ${err.message}`,
