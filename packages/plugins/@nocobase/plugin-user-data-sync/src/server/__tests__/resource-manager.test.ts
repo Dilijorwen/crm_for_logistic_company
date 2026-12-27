@@ -8,7 +8,7 @@
  */
 
 import { MockDatabase, MockServer, createMockServer } from '@nocobase/test';
-import { UserDataResourceManager } from '../user-data-resource-manager';
+import { type UserData, UserDataResourceManager } from '../user-data-resource-manager';
 import { ErrorResource, MockUsersResource } from './mock-resource';
 
 describe('user-data-resource-manager', () => {
@@ -28,6 +28,20 @@ describe('user-data-resource-manager', () => {
   afterEach(async () => {
     await db.clean({ drop: true });
     await app.destroy();
+  });
+
+  it('rejects non-boolean deletion flags before persisting a batch', async () => {
+    const data: UserData = {
+      sourceName: 'test',
+      dataType: 'user',
+      records: [{ uid: 'one', isDeleted: false }, { uid: 'two' }],
+      matchKey: 'uid',
+    };
+    for (const invalid of ['false', 'true', 1, null]) {
+      Object.assign(data.records[1], { isDeleted: invalid });
+      await expect(resourceManager.updateOrCreate(data)).rejects.toThrow('isDeleted');
+      expect(await db.getRepository('userDataSyncRecords').count()).toBe(0);
+    }
   });
 
   it('register resource error', async () => {

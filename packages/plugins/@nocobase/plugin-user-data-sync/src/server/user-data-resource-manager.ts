@@ -128,6 +128,9 @@ export class UserDataResourceManager {
   }
 
   async saveOriginRecords(data: UserData): Promise<void> {
+    if (data.records.some(({ isDeleted }) => isDeleted !== undefined && typeof isDeleted !== 'boolean')) {
+      throw new Error('isDeleted must be a boolean when provided.');
+    }
     for (const record of data.records) {
       if (record.uid === undefined) {
         throw new Error(`record must has uid, error record: ${JSON.stringify(record)}`);
