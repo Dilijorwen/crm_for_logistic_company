@@ -59,7 +59,7 @@ export function ChatView({ draft, chatId, showBack, onBack, onLeft, chats, onFor
   const [deleting, setDeleting] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const selection = useChatSelection(messages);
-  const reply = messages.find((item) => item.id === draft.replyId && !item.deletedAt);
+  const reply = messages.find((item) => item.chatId === chatId && item.id === draft.replyId && !item.deletedAt);
 
   if (!chatId) {
     return <Empty description={t('chat.select')} style={{ margin: 'auto' }} />;

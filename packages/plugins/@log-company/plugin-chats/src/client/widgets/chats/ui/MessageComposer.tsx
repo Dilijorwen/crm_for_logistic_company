@@ -8,7 +8,7 @@
  */
 
 import { ConversationComposer, PendingFile, type MessageDraft } from '@log-company/plugin-communication-ui/client';
-import { App } from 'antd';
+import { App, Typography } from 'antd';
 import React from 'react';
 import { ALLOWED_ATTACHMENT_EXTENSIONS, CHAT_LIMITS } from '../../../../shared/chatLimits';
 import { useChatTranslation } from '../../../shared/lib';
@@ -27,7 +27,8 @@ interface MessageComposerProps {
 export function MessageComposer({ disabled, onSend, reply, draft, currentUserId = '', narrow }: MessageComposerProps) {
   const { t } = useChatTranslation();
   const { message } = App.useApp();
-  const { text, files, setFiles, sending } = draft;
+  const { text, files, setFiles, sending, replyId } = draft;
+  const canSend = (!!text.trim() || files.length > 0) && (!replyId || reply?.id === replyId);
   const chooseFiles = (selected: File[]) => {
     const next = [...files, ...selected];
     if (next.length > CHAT_LIMITS.maximumAttachmentsPerMessage) {
@@ -42,9 +43,9 @@ export function MessageComposer({ disabled, onSend, reply, draft, currentUserId 
   };
 
   async function submit() {
-    if (sending || disabled || (!text.trim() && !files.length)) return;
+    if (sending || disabled || !canSend) return;
     try {
-      await draft.send(() => (reply ? onSend(text, files, reply.id) : onSend(text, files)));
+      await draft.send(() => (replyId ? onSend(text, files, replyId) : onSend(text, files)));
     } catch (requestError) {
       message.error(errorMessage(requestError, t('errors.sendFailed')));
     }
@@ -55,7 +56,7 @@ export function MessageComposer({ disabled, onSend, reply, draft, currentUserId 
       text={text}
       onChange={draft.changeText}
       sending={sending}
-      canSend={!!text.trim() || files.length > 0}
+      canSend={canSend}
       onSend={submit}
       disabled={disabled}
       placeholder={disabled ? t('chat.unavailable') : t('messages.placeholder')}
@@ -66,11 +67,20 @@ export function MessageComposer({ disabled, onSend, reply, draft, currentUserId 
       accept={ALLOWED_ATTACHMENT_EXTENSIONS.map((extension) => '.' + extension).join(',')}
       onSelect={chooseFiles}
       reply={
-        reply && {
-          id: reply.id,
-          cancel: () => draft.setReply(),
-          content: <MessageQuote quote={messageQuote(reply)} currentUserId={currentUserId} />,
-        }
+        replyId
+          ? {
+              id: replyId,
+              cancel: () => draft.setReply(),
+              content:
+                reply?.id === replyId ? (
+                  <MessageQuote quote={messageQuote(reply)} currentUserId={currentUserId} />
+                ) : (
+                  <Typography.Text type="secondary" role="status">
+                    Исходное сообщение недоступно. Загрузите его в ленте или отмените ответ.
+                  </Typography.Text>
+                ),
+            }
+          : undefined
       }
       attachments={
         files.length > 0 &&
