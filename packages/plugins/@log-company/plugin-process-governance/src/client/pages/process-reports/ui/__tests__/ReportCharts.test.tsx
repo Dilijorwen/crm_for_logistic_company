@@ -47,6 +47,30 @@ describe('Графики по процессам', () => {
     expect(trend).toHaveAttribute('aria-valuenow', '0');
   });
 
+  it('позволяет выбрать все дни января при сравнении с коротким февралём', () => {
+    const days = Array.from({ length: 31 }, (_, i) => i + 1);
+    render(
+      <ReportCharts
+        {...report}
+        current={series('Февраль', days.slice(0, 28), '02')}
+        previous={series('Январь', days, '01')}
+      />,
+    );
+    const trend = screen.getByRole('slider', { name: 'ТС' });
+    fireEvent.keyDown(trend, { key: 'Home' });
+    for (const day of days) {
+      expect(trend).toHaveAttribute(
+        'aria-valuetext',
+        expect.stringContaining(`${String(day).padStart(2, '0')}.01 — ${day}`),
+      );
+      fireEvent.keyDown(trend, { key: 'ArrowRight' });
+    }
+    expect(trend).toHaveAttribute('aria-valuetext', '28.02 — 28, 31.01 — 31');
+    Object.defineProperty(trend, 'getBoundingClientRect', { value: () => ({ left: 0, width: 640 }) });
+    fireEvent(trend, new MouseEvent('pointermove', { bubbles: true, clientX: 321 }));
+    expect(trend).toHaveAttribute('aria-valuetext', expect.stringContaining('16.01 — 16'));
+  });
+
   it('позволяет выделить сотрудника и сбрасывает выделение после смены состава и показателя', () => {
     const { rerender } = render(<ReportCharts {...report} />);
     const legend = screen.getByRole('button', { name: /Мария/ });

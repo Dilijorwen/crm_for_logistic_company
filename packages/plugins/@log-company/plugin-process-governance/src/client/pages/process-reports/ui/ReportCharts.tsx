@@ -59,18 +59,18 @@ function Trend({ title, unit, period, series, active }: ChartProps & { active?: 
     return () => observer.disconnect();
   }, []);
   const { x, y, left, span, ticks, labels, paths } = useMemo(() => chartScale(series, width), [series, width]);
-  const last = series[0].points.length - 1;
+  const last = Math.max(...series.map(({ points }) => points.length)) - 1;
   const index = Math.min(cursor ?? 0, last);
   const cursorX = x(index, last + 1);
   // При сравнении календарных месяцев у периодов может отличаться число дней.
   const values = series.map(({ color, points, name }, id) => {
     const sample = Math.round((index / last) * (points.length - 1));
     const { label, value } = points[sample];
-    return { color, id, label: period ? name : label, value, x: x(sample, points.length) };
+    return { color, id, date: label, label: period ? name : label, value, x: x(sample, points.length) };
   });
   const selected = active === undefined ? values : values.filter(({ id }) => id === active);
   const shown = selected.length > 5 ? [...selected].sort((a, b) => b.value - a.value).slice(0, 5) : selected;
-  const date = period ? series[0].points[index].label : '';
+  const date = period ? values[0].date : '';
   const description = selected.map(({ label, value }) => `${label} — ${chartNumber(value, unit)}`).join(', ');
   function inspect(event: React.PointerEvent<SVGSVGElement>) {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -201,7 +201,7 @@ function ChartPanel({ title, unit, period, series }: ChartProps) {
   const { token } = theme.useToken();
   const [selected, setSelected] = useState<number>();
   const [hovered, setHovered] = useState<number>();
-  const hasTrend = series[0]?.points.length > 1;
+  const hasTrend = series.some(({ points }) => points.length > 1);
   const heading = unit ? `${title}, ${unit}` : title;
   const legend = hasTrend && (
     <div className="lc-report-chart__legend">
