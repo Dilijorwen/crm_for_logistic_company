@@ -23,7 +23,7 @@ import type { RunDiscussionCommentInput } from '../../application/WriteRunDiscus
 import type { DiscussionAttachmentTransaction } from '../../application/ports/DiscussionAttachmentRepository';
 import { canRead, visibleRows, type RunDiscussionContext } from './DiscussionAccess';
 import { DiscussionMentionDirectory, discussionUrl } from './DiscussionMentionDirectory';
-import { RUN_COMMENTS_COLLECTION, type NocoBaseRunDiscussion } from './NocoBaseRunDiscussion';
+import { RUN_COMMENTS_COLLECTION, RUN_COMMENT_REQUESTS, type NocoBaseRunDiscussion } from './NocoBaseRunDiscussion';
 
 const MENTIONS = 'log_company_discussion_mentions';
 const MESSAGES = 'log_company_process_messages';
@@ -51,12 +51,20 @@ export class DiscussionMentionDelivery implements MentionDelivery {
         type: QueryTypes.SELECT,
       });
     }
+    // This marker commits with the comment and notifications, but survives deletion of the comment.
+    const [, firstUse] = await db.getModel(RUN_COMMENT_REQUESTS).findOrCreate({
+      where: { request_id: input.requestId },
+      transaction,
+    });
     const existing = await db.getRepository(RUN_COMMENTS_COLLECTION).findOne({
       filter: { mention_request: input.requestId },
       fields: ['createdById', 'text', 'mention_data'],
       transaction,
     });
-    if (!existing) return false;
+    if (!existing) {
+      if (!firstUse) throw new MentionConflict();
+      return false;
+    }
     const stored = existing.get('mention_data') as StoredMentions;
     if (
       String(existing.get('createdById')) !== input.actorId ||

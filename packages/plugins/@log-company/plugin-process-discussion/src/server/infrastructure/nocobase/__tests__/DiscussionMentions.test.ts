@@ -21,6 +21,8 @@ import {
 } from '../../../application/DiscussionMentions';
 import { WriteRunDiscussionComment } from '../../../application/WriteRunDiscussionComment';
 import runComments from '../../../collections/transportRunComments';
+import requests from '../../../collections/transportRunCommentRequests';
+import RequestsMigration from '../../../migrations/20261227020000-discussion-requests';
 import { DiscussionSources } from '../DiscussionSources';
 import { ProcessDiscussionDestination } from '../ProcessDiscussionDestination';
 import { DiscussionMentionDelivery } from '../DiscussionMentionDelivery';
@@ -112,6 +114,7 @@ beforeEach(async () => {
   db.getCollection('attachments').setField('createdById', { type: 'bigInt' });
   db.getCollection('attachments').setField('meta', { type: 'json' });
   db.collection(nativeMessages);
+  db.collection(requests);
   nativeChannel = false;
   emit.mockReset();
   db.collection(runComments).setField('createdBy', { type: 'belongsTo', target: 'users', foreignKey: 'createdById' });
@@ -230,6 +233,7 @@ describe('Упоминания в обсуждении процесса', () => 
     await write.execute(input, delivery);
     await write.execute(input, delivery);
     await expect(write.execute({ ...input, text: text + '!' }, delivery)).rejects.toThrow(MentionConflict);
+    await expect(write.execute({ ...input, actorId: '2' }, delivery)).rejects.toThrow(MentionConflict);
     expect(send).toHaveBeenCalledOnce();
     const payload = send.mock.calls[0][0];
     expect(payload.receivers.value).toEqual([1, 2]);
@@ -259,6 +263,56 @@ describe('Упоминания в обсуждении процесса', () => 
     const removed = notice();
     await delivery.decorateInbox([removed]);
     expect(removed.get('options')).toEqual({});
+    await expect(write.execute(input, delivery)).rejects.toThrow(MentionConflict);
+    expect(await db.getRepository('transport_run_comments').count({ filter: { mention_request: requestId } })).toBe(0);
+    expect(send).toHaveBeenCalledOnce();
+    const marker = await db.getModel('transport_run_comment_requests').findByPk(requestId);
+    expect(marker?.toJSON()).toEqual({ request_id: requestId });
+  });
+
+  it('восстанавливает ключи из старых комментариев и уведомлений, сохраняя удаление при повторе миграции', async () => {
+    nativeChannel = true;
+    await write.execute(input, delivery);
+    const [original] = (await discussion.list('1', {}, 50, true)).data;
+    await discussion.remove('1', String(original.id));
+    const live = { ...input, text: 'Текст', submission: { requestId: randomUUID(), mentions: [] } };
+    await write.execute(live, delivery);
+    const markers = db.getModel('transport_run_comment_requests');
+    await markers.drop();
+    const migration = new RequestsMigration({
+      db,
+      sequelize: db.sequelize,
+      queryInterface: db.sequelize.getQueryInterface(),
+    });
+    await migration.up();
+    await migration.up();
+    expect(await markers.count()).toBe(2);
+    await expect(write.execute(input, delivery)).rejects.toThrow(MentionConflict);
+    await write.execute(live, delivery);
+    const [remaining] = (await discussion.list('1', {}, 50, true)).data;
+    await discussion.remove('1', String(remaining.id));
+    await expect(write.execute(live, delivery)).rejects.toThrow(MentionConflict);
+    expect((await discussion.list('1', {}, 50, true)).data).toEqual([]);
+    expect(await db.getRepository('notificationInAppMessages').count()).toBe(2);
+  });
+
+  it.runIf(
+    process.env.LOGISTICS_POSTGRES_INTEGRATION === '1' &&
+      process.env.DB_DIALECT === 'postgres' &&
+      process.env.DB_TEST_PREFIX === 'logistics_test_discussion',
+  )('не дублирует параллельные отправки и не возвращает сообщение при одновременном удалении', async () => {
+    await Promise.all([write.execute(input, delivery), write.execute(input, delivery)]);
+    const { data } = await discussion.list('1', {}, 50, true);
+    expect(data).toHaveLength(1);
+    const [removed, retried] = await Promise.allSettled([
+      discussion.remove('1', String(data[0].id)),
+      write.execute(input, delivery),
+    ]);
+    expect(removed.status).toBe('fulfilled');
+    if (retried.status === 'rejected') expect(retried.reason).toBeInstanceOf(MentionConflict);
+    await expect(write.execute(input, delivery)).rejects.toThrow(MentionConflict);
+    expect((await discussion.list('1', {}, 50, true)).data).toEqual([]);
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it('штатный канал NocoBase создаёт по одному уведомлению и событию на адресата в тестовой БД', async () => {
@@ -437,6 +491,12 @@ describe('Упоминания в обсуждении процесса', () => 
     expect(await sources.links(context, [id])).toEqual([]);
     const hidden = await discussion.list('1', { params: { blacklist: ['attachment', 'createdBy'] } }, 50, true);
     expect(hidden.data.some((row) => row.attachment || row.links || row.forwardedFrom)).toBe(false);
+    context.can = original;
+    const copied = data.find((row) => row.attachment?.length);
+    await discussion.remove('1', String(copied?.id));
+    expect(await publish()).toBe('conflict');
+    expect(copy).toHaveBeenCalledOnce();
+    expect((await discussion.list('1', {}, 50, true)).data).toHaveLength(1);
   });
 
   it('запрещает пересылку после смены процесса и при ограничении поля текста', async () => {
@@ -472,5 +532,8 @@ describe('Упоминания в обсуждении процесса', () => 
     vi.spyOn(discussion, 'create').mockRejectedValueOnce(new Error('Ошибка сохранения'));
     await expect(write.execute(input, delivery)).rejects.toThrow('Ошибка сохранения');
     expect(send).toHaveBeenCalledOnce();
+    expect(await db.getModel('transport_run_comment_requests').count()).toBe(0);
+    await write.execute(input, delivery);
+    expect(await db.getModel('transport_run_comment_requests').count()).toBe(1);
   });
 });

@@ -26,6 +26,7 @@ interface CommentFile {
 }
 
 export const RUN_COMMENTS_COLLECTION = 'transport_run_comments';
+export const RUN_COMMENT_REQUESTS = 'transport_run_comment_requests';
 type DiscussionOperation = 'list' | 'create' | 'destroy';
 export class NocoBaseRunDiscussion {
   constructor(private readonly db: Database) {}

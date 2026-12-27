@@ -21,6 +21,7 @@ import type { Plugin } from '@nocobase/server';
 import { RunDiscussionAttachmentDenied, WriteRunDiscussionComment } from '../../application/WriteRunDiscussionComment';
 import {
   RUN_COMMENTS_COLLECTION,
+  RUN_COMMENT_REQUESTS,
   type NocoBaseRunDiscussion,
   type RunDiscussionContext,
 } from '../../infrastructure/nocobase/NocoBaseRunDiscussion';
@@ -43,7 +44,11 @@ export class RunDiscussionController {
     this.plugin.app.resourceManager.use(
       async (ctx, next) => {
         const resource = ctx.action?.resourceName?.split('.') ?? [];
-        if (resource.includes(RUN_COMMENTS_COLLECTION) || resource.includes('transport_run_comment_attachments')) {
+        if (
+          resource.includes(RUN_COMMENTS_COLLECTION) ||
+          resource.includes(RUN_COMMENT_REQUESTS) ||
+          resource.includes('transport_run_comment_attachments')
+        ) {
           ctx.throw(403, 'Сообщения доступны в общем обсуждении.');
         }
         await next();
@@ -206,7 +211,7 @@ export class RunDiscussionController {
       );
     } catch (error) {
       if (error instanceof MentionDenied) return ctx.throw(403, 'Упоминание недоступно. Выберите запись заново.');
-      if (error instanceof MentionConflict) return ctx.throw(409, 'Этот запрос уже использован для другого сообщения.');
+      if (error instanceof MentionConflict) return ctx.throw(409, 'Этот запрос уже использован. Обновите обсуждение.');
       if (error instanceof NotificationUnavailable)
         return ctx.throw(503, 'Уведомления временно недоступны. Повторите отправку.');
       if (!(error instanceof RunDiscussionAttachmentDenied)) throw error;

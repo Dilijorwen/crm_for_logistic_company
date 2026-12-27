@@ -22,7 +22,8 @@ type Action = (ctx: RunDiscussionContext, next: Next) => Promise<void>;
 
 function setup(params: Partial<Record<'fields' | 'whitelist' | 'blacklist', string[]>>) {
   const define = vi.fn<[resource: { actions: { create: Action; list: Action } }], void>();
-  const plugin = { app: { resourceManager: { use: vi.fn(), define }, acl: { allow: vi.fn() } } };
+  const use = vi.fn<[middleware: Action], void>();
+  const plugin = { app: { resourceManager: { use, define }, acl: { allow: vi.fn() } } };
   const write = { execute: vi.fn() };
   const discussion = {
     permissions: vi.fn(async () => ({ params })),
@@ -57,10 +58,25 @@ function setup(params: Partial<Record<'fields' | 'whitelist' | 'blacklist', stri
       } as unknown as RunDiscussionContext,
       vi.fn(async () => undefined),
     );
-  return { submit, write, read, discussion };
+  return { submit, write, read, discussion, middleware: use.mock.calls[0][0] };
 }
 
 describe('RunDiscussionController', () => {
+  it('закрывает прямые и вложенные запросы к служебным ключам повторов', async () => {
+    const { middleware } = setup({});
+    const next = vi.fn(async () => undefined);
+    for (const resourceName of ['transport_run_comment_requests', 'users.transport_run_comment_requests']) {
+      const context = {
+        action: { resourceName, actionName: 'list' },
+        throw(status: number) {
+          throw Object.assign(new Error(), { status });
+        },
+      } as unknown as RunDiscussionContext;
+      await expect(middleware(context, next)).rejects.toMatchObject({ status: 403 });
+    }
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it('проверяет доступ ко всем запрошенным ТС и читает обсуждение одним запросом', async () => {
     const { read, discussion } = setup({});
     await read('4,7');
