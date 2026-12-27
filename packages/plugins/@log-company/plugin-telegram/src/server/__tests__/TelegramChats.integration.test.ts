@@ -567,6 +567,30 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     expect(await queue.claim()).toBeNull();
   });
 
+  it.each(['group', 'direct'])('rechecks the %s sender after dismissal during delivery or recovery', async (type) => {
+    await change('chats', chatId, { type });
+    const queued = await post('В очереди');
+    const missed = await post('Отложенное событие');
+    await queue.collect([queued.id]);
+    expect(await db.getModel(CHAT_DELIVERIES).count()).toBe(1);
+
+    await change('chat_members', '11', { user_id: null, left_at: new Date() });
+    for (const message of [queued, missed]) await change('chat_messages', message.id, { author_id: null });
+    await queue.collect();
+
+    if (type === 'group') {
+      for (const message of [queued, missed]) {
+        const delivery = await queue.claim();
+        if (!delivery) throw Error('Missing group message');
+        expect(delivery.messageId).toBe(message.id);
+        expect(delivery.telegramId).toBe('502');
+        await queue.finish(delivery, null);
+      }
+    }
+    await queue.collect();
+    expect(await queue.claim()).toBeNull();
+  });
+
   it('blocks new deliveries, queued retries and replies without a direct or department role', async () => {
     await deliver();
     await post('Повторная доставка');

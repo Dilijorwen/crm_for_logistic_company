@@ -74,7 +74,7 @@ export class NocoBaseChatFiles implements ChatFileSource {
         JOIN ${t.chats} c ON c.id=r.chat_id AND c.deleted_at IS NULL
         JOIN ${t.messages} m ON m.chat_id=c.id AND m.id=:messageId AND m.deleted_at IS NULL
         WHERE l.${t.owner}=:userId AND l.${t.telegram}=:telegramId AND m.created_at>=l.${t.since}
-          AND ${linkedUserHasRole(this.db, t.owner)}`,
+          AND ${t.incoming} AND ${linkedUserHasRole(this.db, t.owner)}`,
       { type: QueryTypes.SELECT, replacements: { ...ref, telegramId } },
     );
     if (!active) return null;

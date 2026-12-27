@@ -19,6 +19,7 @@ export const CHAT_REPLIES = 'lc_telegram_chat_replies';
 
 export function chatTables(db: Database) {
   const links = db.getCollection(LINK_COLLECTION);
+  const members = db.getCollection('chat_members').getRealTableName(true);
   return {
     deliveries: db.getCollection(CHAT_DELIVERIES).getRealTableName(true),
     links: links.getRealTableName(true),
@@ -26,7 +27,11 @@ export function chatTables(db: Database) {
     telegram: links.getRealFieldName('telegramId', true),
     since: links.getRealFieldName('chatsSince', true),
     chats: db.getCollection('chats').getRealTableName(true),
-    members: db.getCollection('chat_members').getRealTableName(true),
+    members,
+    // Dismissal clears author_id. A group keeps its history, while a direct chat still needs a live peer.
+    incoming: `m.author_id IS DISTINCT FROM r.user_id AND (c.type='group' OR EXISTS (
+        SELECT 1 FROM ${members} peer WHERE peer.chat_id=c.id AND peer.user_id=m.author_id AND peer.left_at IS NULL
+      ))`,
     messages: db.getCollection('chat_messages').getRealTableName(true),
     attachments: db.getCollection('chat_message_attachments').getRealTableName(true),
   };
@@ -62,7 +67,7 @@ export class NocoBaseChatQueue implements NotificationQueue {
         ) AS piece
         WHERE l.${t.telegram} IS NOT NULL AND l.${t.since} IS NOT NULL
           AND ${linkedUserHasRole(this.db, t.owner)}
-          AND m.author_id <> r.user_id AND m.deleted_at IS NULL AND m.message_type IN ('text','file')
+          AND ${t.incoming} AND m.deleted_at IS NULL AND m.message_type IN ('text','file')
           ${messageIds ? 'AND m.id IN (:messageIds)' : ''}
           AND NOT EXISTS (SELECT 1 FROM ${t.deliveries} d
              WHERE d.user_id=r.user_id AND d.message_id=m.id AND d.part=0)
@@ -99,9 +104,7 @@ export class NocoBaseChatQueue implements NotificationQueue {
           WHERE d.next_attempt_at <= NOW() AND r.left_at IS NULL AND NOT r.is_muted
             AND l.${t.telegram} IS NOT NULL AND m.created_at >= l.${t.since} AND m.created_at >= r.joined_at
             AND ${linkedUserHasRole(this.db, t.owner)}
-            AND m.author_id<>d.user_id AND m.message_type IN ('text','file')
-            AND (c.type='group' OR EXISTS (SELECT 1 FROM ${t.members} peer WHERE peer.chat_id=c.id
-                 AND peer.user_id=m.author_id AND peer.left_at IS NULL))
+            AND ${t.incoming} AND m.message_type IN ('text','file')
             AND NOT EXISTS (SELECT 1 FROM ${t.deliveries} prior WHERE prior.user_id=d.user_id
               AND prior.message_id=d.message_id AND prior.part<d.part AND prior.next_attempt_at IS NOT NULL)
           ORDER BY d.next_attempt_at,d.message_id,d.part,d.user_id
