@@ -41,9 +41,6 @@ export class DeleteProcessDocument {
       input.actor,
       form?.transaction,
     );
-    if (input.draftToken && scope.mode !== 'draft') {
-      throw new ProcessDocumentsError('DRAFT_ACCESS_DENIED', 'Документ больше не относится к черновику.');
-    }
     const execute = async (transaction: TransactionContext, record?: (change: SharedEntryChange | null) => void) => {
       await this.repository.lockDocumentScope(scope, transaction);
       const current = await this.scopeService.requireDocument(input.documentId, transaction);

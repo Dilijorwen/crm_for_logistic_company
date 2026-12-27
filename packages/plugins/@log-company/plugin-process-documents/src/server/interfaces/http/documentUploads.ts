@@ -9,9 +9,8 @@
 
 import { inspectUpload, processDocumentUpload, validateUploadBatch } from '@log-company/plugin-file-storage';
 import type { UploadedDocumentFile } from '../../application/UploadProcessDocuments';
-import { parseDraftToken } from '../../domain/documents/DocumentScope';
 import { documentTransfer } from '../../infrastructure/storage/documentTransfer';
-import { draftTokenValue } from './documentInput';
+import { draftToken } from './documentInput';
 import { resolveUploadedFilePaths } from './UploadedDocumentName';
 
 export interface UploadedFile {
@@ -39,7 +38,7 @@ export async function inspectDocumentUploads(
 }
 
 export async function verifyProcessUpload(files: readonly UploadedFile[], values: Record<string, unknown>) {
-  const token = draftTokenValue(values);
+  const token = draftToken(values);
   const profile = token ? processDocumentUpload : documentTransfer;
-  return { draftToken: parseDraftToken(token), files: await inspectDocumentUploads(files, values.filePaths, profile) };
+  return { draftToken: token, files: await inspectDocumentUploads(files, values.filePaths, profile) };
 }

@@ -130,6 +130,9 @@ export class DocumentScopeService {
       throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Раздел документов недоступен.');
     }
     if (input.shipmentId) {
+      if (input.draftToken) {
+        throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Укажите поставку или черновик.');
+      }
       if (
         !(await (transaction
           ? this.repository.shipmentExists(input.shipmentId, transaction)
@@ -443,6 +446,9 @@ export class DocumentScopeService {
     actor: DocumentActor,
     transaction?: TransactionContext,
   ): Promise<DocumentScope> {
+    if (draftToken && (record.shipmentId || record.runId || record.companyId || record.cargoOrderId)) {
+      throw new ProcessDocumentsError('DRAFT_ACCESS_DENIED', 'Запись больше не относится к черновику.');
+    }
     if (record.cargoOrderId || record.companyId || record.runId) {
       return this.resolve(
         {

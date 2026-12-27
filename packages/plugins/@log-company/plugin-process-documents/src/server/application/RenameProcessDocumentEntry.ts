@@ -42,11 +42,11 @@ export class RenameProcessDocumentEntry {
       let shareTarget: { scope: DocumentScope; parentId: string | null } | undefined;
       if (input.kind === 'folder') {
         const target = await this.scopes.requireFolderById(input.id, transaction);
-        const scope = await this.scopes.resolveForFolder(target, input.draftToken, 'rename', input.actor);
+        const scope = await this.scopes.resolveForFolder(target, input.draftToken, 'rename', input.actor, transaction);
         await this.repository.lockDocumentScope(scope, transaction);
         const folder = await this.scopes.requireFolderById(input.id, transaction);
         assertRecordMatchesScope(folder, scope);
-        await this.scopes.resolveForFolder(folder, input.draftToken, 'rename', input.actor);
+        await this.scopes.resolveForFolder(folder, input.draftToken, 'rename', input.actor, transaction);
         if (scope.mode === 'company' && scope.companyArea === 'company') {
           const parent = await this.scopes.requireFolder(folder.parentFolderId, scope, transaction);
           const isReserved = (name: string) =>
@@ -71,11 +71,17 @@ export class RenameProcessDocumentEntry {
         }
       } else {
         const target = await this.scopes.requireDocument(input.id, transaction);
-        const scope = await this.scopes.resolveForDocument(target, input.draftToken, 'rename', input.actor);
+        const scope = await this.scopes.resolveForDocument(
+          target,
+          input.draftToken,
+          'rename',
+          input.actor,
+          transaction,
+        );
         await this.repository.lockDocumentScope(scope, transaction);
         const file = await this.scopes.requireDocument(input.id, transaction);
         assertRecordMatchesScope(file, scope);
-        await this.scopes.resolveForDocument(file, input.draftToken, 'rename', input.actor);
+        await this.scopes.resolveForDocument(file, input.draftToken, 'rename', input.actor, transaction);
         if (isSharedDocumentKey(file.storageKey)) {
           if (!this.shared) {
             throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Переименуйте этот файл в сетевой папке.');

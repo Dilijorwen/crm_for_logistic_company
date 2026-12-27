@@ -79,7 +79,12 @@ export function draftTokenValue(values: Record<string, unknown>) {
 }
 
 export function draftToken(values: Record<string, unknown>): string | null {
-  return parseDraftToken(draftTokenValue(values));
+  const raw = draftTokenValue(values);
+  const token = parseDraftToken(raw);
+  if (raw != null && raw !== '' && !token) {
+    throw new ProcessDocumentsError('INVALID_DOCUMENT_SCOPE', 'Некорректный идентификатор черновика.');
+  }
+  return token;
 }
 
 export function requiredIdentifier(value: unknown, code: ProcessDocumentsErrorCode, message: string): string {

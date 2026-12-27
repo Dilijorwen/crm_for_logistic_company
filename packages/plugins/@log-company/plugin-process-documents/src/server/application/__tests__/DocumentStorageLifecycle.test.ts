@@ -177,7 +177,7 @@ function dependencies(
     deleteDocumentsByOwner: vi.fn(async () => undefined),
     deleteFoldersByOwner: vi.fn(async () => undefined),
     attachDraftToShipment: async (draftToken: string, shipmentId: string) => {
-      for (const document of documents.filter((item) => item.draftToken === draftToken)) {
+      for (const document of [...documents, ...folders].filter((item) => item.draftToken === draftToken)) {
         document.shipmentId = shipmentId;
         document.draftToken = null;
       }
@@ -1018,6 +1018,43 @@ describe('document storage lifecycle', () => {
     await expect(remove()).rejects.toMatchObject({ code: 'DRAFT_ACCESS_DENIED' });
     expect(await deps.repository.findDocumentById(file.id)).toMatchObject({ shipmentId: '42', draftToken: null });
     expect([...deps.storedKeys]).toEqual([file.storageKey]);
+  });
+
+  it('отклоняет запросы старой формы к опубликованным файлам и папкам', async () => {
+    const deps = dependencies();
+    const draftToken = 'shipment-draft-12345';
+    const {
+      files: [file],
+      folders: [folder],
+    } = await deps.upload.execute({
+      shipmentId: null,
+      folderId: null,
+      draftToken,
+      actor,
+      files: [{ path: '/tmp/act.pdf', originalName: 'Акты/Акт.pdf', mimeType: 'application/pdf', size: 10 }],
+    });
+    const rename = { kind: 'file' as const, id: file.id, title: 'Черновой', actor, draftToken };
+    await deps.rename.execute(rename);
+    await new AttachDraftDocumentsToProcess(deps.repository).execute({
+      draftToken,
+      shipmentId: '42',
+      actorId: actor.userId,
+      isRoot: true,
+    });
+    const denied = { code: 'DRAFT_ACCESS_DENIED' };
+    const target = { actor, draftToken, folderId: folder.id };
+    await expect(deps.rename.execute({ ...rename, title: 'Другой' })).rejects.toMatchObject(denied);
+    await expect(deps.rename.execute({ ...rename, kind: 'folder', id: folder.id })).rejects.toMatchObject(denied);
+    await expect(deps.summary.execute(target)).rejects.toMatchObject(denied);
+    await expect(deps.deleteFolder.execute(target)).rejects.toMatchObject(denied);
+    await expect(deps.download.execute({ documentId: file.id, draftToken, actor })).rejects.toMatchObject(denied);
+    await expect(deps.list.execute({ ...target, shipmentId: '42' })).rejects.toMatchObject({
+      code: 'INVALID_DOCUMENT_SCOPE',
+    });
+    expect((await deps.repository.findFolderById(folder.id))?.title).toBe('Акты');
+    expect((await deps.repository.findDocumentById(file.id))?.title).toBe('Черновой.pdf');
+    await deps.rename.execute({ ...rename, draftToken: null, title: 'Подписанный' });
+    expect((await deps.repository.findDocumentById(file.id))?.title).toBe('Подписанный.pdf');
   });
 
   it('сохраняет путь и ID файла при пропаже дерева папок на SMB и при отключении SMB', async () => {

@@ -20,6 +20,9 @@ it.each(['draftToken', 'draft_token', PROCESS_DOCUMENTS_DRAFT_FIELD])(
     const file = { path: 'untouched', originalname: 'файл.txt', size: processDocumentUpload.maxFileBytes };
     const batch = Array(Math.floor(processDocumentUpload.maxTotalBytes / file.size) + 1).fill(file);
     await expect(verifyProcessUpload([], values)).resolves.toEqual({ draftToken, files: [] });
+    await expect(verifyProcessUpload([], { [field]: 'bad', shipmentId: '42' })).rejects.toMatchObject({
+      code: 'INVALID_DOCUMENT_SCOPE',
+    });
     await expect(verifyProcessUpload([{ ...file, size: file.size + 1 }], values)).rejects.toThrow(InvalidUploadError);
     await expect(verifyProcessUpload(batch, values)).rejects.toThrow(InvalidUploadError);
   },

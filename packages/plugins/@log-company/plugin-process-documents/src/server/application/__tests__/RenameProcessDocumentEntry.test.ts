@@ -58,13 +58,28 @@ describe('Переименование в файловом менеджере', 
   it('проверяет право переименования и записывает новое имя с исходным расширением', async () => {
     const { rename, repository, scopes } = setup();
     await rename.execute({ kind: 'file', id: '1', title: 'Акт подписанный', actor, draftToken: null });
-    expect(scopes.resolveForDocument).toHaveBeenCalledWith(expect.objectContaining({ id: '1' }), null, 'rename', actor);
+    expect(scopes.resolveForDocument).toHaveBeenCalledTimes(2);
+    expect(scopes.resolveForDocument).toHaveBeenCalledWith(
+      expect.objectContaining({ id: '1' }),
+      null,
+      'rename',
+      actor,
+      transaction,
+    );
     expect(repository.renameEntry).toHaveBeenCalledWith('file', '1', 'Акт подписанный.pdf', actor.userId, transaction);
   });
 
   it('переименовывает пользовательскую папку по прежнему ID', async () => {
-    const { rename, repository } = setup();
+    const { rename, repository, scopes } = setup();
     await rename.execute({ kind: 'folder', id: '4', title: 'Скан-копии', actor, draftToken: null });
+    expect(scopes.resolveForFolder).toHaveBeenCalledTimes(2);
+    expect(scopes.resolveForFolder).toHaveBeenCalledWith(
+      expect.objectContaining({ id: '4' }),
+      null,
+      'rename',
+      actor,
+      transaction,
+    );
     expect(repository.renameEntry).toHaveBeenCalledWith('folder', '4', 'Скан-копии', actor.userId, transaction);
   });
 
