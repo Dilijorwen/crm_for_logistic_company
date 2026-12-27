@@ -8,7 +8,7 @@
  */
 
 import { createHash, type Hash } from 'node:crypto';
-import { constants, createWriteStream, type BigIntStats, type Stats } from 'node:fs';
+import { constants, createReadStream, createWriteStream, type BigIntStats, type Stats } from 'node:fs';
 import {
   copyFile,
   lstat,
@@ -21,7 +21,6 @@ import {
   rename,
   rm,
   rmdir,
-  unlink,
   utimes,
   type FileHandle,
 } from 'node:fs/promises';
@@ -172,28 +171,46 @@ export class MountedDocumentShare implements DocumentShare {
       const directory = await this.directory(parents, canCreate);
       if (!directory) throw unavailable();
       const path = join(directory, title);
-      await copyFile(source, path, constants.COPYFILE_EXCL);
-      const original = await lstat(path, { bigint: true });
-      const version = await readSharedFileVersion(path, original);
-      const rollback = () =>
-        this.run(async () => {
-          const currentDirectory = await this.directory(parents, 'optional');
-          if (!currentDirectory) return;
-          const currentPath = join(currentDirectory, title);
-          const current = await lstat(currentPath, { bigint: true }).catch((error: unknown) => {
-            if (errorCode(error) === 'ENOENT') return null;
-            throw error;
-          });
-          if (
-            current?.isFile() &&
-            current.dev === original.dev &&
-            current.size === original.size &&
-            (await readSharedFileVersion(currentPath, current)).identity === version.identity
-          ) {
-            await unlink(currentPath);
-          }
+      const file = await open(path, 'wx+', 0o600);
+      let owned: SharedFileVersion | undefined;
+      const copy = async () => {
+        let original: BigIntStats;
+        try {
+          const contents: AsyncIterable<Buffer> = createReadStream(source);
+          for await (const chunk of contents) await file.writeFile(chunk);
+          await file.sync();
+        } finally {
+          // Even a partial write belongs to our descriptor. The path may already name another file.
+          original = await file.stat({ bigint: true });
+          owned = await readSharedFileVersion(file, original);
+        }
+        const current = await lstat(path, { bigint: true });
+        if (
+          !current.isFile() ||
+          current.dev !== original.dev ||
+          current.ino !== original.ino ||
+          current.size !== original.size ||
+          (await readSharedFileVersion(path, current)).identity !== owned.identity
+        ) {
+          throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'По этому пути уже находится другой файл.');
+        }
+        return owned;
+      };
+      const rollback = async () => {
+        if (!owned) return;
+        const change = await this.remove(segments, 'file', undefined, owned).catch((error: unknown) => {
+          if (error instanceof ProcessDocumentsError && error.code === 'DOCUMENT_ACCESS_CONFLICT') return null;
+          throw error;
         });
-      return Object.assign(rollback, { version });
+        await change?.commit();
+      };
+      try {
+        const version = await copy().finally(() => file.close());
+        return Object.assign(rollback, { version });
+      } catch (error) {
+        await rollback();
+        throw error;
+      }
     });
   }
 

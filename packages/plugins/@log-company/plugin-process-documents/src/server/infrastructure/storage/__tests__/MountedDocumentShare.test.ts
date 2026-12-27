@@ -20,17 +20,25 @@ import {
   utimes,
   lstat,
   open,
+  type FileHandle,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MountedDocumentShare, readSharedFileVersion } from '../MountedDocumentShare';
 
 const beforeStat = vi.hoisted(() => vi.fn());
+const afterOpen = vi.hoisted(() => vi.fn());
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
   return {
     ...fs,
+    open: async (...args: Parameters<typeof fs.open>) => {
+      const file = await fs.open(...args);
+      afterOpen(args[0], file);
+      return file;
+    },
     lstat: async (...args: Parameters<typeof fs.lstat>) => {
       await beforeStat(args[0]);
       return fs.lstat(...args);
@@ -50,10 +58,73 @@ async function fixture() {
 
 afterEach(async () => {
   beforeStat.mockReset();
+  afterOpen.mockReset();
   await Promise.all(directories.splice(0).map((root) => rm(root, { force: true, recursive: true })));
 });
 
 describe('MountedDocumentShare', () => {
+  it.each([false, true])('откатывает частичную запись, не затрагивая подмену, замена=%s', async (replace) => {
+    const { root, upload, share } = await fixture();
+    await writeFile(join(root, '.crm-smb-share'), '');
+    const path = ['Поставки', '42', 'Документ.txt'];
+    const replacement = join(root, 'replacement.txt');
+    await writeFile(replacement, 'BBB');
+    afterOpen.mockImplementation((name: string, file: FileHandle) => {
+      if (!name.endsWith('/Документ.txt')) return;
+      afterOpen.mockReset();
+      vi.spyOn(file, 'writeFile').mockImplementationOnce(async () => {
+        await file.write(Buffer.from('AAA'));
+        if (replace) await rename(replacement, name);
+        throw Object.assign(new Error('Write failed'), { code: 'EIO' });
+      });
+    });
+    await expect(share.store(path, upload)).rejects.toMatchObject({ code: 'DOCUMENT_SHARE_UNAVAILABLE' });
+    expect(await readdir(join(root, 'Поставки', '42'))).toEqual(replace ? ['Документ.txt'] : []);
+    if (replace) expect(await readFile(join(root, ...path), 'utf8')).toBe('BBB');
+  });
+
+  it('копирует все блоки большого файла без перезаписи предыдущих', async () => {
+    const { root, upload, share } = await fixture();
+    await writeFile(join(root, '.crm-smb-share'), '');
+    const path = ['Поставки', '42', 'Документ.txt'];
+    const content = Buffer.concat([Buffer.alloc(65536, 'A'), Buffer.alloc(65536, 'B'), Buffer.from('end')]);
+    await writeFile(upload, content);
+    const undo = await share.store(path, upload);
+    expect((await readFile(join(root, ...path))).equals(content)).toBe(true);
+    expect(await share.fileVersion(path)).toEqual(undo.version);
+  });
+
+  it('не удаляет чужой файл, подменивший копию MinIO до первого чтения её метаданных по пути', async () => {
+    const { root, upload, share } = await fixture();
+    await writeFile(join(root, '.crm-smb-share'), '');
+    const path = ['Поставки', '42', 'Документ.txt'];
+    await writeFile(upload, 'BBB');
+    beforeStat.mockImplementation(async (file: string) => {
+      if (file.endsWith('/Документ.txt')) {
+        beforeStat.mockReset();
+        await rename(upload, file);
+      }
+    });
+    await expect(share.importFile(path, async () => Readable.from([Buffer.from('AAA')]), 3)).rejects.toMatchObject({
+      code: 'DOCUMENT_NAME_CONFLICT',
+    });
+    expect(await readFile(join(root, ...path), 'utf8')).toBe('BBB');
+  });
+
+  it('убирает собственную копию при сбое проверки пути после записи', async () => {
+    const { root, upload, share } = await fixture();
+    await writeFile(join(root, '.crm-smb-share'), '');
+    const path = ['Поставки', '42', 'Документ.txt'];
+    beforeStat.mockImplementation((file: string) => {
+      if (file.endsWith('/Документ.txt')) {
+        beforeStat.mockReset();
+        throw Object.assign(new Error('Read failed'), { code: 'EIO' });
+      }
+    });
+    await expect(share.store(path, upload)).rejects.toMatchObject({ code: 'DOCUMENT_SHARE_UNAVAILABLE' });
+    expect(await readdir(join(root, 'Поставки', '42'))).toEqual([]);
+  });
+
   it.each(['file', 'folder'] as const)('возвращает %s при сбое проверки после перемещения', async (kind) => {
     const { root, upload, share } = await fixture();
     await writeFile(join(root, '.crm-smb-share'), '');
