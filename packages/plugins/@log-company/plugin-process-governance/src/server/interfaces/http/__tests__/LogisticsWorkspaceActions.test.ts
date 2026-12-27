@@ -203,6 +203,28 @@ describe('logistics workspace authorization and live search', () => {
     expect(await list(context({ filter: { chinese_client_name: { $eq: 'Другой клиент' } } }))).toEqual([]);
   });
 
+  it('исключает ДТ целиком при совпадении одного из нескольких клиентов, в том числе в группе условий', async () => {
+    const clients = db.getRepository('chinese_clients');
+    const first = await clients.create({ values: { name: 'Клиент А' } });
+    const second = await clients.create({ values: { name: 'Клиент Б' } });
+    await db
+      .getRepository<BelongsToManyRepository>('shipments.chinese_client', 100)
+      .set([first.get('id'), second.get('id')]);
+    await db.getRepository<BelongsToManyRepository>('shipments.chinese_client', 101).set([second.get('id')]);
+    for (const condition of [{ $notIncludes: 'ент А' }, { $ne: 'Клиент А' }, { $notIn: ['Клиент А'] }]) {
+      const filter = { $and: [{ run_number: { $in: [30, 31] } }, { chinese_client_name: condition }] };
+      const rows = await list(context({ filter }));
+      expect(rows.map((row) => row.id).filter((id) => !String(id).endsWith(':0'))).toEqual(['10:101']);
+    }
+    const exclude = { chinese_client_name: { $notIncludes: 'Клиент А' } };
+    expect(
+      (await list(context({ filter: { $or: [exclude, { run_number: 31 }] } }))).map((row) => row.id).sort(),
+    ).toEqual(['10:101', '11:100']);
+    await expect(
+      list(context({ filter: exclude }, { shipments: { params: { except: ['chinese_client'] } } })),
+    ).rejects.toMatchObject({ status: 403 });
+  });
+
   it('respects source row scopes and retains accessible runs without shipments', async () => {
     const rows = await list(
       context(

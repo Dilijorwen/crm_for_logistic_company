@@ -9,7 +9,7 @@
 
 import actions from '@nocobase/actions';
 import type { Context, Next } from '@nocobase/actions';
-import type { Filter } from '@nocobase/database';
+import type { Database, Filter, Model } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import type { WorkspaceReadModel } from '../../application/logistics/ports/WorkspaceReadModel';
 import { WORKSPACE_TRIP_FILTERS } from '../../../shared/workspace';
@@ -53,21 +53,44 @@ function objectFilter(value: unknown): Record<string, unknown> | undefined {
   return parsed as Record<string, unknown>;
 }
 
-// Use the real association so an exact client filter matches any selected client.
-function clientNameFilters(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(clientNameFilters);
+function clientNameCondition(name: unknown) {
+  return { shipment: { chinese_client: { name } } };
+}
+
+// An unmatched client in a many-to-many join cannot cancel a match on the same shipment.
+async function clientNameFilters(value: unknown, db: Database, scope: Filter[]): Promise<unknown> {
+  if (Array.isArray(value)) return Promise.all(value.map((item) => clientNameFilters(item, db, scope)));
   if (!value || typeof value !== 'object') return value;
-  const entries = Object.entries(value);
-  if (Object.prototype.hasOwnProperty.call(value, 'chinese_client_name')) {
-    return {
-      $and: entries.map(([key, item]) =>
-        key === 'chinese_client_name'
-          ? { shipment: { chinese_client: { name: item } } }
-          : { [key]: clientNameFilters(item) },
-      ),
-    };
+  const fields: Record<string, unknown> = {};
+  const clauses: Record<string, unknown>[] = [];
+  for (const [key, item] of Object.entries(value)) {
+    if (key !== 'chinese_client_name') {
+      fields[key] = ['$and', '$or', '$not'].includes(key) ? await clientNameFilters(item, db, scope) : item;
+      continue;
+    }
+    clauses.push(clientNameCondition(item));
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const negative = item as Record<string, unknown>;
+    const matches = [];
+    for (const [operator, positive] of [
+      ['$notIncludes', '$includes'],
+      ['$ne', '$eq'],
+      ['$notIn', '$in'],
+    ]) {
+      if (negative[operator] != null) matches.push(clientNameCondition({ [positive]: negative[operator] }));
+    }
+    if (matches.length) {
+      const excluded: Model[] = await db.getRepository(LOGISTICS_COLLECTIONS.workItems).find({
+        fields: ['shipment_id'],
+        filter: { $and: [...scope, { $or: matches }] },
+      });
+      const ids = [...new Set(excluded.map((row) => row.get('shipment_id')))];
+      if (ids.length) clauses.push({ shipment_id: { $notIn: ids } });
+    }
   }
-  return Object.fromEntries(entries.map(([key, item]) => [key, clientNameFilters(item)]));
+  if (!clauses.length) return fields;
+  if (Object.keys(fields).length) clauses.push(fields);
+  return { $and: clauses };
 }
 
 /** Keeps the read model within the source collections' row and field permissions. */
@@ -171,7 +194,10 @@ export class LogisticsWorkspaceActions {
       }
     }
     params.sort = normalizedSort;
-    const conditions = filter && Object.keys(filter).length ? [clientNameFilters(filter)] : [];
+    const conditions =
+      filter && Object.keys(filter).length
+        ? [await clientNameFilters(filter, context.db || this.plugin.db, sourceFilters)]
+        : [];
     if (!grouped) conditions.push(...sourceFilters);
     params.filter = conditions.length ? { $and: conditions } : {};
     await next();
