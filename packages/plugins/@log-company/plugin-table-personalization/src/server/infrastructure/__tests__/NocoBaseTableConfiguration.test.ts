@@ -11,6 +11,7 @@ import type { Context } from '@nocobase/actions';
 import { createMockDatabase, MagicAttributeModel, type Database, type Model } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { statusTemplateDrafts } from '../../domain/StatusTemplateDrafts';
 import { NocoBaseTableConfiguration } from '../NocoBaseTableConfiguration';
 
 describe('personal column catalog identifiers', () => {
@@ -150,7 +151,12 @@ describe('personal column catalog identifiers', () => {
       name: 'logistics_work_items',
       autoGenId: false,
       timestamps: false,
-      fields: [...business, ...reserved, 'secret'].map((name) => ({ name, type: 'string', interface: 'input' })),
+      fields: [...business, ...reserved, 'secret'].map((name) => ({
+        name,
+        type: 'string',
+        interface: 'input',
+        ...(name === 'status' ? { uiSchema: { enum: [{ value: 'queue', label: 'Очередь' }] } } : {}),
+      })),
     });
     can.mockReturnValue({ params: { fields: [...business, ...reserved] } });
     await db.getRepository('flowModels').create({
@@ -197,6 +203,31 @@ describe('personal column catalog identifiers', () => {
     expect(visible.resizableColumnUids).toContain('workspace-cargo');
     expect(visible.defaultSettings?.hiddenColumnUids).not.toContain('workspace-cargo');
     expect(visible.defaultSettings?.columnOrder[3]).toBe('workspace-cargo');
+
+    const [saved] = statusTemplateDrafts(visible.statusOptions ?? [], visible.columns, visible.defaultSettings);
+    expect(saved.name).toBe('Очередь');
+    expect(visible.canUseFilter(saved.filter)).toBe(true);
+    for (const permission of [
+      null,
+      { params: { fields: ['shipment_number'] } },
+      { params: { except: ['status'] } },
+      { params: { whitelist: ['shipment_number'] } },
+      { params: { blacklist: ['status'] } },
+    ]) {
+      can.mockImplementation(({ resource }) =>
+        resource === 'shipments' ? permission : { params: { fields: [...business, ...reserved] } },
+      );
+      const restricted = await configuration.authorize(identity);
+      expect(restricted.statusOptions).toBeUndefined();
+      expect(restricted.columns.map((column) => column.fieldPath)).not.toContain('status');
+      expect(restricted.canUseFilter(saved.filter)).toBe(false);
+      expect(
+        restricted.canUseFilter({
+          logic: '$and',
+          items: [{ path: 'application_number', operator: '$eq', value: '123' }],
+        }),
+      ).toBe(true);
+    }
   });
 
   it('continues to reject inaccessible history collections', async () => {

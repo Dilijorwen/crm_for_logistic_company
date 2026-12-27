@@ -163,14 +163,16 @@
 ```sh
 corepack yarn build @log-company/plugin-table-personalization
 corepack yarn tar @log-company/plugin-table-personalization
-docker compose exec -T app yarn pm add /app/nocobase/storage/tar/@log-company/plugin-table-personalization-2.0.88.tgz
+version=$(node -p "require('./packages/plugins/@log-company/plugin-table-personalization/package.json').version")
+docker compose exec -T app yarn pm add "/app/nocobase/storage/tar/@log-company/plugin-table-personalization-$version.tgz"
 docker compose exec -T app yarn pm enable @log-company/plugin-table-personalization
 ```
 
 Для уже установленного плагина вместо add/enable:
 
 ```sh
-docker compose exec -T app yarn pm update /app/nocobase/storage/tar/@log-company/plugin-table-personalization-2.0.88.tgz
+version=$(node -p "require('./packages/plugins/@log-company/plugin-table-personalization/package.json').version")
+docker compose exec -T app yarn pm update "/app/nocobase/storage/tar/@log-company/plugin-table-personalization-$version.tgz"
 ```
 
 После add/enable или update завершить обновление и перезапустить локальное приложение:

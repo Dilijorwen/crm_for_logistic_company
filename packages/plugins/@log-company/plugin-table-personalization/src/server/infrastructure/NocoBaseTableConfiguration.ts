@@ -306,6 +306,15 @@ export class NocoBaseTableConfiguration implements TableConfigurationGateway {
     if (!field || field.options.hidden) return false;
     try {
       const params = this.readPermission(dataSourceKey, collectionName);
+      if (collectionName === 'logistics_work_items' && name === 'status') {
+        // The workspace projects shipment status and checks permissions on both fields.
+        return [params, this.readPermission(dataSourceKey, 'shipments')].every(
+          (permission) =>
+            pathAllowed(permission, name) &&
+            (!Array.isArray(permission.whitelist) || permission.whitelist.includes(name)) &&
+            (!Array.isArray(permission.blacklist) || !permission.blacklist.includes(name)),
+        );
+      }
       const fields = params.fields;
       const appends = params.appends;
       const except = params.except;
