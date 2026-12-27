@@ -8,7 +8,7 @@
  */
 
 import type { APIClient } from '@nocobase/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { OrganizationStructureService, normalizeDepartment, normalizeEmployee } from '../organizationStructureService';
 
 interface ApiCall {
@@ -141,6 +141,17 @@ describe('organization structure DTO normalization', () => {
   it('reports an update that matched no users', async () => {
     const service = new OrganizationStructureService(new FakeApiClient() as unknown as APIClient);
     await expect(service.updateEmployeeRoles('2', ['manager'])).rejects.toThrow('Сотрудник не найден');
+  });
+
+  it('sends the original direct assignments separately from the selected roles', async () => {
+    const api = new FakeApiClient([{ data: { data: [{ id: 2 }] } }]);
+    const resource = vi.spyOn(api, 'resource');
+    const service = new OrganizationStructureService(api as unknown as APIClient);
+    await service.updateEmployeeRoles('2', ['manager'], ['директор', 'member']);
+    expect(resource).toHaveBeenCalledWith('users', undefined, {
+      'X-Expected-Employee-Roles': encodeURIComponent(JSON.stringify(['директор', 'member'])),
+    });
+    expect(api.calls[0].options).toEqual({ filterByTk: '2', values: { roles: ['manager'] } });
   });
 
   it('normalizes snowflake identifiers and optional employee fields without any casts', () => {

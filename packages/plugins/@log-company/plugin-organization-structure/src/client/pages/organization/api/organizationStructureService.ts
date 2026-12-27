@@ -8,6 +8,7 @@
  */
 
 import type { APIClient } from '@nocobase/client';
+import { EMPLOYEE_ROLES_HEADER } from '../../../../shared/employeeRoles';
 import type {
   ChatOwnershipOptions,
   ChatOwnershipTransfer,
@@ -207,8 +208,11 @@ export class OrganizationStructureService {
     return normalizeRoles(roles);
   }
 
-  async updateEmployeeRoles(employeeId: Identifier, roleNames: string[]): Promise<void> {
-    const response: unknown = await this.api.resource('users').update({
+  async updateEmployeeRoles(employeeId: Identifier, roleNames: string[], expectedRoleNames?: string[]): Promise<void> {
+    const headers = expectedRoleNames && {
+      [EMPLOYEE_ROLES_HEADER]: encodeURIComponent(JSON.stringify(expectedRoleNames)),
+    };
+    const response: unknown = await this.api.resource('users', undefined, headers).update({
       filterByTk: employeeId,
       values: { roles: roleNames },
     });

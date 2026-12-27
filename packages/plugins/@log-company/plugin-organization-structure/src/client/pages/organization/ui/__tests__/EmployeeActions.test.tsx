@@ -94,8 +94,43 @@ describe('employee actions and details', () => {
     fireEvent.click(save);
 
     expect(onSave).toHaveBeenCalledOnce();
-    expect(onSave).toHaveBeenCalledWith(['manager', 'hidden']);
+    expect(onSave).toHaveBeenCalledWith(['manager', 'hidden'], ['hidden']);
     await act(async () => finishSave());
+  });
+
+  it('reloads a conflicted assignment only on request, then uses the new snapshot', async () => {
+    const onSave = vi
+      .fn()
+      .mockRejectedValueOnce({ response: { status: 409 } })
+      .mockResolvedValueOnce(undefined);
+    const getEmployeeRoles = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ name: 'new', title: 'Добавлена другим администратором' }]);
+    render(
+      <EditEmployeeRolesModal
+        employeeId={employee.id}
+        employeeName={employee.nickname}
+        service={{ getEmployeeRoles, getAssignableRoles: async () => [{ name: 'manager', title: 'Менеджер' }] }}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+    const save = screen.getByRole('button', { name: 'Сохранить' });
+    fireEvent.mouseDown(await screen.findByRole('combobox', { name: 'Роли сотрудника' }));
+    fireEvent.click(await screen.findByText('Менеджер'));
+    fireEvent.click(save);
+    const reload = await screen.findByRole('button', { name: 'Обновить роли' });
+    expect(getEmployeeRoles).toHaveBeenCalledOnce();
+    expect(onSave).toHaveBeenCalledWith(['manager'], []);
+    expect(save).toBeDisabled();
+    fireEvent.click(reload);
+    expect(await screen.findByText('Добавлена другим администратором')).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Роли сотрудника' }));
+    fireEvent.click(await screen.findByText('Менеджер'));
+    fireEvent.click(save);
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(['manager', 'new'], ['new']));
   });
 
   it('allows retrying a failed role lookup', async () => {

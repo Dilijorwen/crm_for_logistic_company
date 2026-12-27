@@ -9,6 +9,7 @@
 
 import { Alert, Button, Modal, Select, Space, Spin, Tag } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
+import { asRecord } from '../api/apiResponse';
 import type { OrganizationStructureService } from '../api/organizationStructureService';
 import type { Identifier, RoleReference } from '../model/types';
 
@@ -17,7 +18,7 @@ interface EditEmployeeRolesModalProps {
   employeeName: string;
   service: Pick<OrganizationStructureService, 'getEmployeeRoles' | 'getAssignableRoles'>;
   onClose: () => void;
-  onSave: (roleNames: string[]) => Promise<void>;
+  onSave: (roleNames: string[], expectedRoleNames: string[]) => Promise<void>;
 }
 
 type RoleEditorState =
@@ -35,7 +36,7 @@ export function EditEmployeeRolesModal({
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
   const [isSaving, setIsSaving] = useState(false);
-  const [hasSaveError, setHasSaveError] = useState(false);
+  const [saveError, setSaveError] = useState<'conflict' | 'error' | null>(null);
   const saving = useRef(false);
 
   useEffect(() => {
@@ -66,19 +67,29 @@ export function EditEmployeeRolesModal({
   const roleNames = [...selected, ...lockedRoles.map(({ name }) => name)];
   const hasChanges =
     editor.status === 'ready' &&
+    saveError !== 'conflict' &&
     (roleNames.length !== editor.assigned.length || editor.assigned.some(({ name }) => !roleNames.includes(name)));
 
+  const reload = () => {
+    setSaveError(null);
+    setEditor({ status: 'loading' });
+    setLoadAttempt((attempt) => attempt + 1);
+  };
+
   const save = async () => {
-    if (!hasChanges || saving.current) {
+    if (editor.status !== 'ready' || !hasChanges || saving.current) {
       return;
     }
     saving.current = true;
     setIsSaving(true);
-    setHasSaveError(false);
+    setSaveError(null);
     try {
-      await onSave(roleNames);
-    } catch {
-      setHasSaveError(true);
+      await onSave(
+        roleNames,
+        editor.assigned.map(({ name }) => name),
+      );
+    } catch (error) {
+      setSaveError(asRecord(asRecord(error).response).status === 409 ? 'conflict' : 'error');
     } finally {
       saving.current = false;
       setIsSaving(false);
@@ -107,13 +118,7 @@ export function EditEmployeeRolesModal({
           showIcon
           message="Не удалось загрузить роли сотрудника или список доступных ролей."
           action={
-            <Button
-              size="small"
-              onClick={() => {
-                setEditor({ status: 'loading' });
-                setLoadAttempt((attempt) => attempt + 1);
-              }}
-            >
+            <Button size="small" onClick={reload}>
               Повторить
             </Button>
           }
@@ -125,7 +130,7 @@ export function EditEmployeeRolesModal({
             aria-label="Роли сотрудника"
             mode="multiple"
             allowClear
-            disabled={isSaving || editor.options.length === 0}
+            disabled={isSaving || saveError === 'conflict' || editor.options.length === 0}
             placeholder={editor.options.length ? 'Выберите роли' : 'Нет доступных ролей'}
             options={editor.options.map(({ name, title }) => ({ value: name, label: title }))}
             optionFilterProp="label"
@@ -141,7 +146,19 @@ export function EditEmployeeRolesModal({
               ))}
             </div>
           )}
-          {hasSaveError && (
+          {saveError === 'conflict' && (
+            <Alert
+              type="warning"
+              showIcon
+              message="Роли сотрудника уже изменились. Обновите список и повторите выбор."
+              action={
+                <Button size="small" onClick={reload}>
+                  Обновить роли
+                </Button>
+              }
+            />
+          )}
+          {saveError === 'error' && (
             <Alert type="error" showIcon message="Не удалось сохранить роли. Проверьте права и повторите попытку." />
           )}
         </Space>

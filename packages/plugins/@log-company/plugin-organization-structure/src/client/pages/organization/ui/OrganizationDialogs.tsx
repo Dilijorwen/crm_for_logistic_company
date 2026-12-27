@@ -196,8 +196,8 @@ export function OrganizationDialogs({
           employeeName={employeeToEditRoles.nickname}
           service={service}
           onClose={editRoles.close}
-          onSave={async (roleNames) => {
-            await service.updateEmployeeRoles(employeeToEditRoles.id, roleNames);
+          onSave={async (roleNames, expectedRoleNames) => {
+            await service.updateEmployeeRoles(employeeToEditRoles.id, roleNames, expectedRoleNames);
             await state.refreshAll();
             editRoles.close();
             message.success('Роли сотрудника обновлены');
