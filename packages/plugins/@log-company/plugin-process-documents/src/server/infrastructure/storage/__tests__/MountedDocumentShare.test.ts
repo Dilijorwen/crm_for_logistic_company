@@ -26,10 +26,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ProcessDocumentsError } from '../../../domain/documents/DocumentErrors';
 import { MountedDocumentShare, readSharedFileVersion } from '../MountedDocumentShare';
 
 const beforeStat = vi.hoisted(() => vi.fn());
 const afterOpen = vi.hoisted(() => vi.fn());
+const beforeRename = vi.hoisted(() => vi.fn());
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
   return {
@@ -42,6 +44,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     lstat: async (...args: Parameters<typeof fs.lstat>) => {
       await beforeStat(args[0]);
       return fs.lstat(...args);
+    },
+    rename: async (...args: Parameters<typeof fs.rename>) => {
+      await beforeRename(args[0]);
+      return fs.rename(...args);
     },
   };
 });
@@ -59,6 +65,7 @@ async function fixture() {
 afterEach(async () => {
   beforeStat.mockReset();
   afterOpen.mockReset();
+  beforeRename.mockReset();
   await Promise.all(directories.splice(0).map((root) => rm(root, { force: true, recursive: true })));
 });
 
@@ -185,6 +192,36 @@ describe('MountedDocumentShare', () => {
       await file.close();
     }
   });
+
+  it.each(['file', 'folder'] as const)(
+    'не удаляет файл, перезаписанный на месте перед перемещением %s',
+    async (kind) => {
+      const { root, upload, share } = await fixture();
+      await writeFile(join(root, '.crm-smb-share'), '');
+      const directory = ['Поставки', '42', 'Акты'];
+      const path = [...directory, 'Документ.txt'];
+      const target = join(root, ...path);
+      await writeFile(upload, 'AAA');
+      await share.store(path, upload);
+      await utimes(target, 1700000000, 1700000000);
+      const version = await share.fileVersion(path);
+      const folderVersion = await share.folderVersion(directory);
+      beforeRename.mockImplementationOnce(async () => {
+        await writeFile(target, 'BBB');
+        await utimes(target, 1700000000, 1700000000);
+      });
+      const removal =
+        kind === 'file'
+          ? share.remove(path, kind, undefined, version)
+          : share.remove(directory, kind, new Set(['Документ.txt']), undefined, (current) => {
+              if (current !== folderVersion)
+                throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Папка изменена.');
+            });
+      await expect(removal).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
+      expect(await readFile(target, 'utf8')).toBe('BBB');
+      expect(await readdir(join(root, ...directory))).toEqual(['Документ.txt']);
+    },
+  );
 
   it.each(['file', 'folder'] as const)('сохраняет подменённый файл в отложенном удалении %s', async (kind) => {
     const { root, upload, share } = await fixture();

@@ -73,8 +73,13 @@ export async function readSharedFileVersion(
     const identity = [stat.ino, stat.birthtimeNs, stat.ctimeNs, stat.mtimeNs].join(':');
     return { size, modified, identity };
   }
-  // Some SMB servers report no file ID or creation time. Read in bounded chunks,
-  // using positional reads so an already open download still starts at byte zero.
+  // Some SMB servers report no file ID or creation time.
+  return { size, modified, identity: await contentIdentity(target, stat) };
+}
+
+async function contentIdentity(target: string | FileHandle, stat: BigIntStats) {
+  const size = Number(stat.size);
+  // Read in bounded chunks, using positional reads so an already open download still starts at byte zero.
   const file =
     typeof target === 'string'
       ? await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -89,9 +94,16 @@ export async function readSharedFileVersion(
       offset += bytesRead;
     }
     const after = await file.stat({ bigint: true });
-    if (!after.isFile() || after.size !== stat.size || after.mtimeNs !== stat.mtimeNs || after.ctimeNs !== stat.ctimeNs)
+    if (
+      !after.isFile() ||
+      after.dev !== stat.dev ||
+      (stat.ino && after.ino !== stat.ino) ||
+      after.size !== stat.size ||
+      after.mtimeNs !== stat.mtimeNs ||
+      after.ctimeNs !== stat.ctimeNs
+    )
       throw changed();
-    return { size, modified, identity: 'sha256:' + digest.digest('hex') };
+    return 'sha256:' + digest.digest('hex');
   } finally {
     if (typeof target === 'string') await file.close();
   }
@@ -432,6 +444,7 @@ export class MountedDocumentShare implements DocumentShare {
     const entry = await lstat(original, { bigint: true });
     if (kind === 'file' ? !entry.isFile() : !entry.isDirectory()) throw unavailable();
     const version = kind === 'file' ? await readSharedFileVersion(original, entry) : undefined;
+    let checksum = version?.identity.startsWith('sha256:') ? version.identity : undefined;
     if (expected && version) {
       if (
         version.size !== expected.size ||
@@ -439,6 +452,8 @@ export class MountedDocumentShare implements DocumentShare {
         (expected.identity !== undefined && expected.identity !== version.identity)
       )
         throw changed();
+      // rename changes ctime and can hide an in-place write that preserved the size and mtime.
+      checksum ??= await contentIdentity(original, entry);
     }
     const temporary = await mkdtemp(join(parent, '.crm-change-'));
     const temporaryEntry = await lstat(temporary);
@@ -480,10 +495,15 @@ export class MountedDocumentShare implements DocumentShare {
         entry.dev !== staged.dev ||
         entry.ino !== staged.ino ||
         entry.birthtimeNs !== staged.birthtimeNs ||
-        (version?.identity.startsWith('sha256:') && version.identity !== moved?.identity) ||
         (kind === 'file' && (entry.size !== staged.size || entry.mtimeNs !== staged.mtimeNs))
       )
         throw changed();
+      if (checksum && moved) {
+        const current = moved.identity.startsWith('sha256:')
+          ? moved.identity
+          : await contentIdentity(stagedPath, staged);
+        if (current !== checksum) throw changed();
+      }
     } catch (error) {
       await rollback();
       throw error;
