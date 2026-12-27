@@ -17,6 +17,7 @@ export interface TelegramStatus {
   linked: boolean;
   available: boolean;
   botUsername?: string;
+  requiresReconnect?: boolean;
 }
 
 export interface TelegramInvitation {

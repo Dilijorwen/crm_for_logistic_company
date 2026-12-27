@@ -27,10 +27,12 @@ import { TelegramController } from '../interfaces/TelegramController';
 import { CHAT_DELIVERIES, CHAT_REPLIES } from '../infrastructure/NocoBaseChatQueue';
 import TelegramMigration from '../migrations/20261221010000-telegram-user-reference';
 import PreserveUniqueness from '../migrations/20261221020000-preserve-telegram-uniqueness';
+import BotMigration from '../migrations/20261227010000-bind-telegram-bot';
 import { defineRoles } from './telegramRoles';
 
 const run = process.env.TELEGRAM_POSTGRES_INTEGRATION === '1' && process.env.DB_DIALECT === 'postgres';
 const botUsername = 'glg_crm_test_bot';
+const bot = { id: 5098765432, username: botUsername };
 const getCode = (url: string) => new URL(url).searchParams.get('start') || '';
 
 describe.runIf(run)('Telegram links in PostgreSQL', () => {
@@ -75,11 +77,10 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
     const preserve = new PreserveUniqueness(context);
     await preserve.up();
     await preserve.up();
-    await db.getModel('users').bulkCreate([1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({ id })));
+    const employees = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    await db.getModel('users').bulkCreate(employees.map((id) => ({ id })));
     await db.getModel('roles').create({ name: 'member' });
-    await db
-      .getModel('rolesUsers')
-      .bulkCreate([1, 2, 3, 4, 5, 6, 7, 8].map((userId) => ({ userId, roleName: 'member' })));
+    await db.getModel('rolesUsers').bulkCreate(employees.map((userId) => ({ userId, roleName: 'member' })));
     await db.getModel(LINK_COLLECTION).create({ userId: 6, telegramId: 606 });
     await db
       .getModel(INBOX_COLLECTION)
@@ -98,6 +99,13 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
     expect((await accounts.model.findByPk('6'))?.get('notificationsSince')).toEqual(
       upgraded?.get('notificationsSince'),
     );
+    await accounts.model.create({ userId: 9, telegramId: 609, notificationsSince: new Date(0) });
+    await context.queryInterface.removeColumn(accounts.model.getTableName(), accounts.getField('botId').columnName());
+    const binding = new BotMigration(context);
+    await binding.up();
+    expect((await accounts.model.findByPk('9'))?.get('botId')).toBeNull();
+    await accounts.model.update({ botId: bot.id }, { where: { userId: 6 } });
+    await binding.up();
     await db.sync();
     await db.sync();
     repository = new NocoBaseLinkRepository(db);
@@ -123,39 +131,67 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
   });
 
   it('stores only the digest, replaces previous links and allows exactly one concurrent consumer', async () => {
-    const first = await links.issue('1', botUsername);
-    const second = await links.issue('1', botUsername);
+    const first = await links.issue('1', bot);
+    const second = await links.issue('1', bot);
     const code = getCode(second.url);
     const row = await db.getModel(LINK_COLLECTION).findByPk('1');
     expect(row?.get('digest')).toBe(linkCodes.digest(code));
     expect(JSON.stringify(row)).not.toContain(code);
-    expect(await links.connect(getCode(first.url), '501')).toBe('invalid');
-    const results = await Promise.all(['501', '502'].map((id) => links.connect(code, id)));
+    expect(await links.connect(getCode(first.url), '501', bot.id)).toBe('invalid');
+    expect(await links.connect(code, '501', bot.id + 1)).toBe('invalid');
+    const results = await Promise.all(['501', '502'].map((id) => links.connect(code, id, bot.id)));
     expect(results.sort()).toEqual(['invalid', 'linked']);
-    expect(await links.connect(code, '503')).toBe('invalid');
-    await expect(links.issue('1', botUsername)).rejects.toMatchObject({ code: 'linked' });
+    expect(await links.connect(code, '503', bot.id)).toBe('invalid');
+    await expect(links.issue('1', bot)).rejects.toMatchObject({ code: 'linked' });
     await links.cancel('1');
-    expect(await repository.linked('1')).toBe(true);
+    expect((await links.status('1', bot)).linked).toBe(true);
     await links.disconnect('1');
-    expect(await repository.linked('1')).toBe(false);
+    expect((await links.status('1', bot)).linked).toBe(false);
+  });
+
+  it('preserves legacy accounts without assigning new deliveries to an unknown bot', async () => {
+    const queue = new NocoBaseNotificationQueue(db, () => bot.id);
+    const id = randomUUID();
+    await db.getModel(INBOX_COLLECTION).create({ id, userId: 9, title: 'Неизвестный бот' });
+    await queue.collect([id]);
+    expect(await db.getModel(DELIVERY_COLLECTION).findByPk(id)).toBeNull();
+    expect(await links.status('9', bot)).toEqual({
+      linked: false,
+      available: true,
+      botUsername,
+      requiresReconnect: true,
+    });
+    await expect(links.issue('9', bot)).rejects.toMatchObject({ code: 'linked' });
+    expect(String((await db.getModel(LINK_COLLECTION).findByPk('9'))?.get('telegramId'))).toBe('609');
+    await links.disconnect('9');
+    const next = await links.issue('9', bot);
+    expect(await links.connect(getCode(next.url), '609', bot.id)).toBe('linked');
+    expect((await links.status('9', bot)).linked).toBe(true);
+    await queue.collect([id]);
+    expect(await db.getModel(DELIVERY_COLLECTION).findByPk(id)).toBeNull();
+    await links.disconnect('9');
   });
 
   it('prevents one Telegram account from linking to two employees and cascades user deletion', async () => {
-    const invitations = await Promise.all(['2', '3'].map((id) => links.issue(id, botUsername)));
-    const results = await Promise.all(invitations.map(({ url }) => links.connect(getCode(url), '900719925474099')));
+    const invitations = await Promise.all(['2', '3'].map((id) => links.issue(id, bot)));
+    const results = await Promise.all(
+      invitations.map(({ url }) => links.connect(getCode(url), '900719925474099', bot.id)),
+    );
     expect(results.slice().sort()).toEqual(['linked', 'taken']);
     const winner = String(results.indexOf('linked') + 2);
     await db.getModel('users').destroy({ where: { id: winner } });
     expect(await db.getModel(LINK_COLLECTION).findByPk(winner)).toBeNull();
-    await expect(links.issue(winner, botUsername)).rejects.toMatchObject({ code: 'missing' });
+    await expect(links.issue(winner, bot)).rejects.toMatchObject({ code: 'missing' });
   });
 
   it('rejects expired links including the deadline, and cancelled links', async () => {
-    const invitation = await links.issue('4', botUsername);
+    const invitation = await links.issue('4', bot);
     const code = getCode(invitation.url);
-    expect(await repository.consume(linkCodes.digest(code), '510', new Date(invitation.expiresAt))).toBe('invalid');
+    expect(await repository.consume(linkCodes.digest(code), '510', new Date(invitation.expiresAt), bot.id)).toBe(
+      'invalid',
+    );
     await links.cancel('4');
-    expect(await links.connect(code, '510')).toBe('invalid');
+    expect(await links.connect(code, '510', bot.id)).toBe('invalid');
   });
 
   it('uses the logged-in owner, blocks direct access, and returns only the account status', async () => {
@@ -175,7 +211,7 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
           },
         },
       });
-      let activeBot: string | undefined = undefined;
+      let activeBot: typeof bot | undefined = undefined;
       new TelegramController({ app } as Plugin, links, () => activeBot).register();
       for (const name of [DELIVERY_COLLECTION, CHAT_DELIVERIES, CHAT_REPLIES])
         app.resourceManager.define({
@@ -206,18 +242,31 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
       expect((await agent.get('/api/lc_telegram_chat_replies:list')).status).toBe(403);
       expect((await post('status')).body).toEqual({ linked: false, available: false });
       expect((await post('issue')).status).toBe(503);
-      activeBot = botUsername;
+      activeBot = bot;
       expect((await post('issue', { botUsername: 'another_bot' })).status).toBe(400);
       const issued = await post('issue');
       expect(issued.status).toBe(200);
       expect(issued.body.url).toMatch(/^https:\/\/t\.me\/glg_crm_test_bot\?start=[\w-]{43}$/);
       expect(issued.headers['cache-control']).toBe('no-store');
-      expect(await links.connect(getCode(issued.body.url), '514')).toBe('linked');
+      expect(await links.connect(getCode(issued.body.url), '514', bot.id)).toBe('linked');
       expect((await post('status')).body).toEqual({ linked: true, available: true, botUsername });
       expect((await post('issue')).status).toBe(409);
+      activeBot = { ...bot, username: 'renamed_bot' };
+      expect((await post('status')).body).toEqual({ linked: true, available: true, botUsername: 'renamed_bot' });
+      activeBot = undefined;
+      expect((await post('status')).body).toEqual({ linked: true, available: false });
+      activeBot = { ...bot, id: bot.id + 1 };
+      expect((await post('status')).body).toEqual({
+        linked: false,
+        available: true,
+        botUsername,
+        requiresReconnect: true,
+      });
+      expect((await post('issue')).status).toBe(409);
+      activeBot = bot;
       actor = '4';
       expect((await post('disconnect')).body).toEqual({ linked: false, available: true, botUsername });
-      expect(await repository.linked('5')).toBe(true);
+      expect((await links.status('5', bot)).linked).toBe(true);
       actor = '5';
       expect((await post('disconnect')).body).toEqual({ linked: false, available: true, botUsername });
     } finally {
@@ -226,7 +275,7 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
   });
 
   it('keeps new process messages in NocoBase during event delivery and catch-up', async () => {
-    const queue = new NocoBaseNotificationQueue(db);
+    const queue = new NocoBaseNotificationQueue(db, () => bot.id);
     const id = randomUUID();
     await db
       .getModel(INBOX_COLLECTION)
@@ -239,7 +288,7 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
   });
 
   it('only collects committed personal messages, skipping history and duplicates without marking them read', async () => {
-    const queue = new NocoBaseNotificationQueue(db);
+    const queue = new NocoBaseNotificationQueue(db, () => bot.id);
     const inbox = db.getModel(INBOX_COLLECTION);
     const id = randomUUID();
     await db.sequelize.transaction(async (transaction) => {
@@ -275,7 +324,7 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
   });
 
   it('keeps new and queued notifications inside CRM when the employee loses the last role', async () => {
-    const queue = new NocoBaseNotificationQueue(db);
+    const queue = new NocoBaseNotificationQueue(db, () => bot.id);
     const inbox = db.getModel(INBOX_COLLECTION);
     const first = randomUUID();
     const second = randomUUID();
@@ -295,10 +344,10 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
   });
 
   it('ignores rollbacks, drops pending retries on disconnect and never forwards them to a new account', async () => {
-    const queue = new NocoBaseNotificationQueue(db);
+    const queue = new NocoBaseNotificationQueue(db, () => bot.id);
     const inbox = db.getModel(INBOX_COLLECTION);
-    const first = await links.issue('8', botUsername);
-    expect(await links.connect(getCode(first.url), '608')).toBe('linked');
+    const first = await links.issue('8', bot);
+    expect(await links.connect(getCode(first.url), '608', bot.id)).toBe('linked');
     await expect(
       db.sequelize.transaction(async (transaction) => {
         await inbox.create({ id: randomUUID(), userId: 8, title: 'Отменено' }, { transaction });
@@ -314,14 +363,16 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
     if (!delivery) throw new Error('Missing first attempt');
     expect(delivery.telegramId).toBe('608');
     await queue.finish(delivery, new Date(0));
-    const retry = await new NocoBaseNotificationQueue(db).claim();
+    const replacement = new NocoBaseNotificationQueue(db, () => bot.id + 1);
+    expect(await replacement.claim()).toBeNull();
+    const retry = await new NocoBaseNotificationQueue(db, () => bot.id).claim();
     expect(retry?.attempts).toBe(2);
     await queue.finish(delivery, null);
     expect((await db.getModel(DELIVERY_COLLECTION).findByPk(id))?.get('next_attempt_at')).not.toBeNull();
     await links.disconnect('8');
     expect(await db.getModel(DELIVERY_COLLECTION).findByPk(id)).toBeNull();
-    const second = await links.issue('8', botUsername);
-    expect(await links.connect(getCode(second.url), '609')).toBe('linked');
+    const second = await links.issue('8', bot);
+    expect(await links.connect(getCode(second.url), '609', bot.id)).toBe('linked');
     await queue.collect();
     expect(await queue.claim()).toBeNull();
   });

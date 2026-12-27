@@ -24,6 +24,7 @@ export function chatTables(db: Database) {
     deliveries: db.getCollection(CHAT_DELIVERIES).getRealTableName(true),
     links: links.getRealTableName(true),
     owner: links.getRealFieldName('userId', true),
+    bot: links.getRealFieldName('botId', true),
     telegram: links.getRealFieldName('telegramId', true),
     since: links.getRealFieldName('chatsSince', true),
     chats: db.getCollection('chats').getRealTableName(true),
@@ -40,7 +41,10 @@ export function chatTables(db: Database) {
 type ClaimedPart = Omit<Delivery, 'chat'> & NonNullable<Delivery['chat']>;
 
 export class NocoBaseChatQueue implements NotificationQueue {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    private readonly botId: () => number | undefined,
+  ) {}
 
   async collect(messageIds?: string[]): Promise<void> {
     if (messageIds?.length === 0) return;
@@ -65,14 +69,21 @@ export class NocoBaseChatQueue implements NotificationQueue {
           SELECT chunks.count + (row_number() OVER (ORDER BY a.id))::integer - 1, a.id
             FROM ${t.attachments} a WHERE a.message_id=m.id AND m.message_type='file'
         ) AS piece
-        WHERE l.${t.telegram} IS NOT NULL AND l.${t.since} IS NOT NULL
+        WHERE l.${t.bot}=:botId AND l.${t.telegram} IS NOT NULL AND l.${t.since} IS NOT NULL
           AND ${linkedUserHasRole(this.db, t.owner)}
           AND ${t.incoming} AND m.deleted_at IS NULL AND m.message_type IN ('text','file')
           ${messageIds ? 'AND m.id IN (:messageIds)' : ''}
           AND NOT EXISTS (SELECT 1 FROM ${t.deliveries} d
              WHERE d.user_id=r.user_id AND d.message_id=m.id AND d.part=0)
        ON CONFLICT (user_id,message_id,part) DO NOTHING`,
-      { replacements: { size: CHAT_PART_LENGTH, caption: MAX_CHAT_CAPTION, messageIds: messageIds ?? [] } },
+      {
+        replacements: {
+          botId: this.botId() ?? null,
+          size: CHAT_PART_LENGTH,
+          caption: MAX_CHAT_CAPTION,
+          messageIds: messageIds ?? [],
+        },
+      },
     );
   }
 
@@ -94,7 +105,7 @@ export class NocoBaseChatQueue implements NotificationQueue {
                      ELSE substring(COALESCE(m.text,'') FROM d.part * (:size) + 1 FOR :size) END AS body,
                 GREATEST(0,(char_length(m.text)-1) / (:size))+1 AS parts
            FROM ${t.deliveries} d
-           JOIN ${t.links} l ON l.${t.owner}=d.user_id
+           JOIN ${t.links} l ON l.${t.owner}=d.user_id AND l.${t.bot}=:botId
            JOIN ${t.messages} m ON m.id=d.message_id AND m.deleted_at IS NULL
            JOIN ${t.chats} c ON c.id=m.chat_id AND c.deleted_at IS NULL
            JOIN ${t.members} r ON r.id=d.member_id AND r.chat_id=c.id AND r.user_id=d.user_id
@@ -118,7 +129,10 @@ export class NocoBaseChatQueue implements NotificationQueue {
        RETURNING d.user_id::text AS "userId",d.message_id::text AS "messageId",d.member_id::text AS "memberId",
           d.attempts, d.part,p.parts,d.attachment_id::text AS "attachmentId",p.recipient AS "telegramId", p.title,p.body AS content,
           p.author_name AS author,p.is_group AS "isGroup",p.has_file AS "hasFile",p.reply`,
-      { type: QueryTypes.SELECT, replacements: { size: CHAT_PART_LENGTH, quoteLength: MAX_QUOTE_LENGTH + 1 } },
+      {
+        type: QueryTypes.SELECT,
+        replacements: { botId: this.botId() ?? null, size: CHAT_PART_LENGTH, quoteLength: MAX_QUOTE_LENGTH + 1 },
+      },
     );
     if (!row) return null;
     const { messageId, telegramId, title, content, attempts, ...chat } = row;

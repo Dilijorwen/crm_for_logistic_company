@@ -39,7 +39,14 @@ export function TelegramSettings() {
   return (
     <Flex vertical gap="middle" aria-live="polite">
       {error && <Alert type="error" message={error} showIcon />}
-      {status?.linked ? (
+      {status?.requiresReconnect ? (
+        <Alert
+          type="warning"
+          message="Нужно заново подключить Telegram"
+          description="Бот сменился или прежнюю привязку нельзя подтвердить. Доставка приостановлена. Отключите старую привязку и подключите Telegram заново. При отключении очередь доставки будет очищена."
+          showIcon
+        />
+      ) : status?.linked ? (
         <>
           <Alert type="success" message="Telegram подключён" showIcon />
           <Typography.Text>
@@ -53,16 +60,6 @@ export function TelegramSettings() {
           {!status.available && (
             <Alert type="warning" message="Бот временно недоступен. Доставка приостановлена." showIcon />
           )}
-          <Popconfirm
-            title="Отключить Telegram от вашего профиля?"
-            okText="Отключить"
-            cancelText="Отмена"
-            onConfirm={() => run('disconnect')}
-          >
-            <Button danger loading={loading}>
-              Отключить Telegram
-            </Button>
-          </Popconfirm>
         </>
       ) : invitation ? (
         <>
@@ -94,6 +91,18 @@ export function TelegramSettings() {
             Проверить ещё раз
           </Button>
         </>
+      )}
+      {(status?.linked || status?.requiresReconnect) && (
+        <Popconfirm
+          title="Отключить Telegram от вашего профиля?"
+          okText="Отключить"
+          cancelText="Отмена"
+          onConfirm={() => run('disconnect')}
+        >
+          <Button danger loading={loading}>
+            Отключить Telegram
+          </Button>
+        </Popconfirm>
       )}
     </Flex>
   );

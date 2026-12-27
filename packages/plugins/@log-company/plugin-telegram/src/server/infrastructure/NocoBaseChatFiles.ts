@@ -51,6 +51,7 @@ export class NocoBaseChatFiles implements ChatFileSource {
   constructor(
     private readonly db: Database,
     private readonly resolve: () => ChatFiles | undefined,
+    private readonly botId: () => number | undefined,
   ) {}
 
   async open(ref: AttachmentRef, telegramId: string): Promise<OutgoingFile | null> {
@@ -73,9 +74,9 @@ export class NocoBaseChatFiles implements ChatFileSource {
         JOIN ${t.members} r ON r.user_id=l.${t.owner} AND r.id=:memberId AND r.left_at IS NULL AND NOT r.is_muted
         JOIN ${t.chats} c ON c.id=r.chat_id AND c.deleted_at IS NULL
         JOIN ${t.messages} m ON m.chat_id=c.id AND m.id=:messageId AND m.deleted_at IS NULL
-        WHERE l.${t.owner}=:userId AND l.${t.telegram}=:telegramId AND m.created_at>=l.${t.since}
+        WHERE l.${t.owner}=:userId AND l.${t.bot}=:botId AND l.${t.telegram}=:telegramId AND m.created_at>=l.${t.since}
           AND ${t.incoming} AND ${linkedUserHasRole(this.db, t.owner)}`,
-      { type: QueryTypes.SELECT, replacements: { ...ref, telegramId } },
+      { type: QueryTypes.SELECT, replacements: { ...ref, telegramId, botId: this.botId() ?? null } },
     );
     if (!active) return null;
     return { name: file.fileName, mimeType: file.mimeType, bytes: Buffer.concat(chunks, bytes) };

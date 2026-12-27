@@ -12,7 +12,7 @@ import type { AttachmentRef, ChatFileSource } from '../application/ForwardNotifi
 import { TelegramApi, TelegramRequestError, InvalidMedia, record } from './TelegramApi';
 import { isBotUsername } from '../../shared/telegram';
 import type { ChatReplies } from '../application/ChatReplies';
-import type { TelegramLinks } from '../application/TelegramLinks';
+import type { TelegramBotIdentity, TelegramLinks } from '../application/TelegramLinks';
 import type { LinkResult } from '../domain/TelegramLink';
 import type { DeliveryResult } from '../domain/TelegramNotification';
 import type { TelegramText } from '../domain/TelegramText';
@@ -31,7 +31,7 @@ export class TelegramBot {
   private readonly api: TelegramApi;
   private controller?: AbortController;
   private running?: Promise<void>;
-  private identity?: { username: string; id?: number };
+  private identity?: TelegramBotIdentity;
 
   constructor(
     private readonly token: string,
@@ -51,6 +51,10 @@ export class TelegramBot {
     return this.identity?.username;
   }
 
+  get account(): TelegramBotIdentity | undefined {
+    return this.identity;
+  }
+
   async sendNotification(
     telegramId: string,
     message: TelegramText,
@@ -60,6 +64,7 @@ export class TelegramBot {
     if (!/^[1-9]\d{0,15}$/.test(telegramId)) return { status: 'rejected' };
     try {
       const file = attachment ? await this.files?.open(attachment, telegramId) : null;
+      if (!this.available || this.controller.signal.aborted) return { status: 'retry' };
       if (attachment && !file) return { status: 'rejected' };
       const sent = file
         ? await this.api.sendFile(telegramId, message, file, this.controller.signal)
@@ -104,10 +109,10 @@ export class TelegramBot {
       try {
         if (!this.identity) {
           const bot = record(await this.api.request('getMe', {}, signal));
-          if (bot.is_bot !== true || !isBotUsername(bot.username)) {
+          if (bot.is_bot !== true || !isBotUsername(bot.username) || !isMessageId(bot.id)) {
             throw new Error('Некорректный ответ Telegram на getMe');
           }
-          this.identity = { username: bot.username, id: isMessageId(bot.id) ? bot.id : undefined };
+          this.identity = { username: bot.username, id: bot.id };
         }
         const updates = await this.api.request(
           'getUpdates',
@@ -145,6 +150,7 @@ export class TelegramBot {
     const sender = record(message.from);
     const id = sender.id;
     if (
+      !this.identity ||
       chat.type !== 'private' ||
       sender.is_bot !== false ||
       chat.id !== id ||
@@ -162,7 +168,7 @@ export class TelegramBot {
     let text: string | undefined;
     if (command) {
       text = command[1]
-        ? REPLIES[await this.links.connect(command[1], String(id))]
+        ? REPLIES[await this.links.connect(command[1], String(id), this.identity.id)]
         : 'Откройте меню профиля в CRM, выберите «Telegram» и нажмите «Подключить Telegram»';
     } else {
       text = await this.handleReply(message, String(id), signal);

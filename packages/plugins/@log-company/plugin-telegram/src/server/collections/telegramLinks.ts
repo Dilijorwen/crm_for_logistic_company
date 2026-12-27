@@ -18,6 +18,7 @@ export default defineCollection({
   migrationRules: ['schema-only'],
   fields: [
     { name: 'userId', type: 'bigInt', primaryKey: true, allowNull: false },
+    { name: 'botId', type: 'bigInt' },
     { name: 'telegramId', type: 'bigInt', unique: true },
     { name: 'notificationsSince', type: 'date' },
     { name: 'chatsSince', type: 'date' },

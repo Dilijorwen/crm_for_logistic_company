@@ -37,7 +37,7 @@ export function useTelegram() {
           const current = await telegramRequest(api, action);
           if (pending.current !== request) return;
           setStatus(current);
-          if (current.linked || action !== 'status') {
+          if (current.linked || current.requiresReconnect || action !== 'status') {
             setInvitation(undefined);
           } else if (current.botUsername) {
             setInvitation((link) => (link?.botUsername === current.botUsername ? link : undefined));

@@ -31,18 +31,26 @@ export default class PluginTelegramServer extends Plugin {
     const links = new TelegramLinks(new NocoBaseLinkRepository(this.db), linkCodes);
     const token = process.env.TELEGRAM_BOT_TOKEN?.trim() || '';
     const warn = (message: string) => this.app.logger.warn(message);
+    const botId = (): number | undefined => bot.account?.id;
     const files = new NocoBaseChatFiles(
       this.db,
       () => this.app.pm.get<Plugin & { chatFiles?: ChatFiles }>('@log-company/plugin-chats')?.chatFiles,
+      botId,
     );
-    const bot = new TelegramBot(token, links, warn, new NocoBaseChatReplies(this.db, this.chatSender, files), files);
+    const bot = new TelegramBot(
+      token,
+      links,
+      warn,
+      new NocoBaseChatReplies(this.db, this.chatSender, botId, files),
+      files,
+    );
     this.bot = bot;
-    new TelegramController(this, links, () => bot.username).register();
+    new TelegramController(this, links, () => bot.account).register();
     this.app.on('afterStart', bot.start);
     this.app.on('beforeStop', bot.stop);
     if (token) {
-      this.notifications = new NotificationWorker(new NocoBaseNotificationQueue(this.db), bot, warn);
-      this.chats = new NotificationWorker(new NocoBaseChatQueue(this.db), bot, warn);
+      this.notifications = new NotificationWorker(new NocoBaseNotificationQueue(this.db, botId), bot, warn);
+      this.chats = new NotificationWorker(new NocoBaseChatQueue(this.db, botId), bot, warn);
       this.app.on('afterStart', this.startNotifications);
       this.app.on('beforeStop', this.stopNotifications);
     }

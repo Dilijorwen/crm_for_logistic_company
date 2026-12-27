@@ -16,12 +16,19 @@ export const LINK_COLLECTION = 'lc_telegram_links';
 export class NocoBaseLinkRepository implements LinkRepository {
   constructor(private readonly db: Database) {}
 
-  async linked(userId: string): Promise<boolean> {
-    const link = await this.db.getModel(LINK_COLLECTION).findByPk(userId, { attributes: ['telegramId'] });
-    return link?.get('telegramId') != null;
+  async connection(userId: string): Promise<{ botId: number | null } | null> {
+    const link = await this.db.getModel(LINK_COLLECTION).findByPk(userId, { attributes: ['telegramId', 'botId'] });
+    if (link?.get('telegramId') == null) return null;
+    const id = link.get('botId');
+    return { botId: id == null ? null : Number(id) };
   }
 
-  async issue(userId: string, digest: string, expiresAt: Date): Promise<'issued' | 'linked' | 'missing'> {
+  async issue(
+    userId: string,
+    digest: string,
+    expiresAt: Date,
+    botId: number,
+  ): Promise<'issued' | 'linked' | 'missing'> {
     return this.db.sequelize.transaction(async (transaction) => {
       // Lock the owner even before the first invitation exists, then serialize reissue with consumption.
       const options = { transaction, lock: transaction.LOCK.UPDATE };
@@ -30,19 +37,19 @@ export class NocoBaseLinkRepository implements LinkRepository {
       const model = this.db.getModel(LINK_COLLECTION);
       const current = await model.findByPk(userId, options);
       if (current?.get('telegramId') != null) return 'linked';
-      if (current) await current.update({ digest, expiresAt }, { transaction });
-      else await model.create({ userId, digest, expiresAt }, { transaction });
+      if (current) await current.update({ digest, expiresAt, botId }, { transaction });
+      else await model.create({ userId, digest, expiresAt, botId }, { transaction });
       return 'issued';
     });
   }
 
-  async consume(digest: string, telegramId: string, now: Date): Promise<LinkResult> {
+  async consume(digest: string, telegramId: string, now: Date, botId: number): Promise<LinkResult> {
     try {
       const [count] = await this.db
         .getModel(LINK_COLLECTION)
         .update(
           { telegramId, notificationsSince: now, chatsSince: now, digest: null, expiresAt: null },
-          { where: { digest, expiresAt: { [Op.gt]: now }, telegramId: null } },
+          { where: { digest, botId, expiresAt: { [Op.gt]: now }, telegramId: null } },
         );
       return count === 1 ? 'linked' : 'invalid';
     } catch (error) {

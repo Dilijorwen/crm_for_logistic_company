@@ -46,6 +46,8 @@ export async function telegramRequest<T extends keyof Results>(
     !('linked' in result) ||
     typeof result.linked !== 'boolean' ||
     typeof result.available !== 'boolean' ||
+    (result.requiresReconnect !== undefined &&
+      (typeof result.requiresReconnect !== 'boolean' || (result.requiresReconnect && result.linked))) ||
     (result.available ? !isBotUsername(result.botUsername) : result.botUsername !== undefined)
   ) {
     throw new Error('Некорректный статус Telegram');

@@ -16,7 +16,7 @@ import { telegramText } from '../domain/TelegramText';
 function reply(result: unknown) {
   return new Response(JSON.stringify({ ok: true, result }));
 }
-const identity = { username: 'glg_crm_bot', is_bot: true };
+const identity = { username: 'glg_crm_bot', is_bot: true, id: 999 };
 function waiting(_url: string, options: RequestInit) {
   return new Promise<Response>((_resolve, reject) => {
     options.signal?.addEventListener('abort', () => reject(new Error('Stopped')));
@@ -59,7 +59,7 @@ describe('Telegram bot', () => {
       await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));
       expect(bot.available).toBe(true);
       expect(connect).toHaveBeenCalledTimes(1);
-      expect(connect).toHaveBeenCalledWith(code, '501');
+      expect(connect).toHaveBeenCalledWith(code, '501', identity.id);
       const requests = fetch.mock.calls.map(([url, options]) => [
         url.split('/').pop(),
         JSON.parse(String(options.body)),
@@ -94,7 +94,7 @@ describe('Telegram bot', () => {
       const fetch = vi.fn(waiting).mockResolvedValueOnce(reply({ username, is_bot: true, id: 999 }));
       vi.stubGlobal('fetch', fetch);
       const repository: LinkRepository = {
-        linked: vi.fn().mockResolvedValue(false),
+        connection: vi.fn().mockResolvedValue(null),
         issue: vi.fn().mockResolvedValue('issued'),
         consume: vi.fn(),
         remove: vi.fn(),
@@ -104,19 +104,19 @@ describe('Telegram bot', () => {
       bot.start();
       try {
         await vi.waitFor(() => expect(bot.available).toBe(true));
-        expect(await links.status('1', bot.username)).toEqual({
+        expect(await links.status('1', bot.account)).toEqual({
           linked: false,
           available: true,
           botUsername: username,
         });
-        const { url } = await links.issue('1', bot.username);
+        const { url } = await links.issue('1', bot.account);
         expect(url.startsWith(`https://t.me/${username}?start=`)).toBe(true);
         expect(fetch).toHaveBeenCalledTimes(2);
       } finally {
         await bot.stop();
       }
       expect(bot.username).toBeUndefined();
-      await expect(links.issue('1', bot.username)).rejects.toMatchObject({ code: 'unavailable' });
+      await expect(links.issue('1', bot.account)).rejects.toMatchObject({ code: 'unavailable' });
       expect(repository.issue).toHaveBeenCalledOnce();
     },
   );
@@ -124,6 +124,10 @@ describe('Telegram bot', () => {
   it.each([
     { ...identity, is_bot: false },
     { is_bot: true },
+    { ...identity, id: undefined },
+    { ...identity, id: 0 },
+    { ...identity, id: 1.5 },
+    { ...identity, id: Number.MAX_SAFE_INTEGER + 1 },
     { ...identity, username: 12345 },
     { ...identity, username: 'invalid/bot' },
     { ...identity, username: 'other_bot?start=test' },
@@ -299,13 +303,13 @@ describe('Telegram bot', () => {
 
 describe('Telegram links', () => {
   it('refuses malformed codes or identities, never issuing while offline', async () => {
-    const repository: LinkRepository = { linked: vi.fn(), issue: vi.fn(), consume: vi.fn(), remove: vi.fn() };
+    const repository: LinkRepository = { connection: vi.fn(), issue: vi.fn(), consume: vi.fn(), remove: vi.fn() };
     const links = new TelegramLinks(repository, linkCodes);
     await expect(links.issue('1', undefined)).rejects.toMatchObject({ code: 'unavailable' });
-    await expect(links.issue('1', 'bot/path')).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(links.issue('1', { id: 999, username: 'bot/path' })).rejects.toMatchObject({ code: 'unavailable' });
     expect(repository.issue).not.toHaveBeenCalled();
-    expect(await links.connect('abc', '500')).toBe('invalid');
-    expect(await links.connect(linkCodes.create(), '-1')).toBe('invalid');
+    expect(await links.connect('abc', '500', identity.id)).toBe('invalid');
+    expect(await links.connect(linkCodes.create(), '-1', identity.id)).toBe('invalid');
     expect(repository.consume).not.toHaveBeenCalled();
   });
 });

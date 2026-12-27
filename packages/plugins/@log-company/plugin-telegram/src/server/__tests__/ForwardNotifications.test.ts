@@ -94,8 +94,11 @@ describe('forwarding CRM notifications', () => {
     worker.start();
     worker.start();
     try {
-      await vi.waitFor(() => expect(queue.collect).toHaveBeenCalledOnce());
+      expect(queue.collect).not.toHaveBeenCalled();
       expect(queue.claim).not.toHaveBeenCalled();
+      sender.available = true;
+      await vi.waitFor(() => expect(queue.collect).toHaveBeenCalledOnce(), { timeout: 3000 });
+      expect(queue.collect).toHaveBeenCalledWith();
       const id = delivery.messageId;
       worker.onMessage({
         message: { type: 'in-app-message:updated', payload: { id: '12608669-f6b4-40a8-ab30-7312729cf8df' } },
@@ -103,8 +106,7 @@ describe('forwarding CRM notifications', () => {
       worker.onMessage({ message: { type: 'task', payload: { id: 'a79c10e1-f71c-41d7-a2c2-eca73ce5ccb0' } } });
       for (const value of ['invalid', id, id])
         worker.onMessage({ message: { type: 'in-app-message:created', payload: { id: value } } });
-      sender.available = true;
-      await vi.waitFor(() => expect(queue.claim).toHaveBeenCalledOnce(), { timeout: 3000 });
+      await vi.waitFor(() => expect(queue.claim).toHaveBeenCalledTimes(2), { timeout: 3000 });
       expect(queue.collect).toHaveBeenCalledTimes(2);
       expect(queue.collect).toHaveBeenLastCalledWith([id]);
       expect(sender.sendNotification).not.toHaveBeenCalled();

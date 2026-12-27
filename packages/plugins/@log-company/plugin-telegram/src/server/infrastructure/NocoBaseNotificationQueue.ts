@@ -17,7 +17,10 @@ export const DELIVERY_COLLECTION = 'lc_telegram_deliveries';
 export const INBOX_COLLECTION = 'notificationInAppMessages';
 
 export class NocoBaseNotificationQueue implements NotificationQueue {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    private readonly botId: () => number | undefined,
+  ) {}
 
   private get tables() {
     const links = this.db.getCollection(LINK_COLLECTION);
@@ -27,6 +30,7 @@ export class NocoBaseNotificationQueue implements NotificationQueue {
       messages: messages.getRealTableName(true),
       deliveries: this.db.getCollection(DELIVERY_COLLECTION).getRealTableName(true),
       owner: links.getRealFieldName('userId', true),
+      bot: links.getRealFieldName('botId', true),
       telegram: links.getRealFieldName('telegramId', true),
       since: links.getRealFieldName('notificationsSince', true),
       channel: messages.getRealFieldName('channelName', true),
@@ -43,14 +47,14 @@ export class NocoBaseNotificationQueue implements NotificationQueue {
       `INSERT INTO ${t.deliveries} (message_id, user_id, next_attempt_at, attempts)
        SELECT m.id, l.${t.owner}, LEAST(m.${t.createdAt}, NOW()), 0
        FROM ${t.messages} m
-       JOIN ${t.links} l ON l.${t.owner} = m.${t.recipient}
+       JOIN ${t.links} l ON l.${t.owner} = m.${t.recipient} AND l.${t.bot}=:botId
        WHERE l.${t.telegram} IS NOT NULL AND m.${t.createdAt} >= l.${t.since}
          AND ${linkedUserHasRole(this.db, t.owner)}
          AND m.${t.channel} IS DISTINCT FROM 'log_company_process_messages'
          ${messageIds ? 'AND m.id IN (:messageIds)' : ''}
          AND NOT EXISTS (SELECT 1 FROM ${t.deliveries} d WHERE d.message_id = m.id)
        ON CONFLICT (message_id) DO NOTHING`,
-      { replacements: messageIds ? { messageIds } : {} },
+      { replacements: { botId: this.botId() ?? null, messageIds: messageIds ?? [] } },
     );
   }
 
@@ -61,7 +65,7 @@ export class NocoBaseNotificationQueue implements NotificationQueue {
       `WITH pending AS (
          SELECT d.message_id, l.${t.telegram}::text AS recipient, m.title, m.content, m.${t.createdAt} AS created_at
            FROM ${t.deliveries} d
-           JOIN ${t.links} l ON l.${t.owner} = d.user_id
+           JOIN ${t.links} l ON l.${t.owner} = d.user_id AND l.${t.bot}=:botId
            JOIN ${t.messages} m ON m.id = d.message_id AND m.${t.recipient} = d.user_id
           WHERE d.next_attempt_at <= NOW()
             AND l.${t.telegram} IS NOT NULL AND m.${t.createdAt} >= l.${t.since}
@@ -75,7 +79,7 @@ export class NocoBaseNotificationQueue implements NotificationQueue {
          FROM pending p WHERE p.message_id = d.message_id
        RETURNING d.message_id AS "messageId", p.recipient AS "telegramId",
          COALESCE(p.title, '') AS title, COALESCE(p.content, '') AS content, p.created_at AS "createdAt", d.attempts`,
-      { type: QueryTypes.SELECT },
+      { type: QueryTypes.SELECT, replacements: { botId: this.botId() ?? null } },
     );
     return delivery ?? null;
   }

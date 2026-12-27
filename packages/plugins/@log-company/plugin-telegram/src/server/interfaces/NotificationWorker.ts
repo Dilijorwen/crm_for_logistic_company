@@ -67,11 +67,11 @@ export class NotificationWorker {
     while (!signal.aborted) {
       let wait = 1000;
       try {
-        if (Date.now() >= recoverAt || this.pending.size >= MAX_BATCH) {
+        if (this.bot.available && (Date.now() >= recoverAt || this.pending.size >= MAX_BATCH)) {
           this.pending.clear();
           await this.queue.collect();
           recoverAt = Date.now() + RECOVERY_MS;
-        } else if (this.pending.size) {
+        } else if (this.bot.available && this.pending.size) {
           const ids = [...this.pending];
           this.pending.clear();
           await this.queue.collect(ids);

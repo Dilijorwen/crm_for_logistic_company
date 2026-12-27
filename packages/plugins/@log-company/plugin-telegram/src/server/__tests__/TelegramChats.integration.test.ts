@@ -43,16 +43,21 @@ import { NocoBaseSourceRepository } from '../../../../plugin-chats/src/server/in
 import DiscussionSourcesMigration from '../../../../plugin-chats/src/server/migrations/20261225020000-discussion-sources';
 import LinksMigration from '../../../../plugin-chats/src/server/migrations/20261225030000-message-links';
 import MediaMigration from '../migrations/20261222020000-chat-attachments';
-import { LINK_COLLECTION } from '../infrastructure/NocoBaseLinkRepository';
+import { NocoBaseLinkRepository, LINK_COLLECTION } from '../infrastructure/NocoBaseLinkRepository';
 import Migration from '../migrations/20261222010000-forward-chats';
+import { TelegramLinks } from '../application/TelegramLinks';
+import { linkCodes } from '../infrastructure/LinkCodes';
 import { defineRoles } from './telegramRoles';
 
 const run = process.env.TELEGRAM_POSTGRES_INTEGRATION === '1' && process.env.DB_DIALECT === 'postgres';
 const input = { telegramId: '502', replyTo: 700, messageId: 701, text: 'Принято' };
 const chatId = '101';
+const bot = { id: 5098765432, username: 'glg_crm_test_bot' };
 
 describe.runIf(run)('Telegram and CRM chat transactions', () => {
   let db: Database;
+  let activeBotId: number | undefined;
+  const botId = () => activeBotId;
   let queue: NocoBaseChatQueue;
   let send: SendChatMessage;
   let forwards: DiscussionForwards;
@@ -155,7 +160,7 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
       { now: () => new Date() },
       { generate: () => String(++next) },
     );
-    queue = new NocoBaseChatQueue(db);
+    queue = new NocoBaseChatQueue(db, botId);
     const access = new ChatAccessService(chatStore, new NocoBaseChatMemberRepository(plugin));
     forwards = new DiscussionForwards(access, send, new NocoBaseSourceRepository(plugin));
     const messageStore = new NocoBaseChatMessageRepository(plugin);
@@ -175,11 +180,12 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
       { generate: () => String(++next) },
     );
     const download = new DownloadChatAttachment(access, attachmentStore, messageStore, storage, logger);
-    files = new NocoBaseChatFiles(db, () => ({ upload, download, types: new NodeFileTypeDetector() }));
-    receiver = new NocoBaseChatReplies(db, () => send, files);
+    files = new NocoBaseChatFiles(db, () => ({ upload, download, types: new NodeFileTypeDetector() }), botId);
+    receiver = new NocoBaseChatReplies(db, () => send, botId, files);
   });
 
   beforeEach(async () => {
+    activeBotId = bot.id;
     committed.mockClear();
     objects.clear();
     for (const table of [LINK_COLLECTION, 'chat_message_attachments', 'chat_messages', 'chat_members', 'chats']) {
@@ -189,7 +195,7 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     await db.getModel('departmentsRoles').destroy({ where: {} });
     await db.getModel('rolesUsers').bulkCreate([2, 3].map((userId) => ({ userId, roleName: 'member' })));
     const now = new Date(Date.now() - 1000);
-    await db.getModel(LINK_COLLECTION).create({ userId: 2, telegramId: 502, chatsSince: now });
+    await db.getModel(LINK_COLLECTION).create({ userId: 2, botId: bot.id, telegramId: 502, chatsSince: now });
     await db.getModel('chats').create({ id: chatId, type: 'group', title: 'Проект', created_at: now, updated_at: now });
     await db.getModel('chat_members').bulkCreate(
       [1, 2].map((user) => ({
@@ -440,6 +446,9 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     const ref = { id: '90', messageId: original.id, userId: '2', memberId: '12' };
     expect((await files.open(ref, '502'))?.bytes).toEqual(Buffer.from('abc'));
     expect(await files.open(ref, '999')).toBeNull();
+    activeBotId = bot.id + 1;
+    expect(await files.open(ref, '502')).toBeNull();
+    activeBotId = bot.id;
     await db.getModel('rolesUsers').destroy({ where: { userId: 2 } });
     expect(await files.open(ref, '502')).toBeNull();
     await db.getModel('rolesUsers').create({ userId: 2, roleName: 'member' });
@@ -509,7 +518,7 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
 
   it('shows a file caption to each active recipient and scopes identical Telegram IDs by account', async () => {
     const now = new Date(Date.now() - 500);
-    await db.getModel(LINK_COLLECTION).create({ userId: 3, telegramId: 503, chatsSince: now });
+    await db.getModel(LINK_COLLECTION).create({ userId: 3, botId: bot.id, telegramId: 503, chatsSince: now });
     await db.getModel('chat_members').create({
       id: 13,
       user_id: 3,
@@ -591,6 +600,38 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     expect(await queue.claim()).toBeNull();
   });
 
+  it('isolates routes, retries and reply markers across bots even if Telegram message numbers coincide', async () => {
+    const accounts = new TelegramLinks(new NocoBaseLinkRepository(db), linkCodes);
+    await deliver();
+    const pending = await post('Старое сообщение');
+    await queue.collect([pending.id]);
+    activeBotId = bot.id + 1;
+    const other = { ...bot, id: activeBotId };
+    const missed = await post('Событие после замены');
+    await queue.collect([missed.id]);
+    expect(await db.getModel(CHAT_DELIVERIES).count({ where: { message_id: missed.id } })).toBe(0);
+    expect(await queue.claim()).toBeNull();
+    expect(await receiver.reply(input)).toBe('unavailable');
+    activeBotId = bot.id;
+    expect(await receiver.reply(input)).toBe('sent');
+    expect((await queue.claim())?.messageId).toBe(pending.id);
+
+    activeBotId = other.id;
+    await accounts.disconnect('2');
+    expect(await db.getModel(CHAT_DELIVERIES).count()).toBe(0);
+    expect(await db.getModel(CHAT_REPLIES).count()).toBe(0);
+    const { url } = await accounts.issue('2', other);
+    expect(await accounts.connect(new URL(url).searchParams.get('start') || '', input.telegramId, other.id)).toBe(
+      'linked',
+    );
+    expect(await receiver.reply(input)).toBe('unavailable');
+    await queue.collect();
+    expect(await queue.claim()).toBeNull();
+    const current = await deliver();
+    expect(await receiver.reply(input)).toBe('sent');
+    expect((await latestInCrm()).replyToMessageId).toBe(current.id);
+  });
+
   it('blocks new deliveries, queued retries and replies without a direct or department role', async () => {
     await deliver();
     await post('Повторная доставка');
@@ -653,11 +694,15 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
 
   it('rolls back the reply marker on failure and clears routes when unlinking', async () => {
     const message = await deliver();
-    const failing = new NocoBaseChatReplies(db, () => ({
-      execute: async () => {
-        throw Error('offline');
-      },
-    }));
+    const failing = new NocoBaseChatReplies(
+      db,
+      () => ({
+        execute: async () => {
+          throw Error('offline');
+        },
+      }),
+      botId,
+    );
     await expect(failing.reply(input)).rejects.toThrow('offline');
     expect(await db.getModel(CHAT_REPLIES).count()).toBe(0);
     expect(await receiver.reply(input)).toBe('sent');
@@ -667,7 +712,7 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     expect(await db.getModel(CHAT_DELIVERIES).count()).toBe(0);
     expect(await db.getModel(CHAT_REPLIES).count()).toBe(0);
     expect(await receiver.reply(input)).toBe('unavailable');
-    await db.getModel(LINK_COLLECTION).create({ userId: 2, telegramId: 509, chatsSince: new Date() });
+    await db.getModel(LINK_COLLECTION).create({ userId: 2, botId: bot.id, telegramId: 509, chatsSince: new Date() });
     expect(await receiver.reply({ ...input, telegramId: '509' })).toBe('unavailable');
   });
 });

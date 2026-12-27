@@ -45,6 +45,7 @@ export class NocoBaseChatReplies implements ChatReplies {
   constructor(
     private readonly db: Database,
     private readonly sender: () => ChatSender | undefined,
+    private readonly botId: () => number | undefined,
     private readonly files?: NocoBaseChatFiles,
   ) {}
 
@@ -101,11 +102,15 @@ export class NocoBaseChatReplies implements ChatReplies {
          JOIN ${t.messages} m ON m.id=d.message_id AND m.deleted_at IS NULL
          JOIN ${t.chats} c ON c.id=m.chat_id AND c.deleted_at IS NULL
          JOIN ${t.members} r ON r.id=d.member_id AND r.user_id=d.user_id AND r.chat_id=c.id AND r.left_at IS NULL
-        WHERE l.${t.telegram}=:telegramId AND d.telegram_message_id=:replyTo
+        WHERE l.${t.bot}=:botId AND l.${t.telegram}=:telegramId AND d.telegram_message_id=:replyTo
           AND m.created_at>=l.${t.since}
           AND ${linkedUserHasRole(this.db, t.owner, !!transaction)}
         ${transaction ? 'FOR UPDATE OF l' : ''}`,
-      { type: QueryTypes.SELECT, replacements: { telegramId: input.telegramId, replyTo: input.replyTo }, transaction },
+      {
+        type: QueryTypes.SELECT,
+        replacements: { botId: this.botId() ?? null, telegramId: input.telegramId, replyTo: input.replyTo },
+        transaction,
+      },
     );
     if (!target) throw new ReplySkipped('unavailable');
     const where = { user_id: target.actorId, telegram_message_id: input.messageId };

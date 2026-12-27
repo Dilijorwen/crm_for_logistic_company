@@ -9,7 +9,7 @@
 
 import type { Context, Next } from '@nocobase/actions';
 import type { Plugin } from '@nocobase/server';
-import type { TelegramLinks } from '../application/TelegramLinks';
+import type { TelegramBotIdentity, TelegramLinks } from '../application/TelegramLinks';
 import { TelegramLinkError } from '../domain/TelegramLink';
 import { LINK_COLLECTION } from '../infrastructure/NocoBaseLinkRepository';
 import { DELIVERY_COLLECTION } from '../infrastructure/NocoBaseNotificationQueue';
@@ -27,7 +27,7 @@ export class TelegramController {
   constructor(
     private readonly plugin: Plugin,
     private readonly links: TelegramLinks,
-    private readonly botUsername: () => string | undefined,
+    private readonly bot: () => TelegramBotIdentity | undefined,
   ) {}
 
   register(): void {
@@ -74,11 +74,11 @@ export class TelegramController {
     const userId = String(id);
     try {
       if (action === 'issue') {
-        ctx.body = await this.links.issue(userId, this.botUsername());
+        ctx.body = await this.links.issue(userId, this.bot());
       } else {
         if (action === 'cancel') await this.links.cancel(userId);
         if (action === 'disconnect') await this.links.disconnect(userId);
-        ctx.body = await this.links.status(userId, this.botUsername());
+        ctx.body = await this.links.status(userId, this.bot());
       }
     } catch (error) {
       if (error instanceof TelegramLinkError) {

@@ -113,6 +113,20 @@ describe('Telegram in the profile', () => {
     expect(screen.queryByRole('link')).toBeNull();
   });
 
+  it('requires explicit disconnection before replacing a previous or unidentified bot', async () => {
+    api.request
+      .mockResolvedValueOnce({ data: { linked: false, available: true, botUsername, requiresReconnect: true } })
+      .mockResolvedValueOnce(available);
+    render(createElement(TelegramSettings));
+    expect(await screen.findByText('Нужно заново подключить Telegram')).toBeTruthy();
+    expect(screen.queryByText('Telegram подключён')).toBeNull();
+    expect(screen.queryByText('Подключить Telegram')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Отключить Telegram' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Отключить' }));
+    expect(await screen.findByText('Подключить Telegram')).toBeTruthy();
+    expect(api.request.mock.lastCall?.[0].url).toBe('myTelegram:disconnect');
+  });
+
   it('discards the previous invitation when the active bot changes', async () => {
     api.request
       .mockResolvedValueOnce(available)
