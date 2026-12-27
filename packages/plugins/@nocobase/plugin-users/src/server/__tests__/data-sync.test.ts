@@ -7,6 +7,7 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
+import type { Model, Transaction } from '@nocobase/database';
 import { UserDataResourceManager } from '@nocobase/plugin-user-data-sync';
 import { MockDatabase, MockServer, createMockServer } from '@nocobase/test';
 import PluginUserDataSyncServer from 'packages/plugins/@nocobase/plugin-user-data-sync/src/server/plugin';
@@ -166,5 +167,130 @@ describe('user data sync', () => {
     });
     expect(user2).toBeTruthy();
     expect(user2.customField).toBe('test2');
+  });
+});
+
+describe('user deletion from an external identity source', () => {
+  let app: MockServer;
+  let manager: UserDataResourceManager;
+
+  beforeAll(async () => {
+    app = await createMockServer({
+      registerActions: true,
+      acl: true,
+      plugins: [
+        'acl',
+        'error-handler',
+        'field-sort',
+        'users',
+        'ui-schema-storage',
+        'data-source-main',
+        'auth',
+        'data-source-manager',
+        'collection-tree',
+        'system-settings',
+        'user-data-sync',
+      ],
+    });
+    manager = (app.pm.get('user-data-sync') as PluginUserDataSyncServer).resourceManager;
+  });
+
+  afterAll(async () => {
+    await app?.destroy();
+  });
+
+  const sync = (uid: string, email: string, isDeleted: boolean) =>
+    manager.updateOrCreate({
+      sourceName: 'employee-directory',
+      dataType: 'user',
+      matchKey: 'email',
+      records: [{ uid, email, isDeleted }],
+    });
+
+  it.each([false, true])('makes deletion idempotent when the email is reused: %s', async (reused) => {
+    const uid = reused ? 'reused' : 'vacant';
+    const email = uid + '@example.invalid';
+    const users = app.db.getRepository('users');
+    const lookup = () => users.findOne({ filter: { email } });
+    await sync(uid, email, false);
+    expect(await lookup()).toBeTruthy();
+    await sync(uid, email, true);
+    expect(await lookup()).toBeFalsy();
+    const successor = reused ? await users.create({ values: { email } }) : null;
+    const result = await sync(uid, email, true);
+    expect(result[0].detail.count.failed).toBe(0);
+    expect((await lookup())?.get('id')).toEqual(successor?.get('id'));
+    const [origin] = await manager.findOriginRecords({
+      sourceName: 'employee-directory',
+      sourceUks: [uid],
+      dataType: 'user',
+    });
+    expect(origin.resources.filter((link) => link.resource === 'users')).toEqual([]);
+  });
+
+  it('does not match an unbound deletion to a local user by email', async () => {
+    const email = 'local@example.invalid';
+    const users = app.db.getRepository('users');
+    const local = await users.create({ values: { email } });
+    await sync('unknown', email, true);
+    expect(await users.findOne({ filterByTk: local.id })).toBeTruthy();
+  });
+
+  it('keeps the binding when deletion is refused', async () => {
+    const users = app.db.getRepository('users');
+    const root = await users.findOne({ filterByTk: 1 });
+    const email = root.get('email');
+    await sync('protected', email, false);
+    const result = await sync('protected', email, true);
+    expect(result[0].detail.count.failed).toBe(1);
+    expect(await users.findOne({ filterByTk: root.id })).toBeTruthy();
+    const [origin] = await manager.findOriginRecords({
+      sourceName: 'employee-directory',
+      sourceUks: ['protected'],
+      dataType: 'user',
+    });
+    expect(origin.resources.map((link) => String(link.resourcePk))).toEqual([String(root.id)]);
+  });
+
+  it('rolls back changes by earlier deletion hooks if a later hook rejects the termination', async () => {
+    const users = app.db.getRepository('users');
+    const email = 'cancelled@example.invalid';
+    await sync('cancelled', email, false);
+    const employee = await users.findOne({ filter: { email } });
+    const marker = await users.create({ values: { email: 'marker@example.invalid', nickname: 'Before' } });
+    let updated = false;
+    const first = async (user: Model, { transaction }: { transaction?: Transaction }) => {
+      if (user.get('email') !== email) return;
+      await app.db.getModel('users').update({ nickname: 'After' }, { where: { id: marker.id }, transaction });
+      updated = true;
+    };
+    const reject = (user: Model) => {
+      if (user.get('email') === email) throw new Error('Deletion blocked');
+    };
+    app.db.on('users.beforeDestroy', first);
+    app.db.on('users.beforeDestroy', reject);
+    try {
+      const result = await sync('cancelled', email, true);
+      expect(updated).toBe(true);
+      expect(result[0].detail.count.failed).toBe(1);
+      expect(await users.findOne({ filterByTk: employee.id })).toBeTruthy();
+      expect((await users.findOne({ filterByTk: marker.id })).get('nickname')).toBe('Before');
+    } finally {
+      app.db.off('users.beforeDestroy', first);
+      app.db.off('users.beforeDestroy', reject);
+    }
+    await sync('cancelled', email, true);
+    expect(await users.findOne({ filterByTk: employee.id })).toBeFalsy();
+  });
+
+  it('forgets a missing user without creating a replacement and still accepts a later hire', async () => {
+    const email = 'rehired@example.invalid';
+    const users = app.db.getRepository('users');
+    await sync('rehire', email, false);
+    await users.destroy({ filter: { email } });
+    await sync('rehire', email, true);
+    expect(await users.count({ filter: { email } })).toBe(0);
+    await sync('rehire', email, false);
+    expect(await users.count({ filter: { email } })).toBe(1);
   });
 });

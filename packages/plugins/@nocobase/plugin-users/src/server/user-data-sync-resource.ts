@@ -44,19 +44,23 @@ export class UserDataSyncResource extends UserDataResource {
     ];
     return lodash.omit(sourceUser, deleteProps);
   }
-  async updateUser(user: Model, sourceUser: FormatUser) {
-    if (sourceUser.isDeleted) {
+  private async deleteBoundUser(id: PrimaryKey) {
+    await this.db.sequelize.transaction(async (transaction) => {
+      const user = await this.db.getModel('users').findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!user) return;
       // 删除用户
-      const roles = await user.getRoles();
+      const roles = await user.getRoles({ transaction });
       // 是否有Root角色
       for (const role of roles) {
         if (role.name === 'root') {
-          return;
+          throw new Error('Root users cannot be deleted by synchronization.');
         }
       }
-      await user.destroy();
-      return;
-    }
+      await user.destroy({ transaction });
+    });
+  }
+  async updateUser(user: Model, sourceUser: FormatUser) {
+    if (sourceUser.isDeleted) return this.deleteBoundUser(user.id);
     let dataChanged = false;
     const filteredSourceUser = this.getFlteredSourceUser(sourceUser);
     lodash.forOwn(filteredSourceUser, (value, key) => {
@@ -73,6 +77,11 @@ export class UserDataSyncResource extends UserDataResource {
   async update(record: OriginRecord, resourcePks: PrimaryKey[], matchKey: string): Promise<RecordResourceChanged[]> {
     const { metaData: sourceUser } = record;
     const resourcePk = resourcePks[0];
+    if (sourceUser.isDeleted) {
+      // Only a stable source binding identifies the departing user. Email and phone can be reassigned.
+      await this.deleteBoundUser(resourcePk);
+      return [{ resourcesPk: resourcePk, isDeleted: true }];
+    }
     const user = await this.userRepo.findOne({
       filterByTk: resourcePk,
     });
@@ -87,6 +96,7 @@ export class UserDataSyncResource extends UserDataResource {
 
   async create(record: OriginRecord, matchKey: string): Promise<RecordResourceChanged[]> {
     const { metaData: sourceUser } = record;
+    if (sourceUser.isDeleted) return [];
     const filter = {};
     let user: any;
     if (['phone', 'email', 'username'].includes(matchKey)) {
