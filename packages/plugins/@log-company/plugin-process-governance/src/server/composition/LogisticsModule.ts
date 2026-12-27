@@ -12,6 +12,7 @@ import { AssignImmutableNumber } from '../application/logistics/AssignImmutableN
 import { CaptureLogisticsSnapshot } from '../application/logistics/CaptureLogisticsSnapshot';
 import { LogisticsSnapshotStore } from '../application/logistics/LogisticsSnapshotStore';
 import { NormalizeShipmentNumericFields } from '../application/logistics/NormalizeShipmentNumericFields';
+import { ReadProcessReport } from '../application/logistics/ReadProcessReport';
 import { RecordLogisticsCreated } from '../application/logistics/RecordLogisticsCreated';
 import { RecordLogisticsFieldChanges } from '../application/logistics/RecordLogisticsFieldChanges';
 import { RecordLogisticsRelationChange } from '../application/logistics/RecordLogisticsRelationChange';
@@ -29,6 +30,8 @@ import { NocoBaseShipmentChineseClientsRepository } from '../infrastructure/pers
 import { LogisticsHooks } from '../interfaces/hooks/LogisticsHooks';
 import { LogisticsPreActions } from '../interfaces/http/LogisticsPreActions';
 import { LogisticsWorkspaceActions } from '../interfaces/http/LogisticsWorkspaceActions';
+import { ProcessReportsController } from '../interfaces/http/ProcessReportsController';
+import { NocoBaseProcessReportReader } from '../infrastructure/read-model/NocoBaseProcessReportReader';
 import { NocoBaseWorkspaceReadModel } from '../infrastructure/read-model/NocoBaseWorkspaceReadModel';
 import { WorkspaceDeletionController } from '../interfaces/http/WorkspaceDeletionController';
 import { registerTransportTripHooks } from '../interfaces/hooks/TransportTripHooks';
@@ -45,6 +48,10 @@ export class LogisticsModule {
     new LogisticsIntegrityGuard(this.plugin).register();
     new LogisticsWorkspaceActions(this.plugin, new NocoBaseWorkspaceReadModel(this.plugin.db)).register();
     new WorkspaceDeletionController(this.plugin).register();
+    new ProcessReportsController(
+      this.plugin,
+      new ReadProcessReport(new NocoBaseProcessReportReader(this.plugin.db)),
+    ).register();
     registerTransportTripHooks(
       this.plugin.db,
       (transaction, changes, deleting) => synchronizeTripNumbers(this.plugin.db, transaction, changes, deleting),

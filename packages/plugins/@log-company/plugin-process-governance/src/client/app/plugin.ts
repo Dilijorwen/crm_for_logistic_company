@@ -47,7 +47,8 @@ import {
   LogisticsWorkspaceShipmentSectionsGridModel,
 } from '../widgets/workspace-shipment-page';
 import { WorkspaceDeletionPage } from '../pages/workspace-deletion';
-import { WORKSPACE_DELETION_PATH } from '../../shared/workspace';
+import { ProcessReportsPage } from '../pages/process-reports';
+import { WORKSPACE_DELETION_PATH, WORKSPACE_REPORTS_PATH } from '../../shared/workspace';
 import { LogisticsWorkspaceRunDocumentsModel } from '../features/scoped-native-block';
 import { RunTreeActionModel } from '../widgets/run-tree';
 import { RunTreeBlockModel } from '../widgets/run-tree';
@@ -119,6 +120,10 @@ export class PluginProcessGovernanceClient extends Plugin {
     this.app.router.add('admin.logistics-delete', {
       path: WORKSPACE_DELETION_PATH,
       Component: WorkspaceDeletionPage,
+    });
+    this.app.router.add('admin.process-reports', {
+      path: WORKSPACE_REPORTS_PATH,
+      Component: ProcessReportsPage,
     });
     this.app.i18n.addResources('en-US', NAMESPACE, enUS);
     this.app.i18n.addResources('ru-RU', NAMESPACE, ruRU);

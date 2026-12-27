@@ -90,6 +90,8 @@ export const WORKSPACE_CARGO_ORDER_IDS = '_workspaceCargoOrderIds';
 export const WORKSPACE_CARGO_ORDERS = '_workspaceCargoOrders';
 
 export const WORKSPACE_DELETION_PATH = '/admin/logistics-delete';
+export const WORKSPACE_REPORTS_UID = 'lcprocessreports';
+export const WORKSPACE_REPORTS_PATH = '/admin/process-reports';
 export const WORKSPACE_ROUTE_UID = 'lclogworkspace';
 export const WORKSPACE_PATH = `/admin/${WORKSPACE_ROUTE_UID}`;
 export const WORKSPACE_DELETION_ACTION = 'LogisticsWorkspaceOpenDeletionActionModel';
