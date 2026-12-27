@@ -585,11 +585,16 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
     const { scope, scopes, summary, remove, versions, folder, directory, addFile } = await createSharedFolder();
     await addFile('73003', 'original.txt');
     const removeFile = new DeleteProcessDocument(repository, scopes, storage, versions, shared);
-    const file = (await shared.refresh(scope, folder.folderId, folder.actor)).files[0];
-    const removal =
-      kind === 'file'
+    const confirmation = async () => {
+      const file = (await shared.refresh(scope, folder.folderId, folder.actor)).files[0];
+      return kind === 'file'
         ? `file:${file.id}:${versions.file(file)}`
         : `folder:${folder.folderId}:${(await summary.execute(folder)).deletionVersion}`;
+    };
+    let removal = await confirmation();
+    const confirmAgain = async () => {
+      removal = await confirmation();
+    };
     const receipts = new NocoBaseFormDocumentReceipts(database);
     const logger = { error: vi.fn(), warn: vi.fn() };
     let save!: (request: Context, next: Next) => Promise<void>;
@@ -641,17 +646,22 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
           });
       });
     };
-    return { submit, shipments, scope, folder, directory, receipts, logger };
+    return { submit, confirmAgain, shipments, scope, folder, directory, receipts, logger };
   }
 
   it.each(['file', 'folder'] as const)(
     'restores a network %s when PostgreSQL rejects COMMIT and allows the form to be retried',
     async (kind) => {
-      const { submit, shipments, scope, folder, directory, logger } = await formRemoval(kind);
+      const { submit, confirmAgain, shipments, scope, folder, directory, logger } = await formRemoval(kind);
       // The row deletion succeeds. Only COMMIT checks this reference.
       await database.sequelize.query('insert into protected_documents values (73003)');
       await expect(submit()).rejects.toMatchObject({ original: { code: '23503', constraint: 'keep_document' } });
       expect(await readFile(join(mount, ...directory, 'original.txt'), 'utf8')).toBe('73003');
+      if (kind === 'file') {
+        // Rollback copied the bytes to a new file without overwriting a possible concurrent upload.
+        await expect(submit(true)).rejects.toMatchObject({ status: 409 });
+        await confirmAgain();
+      }
       await expect(submit(true)).rejects.toThrow();
       expect((await shipments.findOne({ filterByTk: 72001 })).get('title')).toBe('Synthetic shipment');
       expect(await repository.findFolderById(folder.folderId)).toMatchObject({ shipmentId: scope.shipmentId });
@@ -661,6 +671,7 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
       expect(await queuedKeys()).toEqual([]);
 
       await database.sequelize.query('delete from protected_documents where document_id = 73003');
+      if (kind === 'file') await confirmAgain();
       await submit(true);
       expect(logger.error).not.toHaveBeenCalled();
       expect((await shipments.findOne({ filterByTk: 72001 })).get('title')).toBe('Updated shipment');

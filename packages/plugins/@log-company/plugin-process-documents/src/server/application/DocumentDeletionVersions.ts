@@ -26,7 +26,9 @@ export class DocumentDeletionVersions {
   constructor(private readonly digest: (value: string) => string) {}
 
   file(file: ProcessDocumentRecord): string {
-    return this.digest(JSON.stringify(fileSnapshot(file)));
+    const snapshot = fileSnapshot(file);
+    if (file.sharedIdentity) snapshot.push(file.sharedIdentity);
+    return this.digest(JSON.stringify(snapshot));
   }
 
   folder(folders: readonly DocumentFolderRecord[], files: readonly ProcessDocumentRecord[], shared: string | null) {

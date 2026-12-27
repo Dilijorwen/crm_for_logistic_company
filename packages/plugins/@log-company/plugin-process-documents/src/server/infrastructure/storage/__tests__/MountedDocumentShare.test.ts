@@ -7,11 +7,36 @@
  * For more information, please refer to: https://www.nocobase.com/agreement.
  */
 
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile, truncate } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+  truncate,
+  utimes,
+  lstat,
+  open,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { MountedDocumentShare } from '../MountedDocumentShare';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MountedDocumentShare, readSharedFileVersion } from '../MountedDocumentShare';
+
+const beforeStat = vi.hoisted(() => vi.fn());
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...fs,
+    lstat: async (...args: Parameters<typeof fs.lstat>) => {
+      await beforeStat(args[0]);
+      return fs.lstat(...args);
+    },
+  };
+});
 
 const directories: string[] = [];
 
@@ -24,10 +49,98 @@ async function fixture() {
 }
 
 afterEach(async () => {
+  beforeStat.mockReset();
   await Promise.all(directories.splice(0).map((root) => rm(root, { force: true, recursive: true })));
 });
 
 describe('MountedDocumentShare', () => {
+  it.each(['file', 'folder'] as const)('возвращает %s при сбое проверки после перемещения', async (kind) => {
+    const { root, upload, share } = await fixture();
+    await writeFile(join(root, '.crm-smb-share'), '');
+    const directory = ['Поставки', '42', 'Акты'];
+    const path = [...directory, 'Документ.txt'];
+    await share.store(path, upload);
+    beforeStat.mockImplementation((file: string) => {
+      if (file.endsWith('/entry')) {
+        beforeStat.mockReset();
+        throw Object.assign(new Error('Read failed'), { code: 'EIO' });
+      }
+    });
+    await expect(share.remove(kind === 'file' ? path : directory, kind)).rejects.toMatchObject({
+      code: 'DOCUMENT_SHARE_UNAVAILABLE',
+    });
+    expect(await readFile(join(root, ...path), 'utf8')).toBe('Из CRM');
+    expect(await readdir(join(root, ...directory.slice(0, -1)))).toEqual(['Акты']);
+    expect(await readdir(join(root, ...directory))).toEqual(['Документ.txt']);
+  });
+
+  it('не заменяет новый файл при ошибке проверки после перемещения', async () => {
+    const { root, upload, share } = await fixture();
+    await writeFile(join(root, '.crm-smb-share'), '');
+    const directory = ['Поставки', '42'];
+    const path = [...directory, 'Документ.txt'];
+    await share.store(path, upload);
+    let recovery = '';
+    beforeStat.mockImplementation(async (file: string) => {
+      if (file.endsWith('/entry')) {
+        beforeStat.mockReset();
+        recovery = file;
+        await writeFile(join(root, ...path), 'Новая версия');
+        throw Object.assign(new Error('Read failed'), { code: 'EIO' });
+      }
+    });
+    await expect(share.remove(path, 'file')).rejects.toMatchObject({ code: 'DOCUMENT_NAME_CONFLICT' });
+    expect(await readFile(join(root, ...path), 'utf8')).toBe('Новая версия');
+    expect(await readFile(recovery, 'utf8')).toBe('Из CRM');
+  });
+
+  it('сравнивает все байты без inode, сохраняя позицию потока для скачивания', async () => {
+    const { upload } = await fixture();
+    const content = Buffer.alloc(65537, 'A');
+    await writeFile(upload, content);
+    await utimes(upload, 1700000000, 1700000000);
+    const noInode = async () => Object.assign(await lstat(upload, { bigint: true }), { ino: BigInt(0) });
+    const original = await readSharedFileVersion(upload, await noInode());
+    content[65536] = 66;
+    await writeFile(upload, content);
+    await utimes(upload, 1700000000, 1700000000);
+    const file = await open(upload, 'r');
+    try {
+      const replacement = await readSharedFileVersion(file, await noInode());
+      expect(replacement).toMatchObject({ size: original.size, modified: original.modified });
+      expect(replacement.identity).not.toBe(original.identity);
+      expect(await file.readFile()).toEqual(content);
+    } finally {
+      await file.close();
+    }
+  });
+
+  it.each(['file', 'folder'] as const)('сохраняет подменённый файл в отложенном удалении %s', async (kind) => {
+    const { root, upload, share } = await fixture();
+    await writeFile(join(root, '.crm-smb-share'), '');
+    const directory = ['Поставки', '42', 'Акты'];
+    const path = [...directory, 'Документ.txt'];
+    await writeFile(upload, 'AAA');
+    await share.store(path, upload);
+    await utimes(join(root, ...path), 1700000000, 1700000000);
+    const change =
+      kind === 'file'
+        ? await share.remove(path, kind, undefined, await share.fileVersion(path))
+        : await share.remove(directory, kind, new Set(['Документ.txt']), undefined, (version) =>
+            expect(version).toBeTruthy(),
+          );
+    if (!change?.recoveryId) throw new Error('Нет папки восстановления.');
+    const staged =
+      kind === 'file'
+        ? join(root, ...directory, change.recoveryId, 'entry')
+        : join(root, 'Поставки', '42', change.recoveryId, 'entry', 'Документ.txt');
+    await writeFile(upload, 'BBB');
+    await utimes(upload, 1700000000, 1700000000);
+    await rename(upload, staged);
+    await expect(change.commit()).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_CONFLICT' });
+    expect(await readFile(staged, 'utf8')).toBe('BBB');
+  });
+
   it('показывает и открывает большой файл на диске и обнаруживает изменение версии', async () => {
     const { root, share } = await fixture();
     await writeFile(join(root, '.crm-smb-share'), '');
@@ -123,7 +236,11 @@ describe('MountedDocumentShare', () => {
     await mkdir(join(path, 'Старая'), { recursive: true });
     const cleanups: Array<() => Promise<void>> = [];
     for (const name of ['Старая', 'Новая', 'Занятая', 'Подменённая']) {
-      await share.ensureFolder([...parent, name], async () => true, (cleanup) => cleanups.push(cleanup));
+      await share.ensureFolder(
+        [...parent, name],
+        async () => true,
+        (cleanup) => cleanups.push(cleanup),
+      );
     }
     await writeFile(join(path, 'Занятая', 'Другой.txt'), 'Из Проводника');
     await rename(join(path, 'Подменённая'), join(path, 'Перенесённая'));

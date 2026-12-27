@@ -54,6 +54,8 @@ export interface DocumentFileProperties {
 export type DocumentFilePropertyChanges = { [K in keyof DocumentFileProperties]?: DocumentFileProperties[K] | null };
 
 export interface ProcessDocumentRecord extends CompanyDocumentTarget {
+  // Only from a live SMB listing or a completed copy. Never exposed as a raw identifier.
+  sharedIdentity?: string;
   fileProperties?: DocumentFileProperties & { contentModifiedAt?: number };
   id: string;
   title: string;
@@ -80,6 +82,7 @@ export interface CreateFolderRecordInput {
 }
 
 export interface CreateDocumentRecordInput {
+  updatedAt?: Date;
   id: string;
   title: string;
   originalFilename: string;

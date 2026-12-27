@@ -51,13 +51,17 @@ export class DeleteProcessDocument {
       await this.scopeService.resolveForDocument(current, input.draftToken, 'delete', input.actor, transaction);
       if (form) await this.scopeService.assertFormRemoval(form, scope, current.folderId);
       const checkVersion = Boolean(form) || input.deletionVersion !== undefined;
-      if (checkVersion) this.versions.assertCurrent(input.deletionVersion, this.versions.file(current));
       const sharedFile = isSharedDocumentKey(current.storageKey);
+      const target =
+        sharedFile && checkVersion && this.shared
+          ? { ...current, sharedIdentity: (await this.shared.fileVersion(scope, current, transaction)).identity }
+          : current;
+      if (checkVersion) this.versions.assertCurrent(input.deletionVersion, this.versions.file(target));
       if (sharedFile) {
         if (!this.shared || !record) {
           throw new ProcessDocumentsError('DOCUMENT_ACCESS_DENIED', 'Удалите этот файл в сетевой папке.');
         }
-        const change = await this.shared.removeFile(scope, current, transaction, checkVersion);
+        const change = await this.shared.removeFile(scope, target, transaction, checkVersion);
         if (!change)
           throw new ProcessDocumentsError(
             'DOCUMENT_ACCESS_CONFLICT',

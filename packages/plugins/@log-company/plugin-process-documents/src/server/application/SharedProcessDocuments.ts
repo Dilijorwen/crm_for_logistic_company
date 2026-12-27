@@ -181,6 +181,7 @@ export class SharedProcessDocuments {
     return this.share.remove(path, 'file', undefined, {
       size: document.fileSize,
       modified: new Date(document.updatedAt ?? 0).getTime(),
+      identity: document.sharedIdentity,
     });
   }
 
@@ -452,7 +453,7 @@ export class SharedProcessDocuments {
             );
             if (externalChange) document = { ...document, updatedByName: '' };
           }
-          result.push({ ...document, ...metadata });
+          result.push({ ...document, ...metadata, sharedIdentity: entry.identity });
         }
         return { files: result, blockedFolderIds, ...(unavailableFiles.length && { unavailableFiles }) };
       },

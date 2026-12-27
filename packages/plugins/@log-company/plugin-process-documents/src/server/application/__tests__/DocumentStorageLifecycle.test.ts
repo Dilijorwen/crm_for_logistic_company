@@ -94,6 +94,7 @@ function dependencies(
       storageKey: input.storageKey,
       mimeType: input.mimeType,
       fileSize: input.fileSize,
+      updatedAt: input.updatedAt,
       createdById: input.actorId,
     };
     documents.push(document);
@@ -420,6 +421,50 @@ describe('document storage lifecycle', () => {
       expect(current.files).toBe(1);
       await deps.deleteFolder.execute({ ...folder, deletionVersion: current.deletionVersion });
       expect(await readdir(parent)).toEqual([]);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it('отклоняет старое подтверждение удаления файла или папки после подмены с тем же размером и датой', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-file-identity-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), '');
+      const source = join(root, 'test.txt');
+      await writeFile(source, 'AAA');
+      const share = new MountedDocumentShare(root);
+      const deps = dependencies(share);
+      const request = { shipmentId: '42', draftToken: null, folderId: null, actor };
+      const { folders, files: uploaded } = await deps.upload.execute({
+        ...request,
+        files: [{ path: source, originalName: 'Акты/Документ.txt', mimeType: 'text/plain', size: 3 }],
+      });
+      const folder = { ...request, folderId: folders[0].id };
+      const path = join(root, 'Поставки', '42', 'Акты', 'Документ.txt');
+      const listing = await deps.list.execute(folder);
+      expect(deps.versions.file(uploaded[0])).toBe(deps.versions.file(listing.files[0]));
+      await utimes(path, 1700000000, 1700000000);
+      const { files } = await deps.list.execute(folder);
+      const deletionVersion = deps.versions.file(files[0]);
+      const preview = await deps.summary.execute(folder);
+      const target = { documentId: files[0].id, draftToken: null, actor };
+      await writeFile(source, 'BBB');
+      await utimes(source, 1700000000, 1700000000);
+      await rename(source, path);
+      await expect(deps.deleteFile.execute({ ...target, deletionVersion })).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_CONFLICT',
+      });
+      await expect(
+        deps.deleteFolder.execute({ ...folder, deletionVersion: preview.deletionVersion }),
+      ).rejects.toMatchObject({
+        code: 'DOCUMENT_ACCESS_CONFLICT',
+      });
+      expect(await readFile(path, 'utf8')).toBe('BBB');
+      const refreshed = await deps.list.execute(folder);
+      const current = deps.versions.file(refreshed.files[0]);
+      expect(current).not.toBe(deletionVersion);
+      await deps.deleteFile.execute({ ...target, deletionVersion: current });
+      await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       await rm(root, { force: true, recursive: true });
     }

@@ -8,7 +8,7 @@
  */
 
 import { createHash, type Hash } from 'node:crypto';
-import { constants, createWriteStream, type Stats } from 'node:fs';
+import { constants, createWriteStream, type BigIntStats, type Stats } from 'node:fs';
 import {
   copyFile,
   lstat,
@@ -23,6 +23,7 @@ import {
   rmdir,
   unlink,
   utimes,
+  type FileHandle,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -35,6 +36,7 @@ import type {
   RegisterFolderRollback,
   SharedDocumentFile,
   SharedEntryChange,
+  SharedFileVersion,
 } from '../../application/ports/DocumentShare';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
 import { isDocumentNameSegment } from '../../domain/documents/DocumentName';
@@ -60,8 +62,50 @@ function unavailable(): ProcessDocumentsError {
   return new ProcessDocumentsError('DOCUMENT_SHARE_UNAVAILABLE', 'Сетевая папка документов недоступна.');
 }
 
+export async function readSharedFileVersion(
+  target: string | FileHandle,
+  stat: BigIntStats,
+): Promise<SharedFileVersion> {
+  const size = Number(stat.size);
+  if (!stat.isFile() || !Number.isSafeInteger(size)) throw unavailable();
+  const modified = stat.mtime.getTime();
+  if (stat.ino && stat.birthtimeNs && stat.ctimeNs) {
+    const identity = [stat.ino, stat.birthtimeNs, stat.ctimeNs, stat.mtimeNs].join(':');
+    return { size, modified, identity };
+  }
+  // Some SMB servers report no file ID or creation time. Read in bounded chunks,
+  // using positional reads so an already open download still starts at byte zero.
+  const file =
+    typeof target === 'string'
+      ? await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      : target;
+  try {
+    const digest = createHash('sha256');
+    const buffer = Buffer.alloc(64 * 1024);
+    for (let offset = 0; offset < size; ) {
+      const { bytesRead } = await file.read(buffer, 0, Math.min(size - offset, buffer.length), offset);
+      if (!bytesRead) throw changed();
+      digest.update(buffer.subarray(0, bytesRead));
+      offset += bytesRead;
+    }
+    const after = await file.stat({ bigint: true });
+    if (!after.isFile() || after.size !== stat.size || after.mtimeNs !== stat.mtimeNs || after.ctimeNs !== stat.ctimeNs)
+      throw changed();
+    return { size, modified, identity: 'sha256:' + digest.digest('hex') };
+  } finally {
+    if (typeof target === 'string') await file.close();
+  }
+}
+
+function changed() {
+  return new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Документ изменён в сетевой папке.');
+}
+
 export class MountedDocumentShare implements DocumentShare {
-  constructor(private readonly mount: string, private readonly identityFile?: string) {}
+  constructor(
+    private readonly mount: string,
+    private readonly identityFile?: string,
+  ) {}
 
   async inspect(segments: readonly string[]) {
     this.validate(segments);
@@ -78,11 +122,12 @@ export class MountedDocumentShare implements DocumentShare {
 
   private async inspectFile(directory: string, title: string): Promise<SharedDocumentFile | undefined> {
     const path = join(directory, title);
-    const stat = await lstat(path);
-    if (!stat.isFile() || !Number.isSafeInteger(stat.size)) return;
+    const stat = await lstat(path, { bigint: true });
+    if (!stat.isFile() || !Number.isSafeInteger(Number(stat.size))) return;
+    const { size, identity } = await readSharedFileVersion(path, stat);
     try {
-      const mimeType = await inspectUpload({ path, originalName: title, size: stat.size }, documentTransfer);
-      return { title, size: stat.size, updatedAt: stat.mtime, mimeType };
+      const mimeType = await inspectUpload({ path, originalName: title, size }, documentTransfer);
+      return { title, size, updatedAt: stat.mtime, mimeType, identity };
     } catch (error) {
       if (!(error instanceof InvalidUploadError)) throw error;
     }
@@ -118,11 +163,7 @@ export class MountedDocumentShare implements DocumentShare {
     return !!(await this.run(() => this.directory(segments, canCreate, onRollback)));
   }
 
-  async store(
-    segments: readonly string[],
-    source: string,
-    canCreate: CanCreateFolder = async () => true,
-  ): Promise<() => Promise<void>> {
+  async store(segments: readonly string[], source: string, canCreate: CanCreateFolder = async () => true) {
     this.validate(segments);
     const title = segments[segments.length - 1];
     const parents = segments.slice(0, -1);
@@ -131,27 +172,27 @@ export class MountedDocumentShare implements DocumentShare {
       if (!directory) throw unavailable();
       const path = join(directory, title);
       await copyFile(source, path, constants.COPYFILE_EXCL);
-      const original = await lstat(path);
-      return () =>
+      const original = await lstat(path, { bigint: true });
+      const version = await readSharedFileVersion(path, original);
+      const rollback = () =>
         this.run(async () => {
           const currentDirectory = await this.directory(parents, 'optional');
           if (!currentDirectory) return;
           const currentPath = join(currentDirectory, title);
-          const current = await lstat(currentPath).catch((error: unknown) => {
+          const current = await lstat(currentPath, { bigint: true }).catch((error: unknown) => {
             if (errorCode(error) === 'ENOENT') return null;
             throw error;
           });
           if (
             current?.isFile() &&
             current.dev === original.dev &&
-            current.ino === original.ino &&
             current.size === original.size &&
-            current.mtimeMs === original.mtimeMs &&
-            current.ctimeMs === original.ctimeMs
+            (await readSharedFileVersion(currentPath, current)).identity === version.identity
           ) {
             await unlink(currentPath);
           }
         });
+      return Object.assign(rollback, { version });
     });
   }
 
@@ -232,11 +273,7 @@ export class MountedDocumentShare implements DocumentShare {
           const path = join(directory, segments[segments.length - 1]);
           const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
           try {
-            const stat = await file.stat({ bigint: true });
-            const size = Number(stat.size);
-            if (!stat.isFile() || !Number.isSafeInteger(size)) throw unavailable();
-            const identity = [stat.ino, stat.birthtimeNs, stat.ctimeNs, stat.mtimeNs].join(':');
-            return { file, version: { size, modified: stat.mtime.getTime(), identity } };
+            return { file, version: await readSharedFileVersion(file, await file.stat({ bigint: true })) };
           } catch (error) {
             await file.close();
             throw error;
@@ -272,7 +309,7 @@ export class MountedDocumentShare implements DocumentShare {
         await this.moveFolder(staged.stagedPath, destination);
         return {
           rollback: async () => {
-            const current = await lstat(destination);
+            const current = await lstat(destination, { bigint: true });
             if (!current.isDirectory() || current.ino !== staged.entry.ino || current.dev !== staged.entry.dev) {
               throw unavailable();
             }
@@ -302,12 +339,16 @@ export class MountedDocumentShare implements DocumentShare {
     segments: readonly string[],
     kind: 'file' | 'folder',
     knownPaths?: ReadonlySet<string>,
-    expected?: { size: number; modified: number },
+    expected?: { size: number; modified: number; identity?: string },
     verifyFolder?: (version: string | null) => void,
   ): Promise<SharedEntryChange | null> {
     return this.run(async () => {
-      const ownerRoot = kind === 'folder' && knownPaths !== undefined && segments.length === 2 &&
-        ['Поставки', 'Рейсы'].includes(segments[0]) && /^[1-9]\d*$/.test(segments[1]);
+      const ownerRoot =
+        kind === 'folder' &&
+        knownPaths !== undefined &&
+        segments.length === 2 &&
+        ['Поставки', 'Рейсы'].includes(segments[0]) &&
+        /^[1-9]\d*$/.test(segments[1]);
       const staged = await this.stageEntry(segments, kind, expected, ownerRoot);
       if (!staged) {
         verifyFolder?.(null);
@@ -324,8 +365,18 @@ export class MountedDocumentShare implements DocumentShare {
             'В папке отсутствуют документы. Проверьте целостность файлов.',
           );
         }
-        if (digest) verifyFolder?.(digest.digest('hex'));
-        return staged;
+        if (!digest) return staged;
+        const version = digest.digest('hex');
+        verifyFolder?.(version);
+        return {
+          ...staged,
+          commit: async () => {
+            const current = createHash('sha256');
+            await this.inspectTree(staged.stagedPath, undefined, current);
+            if (version !== current.digest('hex')) throw changed();
+            await staged.commit();
+          },
+        };
       } catch (error) {
         await staged.rollback();
         throw error;
@@ -336,7 +387,7 @@ export class MountedDocumentShare implements DocumentShare {
   private async stageEntry(
     segments: readonly string[],
     kind: 'file' | 'folder',
-    expected?: { size: number; modified: number },
+    expected?: { size: number; modified: number; identity?: string },
     ownerRoot = false,
   ) {
     this.validate(segments);
@@ -347,10 +398,16 @@ export class MountedDocumentShare implements DocumentShare {
     const title = segments[segments.length - 1];
     if (!ownerRoot && !(await readdir(parent)).includes(title)) return null;
     const original = join(parent, title);
-    const entry = await lstat(original);
+    const entry = await lstat(original, { bigint: true });
     if (kind === 'file' ? !entry.isFile() : !entry.isDirectory()) throw unavailable();
-    if (expected && (entry.size !== expected.size || entry.mtime.getTime() !== expected.modified)) {
-      throw new ProcessDocumentsError('DOCUMENT_ACCESS_CONFLICT', 'Документ изменён в сетевой папке.');
+    const version = kind === 'file' ? await readSharedFileVersion(original, entry) : undefined;
+    if (expected && version) {
+      if (
+        version.size !== expected.size ||
+        version.modified !== expected.modified ||
+        (expected.identity !== undefined && expected.identity !== version.identity)
+      )
+        throw changed();
     }
     const temporary = await mkdtemp(join(parent, '.crm-change-'));
     const temporaryEntry = await lstat(temporary);
@@ -362,20 +419,44 @@ export class MountedDocumentShare implements DocumentShare {
       throw error;
     }
 
+    let moved: SharedFileVersion | undefined;
     const commit = async () => {
       const current = await lstat(temporary);
       if (!current.isDirectory() || current.dev !== temporaryEntry.dev || current.ino !== temporaryEntry.ino) {
         throw unavailable();
       }
+      if (moved) {
+        const latest = await readSharedFileVersion(stagedPath, await lstat(stagedPath, { bigint: true }));
+        if (latest.identity !== moved.identity || latest.size !== moved.size) throw changed();
+      }
       await rm(temporary, { recursive: true, force: true });
     };
     const rollback = async () => {
       if (kind === 'file') {
+        const staged = await lstat(stagedPath, { bigint: true });
+        if (!staged.isFile()) throw changed();
+        moved ??= await readSharedFileVersion(stagedPath, staged);
         await copyFile(stagedPath, original, constants.COPYFILE_EXCL);
-        await utimes(original, entry.atime, entry.mtime);
+        await utimes(original, staged.atime, Number(staged.mtimeNs) / 1e9);
       } else await this.moveFolder(stagedPath, original);
       await commit();
     };
+    try {
+      const staged = await lstat(stagedPath, { bigint: true });
+      moved = kind === 'file' ? await readSharedFileVersion(stagedPath, staged) : undefined;
+      // rename changes ctime. Compare the stable fields again on the object actually moved.
+      if (
+        entry.dev !== staged.dev ||
+        entry.ino !== staged.ino ||
+        entry.birthtimeNs !== staged.birthtimeNs ||
+        (version?.identity.startsWith('sha256:') && version.identity !== moved?.identity) ||
+        (kind === 'file' && (entry.size !== staged.size || entry.mtimeNs !== staged.mtimeNs))
+      )
+        throw changed();
+    } catch (error) {
+      await rollback();
+      throw error;
+    }
     return { parent, original, stagedPath, entry, rollback, commit, recoveryId: basename(temporary) };
   }
 
@@ -410,9 +491,8 @@ export class MountedDocumentShare implements DocumentShare {
         digest?.update(JSON.stringify([expected]));
         await this.inspectTree(child, known, digest, expected);
       } else if (digest) {
-        const file = await lstat(child);
-        if (!file.isFile()) throw unavailable();
-        digest.update(JSON.stringify([path, file.size, file.mtimeMs]));
+        const version = await readSharedFileVersion(child, await lstat(child, { bigint: true }));
+        digest.update(JSON.stringify([path, version.size, version.modified, version.identity]));
       }
     }
   }
@@ -485,7 +565,11 @@ export class MountedDocumentShare implements DocumentShare {
       const directory = await this.directory(segments, 'optional');
       if (!directory) return;
       const current = await lstat(directory);
-      if (current.dev !== original.dev || current.ino !== original.ino || current.birthtimeMs !== original.birthtimeMs) {
+      if (
+        current.dev !== original.dev ||
+        current.ino !== original.ino ||
+        current.birthtimeMs !== original.birthtimeMs
+      ) {
         return;
       }
       // rmdir refuses a non-empty directory even if another user writes a file during rollback.

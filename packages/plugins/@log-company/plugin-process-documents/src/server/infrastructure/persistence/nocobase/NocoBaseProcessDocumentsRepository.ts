@@ -395,7 +395,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
         values
           (
             :id, :title, :originalFilename, :shipmentId, :draftToken, :companyId, :companyArea, :cargoOrderId, :runId, :folderId, :storageKey, :mimeType,
-            :fileSize, :now, :now, :actorId, :actorId
+            :fileSize, :now, :updatedAt, :actorId, :actorId
           )
         returning *
       `,
@@ -415,6 +415,7 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
           mimeType: input.mimeType,
           fileSize: input.fileSize,
           actorId: input.actorId,
+          updatedAt: input.updatedAt ?? now,
           now,
         },
         transaction: this.asTransaction(transaction),

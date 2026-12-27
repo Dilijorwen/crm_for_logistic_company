@@ -8,6 +8,7 @@
  */
 
 export interface SharedDocumentFile {
+  identity?: string;
   title: string;
   size: number;
   updatedAt: Date;
@@ -19,6 +20,8 @@ export interface SharedFileVersion {
   modified: number;
   identity: string;
 }
+
+export type SharedFileRollback = (() => Promise<void>) & { readonly version?: SharedFileVersion };
 
 export interface SharedEntryChange {
   readonly recoveryId?: string;
@@ -36,7 +39,7 @@ export interface DocumentShare {
     canCreate: CanCreateFolder,
     onRollback?: RegisterFolderRollback,
   ): Promise<boolean>;
-  store(path: readonly string[], source: string, canCreate: CanCreateFolder): Promise<() => Promise<void>>;
+  store(path: readonly string[], source: string, canCreate: CanCreateFolder): Promise<SharedFileRollback>;
   fileVersion(path: readonly string[]): Promise<SharedFileVersion>;
   open(
     path: readonly string[],
@@ -48,7 +51,7 @@ export interface DocumentShare {
     path: readonly string[],
     kind: 'file' | 'folder',
     knownPaths?: ReadonlySet<string>,
-    expected?: { size: number; modified: number },
+    expected?: { size: number; modified: number; identity?: string },
     verifyFolder?: (version: string | null) => void,
   ): Promise<SharedEntryChange | null>;
 }

@@ -18,7 +18,7 @@ import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { DocumentFolderService } from './DocumentFolderService';
 import { DocumentScopeService } from './DocumentScopeService';
 import type { SharedProcessDocuments } from './SharedProcessDocuments';
-import { isSharedDocumentKey, sharedDocumentKey } from './ports/DocumentShare';
+import { isSharedDocumentKey, sharedDocumentKey, type SharedFileVersion } from './ports/DocumentShare';
 import { assertRecordMatchesScope } from '../domain/documents/DocumentScope';
 import type {
   ApplicationLogger,
@@ -128,7 +128,12 @@ export class UploadProcessDocuments {
     }
     await shared.edit(async (tx, record) => {
       const { scope, current } = await this.lockForEdit(expected, actor, tx);
-      const previous = await shared.removeFile(scope, current, tx, true);
+      const previous = await shared.removeFile(
+        scope,
+        { ...current, sharedIdentity: expected.sharedIdentity },
+        tx,
+        true,
+      );
       if (!previous) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ больше не существует.');
       record(previous);
       const undo = await shared.store(scope, current.folderId, current.title, file.path, tx);
@@ -145,7 +150,7 @@ export class UploadProcessDocuments {
           title: current.title,
           mimeType: file.mimeType,
           fileSize: file.size,
-          updatedAt: new Date(),
+          updatedAt: undo.version ? new Date(undo.version.modified) : new Date(),
         },
         tx,
         actor.userId,
@@ -245,9 +250,12 @@ export class UploadProcessDocuments {
           ? sharedDocumentKey(id)
           : this.storageKeyGenerator.generate(documentStorageOwnerPath(scope), filename);
 
+        let version: SharedFileVersion | undefined;
         try {
           if (shared) {
-            rollbackSharedUploads.push(await shared.store(scope, uploadFolder.folderId, title, file.path, transaction));
+            const undo = await shared.store(scope, uploadFolder.folderId, title, file.path, transaction);
+            rollbackSharedUploads.push(undo);
+            version = undo.version;
           } else {
             await this.storage.store({
               key: storageKey,
@@ -263,22 +271,22 @@ export class UploadProcessDocuments {
           throw new ProcessDocumentsError('STORAGE_UPLOAD_FAILED', 'Не удалось загрузить файл в хранилище документов.');
         }
 
-        createdFiles.push(
-          await this.repository.createDocument(
-            {
-              id,
-              title,
-              originalFilename: filename,
-              scope,
-              folderId: uploadFolder.folderId,
-              storageKey,
-              mimeType: file.mimeType || 'application/octet-stream',
-              fileSize: file.size,
-              actorId: input.actor.userId,
-            },
-            transaction,
-          ),
+        const document = await this.repository.createDocument(
+          {
+            id,
+            updatedAt: version && new Date(version.modified),
+            title,
+            originalFilename: filename,
+            scope,
+            folderId: uploadFolder.folderId,
+            storageKey,
+            mimeType: file.mimeType || 'application/octet-stream',
+            fileSize: file.size,
+            actorId: input.actor.userId,
+          },
+          transaction,
         );
+        createdFiles.push(version ? { ...document, sharedIdentity: version.identity } : document);
       }
 
       return { folders: createdFolders, files: createdFiles };
