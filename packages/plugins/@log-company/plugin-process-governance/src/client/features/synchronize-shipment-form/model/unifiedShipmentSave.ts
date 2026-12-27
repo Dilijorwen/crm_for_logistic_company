@@ -19,6 +19,7 @@
 import type { SingleRecordResource } from '@nocobase/flow-engine';
 import { vehicleDocumentTokens, vehicleFormGroups } from '../../../shared/lib';
 import { cloneDeep, isEqual } from 'lodash';
+import { WORKSPACE_ATTACHED_SHIPMENT_IDS_FIELD } from '../../../../shared/workspace';
 
 type ShipmentRow = Record<string, unknown> & { id?: string | number };
 const selectedByResource = new WeakMap<SingleRecordResource, Map<string, ShipmentRow>>();
@@ -79,7 +80,10 @@ function prepareVehicle(resource: SingleRecordResource, data: Record<string, unk
     );
     return { id, ...Object.fromEntries(edits) };
   });
-  return { ...data, shipments };
+  if (resource.isNewRecord) return { ...data, shipments };
+  const selected = selectedByResource.get(resource);
+  const added = shipments.flatMap((row) => (row?.id != null && selected?.has(String(row.id)) ? [String(row.id)] : []));
+  return { ...data, shipments, [WORKSPACE_ATTACHED_SHIPMENT_IDS_FIELD]: added };
 }
 
 type VehicleRow = { shipments?: ShipmentRow[] };

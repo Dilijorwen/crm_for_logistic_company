@@ -97,12 +97,70 @@ describe('LogisticsPreActions', () => {
     await handlers.get('transport_runs:update')?.({ action: { actionName: 'update', params } }, write);
     expect(write).toHaveBeenCalledOnce();
   });
+  it('не принимает некорректный список новых связей и не привязывает снятую ДТ из старой формы', async () => {
+    const { handlers } = setup(
+      0,
+      [
+        async (_ctx, next) => {
+          await next();
+        },
+      ],
+      [],
+    );
+    const write = vi.fn();
+    const update = (values: Record<string, unknown>) =>
+      handlers.get('transport_runs:update')?.(
+        {
+          action: {
+            actionName: 'update',
+            params: {
+              workspaceUnified: true,
+              filterByTk: '10',
+              updateAssociationValues: ['shipments'],
+              values: { shipments: [{ id: '101' }], ...values },
+            },
+          },
+        },
+        write,
+      );
+    await expect(update({ _workspaceAttachedShipmentIds: [{ id: '101' }] })).rejects.toMatchObject({ status: 400 });
+    await expect(update({})).rejects.toMatchObject({ status: 409 });
+    await expect(update({ _workspaceAttachedShipmentIds: [] })).rejects.toMatchObject({ status: 409 });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('требует однозначный идентификатор ТС для сохранения связей из единой формы', async () => {
+    const { handlers } = setup(
+      0,
+      [
+        async (_ctx, next) => {
+          await next();
+        },
+      ],
+      ['101'],
+    );
+    const write = vi.fn();
+    for (const filterByTk of [undefined, '', {}, ['10', '11'], { id: '10' }, '10,11']) {
+      const params = {
+        workspaceUnified: true,
+        filterByTk,
+        updateAssociationValues: ['shipments'],
+        values: { shipments: [{ id: '101' }] },
+      };
+      await expect(
+        handlers.get('transport_runs:update')?.({ action: { actionName: 'update', params } }, write),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it('checks native nested ACL and preserves links to shipments hidden from the unified form', async () => {
     const params = {
       workspaceUnified: true,
-      filterByTk: 'run-1',
+      filterByTk: '10',
       updateAssociationValues: ['shipments', 'shipments.company'],
       values: {
+        _workspaceAttachedShipmentIds: ['103'],
         shipments: [
           {
             id: '103',

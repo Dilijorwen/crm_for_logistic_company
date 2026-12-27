@@ -202,6 +202,7 @@ describe('LogisticsPreActions database integration', () => {
       filterByTk: run.get('id'),
       updateAssociationValues: ['shipments'],
       values: {
+        _workspaceAttachedShipmentIds: [String(selected.get('id')), String(edited.get('id'))],
         shipments: [
           String(selected.get('id')),
           { id: String(edited.get('id')), display_name: 'Уточнённая поставка', private_note: 'Изменённая заметка' },
@@ -224,11 +225,7 @@ describe('LogisticsPreActions database integration', () => {
     expect((await shipments.findOne({ filterByTk: edited.get('id') })).get('private_note')).toBe('Исходная заметка');
   });
 
-  it('сохраняет заказы строго со своей ДТ после проверки прав и откатывает ТС при конфликте', async () => {
-    const runs = db.getRepository('transport_runs');
-    const shipments = db.getRepository('shipments');
-    const run = await runs.create({ values: {} });
-    const selected = await shipments.create({ values: { display_name: 'Выбранная ДТ' } });
+  function registerLogisticsHooks() {
     const repository = {
       getTrackedFields: () => [],
       getRunRegistrationNumbers: async () => new Map(),
@@ -243,6 +240,66 @@ describe('LogisticsPreActions database integration', () => {
       validateShipmentContract: { execute: vi.fn() },
     } as unknown as LogisticsHookActions;
     new LogisticsHooks({ db } as unknown as Plugin, repository, hooks).register();
+  }
+
+  it('не заменяет привязки старой формой без явного сохранения связей', async () => {
+    const runs = db.getRepository('transport_runs');
+    const card = await db.getRepository('shipments').create({ values: { display_name: 'Отвязанная ДТ' } });
+    const run = await runs.create({ values: {} });
+    const handlers = registerHandlers();
+    const params = {
+      workspaceUnified: true,
+      filterByTk: run.get('id'),
+      values: { shipments: [{ id: card.get('id') }] },
+    };
+    await expect(
+      handlers.get('transport_runs:update')?.({ action: { actionName: 'update', params } }, async () => {
+        await runs.update(params);
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(await db.getRepository<BelongsToManyRepository>('transport_runs.shipments', run.get('id')).count()).toBe(0);
+  });
+
+  it('отклоняет изменения связей между проверкой и записью, разрешая повторную явную привязку ДТ', async () => {
+    const runs = db.getRepository('transport_runs');
+    const shipment = await db.getRepository('shipments').create({ values: { display_name: 'Общая ДТ' } });
+    const id = shipment.get('id');
+    const run = await runs.create({ values: { shipments: [id] } });
+    const linked = db.getRepository<BelongsToManyRepository>('transport_runs.shipments', run.get('id'));
+    registerLogisticsHooks();
+    const handlers = registerHandlers([
+      async (_ctx, next) => {
+        await next();
+      },
+    ]);
+    const save = async (attached: string[], beforeWrite?: () => Promise<unknown>) => {
+      const params = {
+        workspaceUnified: true,
+        filterByTk: run.get('id'),
+        updateAssociationValues: ['shipments'],
+        values: { shipments: [{ id }], _workspaceAttachedShipmentIds: attached },
+      };
+      const context = { action: { resourceName: 'transport_runs', actionName: 'update', params } };
+      await handlers.get('transport_runs:update')?.(context, async () => {
+        await beforeWrite?.();
+        await runs.update({ ...params, context });
+      });
+    };
+
+    await expect(save([], () => linked.set([]))).rejects.toMatchObject({ status: 409 });
+    expect(await linked.count()).toBe(0);
+    await expect(save([])).rejects.toMatchObject({ status: 409 });
+    expect(await linked.count()).toBe(0);
+    await save([String(id)]);
+    expect(await linked.count()).toBe(1);
+  });
+
+  it('сохраняет заказы строго со своей ДТ после проверки прав и откатывает ТС при конфликте', async () => {
+    const runs = db.getRepository('transport_runs');
+    const shipments = db.getRepository('shipments');
+    const run = await runs.create({ values: {} });
+    const selected = await shipments.create({ values: { display_name: 'Выбранная ДТ' } });
+    registerLogisticsHooks();
     const acl = new ACL();
     acl.define({ role: 'operator', actions: { 'shipments:create': { whitelist: ['display_name'] } } });
     const handlers = registerHandlers([
@@ -267,6 +324,7 @@ describe('LogisticsPreActions database integration', () => {
         filterByTk: run.get('id'),
         updateAssociationValues: ['shipments'],
         values: {
+          _workspaceAttachedShipmentIds: [String(selected.get('id'))],
           shipments: [
             { display_name: 'Новая ДТ', _workspaceCargoOrders: [draft] },
             { id: selected.get('id'), display_name: 'Скрытое изменение', _workspaceCargoOrderIds: ['2'] },
@@ -311,14 +369,15 @@ describe('LogisticsPreActions database integration', () => {
             actionName: 'update',
             params: {
               workspaceUnified: true,
+              filterByTk: '1',
               updateAssociationValues: ['shipments'],
-              values: { shipments: [shipment.get('id')] },
+              values: { shipments: [shipment.get('id')], _workspaceAttachedShipmentIds: [String(shipment.get('id'))] },
             },
           },
         },
         write,
       ),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ status: 400, message: 'Одна из выбранных карточек ДТ больше недоступна.' });
     expect(write).not.toHaveBeenCalled();
   });
 
@@ -389,9 +448,10 @@ describe('LogisticsPreActions database integration', () => {
     expect(savedShipment.get('contract_id')).toBe(contract.get('id'));
     expect(savedShipment.get('private_note')).toBe('Существующие данные');
     const more = await shipments.create({ values: { display_name: 'Третья поставка' } });
-    const updated = await agent
-      .post(`/api/transport_runs:update/${runId}?${query}`)
-      .send({ shipments: [{ id: more.get('id') }, { display_name: 'Четвёртая поставка' }] });
+    const updated = await agent.post(`/api/transport_runs:update/${runId}?${query}`).send({
+      _workspaceAttachedShipmentIds: [String(more.get('id'))],
+      shipments: [{ id: more.get('id') }, { display_name: 'Четвёртая поставка' }],
+    });
     expect(updated.status).toBe(200);
     expect((await linked.find()).map((row: Model) => row.get('display_name'))).toEqual(
       expect.arrayContaining(['Первая поставка', 'Новая при создании ТС', 'Третья поставка', 'Четвёртая поставка']),

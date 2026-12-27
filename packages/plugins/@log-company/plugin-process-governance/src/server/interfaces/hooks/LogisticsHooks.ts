@@ -35,7 +35,9 @@ import { asRecord, httpError } from '../actionValues';
 import { registerRelationHooks } from './registerRelationHooks';
 import { DEFAULT_LOGISTICS_STATUS, LOGISTICS_COLLECTIONS } from '../../../shared/logistics';
 import { WORKSPACE_CARGO_ORDER_IDS, WORKSPACE_CARGO_ORDERS } from '../../../shared/workspace';
-import { asLogisticsHttpError } from '../logistics/LogisticsHttpError';
+import { asLogisticsHttpError, runShipmentConflict } from '../logistics/LogisticsHttpError';
+import { runShipmentSnapshot } from '../processAnchor';
+import { runShipmentIds } from '../../infrastructure/persistence/nocobase/runShipmentIds';
 
 interface NocoBaseModel {
   isNewRecord?: boolean;
@@ -355,6 +357,18 @@ export class LogisticsHooks {
     this.plugin.db.on(`${collection}.beforeUpdate`, async (model: NocoBaseModel, options: HookOptions) => {
       await this.mapDomainErrors(async () => {
         const entityId = this.requiredIdentifier(model.get('id'), entityKind);
+        const snapshot = entityKind === 'run' && runShipmentSnapshot.getStore();
+        if (snapshot && snapshot.runId === String(entityId)) {
+          if (!options.transaction) throw runShipmentConflict();
+          const current = await runShipmentIds(this.plugin.db, entityId, options.transaction as Transaction);
+          if (
+            !current ||
+            current.size !== snapshot.shipmentIds.size ||
+            [...current].some((id) => !snapshot.shipmentIds.has(id))
+          ) {
+            throw runShipmentConflict();
+          }
+        }
         await this.actions.captureSnapshot.execute({
           entityKind,
           entityId,

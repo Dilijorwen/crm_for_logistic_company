@@ -1006,6 +1006,7 @@ describe('FlowEngine permissions and shared native detach action', () => {
     await waitFor(() => expect(httpRequests(request, action)).not.toHaveLength(0));
     const save = httpRequests(request, action)[0];
     const shipments = submittedShipments(save?.data);
+    if (editing) expect(save?.data).toMatchObject({ _workspaceAttachedShipmentIds: ['103'] });
     expect(shipments).toEqual([
       ...(editing ? [{ id: '101' }, { id: '102' }] : []),
       { id: editing ? '103' : '101' },
@@ -1141,6 +1142,24 @@ describe('FlowEngine permissions and shared native detach action', () => {
     expect(create?.data).toMatchObject({ shipments: [{ invoice_number: 'INV-REMAINING' }] });
   });
 
+  it('сохраняет ввод при конфликте привязок ТС и не запрашивает повторную запись', async () => {
+    const { model, request } = await mountUnifiedForm({
+      editing: true,
+      beforeVehicleUpdate: async () => {
+        throw Object.assign(new Error('Связи ТС с карточками ДТ изменились.'), { response: { status: 409 } });
+      },
+    });
+    const field = await screen.findByDisplayValue('INV-EXISTING');
+    fireEvent.change(field, { target: { value: 'INV-UNSAVED' } });
+    act(() => model.form.setFieldValue('registration_number_input', 'А123ВС'));
+    await act(async () => {
+      await expect(model.submit()).rejects.toBeDefined();
+    });
+    expect(httpRequests(request, 'transport_runs:update')).toHaveLength(1);
+    expect(model.form.getFieldValue('registration_number_input')).toBe('А123ВС');
+    expect(field).toHaveValue('INV-UNSAVED');
+  });
+
   it('keeps the shipment on cancel and saves the unlink only after confirmation', async () => {
     const { model, request } = await mountUnifiedForm({ editing: true });
     await screen.findByRole('tab', { name: 'Карточка ДТ · INV-EXISTING' });
@@ -1167,7 +1186,11 @@ describe('FlowEngine permissions and shared native detach action', () => {
     });
     const update = httpRequests(request, 'transport_runs:update')[0];
     expect(update?.params).toMatchObject({ workspaceUnified: true });
-    expect(update?.data).toMatchObject({ shipments: [{ id: '102' }], _workspaceDetachedShipmentIds: ['101'] });
+    expect(update?.data).toMatchObject({
+      shipments: [{ id: '102' }],
+      _workspaceAttachedShipmentIds: [],
+      _workspaceDetachedShipmentIds: ['101'],
+    });
     expect(model.form.getFieldValue('_workspaceDetachedShipmentIds')).toBeUndefined();
   });
 

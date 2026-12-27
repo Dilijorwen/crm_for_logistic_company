@@ -14,3 +14,6 @@ export const processAnchor = new AsyncLocalStorage<string>();
 
 // The first row in a new process supplies the anchor for the rest of the same transaction.
 export const creatingProcess = new AsyncLocalStorage<{ id?: string }>();
+
+// The native update opens its own transaction after pre-actions have checked the form.
+export const runShipmentSnapshot = new AsyncLocalStorage<{ runId: string; shipmentIds: ReadonlySet<string> }>();

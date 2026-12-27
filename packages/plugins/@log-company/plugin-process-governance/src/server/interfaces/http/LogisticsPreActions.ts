@@ -15,7 +15,7 @@ import {
 } from '../../infrastructure/persistence/nocobase/workspacePermissions';
 import type { Plugin } from '@nocobase/server';
 import { requireShipmentChineseClients } from '../../domain/logistics/ShipmentChineseClients';
-import { asLogisticsHttpError } from '../logistics/LogisticsHttpError';
+import { asLogisticsHttpError, logisticsErrorStatus, runShipmentConflict } from '../logistics/LogisticsHttpError';
 import { ValidateRunParents } from '../../application/logistics/ValidateRunParents';
 import { ValidateShipmentDeletion } from '../../application/logistics/ValidateShipmentDeletion';
 import type { LogisticsRepository } from '../../application/logistics/ports/LogisticsRepository';
@@ -32,12 +32,12 @@ import { LOGISTICS_COLLECTIONS, SHIPMENT_REFERENCE_FIELDS } from '../../../share
 import {
   WORKSPACE_CARGO_ORDER_IDS,
   WORKSPACE_CARGO_ORDERS,
+  WORKSPACE_ATTACHED_SHIPMENT_IDS_FIELD,
   WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD,
   WORKSPACE_SHIPMENT_DOCUMENTS,
 } from '../../../shared/workspace';
-import { logisticsErrorStatus } from '../logistics/LogisticsHttpError';
-
-import { creatingProcess, processAnchor } from '../processAnchor';
+import { runShipmentIds } from '../../infrastructure/persistence/nocobase/runShipmentIds';
+import { creatingProcess, processAnchor, runShipmentSnapshot } from '../processAnchor';
 
 interface ActionContext {
   throw?: (status: number, message: string) => never;
@@ -49,6 +49,17 @@ interface ActionContext {
 
 const RUN_SHIPMENTS_FIELD = 'shipments';
 const cargoFields = [WORKSPACE_CARGO_ORDER_IDS, WORKSPACE_CARGO_ORDERS];
+
+function shipmentLinkIds(input: unknown, error: string): Set<string> {
+  if (input == null) return new Set();
+  if (
+    !Array.isArray(input) ||
+    input.some((id) => !['number', 'string'].includes(typeof id) || !/^[1-9]\d*$/.test(String(id)))
+  ) {
+    throw httpError(400, error);
+  }
+  return new Set(input.map(String));
+}
 
 export class LogisticsPreActions {
   constructor(
@@ -125,18 +136,37 @@ export class LogisticsPreActions {
   private async prepareRun(context: ActionContext, unified: boolean, saveRun: () => Promise<unknown>) {
     const params = context.action?.params;
     const values = asRecord(params?.values);
-    const detach = values[WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD];
-    delete values[WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD];
-    const detachedIds = new Set<string>();
-    if (unified && context.action?.actionName === 'update' && detach != null) {
-      if (
-        !Array.isArray(detach) ||
-        detach.some((id) => !['number', 'string'].includes(typeof id) || !/^[1-9]\d*$/.test(String(id)))
-      ) {
-        throw httpError(400, 'Не удалось определить карточку ДТ для отвязки.');
-      }
-      for (const id of detach) detachedIds.add(String(id));
+    const updatingForm = unified && context.action?.actionName === 'update';
+    if (updatingForm && Array.isArray(params?.values)) {
+      throw httpError(400, 'Сохраняйте изменения каждого ТС отдельно.');
     }
+    if (updatingForm && Object.prototype.hasOwnProperty.call(values, RUN_SHIPMENTS_FIELD)) {
+      const runId = params?.filterByTk;
+      if (
+        !['number', 'string', 'bigint'].includes(typeof runId) ||
+        (typeof runId === 'number' && !Number.isSafeInteger(runId)) ||
+        !/^[1-9]\d{0,18}$/.test(String(runId))
+      ) {
+        throw httpError(400, 'Для сохранения связей выберите одно ТС.');
+      }
+      if (
+        !params ||
+        !Array.isArray(params.updateAssociationValues) ||
+        !params.updateAssociationValues.includes(RUN_SHIPMENTS_FIELD)
+      ) {
+        throw httpError(400, 'Сохраните связи карточек ДТ вместе с ТС.');
+      }
+    }
+    const attachedIds = shipmentLinkIds(
+      updatingForm ? values[WORKSPACE_ATTACHED_SHIPMENT_IDS_FIELD] : undefined,
+      'Не удалось определить карточку ДТ для привязки.',
+    );
+    const detachedIds = shipmentLinkIds(
+      updatingForm ? values[WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD] : undefined,
+      'Не удалось определить карточку ДТ для отвязки.',
+    );
+    delete values[WORKSPACE_ATTACHED_SHIPMENT_IDS_FIELD];
+    delete values[WORKSPACE_DETACHED_SHIPMENT_IDS_FIELD];
     if (unified && params) {
       this.normalizeUnifiedShipments(params, values);
     } else {
@@ -166,8 +196,9 @@ export class LogisticsPreActions {
       }
       const preserveLinks = async () => {
         if (shipmentRows.length) this.restoreShipmentIdentities(params, shipmentRows);
-        await this.preserveRunShipmentLinks(context, detachedIds);
-        await saveRun();
+        const snapshot = await this.preserveRunShipmentLinks(context, detachedIds, attachedIds);
+        if (snapshot) await runShipmentSnapshot.run(snapshot, saveRun);
+        else await saveRun();
       };
       const proceed = handlers.reduceRight<typeof preserveLinks>(
         (downstream, handler) => () => handler(context as Parameters<typeof handler>[0], downstream),
@@ -252,20 +283,25 @@ export class LogisticsPreActions {
     params.values = run;
   }
 
-  private async preserveRunShipmentLinks(context: ActionContext, detachedIds: ReadonlySet<string>): Promise<void> {
+  private async preserveRunShipmentLinks(
+    context: ActionContext,
+    detachedIds: ReadonlySet<string>,
+    attachedIds: ReadonlySet<string>,
+  ) {
     if (context.action?.actionName !== 'update') return;
     const runId = this.actionIdentifier(context);
     const values = asRecord(context.action.params?.values);
     if (runId === null || !Array.isArray(values.shipments)) return;
-    const existing = await this.plugin.db.getRepository('transport_run_shipments').find({
-      filter: { transport_run_id: runId },
-      fields: ['shipment_id'],
-    });
+    const existing = await runShipmentIds(this.plugin.db, runId);
+    if (!existing) throw runShipmentConflict();
     const submitted = new Set(normalizeIdentifiers(values.shipments).map(String));
-    for (const item of existing) {
-      const id = extractIdentifier(item.get('shipment_id'));
-      if (id !== null && !submitted.has(String(id)) && !detachedIds.has(String(id))) values.shipments.push(id);
+    for (const id of submitted) {
+      if (!existing.has(id) && !attachedIds.has(id)) throw runShipmentConflict();
     }
+    for (const id of existing) {
+      if (!submitted.has(id) && !detachedIds.has(id)) values.shipments.push(id);
+    }
+    return { runId: String(runId), shipmentIds: existing };
   }
 
   private normalizeUnifiedShipments(params: Record<string, unknown>, values: Record<string, unknown>): void {

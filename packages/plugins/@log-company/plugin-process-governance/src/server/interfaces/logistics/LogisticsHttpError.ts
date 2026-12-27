@@ -27,3 +27,7 @@ export function logisticsErrorStatus(error: LogisticsError): number {
 export function asLogisticsHttpError(error: LogisticsError): Error {
   return httpError(logisticsErrorStatus(error), error.message);
 }
+
+export function runShipmentConflict(): Error {
+  return httpError(409, 'Связи ТС с карточками ДТ изменились. Обновите данные и повторите сохранение.');
+}
