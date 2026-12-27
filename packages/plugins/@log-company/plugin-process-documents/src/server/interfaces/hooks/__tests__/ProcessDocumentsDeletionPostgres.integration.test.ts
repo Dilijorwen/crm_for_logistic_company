@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import type { Context, Next } from '@nocobase/actions';
 import { Database, type Transaction } from '@nocobase/database';
 import type { Plugin } from '@nocobase/server';
@@ -155,8 +156,17 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
       repository,
       new DocumentScopeService(repository, { assertAccess: vi.fn() }),
       { generate: randomUUID },
-      vi.fn(),
+      (path, document) =>
+        share.importFile(
+          path,
+          async () => {
+            if (!objects.has(document.storageKey)) throw new Error('Нет объекта MinIO');
+            return Readable.from([Buffer.from('%PDF-1.7')]);
+          },
+          document.fileSize,
+        ),
       { warn: vi.fn(), error: vi.fn() },
+      storage,
     );
     new ProcessDocumentsHooks(
       plugin,
@@ -340,6 +350,66 @@ describe.runIf(run)('shipment document deletion PostgreSQL transactions', () => 
       scopes.assertFolderAccess('81004', { mode: 'shipment', shipmentId: '72003' }, 'read', actor),
     ).rejects.toMatchObject({ code: 'DOCUMENT_ACCESS_DENIED' });
     expect((await editor.get('81001', root)).matchCount).toBe(3);
+  });
+
+  it('очищает оригинал из черновика после переноса на SMB и удаления поставки', async () => {
+    await database.sequelize.query('update process_documents set file_size = 8');
+    const scope = { mode: 'shipment' as const, shipmentId: '72001' };
+    const actor = { isRoot: true, userId: '1', authorizationContext: {} };
+    await shared.refresh(scope, null, actor);
+    expect(await queuedKeys()).toEqual([currentKey, attachedDraftKey].sort());
+    expect(objects.has(attachedDraftKey)).toBe(true);
+    expect(await readFile(join(mount, 'Поставки', '72001', 'attached.pdf'), 'utf8')).toBe('%PDF-1.7');
+    const action = workspaceDeletion();
+    const selection = { shipmentIds: ['72001'], runIds: [] };
+    const preview = await action.previewSelection(selection);
+    await action.executeSelection({ ...selection, expectedRevision: preview.revision });
+    await queue.flush();
+    expect([...objects]).toEqual([anotherShipmentKey]);
+  });
+
+  it('сохраняет объект в MinIO, если на исходный ключ ещё ссылается другой документ', async () => {
+    await database.sequelize.query('update process_documents set file_size = 8');
+    await repository.createDocument({
+      id: '73003',
+      title: 'same.pdf',
+      originalFilename: 'same.pdf',
+      scope: { mode: 'draft', draftToken: 'another-draft' },
+      folderId: null,
+      storageKey: attachedDraftKey,
+      mimeType: 'application/pdf',
+      fileSize: 8,
+      actorId: null,
+    });
+    await shared.refresh({ mode: 'shipment', shipmentId: '72001' }, null, {
+      isRoot: true,
+      userId: '1',
+      authorizationContext: {},
+    });
+    expect(await queuedKeys()).toEqual([currentKey]);
+    await queue.flush();
+    expect(objects.has(attachedDraftKey)).toBe(true);
+    expect((await repository.findDocumentById('73003'))?.storageKey).toBe(attachedDraftKey);
+  });
+
+  it('откатывает копии и замену ключей, когда очередь удаления MinIO недоступна', async () => {
+    await database.sequelize.query('update process_documents set file_size = 8');
+    const enqueue = vi.spyOn(storage, 'enqueueDeletion').mockRejectedValueOnce(new Error('queue unavailable'));
+    try {
+      await expect(
+        shared.refresh({ mode: 'shipment', shipmentId: '72001' }, null, {
+          isRoot: true,
+          userId: '1',
+          authorizationContext: {},
+        }),
+      ).rejects.toThrow('queue unavailable');
+      expect(await queuedKeys()).toEqual([]);
+      expect(await readdir(join(mount, 'Поставки', '72001'))).toEqual([]);
+      expect((await repository.findDocumentById('73002'))?.storageKey).toBe(attachedDraftKey);
+      expect(objects.has(attachedDraftKey)).toBe(true);
+    } finally {
+      enqueue.mockRestore();
+    }
   });
 
   it('queues attached draft keys before cascade and deletes storage objects only after commit', async () => {

@@ -492,6 +492,22 @@ export class NocoBaseProcessDocumentsRepository implements ProcessDocumentsRepos
     if (!rows.length) throw new ProcessDocumentsError('DOCUMENT_NOT_FOUND', 'Документ больше не существует.');
   }
 
+  async unreferencedStorageKeys(keys: readonly string[], transaction: TransactionContext): Promise<string[]> {
+    // Two scopes can import the last references to one legacy object at once. Check in a
+    // fresh snapshot after serialising the candidates, always in the same lock order.
+    const options = { bind: [[...new Set(keys)].sort()], transaction: this.asTransaction(transaction) };
+    await this.plugin.db.sequelize.query(
+      'select pg_advisory_xact_lock(hashtextextended(key, 1)) from unnest($1::text[]) as candidates(key)',
+      options,
+    );
+    const [rows] = (await this.plugin.db.sequelize.query(
+      `select key from unnest($1::text[]) as candidates(key)
+       where not exists (select 1 from ${DOCUMENTS_COLLECTION} where storage_key = candidates.key)`,
+      options,
+    )) as [Array<{ key: string }>, unknown];
+    return rows.map(({ key }) => key);
+  }
+
   async updateDocumentMetadata(
     id: string,
     metadata: SharedDocumentMetadata,

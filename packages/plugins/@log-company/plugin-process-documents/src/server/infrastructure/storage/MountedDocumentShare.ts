@@ -36,6 +36,7 @@ import type {
   RegisterFolderRollback,
   SharedDocumentFile,
   SharedEntryChange,
+  SharedFileRollback,
   SharedFileVersion,
 } from '../../application/ports/DocumentShare';
 import { ProcessDocumentsError } from '../../domain/documents/DocumentErrors';
@@ -223,16 +224,28 @@ export class MountedDocumentShare implements DocumentShare {
           createWriteStream(staged, { flags: 'wx', mode: 0o600 }),
         );
         if (length !== size) throw unavailable();
+        let undo: SharedFileRollback | undefined;
         try {
-          return await this.store(segments, staged, canCreate);
+          undo = await this.store(segments, staged, canCreate);
         } catch (error) {
           if (!(error instanceof ProcessDocumentsError) || error.code !== 'DOCUMENT_NAME_CONFLICT') throw error;
-          const existing = await this.open(segments);
+        }
+        try {
+          const version = undo?.version ?? (await this.fileVersion(segments));
+          const existing = await this.open(segments, version);
           const existingHash = createHash('sha256');
           for await (const chunk of existing.content) existingHash.update(chunk);
-          if (existing.size !== size || existingHash.digest('hex') !== digest.digest('hex')) throw error;
+          if (existing.size !== size || existingHash.digest('hex') !== digest.digest('hex')) {
+            throw new ProcessDocumentsError(
+              'DOCUMENT_NAME_CONFLICT',
+              'Содержимое файла на диске не совпадает с исходным.',
+            );
+          }
           // A previous attempt can have copied the file before committing the database transaction.
-          return async () => {};
+          return undo ?? Object.assign(async () => {}, { version });
+        } catch (error) {
+          await undo?.();
+          throw error;
         }
       } finally {
         await rm(temporary, { recursive: true, force: true });

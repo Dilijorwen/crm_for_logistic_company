@@ -19,9 +19,10 @@ import {
   type DocumentShare,
   type RegisterFolderRollback,
   type SharedEntryChange,
+  type SharedFileRollback,
   type SharedFileVersion,
 } from './ports/DocumentShare';
-import type { ApplicationLogger, IdentifierGenerator } from './ports/DocumentStorage';
+import type { ApplicationLogger, DocumentStorage, IdentifierGenerator } from './ports/DocumentStorage';
 import type {
   DocumentActor,
   ProcessDocumentRecord,
@@ -45,8 +46,9 @@ export class SharedProcessDocuments {
     private readonly importDocument: (
       path: readonly string[],
       document: ProcessDocumentRecord,
-    ) => Promise<() => Promise<void>>,
+    ) => Promise<SharedFileRollback>,
     private readonly logger: ApplicationLogger,
+    private readonly storage: Pick<DocumentStorage, 'enqueueDeletion'>,
     private readonly journal?: DocumentJournal,
   ) {}
 
@@ -358,14 +360,12 @@ export class SharedProcessDocuments {
           }
           titles.set(title, document);
         }
-        const imported = new Set<string>();
+        const imported = new Map<string, { document: ProcessDocumentRecord; version?: SharedFileVersion }>();
         for (const [title, document] of titles) {
           if (isSharedDocumentKey(document.storageKey)) continue;
-          rollback.push(await this.importDocument([...path, document.title], document));
-          const storageKey = sharedDocumentKey(document.id);
-          await this.repository.replaceDocumentStorageKey(document.id, storageKey, transaction);
-          titles.set(title, { ...document, storageKey });
-          imported.add(title);
+          const undo = await this.importDocument([...path, document.title], document);
+          rollback.push(undo);
+          imported.set(title, { document, version: undo.version });
         }
 
         if (imported.size) {
@@ -375,12 +375,24 @@ export class SharedProcessDocuments {
         if (present.size !== snapshot.present.length) {
           throw new ProcessDocumentsError('DOCUMENT_NAME_CONFLICT', 'В сетевой папке есть одинаковые имена файлов.');
         }
-        const readable = new Set(snapshot.files.map(({ title }) => title.toLowerCase()));
-        if ([...imported].some((title) => !readable.has(title))) {
-          throw new ProcessDocumentsError(
-            'DOCUMENT_SHARE_UNAVAILABLE',
-            'Не удалось прочитать скопированные документы.',
-          );
+        const readable = new Map(snapshot.files.map((file) => [file.title.toLowerCase(), file]));
+        if (imported.size) {
+          const originals: string[] = [];
+          for (const [title, { document, version }] of imported) {
+            const copy = readable.get(title);
+            if (!copy || copy.size !== document.fileSize || (version && copy.identity !== version.identity)) {
+              throw new ProcessDocumentsError(
+                'DOCUMENT_SHARE_UNAVAILABLE',
+                'Не удалось проверить скопированные документы.',
+              );
+            }
+            const storageKey = sharedDocumentKey(document.id);
+            await this.repository.replaceDocumentStorageKey(document.id, storageKey, transaction);
+            titles.set(title, { ...document, storageKey });
+            originals.push(document.storageKey);
+          }
+          const unused = await this.repository.unreferencedStorageKeys(originals, transaction);
+          if (unused.length) await this.storage.enqueueDeletion(unused, transaction);
         }
         const unavailableFiles: UnavailableFile[] = [];
         const observations: DocumentChange[] = [];

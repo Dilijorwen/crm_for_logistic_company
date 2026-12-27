@@ -106,6 +106,7 @@ export class ProcessDocumentsModule {
               async () => false,
             ),
           logger,
+          storage,
           journal,
         )
       : undefined;

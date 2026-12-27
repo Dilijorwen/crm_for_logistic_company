@@ -104,6 +104,7 @@ describe.runIf(run)('события сетевых документов в Postg
         { generate: vi.fn() },
         vi.fn(),
         { warn: vi.fn(), error: vi.fn() },
+        { enqueueDeletion: vi.fn() },
         journal,
       );
       const integrity = new DocumentIntegrity(

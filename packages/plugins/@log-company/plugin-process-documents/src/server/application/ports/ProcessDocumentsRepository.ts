@@ -172,6 +172,7 @@ export interface ProcessDocumentsRepository {
     transaction: TransactionContext,
   ): Promise<void>;
   replaceDocumentStorageKey(id: string, key: string, transaction: TransactionContext): Promise<void>;
+  unreferencedStorageKeys(keys: readonly string[], transaction: TransactionContext): Promise<string[]>;
   updateDocumentMetadata(
     id: string,
     metadata: SharedDocumentMetadata,

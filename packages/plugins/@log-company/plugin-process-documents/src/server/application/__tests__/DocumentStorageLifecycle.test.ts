@@ -132,6 +132,8 @@ function dependencies(
       const index = documents.findIndex((item) => item.id === id);
       if (index >= 0) documents[index] = { ...documents[index], storageKey: key };
     },
+    unreferencedStorageKeys: async (keys: string[]) =>
+      keys.filter((key) => !documents.some((document) => document.storageKey === key)),
     updateDocumentMetadata: vi.fn(async (id: string, metadata: Partial<ProcessDocumentRecord>) => {
       const index = documents.findIndex((item) => item.id === id);
       if (index >= 0) documents[index] = { ...documents[index], ...metadata };
@@ -210,7 +212,7 @@ function dependencies(
     sharedIds: vi.fn(async () => documents.filter((d) => d.storageKey.startsWith('smb:')).map((d) => d.id)),
   };
   const shared = share
-    ? new SharedProcessDocuments(share, repository, scopeService, identifiers, importDocument, logger, journal)
+    ? new SharedProcessDocuments(share, repository, scopeService, identifiers, importDocument, logger, storage, journal)
     : undefined;
   const folderService = new DocumentFolderService(repository, scopeService, identifiers, shared);
   const versions = new DocumentDeletionVersions((value) => createHash('sha256').update(value).digest('hex'));
@@ -312,6 +314,45 @@ describe('document storage lifecycle', () => {
         .catch((error: unknown) => error);
       expect(await readFile(join(root, 'Рейсы', '12', 'Акт.txt'), 'utf8')).toBe('old');
       expect(result).toMatchObject({ files: [{ id: '7', storageKey: 'smb:7' }] });
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it('сохраняет оригинал в MinIO при подмене копии до завершения импорта', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'crm-import-replaced-'));
+    try {
+      await writeFile(join(root, '.crm-smb-share'), 'test');
+      const share = new MountedDocumentShare(root);
+      const source = join(root, 'source');
+      await writeFile(source, 'old');
+      const deps = dependencies(share, async (path) => {
+        const undo = await share.store(path, source);
+        await writeFile(source, 'new');
+        await rename(source, join(root, ...path));
+        return undo;
+      });
+      const storageKey = 'shipments/drafts/first/original.txt';
+      deps.storedKeys.add(storageKey);
+      await deps.createDocument({
+        id: '7',
+        scope: { mode: 'shipment', shipmentId: '42' },
+        storageKey,
+        originalFilename: 'Акт.txt',
+        title: 'Акт.txt',
+        fileSize: 3,
+        mimeType: 'text/plain',
+        folderId: null,
+        actorId: actor.userId,
+      });
+      await expect(
+        deps.list.execute({ shipmentId: '42', draftToken: null, folderId: null, actor }),
+      ).rejects.toMatchObject({
+        code: 'DOCUMENT_SHARE_UNAVAILABLE',
+      });
+      expect((await deps.repository.findDocumentById('7'))?.storageKey).toBe(storageKey);
+      expect(deps.storedKeys.has(storageKey)).toBe(true);
+      expect(await readFile(join(root, 'Поставки', '42', 'Акт.txt'), 'utf8')).toBe('new');
     } finally {
       await rm(root, { force: true, recursive: true });
     }
