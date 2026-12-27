@@ -215,41 +215,38 @@ export function CargoWorkspace({ shipmentIds = [], cardNumbers, inline, cards, r
         ),
         editor:
           inline &&
-          [...mounted].map(
-            ([id, shipmentId]) =>
-              included.has(shipmentId) && (
-                <div key={id} hidden={id !== active}>
-                  <InlineOrder
-                    id={id}
+          [...mounted].map(([id, shipmentId]) => (
+            <div key={id} hidden={id !== active}>
+              <InlineOrder
+                id={id}
+                shipmentId={shipmentId}
+                card={cards?.get(shipmentId)}
+                createAction={
+                  <CargoOrderMenu
+                    access={access}
                     shipmentId={shipmentId}
-                    card={cards?.get(shipmentId)}
-                    createAction={
-                      <CargoOrderMenu
-                        access={access}
-                        shipmentId={shipmentId}
-                        disabled={saving}
-                        onSaving={setSaving}
-                        onCreate={
-                          canCreate
-                            ? () => {
-                                start(shipmentId);
-                                setCreatingAbove(true);
-                              }
-                            : undefined
-                        }
-                      />
-                    }
-                    saving={saving}
+                    disabled={saving}
                     onSaving={setSaving}
-                    onClose={close}
-                    onDirty={() =>
-                      setDrafts((current) => (current.has(id) ? current : new Map(current).set(id, shipmentId)))
+                    onCreate={
+                      canCreate
+                        ? () => {
+                            start(shipmentId);
+                            setCreatingAbove(true);
+                          }
+                        : undefined
                     }
-                    onSaved={onSaved}
                   />
-                </div>
-              ),
-          ),
+                }
+                saving={saving}
+                onSaving={setSaving}
+                onClose={close}
+                onDirty={() =>
+                  setDrafts((current) => (current.has(id) ? current : new Map(current).set(id, shipmentId)))
+                }
+                onSaved={onSaved}
+              />
+            </div>
+          )),
       }
     : undefined;
   function onSaved(id: Identifier) {

@@ -110,12 +110,18 @@ async function addOrder(action = 'Создать новый заказ') {
   fireEvent.click(await screen.findByRole('menuitem', { name: action }));
 }
 
-function ProcessWithOrders({ showOrders = true }: { showOrders?: boolean }) {
+function ProcessWithOrders({
+  showOrders = true,
+  shipmentIds = [shipmentId, '511'],
+}: {
+  showOrders?: boolean;
+  shipmentIds?: string[];
+}) {
   return (
     <App>
       <CargoWorkspace
         inline
-        shipmentIds={[shipmentId, '511']}
+        shipmentIds={shipmentIds}
         cardNumbers={{ [shipmentId]: 7, '511': 8 }}
         cards={
           new Map([
@@ -448,6 +454,35 @@ describe('заказы карго в карточке поставки', () => {
     fireEvent.click(screen.getByRole('button', { name: 'КГ-22' }));
     expect(await screen.findByRole('textbox', { name: 'Товар' })).toHaveValue('Стол складной');
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it('помнит введённые товары и их исходные значения после отвязки и возврата последней ДТ', async () => {
+    readableShipmentField = 'shipment_id';
+    checkRole.mockImplementation(async () => roleResponse(true));
+    get.mockResolvedValue({ data: { data: orders[1], meta: { allowedActions: { update: [22] } } } });
+    update.mockResolvedValueOnce({ data: { data: [{ id: 22 }] } });
+    const { rerender } = render(<ProcessWithOrders shipmentIds={[shipmentId]} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Товар' }), { target: { value: 'Стол складной' } });
+    fireEvent.click(screen.getByRole('button', { name: /Вернуться к ДТ и ТС/ }));
+
+    rerender(<ProcessWithOrders shipmentIds={[]} showOrders={false} />);
+    expect(screen.queryByRole('textbox', { name: 'Товар' })).toBeNull();
+    rerender(<ProcessWithOrders shipmentIds={[shipmentId]} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'КГ-22' }));
+    expect(await screen.findByRole('textbox', { name: 'Товар' })).toHaveValue('Стол складной');
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        filterByTk: 22,
+        filter: { shipment_id: shipmentId },
+        values: {
+          goods: [{ name: 'Стол складной', quantity: 2 }],
+          cargoOriginalRows: { goods: orders[1].goods },
+        },
+      }),
+    );
   });
 
   it('при конфликте сохраняет локальный ввод до подтверждения загрузки актуального заказа', async () => {
