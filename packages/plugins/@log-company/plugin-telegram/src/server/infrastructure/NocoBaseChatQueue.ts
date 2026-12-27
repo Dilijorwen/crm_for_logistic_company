@@ -12,6 +12,7 @@ import { QueryTypes } from 'sequelize';
 import type { Delivery, NotificationQueue } from '../application/ForwardNotifications';
 import { CHAT_PART_LENGTH, MAX_CHAT_CAPTION, MAX_QUOTE_LENGTH } from '../domain/TelegramChat';
 import { LINK_COLLECTION } from './NocoBaseLinkRepository';
+import { linkedUserHasRole } from './linkedUserAccess';
 
 export const CHAT_DELIVERIES = 'lc_telegram_chat_deliveries';
 export const CHAT_REPLIES = 'lc_telegram_chat_replies';
@@ -60,6 +61,7 @@ export class NocoBaseChatQueue implements NotificationQueue {
             FROM ${t.attachments} a WHERE a.message_id=m.id AND m.message_type='file'
         ) AS piece
         WHERE l.${t.telegram} IS NOT NULL AND l.${t.since} IS NOT NULL
+          AND ${linkedUserHasRole(this.db, t.owner)}
           AND m.author_id <> r.user_id AND m.deleted_at IS NULL AND m.message_type IN ('text','file')
           ${messageIds ? 'AND m.id IN (:messageIds)' : ''}
           AND NOT EXISTS (SELECT 1 FROM ${t.deliveries} d
@@ -96,6 +98,7 @@ export class NocoBaseChatQueue implements NotificationQueue {
              AND q.created_at>=l.${t.since} AND q.created_at>=r.joined_at
           WHERE d.next_attempt_at <= NOW() AND r.left_at IS NULL AND NOT r.is_muted
             AND l.${t.telegram} IS NOT NULL AND m.created_at >= l.${t.since} AND m.created_at >= r.joined_at
+            AND ${linkedUserHasRole(this.db, t.owner)}
             AND m.author_id<>d.user_id AND m.message_type IN ('text','file')
             AND (c.type='group' OR EXISTS (SELECT 1 FROM ${t.members} peer WHERE peer.chat_id=c.id
                  AND peer.user_id=m.author_id AND peer.left_at IS NULL))

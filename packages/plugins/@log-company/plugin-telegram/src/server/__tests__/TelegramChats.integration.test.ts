@@ -45,6 +45,7 @@ import LinksMigration from '../../../../plugin-chats/src/server/migrations/20261
 import MediaMigration from '../migrations/20261222020000-chat-attachments';
 import { LINK_COLLECTION } from '../infrastructure/NocoBaseLinkRepository';
 import Migration from '../migrations/20261222010000-forward-chats';
+import { defineRoles } from './telegramRoles';
 
 const run = process.env.TELEGRAM_POSTGRES_INTEGRATION === '1' && process.env.DB_DIALECT === 'postgres';
 const input = { telegramId: '502', replyTo: 700, messageId: 701, text: 'Принято' };
@@ -101,9 +102,13 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
         { name: 'username', type: 'string' },
       ],
     });
+    defineRoles(db, true);
     for (const collection of [links, deliveries, replies, chats, members, messages, attachments])
       db.collection(collection);
     await db.sync();
+    await db.getModel('roles').create({ name: 'member' });
+    await db.getModel('departments').create({ id: 21 });
+    await db.getModel('departmentsUsers').create({ userId: 2, departmentId: 21 });
     await db.getModel('users').bulkCreate([
       { id: 1, nickname: 'Анна' },
       { id: 2, nickname: 'Борис' },
@@ -180,6 +185,9 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     for (const table of [LINK_COLLECTION, 'chat_message_attachments', 'chat_messages', 'chat_members', 'chats']) {
       await db.getModel(table).destroy({ where: {} });
     }
+    await db.getModel('rolesUsers').destroy({ where: {} });
+    await db.getModel('departmentsRoles').destroy({ where: {} });
+    await db.getModel('rolesUsers').bulkCreate([2, 3].map((userId) => ({ userId, roleName: 'member' })));
     const now = new Date(Date.now() - 1000);
     await db.getModel(LINK_COLLECTION).create({ userId: 2, telegramId: 502, chatsSince: now });
     await db.getModel('chats').create({ id: chatId, type: 'group', title: 'Проект', created_at: now, updated_at: now });
@@ -432,6 +440,9 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     const ref = { id: '90', messageId: original.id, userId: '2', memberId: '12' };
     expect((await files.open(ref, '502'))?.bytes).toEqual(Buffer.from('abc'));
     expect(await files.open(ref, '999')).toBeNull();
+    await db.getModel('rolesUsers').destroy({ where: { userId: 2 } });
+    expect(await files.open(ref, '502')).toBeNull();
+    await db.getModel('rolesUsers').create({ userId: 2, roleName: 'member' });
     await expect(files.open({ ...ref, messageId: '9' }, '502')).rejects.toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' });
     await queue.finish(first, null, 700);
     const second = await queue.claim();
@@ -554,6 +565,52 @@ describe.runIf(run)('Telegram and CRM chat transactions', () => {
     expect(committed).not.toHaveBeenCalled();
     await queue.collect();
     expect(await queue.claim()).toBeNull();
+  });
+
+  it('blocks new deliveries, queued retries and replies without a direct or department role', async () => {
+    await deliver();
+    await post('Повторная доставка');
+    await queue.collect();
+    const pending = await queue.claim();
+    if (!pending) throw Error('Missing delivery');
+    await queue.finish(pending, new Date(0));
+
+    await db.getModel('rolesUsers').destroy({ where: { userId: 2 } });
+    const blocked = await post('Нет доступа');
+    await queue.collect([blocked.id]);
+    expect(await db.getModel(CHAT_DELIVERIES).count({ where: { message_id: blocked.id } })).toBe(0);
+    expect(await queue.claim()).toBeNull();
+    expect(await receiver.reply(input)).toBe('unavailable');
+    const download = vi.fn();
+    expect(await receiver.reply({ ...input, file: { name: 'Текст.txt', mimeType: 'text/plain', download } })).toBe(
+      'unavailable',
+    );
+    expect(download).not.toHaveBeenCalled();
+    expect(await db.getModel(CHAT_REPLIES).count()).toBe(0);
+
+    await db.getModel('departmentsRoles').create({ departmentId: 22, roleName: 'member' });
+    expect(await queue.claim()).toBeNull();
+    await db.getModel('departmentsRoles').create({ departmentId: 21, roleName: 'member' });
+    expect((await queue.claim())?.messageId).toBe(pending.messageId);
+    expect(await receiver.reply(input)).toBe('sent');
+    await db.getModel('departmentsRoles').destroy({ where: { departmentId: 21 } });
+    expect(await receiver.reply({ ...input, messageId: 702 })).toBe('unavailable');
+  });
+
+  it('rechecks the last role when a file finishes downloading and rolls back its reply', async () => {
+    await deliver();
+    const file = {
+      name: 'Текст.txt',
+      mimeType: 'text/plain',
+      download: async () => {
+        await db.getModel('rolesUsers').destroy({ where: { userId: 2 } });
+        return Buffer.from('Вложение');
+      },
+    };
+    expect(await receiver.reply({ ...input, file })).toBe('unavailable');
+    expect(await db.getModel(CHAT_REPLIES).count()).toBe(0);
+    expect(await db.getModel('chat_messages').count()).toBe(1);
+    expect(objects.size).toBe(0);
   });
 
   it('rechecks membership before forwarding or accepting a reply, including rejoining the same group', async () => {

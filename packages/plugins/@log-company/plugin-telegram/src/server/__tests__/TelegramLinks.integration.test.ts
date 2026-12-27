@@ -27,6 +27,7 @@ import { TelegramController } from '../interfaces/TelegramController';
 import { CHAT_DELIVERIES, CHAT_REPLIES } from '../infrastructure/NocoBaseChatQueue';
 import TelegramMigration from '../migrations/20261221010000-telegram-user-reference';
 import PreserveUniqueness from '../migrations/20261221020000-preserve-telegram-uniqueness';
+import { defineRoles } from './telegramRoles';
 
 const run = process.env.TELEGRAM_POSTGRES_INTEGRATION === '1' && process.env.DB_DIALECT === 'postgres';
 const botUsername = 'glg_crm_test_bot';
@@ -47,6 +48,7 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
     db = await createMockDatabase();
     await db.clean({ drop: true });
     db.collection({ name: 'users', autoGenId: false, fields: [{ name: 'id', type: 'bigInt', primaryKey: true }] });
+    defineRoles(db);
     db.collection(collection);
     db.collection({
       name: INBOX_COLLECTION,
@@ -74,6 +76,10 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
     await preserve.up();
     await preserve.up();
     await db.getModel('users').bulkCreate([1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({ id })));
+    await db.getModel('roles').create({ name: 'member' });
+    await db
+      .getModel('rolesUsers')
+      .bulkCreate([1, 2, 3, 4, 5, 6, 7, 8].map((userId) => ({ userId, roleName: 'member' })));
     await db.getModel(LINK_COLLECTION).create({ userId: 6, telegramId: 606 });
     await db
       .getModel(INBOX_COLLECTION)
@@ -266,6 +272,26 @@ describe.runIf(run)('Telegram links in PostgreSQL', () => {
     expect((await inbox.findByPk(id))?.get('status')).toBe('unread');
     await inbox.destroy({ where: { id } });
     expect(await db.getModel(DELIVERY_COLLECTION).findByPk(id)).toBeNull();
+  });
+
+  it('keeps new and queued notifications inside CRM when the employee loses the last role', async () => {
+    const queue = new NocoBaseNotificationQueue(db);
+    const inbox = db.getModel(INBOX_COLLECTION);
+    const first = randomUUID();
+    const second = randomUUID();
+    try {
+      await inbox.create({ id: first, userId: 6, title: 'В очереди' });
+      await queue.collect([first]);
+      expect(await db.getModel(DELIVERY_COLLECTION).findByPk(first)).not.toBeNull();
+      await db.getModel('rolesUsers').destroy({ where: { userId: 6 } });
+      await inbox.create({ id: second, userId: 6, title: 'Без доступа' });
+      await queue.collect();
+      expect(await db.getModel(DELIVERY_COLLECTION).findByPk(second)).toBeNull();
+      expect(await queue.claim()).toBeNull();
+    } finally {
+      await inbox.destroy({ where: { id: [first, second] } });
+      await db.getModel('rolesUsers').create({ userId: 6, roleName: 'member' });
+    }
   });
 
   it('ignores rollbacks, drops pending retries on disconnect and never forwards them to a new account', async () => {

@@ -12,6 +12,7 @@ import { QueryTypes } from 'sequelize';
 import type { ChatReplies, ChatReply, ReplyResult } from '../application/ChatReplies';
 import { chatTables, CHAT_REPLIES } from './NocoBaseChatQueue';
 import type { NocoBaseChatFiles } from './NocoBaseChatFiles';
+import { linkedUserHasRole } from './linkedUserAccess';
 
 export interface ReplyTarget {
   actorId: string;
@@ -102,6 +103,7 @@ export class NocoBaseChatReplies implements ChatReplies {
          JOIN ${t.members} r ON r.id=d.member_id AND r.user_id=d.user_id AND r.chat_id=c.id AND r.left_at IS NULL
         WHERE l.${t.telegram}=:telegramId AND d.telegram_message_id=:replyTo
           AND m.created_at>=l.${t.since}
+          AND ${linkedUserHasRole(this.db, t.owner, !!transaction)}
         ${transaction ? 'FOR UPDATE OF l' : ''}`,
       { type: QueryTypes.SELECT, replacements: { telegramId: input.telegramId, replyTo: input.replyTo }, transaction },
     );
