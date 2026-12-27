@@ -199,20 +199,24 @@ build_runtime_image() {
 }
 
 deploy_plugins() {
-  local plugin version archive_on_host archive_in_app
+  local plugin version archive_on_host archive_in_app state
   local new_plugins=() new_archives=() updated_archives=()
 
   for plugin in "$@"; do
-    version="$(node -p "require('./packages/plugins/${plugin}/package.json').version")"
+    version="$(plugin_version "${plugin}" packages)"
     archive_on_host="${project_root}/storage/tar/${plugin}-${version}.tgz"
     archive_in_app="/app/nocobase/storage/tar/${plugin}-${version}.tgz"
     [[ -f ${archive_on_host} ]] || fail "архив плагина не создан: ${archive_on_host}"
-    if [[ -f ${project_root}/storage/plugins/${plugin}/package.json ]]; then
-      updated_archives+=("${archive_in_app}")
-    else
-      new_plugins+=("${plugin}")
-      new_archives+=("${archive_in_app}")
-    fi
+    state="$(plugin_state "${plugin}")"
+    case "${state}" in
+      active:*) updated_archives+=("${archive_in_app}") ;;
+      ''|inactive)
+        # pm add can leave a package on disk without a corresponding enabled plugin.
+        new_plugins+=("${plugin}")
+        new_archives+=("${archive_in_app}")
+        ;;
+      *) fail "Некорректное состояние плагина ${plugin} в БД. Проверьте его установку." ;;
+    esac
   done
 
   if [[ ${#new_archives[@]} -gt 0 ]]; then
@@ -224,6 +228,47 @@ deploy_plugins() {
     "${compose[@]}" exec -T app yarn nocobase pm update "${updated_archives[@]}"
     wait_for_app
   fi
+  verify_plugins "$@"
+}
+
+plugin_version() {
+  node -e '
+    const [file, name] = process.argv.slice(1);
+    const manifest = JSON.parse(require("node:fs").readFileSync(file, "utf8"));
+    if (manifest.name !== name || !manifest.version) throw new Error("Проверьте манифест " + name);
+    console.log(manifest.version);
+  ' "${project_root}/$2/plugins/$1/package.json" "$1"
+}
+
+plugin_state() {
+  "${compose[@]}" exec -T postgres sh -ec '
+    exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v plugin="$1"
+  ' sh "$1" <<'SQL'
+SELECT CASE WHEN enabled AND installed THEN 'active:' || COALESCE(version, '')
+            WHEN enabled THEN 'incomplete'
+            ELSE 'inactive' END
+FROM "applicationPlugins" WHERE "packageName" = :'plugin';
+SQL
+}
+
+verify_plugins() {
+  local plugin expected actual state
+  for plugin in "$@"; do
+    expected="$(plugin_version "${plugin}" packages)"
+    actual="$(plugin_version "${plugin}" storage)"
+    [[ "${actual}" == "${expected}" ]] || fail "${plugin} на диске имеет версию ${actual}, ожидается ${expected}."
+    state="$(plugin_state "${plugin}")"
+    [[ "${state}" == "active:${expected}" ]] ||
+      fail "Плагин ${plugin} версии ${expected} не зарегистрирован, не установлен или не включён в БД."
+  done
+}
+
+verify_builtin_plugins() {
+  local plugin state
+  for plugin in "$@"; do
+    state="$(plugin_state "${plugin}")"
+    [[ "${state}" == active:* ]] || fail "Системный плагин ${plugin} не установлен или не включён в БД."
+  done
 }
 
 require_command docker
@@ -301,10 +346,12 @@ echo 'Starting database, object storage, and NocoBase...'
 "${compose[@]}" up -d --pull never postgres minio app
 wait_for_app
 
-"${compose[@]}" exec -T app yarn nocobase pm enable @nocobase/plugin-departments
+builtin_plugins=('@nocobase/plugin-departments')
 if [[ ${smb_enabled} == true ]]; then
-  "${compose[@]}" exec -T app yarn nocobase pm enable @nocobase/plugin-api-keys
+  builtin_plugins+=('@nocobase/plugin-api-keys')
 fi
+"${compose[@]}" exec -T app yarn nocobase pm enable "${builtin_plugins[@]}"
+verify_builtin_plugins "${builtin_plugins[@]}"
 # При смешанной установке deploy_plugins включает новые плагины до обновления старых.
 # Сначала подготовить зависимости чатов, затем сами чаты до включения оргструктуры.
 deploy_plugins "${plugins[@]:0:3}"
@@ -320,6 +367,8 @@ deploy_plugins "${plugins[13]}"
 echo 'Restarting NocoBase to refresh plugin asset hashes...'
 "${compose[@]}" restart app
 wait_for_app
+verify_plugins "${plugins[@]}"
+verify_builtin_plugins "${builtin_plugins[@]}"
 
 echo 'Starting the public HTTPS reverse proxy...'
 "${compose[@]}" up -d --no-deps --force-recreate --pull never caddy

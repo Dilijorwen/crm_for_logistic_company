@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -27,6 +28,98 @@ afterEach(() => {
   for (const directory of directories.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+describe('plugin deployment', () => {
+  const script = readFileSync(join(deploy, 'deploy.sh'), 'utf8');
+
+  function run(initial: string, fault = '', builtin = '') {
+    const root = tempDirectory();
+    const plugin = '@log-company/plugin-test';
+    const file = (path: string, contents: string) => {
+      mkdirSync(join(root, path, '..'), { recursive: true });
+      writeFileSync(join(root, path), contents);
+    };
+    const expected = JSON.stringify({ name: plugin, version: '2.1.0' });
+    file(`packages/plugins/${plugin}/package.json`, expected);
+    file(`storage/plugins/${plugin}/package.json`, JSON.stringify({ name: plugin, version: '2.0.0' }));
+    file(`storage/tar/${plugin}-2.1.0.tgz`, '');
+    file('registry', initial);
+    const functions = script.slice(script.indexOf('deploy_plugins() {'), script.indexOf('\nrequire_command docker'));
+    return spawnSync(
+      'bash',
+      [
+        '-euc',
+        `
+      project_root="$PWD"
+      compose=(run_compose)
+      wait_for_app() { :; }
+      fail() { echo "$*" >&2; exit 1; }
+      run_compose() {
+        if [[ $3 == postgres ]]; then
+          [[ "$FAULT" != db ]] || return 7
+          cat registry
+          return
+        fi
+        echo "$7"
+        case "$7" in
+          add|update)
+            if [[ "$FAULT" != disk ]]; then
+              cp "packages/plugins/$PLUGIN/package.json" "storage/plugins/$PLUGIN/package.json"
+            fi ;;
+        esac
+        if [[ "$7" = enable || "$7" = update ]] && [[ "$FAULT" != silent ]]; then
+          echo active:2.1.0 > registry
+        fi
+      }
+      ${functions}
+      if [[ -n "$BUILTIN" ]]; then
+        verify_builtin_plugins "$BUILTIN"
+      else
+        deploy_plugins "$PLUGIN"
+      fi
+    `,
+      ],
+      { cwd: root, encoding: 'utf8', env: { ...process.env, PLUGIN: plugin, FAULT: fault, BUILTIN: builtin } },
+    );
+  }
+
+  it.each(['@nocobase/plugin-departments', '@nocobase/plugin-api-keys'])(
+    'checks the enabled state of %s without requiring a storage archive',
+    (plugin) => {
+      expect(run('active:2.0.60', '', plugin).status).toBe(0);
+      for (const state of ['', 'inactive', 'incomplete']) {
+        const result = run(state, '', plugin);
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain(plugin);
+      }
+    },
+  );
+  it.each(['', 'inactive'])('reinstalls and enables an unregistered or inactive package (%s)', (state) => {
+    const result = run(state);
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim().split('\n')).toEqual(['add', 'enable']);
+  });
+
+  it('updates a registered package and checks all packages again after restarting', () => {
+    const result = run('active:2.0.0');
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toBe('update');
+    const restart = script.lastIndexOf('"${compose[@]}" restart app');
+    expect(script.slice(restart)).toMatch(/wait_for_app\s+verify_plugins "\$\{plugins\[@\]\}"/);
+  });
+
+  it.each([
+    ['', 'silent'],
+    ['active:2.0.0', 'silent'],
+    ['active:2.0.0', 'disk'],
+    ['active:2.0.0', 'db'],
+  ])('stops on an incomplete deployment (%s, %s) even if the package manager returns zero', (state, fault) => {
+    const result = run(state, fault);
+    expect(result.status).not.toBe(0);
+    if (fault === 'db') expect(result.stdout).toBe('');
+    else expect(result.stderr).toContain('@log-company/plugin-test');
+  });
 });
 
 describe('WebDAV check', () => {
