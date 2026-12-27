@@ -33,6 +33,47 @@ afterEach(() => {
 describe('plugin deployment', () => {
   const script = readFileSync(join(deploy, 'deploy.sh'), 'utf8');
 
+  it.each([false, true])('checks the live API even if Docker still reports healthy (timeout: %s)', (timeout) => {
+    const wait = script.slice(script.indexOf('wait_for_app() {'), script.indexOf('wait_for_webdav() {'));
+    const result = spawnSync(
+      'bash',
+      [
+        '-euc',
+        `
+      compose=(run_compose)
+      fail() { echo "$*" >&2; exit 1; }
+      docker() { echo healthy; }
+      sleep() { SECONDS=$((SECONDS + $1)); }
+      checks=0
+      run_compose() {
+        case "$1" in
+          ps) echo container-id ;;
+          exec)
+            [[ "$*" == *"app wget "*"http://127.0.0.1/api/app:getInfo" ]] || exit 2
+            checks=$((checks + 1))
+            echo probe
+            [[ "$TIMEOUT" == false && "$checks" -ge 3 ]] ;;
+          logs) : ;;
+          *) exit 2 ;;
+        esac
+      }
+      ${wait}
+      wait_for_app
+    `,
+      ],
+      { encoding: 'utf8', env: { ...process.env, TIMEOUT: String(timeout) }, timeout: 5000 },
+    );
+    expect(result.status).toBe(timeout ? 1 : 0);
+    const probes = result.stdout.match(/probe/g) || [];
+    if (timeout) {
+      expect(probes.length).toBeGreaterThan(3);
+      expect(probes.length).toBeLessThanOrEqual(180);
+      expect(result.stderr).toContain('360 seconds');
+    } else {
+      expect(probes).toHaveLength(3);
+    }
+  });
+
   function run(initial: string, fault = '', builtin = '') {
     const root = tempDirectory();
     const plugin = '@log-company/plugin-test';

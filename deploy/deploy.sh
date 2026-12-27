@@ -118,13 +118,15 @@ validate_environment() {
 wait_for_app() {
   local container_id
   local health
-  local attempt=1
+  local deadline=$((SECONDS + 360))
 
-  while [[ ${attempt} -le 180 ]]; do
+  while (( SECONDS < deadline )); do
     container_id="$("${compose[@]}" ps -q app)"
     if [[ -n "${container_id}" ]]; then
       health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "${container_id}")"
-      if [[ "${health}" == 'healthy' ]]; then
+      # PM2 can restart NocoBase between Docker health checks.
+      if [[ "${health}" == 'healthy' ]] && "${compose[@]}" exec -T app wget \
+          --quiet --tries=1 --timeout=5 --output-document=/dev/null http://127.0.0.1/api/app:getInfo; then
         return
       fi
       if [[ "${health}" == 'unhealthy' || "${health}" == 'exited' || "${health}" == 'dead' ]]; then
@@ -133,7 +135,6 @@ wait_for_app() {
       fi
     fi
     sleep 2
-    attempt=$((attempt + 1))
   done
 
   "${compose[@]}" logs --tail=120 app >&2
@@ -365,6 +366,7 @@ if [[ ${smb_enabled} == true ]]; then
   builtin_plugins+=('@nocobase/plugin-api-keys')
 fi
 "${compose[@]}" exec -T app yarn nocobase pm enable "${builtin_plugins[@]}"
+wait_for_app
 verify_builtin_plugins "${builtin_plugins[@]}"
 # При смешанной установке deploy_plugins включает новые плагины до обновления старых.
 # Сначала подготовить зависимости чатов, затем сами чаты до включения оргструктуры.
