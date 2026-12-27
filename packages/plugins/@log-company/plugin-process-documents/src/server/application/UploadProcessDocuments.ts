@@ -18,7 +18,12 @@ import { ProcessDocumentsError } from '../domain/documents/DocumentErrors';
 import { DocumentFolderService } from './DocumentFolderService';
 import { DocumentScopeService } from './DocumentScopeService';
 import type { SharedProcessDocuments } from './SharedProcessDocuments';
-import { isSharedDocumentKey, sharedDocumentKey, type SharedFileVersion } from './ports/DocumentShare';
+import {
+  isSharedDocumentKey,
+  sharedDocumentKey,
+  type RegisterFolderRollback,
+  type SharedFileVersion,
+} from './ports/DocumentShare';
 import { assertRecordMatchesScope } from '../domain/documents/DocumentScope';
 import type {
   ApplicationLogger,
@@ -178,6 +183,8 @@ export class UploadProcessDocuments {
 
     const storedKeys: string[] = [];
     const rollbackSharedUploads: Array<() => Promise<void>> = [];
+    const onFolderRollback: RegisterFolderRollback =
+      outer?.onRollback ?? ((cleanup) => rollbackSharedUploads.push(cleanup));
 
     const persist = async (transaction: TransactionContext) => {
       const destination = await this.scopeService.resolve({ ...input, operation: 'write' }, transaction);
@@ -204,7 +211,7 @@ export class UploadProcessDocuments {
             input.actor,
             folderCache,
             transaction,
-            outer?.onRollback,
+            onFolderRollback,
           );
           await checkExactName(
             parent.folderId,
@@ -213,7 +220,7 @@ export class UploadProcessDocuments {
           );
           createdFolders.push(
             ...parent.created,
-            await this.folderService.create(scope, title, parent.folderId, input.actor, transaction, outer?.onRollback),
+            await this.folderService.create(scope, title, parent.folderId, input.actor, transaction, onFolderRollback),
           );
           continue;
         }
@@ -224,7 +231,7 @@ export class UploadProcessDocuments {
           input.actor,
           folderCache,
           transaction,
-          outer?.onRollback,
+          onFolderRollback,
         );
         createdFolders.push(...uploadedFolder.created);
       }
@@ -238,7 +245,7 @@ export class UploadProcessDocuments {
           input.actor,
           folderCache,
           transaction,
-          outer?.onRollback,
+          onFolderRollback,
         );
         createdFolders.push(...uploadFolder.created);
 
@@ -292,7 +299,8 @@ export class UploadProcessDocuments {
       return { folders: createdFolders, files: createdFiles };
     };
     const compensate = async () => {
-      for (const rollback of rollbackSharedUploads) {
+      // Remove files and nested folders before their parents. An occupied folder stays on disk.
+      for (const rollback of rollbackSharedUploads.reverse()) {
         try {
           await rollback();
         } catch (error) {

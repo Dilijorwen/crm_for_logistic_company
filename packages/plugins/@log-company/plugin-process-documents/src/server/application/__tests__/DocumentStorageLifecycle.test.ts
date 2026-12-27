@@ -9,7 +9,7 @@
 
 import { createHash } from 'node:crypto';
 import { DocumentIntegrity } from '../DocumentIntegrity';
-import { mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -264,6 +264,40 @@ describe('document storage lifecycle', () => {
       if (status === 'committed') await expect(save).resolves.toMatchObject({ files: [{ title: 'Акт.pdf' }] });
       else await expect(save).rejects.toThrow('Потерян ответ БД');
       expect(deps.storedKeys.size).toBe(status === 'aborted' ? 0 : 1);
+    },
+  );
+
+  it.each([false, true])(
+    'при откате отдельной загрузки убирает только новые пустые папки, exactNames=%s',
+    async (exactNames) => {
+      const root = await mkdtemp(join(tmpdir(), 'crm-upload-rollback-'));
+      try {
+        await writeFile(join(root, '.crm-smb-share'), '');
+        const source = join(root, 'test.txt');
+        await writeFile(source, 'CRM');
+        const owner = join(root, 'Поставки', '42');
+        await mkdir(join(owner, 'Ранее созданная'), { recursive: true });
+        const deps = dependencies(new MountedDocumentShare(root));
+        deps.createDocument.mockImplementationOnce(async () => {
+          await writeFile(join(owner, 'Занятая', 'Коллега.txt'), 'NEW');
+          throw new Error('Отказ записи документа');
+        });
+        await expect(
+          deps.upload.execute({
+            shipmentId: '42',
+            draftToken: null,
+            folderId: null,
+            actor,
+            exactNames,
+            emptyFolders: ['Ранее созданная', 'Занятая', 'Архив/Пустая'],
+            files: [{ path: source, originalName: 'Акты/Май/Документ.txt', mimeType: 'text/plain', size: 3 }],
+          }),
+        ).rejects.toThrow('Отказ записи документа');
+        expect((await readdir(owner)).sort()).toEqual(['Занятая', 'Ранее созданная']);
+        expect(await readFile(join(owner, 'Занятая', 'Коллега.txt'), 'utf8')).toBe('NEW');
+      } finally {
+        await rm(root, { force: true, recursive: true });
+      }
     },
   );
 
@@ -1106,7 +1140,7 @@ describe('document storage lifecycle', () => {
       '/tmp/upload.txt',
       expect.any(Function),
     );
-    expect(ensureFolder).toHaveBeenCalledWith(['Поставки', '42', 'Акты'], expect.any(Function), undefined);
+    expect(ensureFolder).toHaveBeenCalledWith(['Поставки', '42', 'Акты'], expect.any(Function), expect.any(Function));
     expect(deps.storedKeys.size).toBe(0);
     snapshot.push({ title: 'Второй.txt', size: 5, updatedAt: new Date(), mimeType: 'text/plain' });
     const listed = await deps.list.execute({ ...input, folderId: folders[0].id });
